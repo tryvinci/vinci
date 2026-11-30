@@ -1249,3 +1249,228 @@ def test_edit_yaml_routes(client: TestClient) -> None:
     bad = client.put("/olf/source", json=q | {"text": text + "colour: red\n"})
     assert bad.status_code == 400 and "nothing was saved" in bad.json()["detail"]
     assert client.get("/olf/source", params=q).json()["text"] == text
+
+
+def _park(client: TestClient, path: str) -> str:
+    """A keyframe render over a spend limit: the daemon parks its run and names it."""
+    parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    found = re.match(r"run (\w+) is awaiting_approval", parked.json()["detail"])
+    assert parked.status_code == 400 and found, parked.json()
+    return found[1]
+
+
+def _takes(path: str) -> list[str]:
+    return sorted(f.name for f in (Path(path) / "takes" / SHOT).glob("*.yaml"))
+
+
+@pytest.mark.parametrize("limit", ["max_cost", "monthly_cap", "require_approval_over"])
+def test_an_approved_render_records_its_take_once(client: TestClient, limit: str) -> None:
+    """Approve on Cost report writes the parked render's take in the show (COREPRODUC-804)."""
+    from vinci_olf.render import record_parked
+
+    path = client.post("/olf/sample").json()["path"]
+    engine = client.app.state.engine
+    if limit == "max_cost":  # the show's own limit (extensions.x-router.max_cost_usd)
+        scene = Path(path) / "episodes/e02/scenes/s03.yaml"
+        text = scene.read_text().replace(
+            "    props: [prop/brass-key]\n",
+            "    props: [prop/brass-key]\n    extensions: { x-router: { max_cost_usd: -1 } }\n",
+            1,
+        )
+        scene.write_text(text)
+    else:  # $0 in demo mode: a limit below 0 makes every run wait, as the #828 check did
+        engine.update_settings(**{("monthly_cap_usd" if limit == "monthly_cap" else limit): -1})
+    run_id = _park(client, path)
+    assert _takes(path) == [] and client.get(f"/runs/{run_id}").json()["olf"]["path"] == path
+    done = client.post(f"/runs/{run_id}/approve").json()
+    assert done["state"] == "completed" and done["olf"]["recorded"] is True
+    assert done["olf"]["takes"] == [f"{SHOT}/kf1"] and _takes(path) == ["kf1.yaml"]
+    take = client.get("/olf/project", params={"path": path}).json()["takes"][f"{SHOT}/kf1"]
+    assert take["kind"] == "keyframe" and take["status"] == "draft"
+    # A second completion event, a show load or a second click records nothing more.
+    assert record_parked(engine, run_id) == []
+    assert client.post(f"/runs/{run_id}/approve").status_code == 409
+    client.get("/olf/project", params={"path": path})
+    assert _takes(path) == ["kf1.yaml"]
+
+
+def test_a_cancelled_render_records_nothing(client: TestClient) -> None:
+    path = client.post("/olf/sample").json()["path"]
+    client.app.state.engine.update_settings(require_approval_over=-1)
+    run_id = _park(client, path)
+    assert client.post(f"/runs/{run_id}/cancel").json()["state"] == "cancelled"
+    assert client.get("/olf/project", params={"path": path}).json()["takes"] == {}
+    assert _takes(path) == []
+
+
+def test_a_restart_records_an_approved_render_once(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run completes but the daemon stops before the record (or during it): the next show
+    load after a restart writes the take, with the IDs it claimed, once."""
+    import vinci_olf.render as olf_render
+
+    path = client.post("/olf/sample").json()["path"]
+    engine = client.app.state.engine
+    engine.update_settings(require_approval_over=-1)
+    first, second = _park(client, path), _park(client, path)  # both planned kf1
+    assert engine.approve_run(first)["state"] == "completed"  # no record: the daemon stopped
+    calls = []
+
+    def crash(*args: Any, **kwargs: Any) -> list[str]:
+        calls.append(args)
+        raise OSError("the daemon stopped mid-record")
+
+    monkeypatch.setattr(olf_render, "record_render", crash)
+    assert client.post(f"/runs/{second}/approve").json()["olf"].get("recorded") is None
+    claimed = engine.store.get_run(second)["olf"]
+    assert claimed["claimed"] and claimed["job"]["ids"]["keyframe"] == f"{SHOT}/kf1"
+    monkeypatch.undo()
+    restarted = Engine(tmp_path / "home")  # a new daemon on the same $VINCI_HOME
+    again = TestClient(create_app(restarted))
+    show = again.get("/olf/project", params={"path": path}).json()
+    # Each run keeps its own take: the first one moved past the ID the second one claimed.
+    assert sorted(show["takes"]) == [f"{SHOT}/kf1", f"{SHOT}/kf2"]
+    assert restarted.store.get_run(first)["olf"]["takes"] == [f"{SHOT}/kf2"]
+    assert restarted.store.get_run(second)["olf"]["takes"] == [f"{SHOT}/kf1"]
+    again.get("/olf/project", params={"path": path})
+    assert _takes(path) == ["kf1.yaml", "kf2.yaml"] and len(calls) == 1
+
+
+def test_a_render_skips_take_ids_an_approved_render_claimed(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An approved render claims kf1 and kf2, then stops before it writes a file. A new render
+    comes next: it takes kf3, not kf1, and the retry writes kf1 and kf2 and leaves kf3 alone
+    (CodeRabbit on #830)."""
+    import vinci_olf.render as olf_render
+
+    path = client.post("/olf/sample").json()["path"]
+    engine = client.app.state.engine
+    engine.update_settings(require_approval_over=-1)
+    parked = client.post(
+        "/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe", "count": 2}
+    )
+    run_id = re.match(r"run (\w+) is", parked.json()["detail"])[1]
+
+    def stop(*args: Any, **kwargs: Any) -> list[str]:
+        raise OSError("the daemon stopped mid-record")
+
+    monkeypatch.setattr(olf_render, "record_render", stop)
+    assert client.post(f"/runs/{run_id}/approve").json()["olf"].get("recorded") is None
+    monkeypatch.undo()
+    assert _takes(path) == []  # kf1 and kf2 claimed, no file yet
+    engine.update_settings(require_approval_over=1000)  # a render under the limit
+    done = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    assert done.json()["takes"] == [f"{SHOT}/kf3"]  # not kf1: the parked run holds kf1, kf2
+    mine = (Path(path) / "takes" / SHOT / "kf3.yaml").read_text()
+    client.get("/olf/project", params={"path": path})  # the retry
+    assert _takes(path) == ["kf1.yaml", "kf2.yaml", "kf3.yaml"]
+    assert (Path(path) / "takes" / SHOT / "kf3.yaml").read_text() == mine
+    assert engine.store.get_run(run_id)["olf"]["takes"] == [f"{SHOT}/kf1", f"{SHOT}/kf2"]
+
+
+def test_lock_file_writers_do_not_drop_each_others_entries(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two threads add lock entries at once (a render and an approved render's record): both
+    stay in assets/lock.yaml (CodeRabbit on #830). A slow write makes the overlap certain."""
+    import threading
+    import time
+
+    import vinci_olf.project as olf_project
+    from vinci_olf.project import load
+
+    path = client.post("/olf/sample").json()["path"]
+    real = olf_project.write
+
+    def slow(doc: Any, dest: Path) -> None:
+        time.sleep(0.3)  # both threads have read the file before either writes
+        real(doc, dest)
+
+    monkeypatch.setattr(olf_project, "write", slow)
+    row = {"uri": "takes/x.png", "sha256": "0" * 64, "mime": "image/png"}
+    threads = [
+        threading.Thread(target=load(path).add_to_lock, args=({f"asset/{n * 64}": row},))
+        for n in ("a", "b")
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert {f"asset/{'a' * 64}", f"asset/{'b' * 64}"} <= set(load(path).lock)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_an_approval_during_a_render_keeps_both_takes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, count: int
+) -> None:
+    """A render plans kf1 (and kf2 with count 2). While it runs, an approved render claims kf1
+    (nothing is on disk yet) and writes it. The render then writes past kf1 and never over its
+    own other variation: kf2, or kf3 and kf2 (CodeRabbit on #830)."""
+    from vinci_olf.render import record_parked
+
+    path = client.post("/olf/sample").json()["path"]
+    engine = client.app.state.engine
+    engine.update_settings(require_approval_over=-1)
+    parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    waiting = re.match(r"run (\w+) is", parked.json()["detail"])[1]
+    engine.update_settings(require_approval_over=1000)
+    real = engine.start_run
+
+    def approve_meanwhile(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        engine.approve_run(waiting)  # what POST /runs/{id}/approve does
+        assert record_parked(engine, waiting) == [f"{SHOT}/kf1"]
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "start_run", approve_meanwhile)
+    render = {"path": path, "shot": SHOT, "kind": "keyframe", "count": count}
+    done = client.post("/olf/render", json=render).json()["takes"]
+    mine = [f"{SHOT}/kf2"] if count == 1 else [f"{SHOT}/kf3", f"{SHOT}/kf2"]
+    assert done == mine  # planned kf1 (and kf2): kf1 is the approval's now
+    show = client.get("/olf/project", params={"path": path}).json()
+    assert sorted(show["takes"]) == sorted([f"{SHOT}/kf1", *mine])
+    assert len({show["takes"][take]["output"] for take in mine}) == count  # two files, not one
+    owners = {
+        take: show["takes"][take].get("extensions", {}).get("x-vinci", {}).get("run")
+        for take in show["takes"]
+    }
+    assert owners[f"{SHOT}/kf1"] == waiting
+    assert {owners[take] for take in mine} - {None, waiting} and len({owners[t] for t in mine}) == 1
+
+
+def test_a_retry_reuses_the_ids_a_moved_record_chose(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An approved render claims kf1 and stops before it writes. A render that had planned kf1
+    writes it. The approved render's retry moves to kf2, writes kf2, then fails at the lock
+    file. The next retry writes kf2 again, not a third take kf3 (CodeRabbit on #830)."""
+    import vinci_olf.render as olf_render
+    from vinci_olf.project import Project
+    from vinci_olf.render import record_parked
+
+    path = client.post("/olf/sample").json()["path"]
+    engine = client.app.state.engine
+    engine.update_settings(require_approval_over=-1)
+    parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    waiting = re.match(r"run (\w+) is", parked.json()["detail"])[1]
+    engine.update_settings(require_approval_over=1000)
+    real = engine.start_run
+
+    def claim_meanwhile(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        engine.approve_run(waiting)
+        with monkeypatch.context() as m:  # the claim is saved, then the record stops
+            m.setattr(olf_render, "record_render", lambda *a, **k: 1 / 0)
+            assert record_parked(engine, waiting) == []
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "start_run", claim_meanwhile)
+    done = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    assert done.json()["takes"] == [f"{SHOT}/kf1"]  # it planned kf1 before the claim
+    with monkeypatch.context() as m:  # the retry writes kf2, then the lock file fails
+        m.setattr(Project, "add_to_lock", lambda *a, **k: 1 / 0)
+        assert record_parked(engine, waiting) == []
+    assert _takes(path) == ["kf1.yaml", "kf2.yaml"]
+    assert client.get("/olf/project", params={"path": path}).json()["takes"]  # the next retry
+    assert _takes(path) == ["kf1.yaml", "kf2.yaml"]
+    assert engine.store.get_run(waiting)["olf"]["takes"] == [f"{SHOT}/kf2"]

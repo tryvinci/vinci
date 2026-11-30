@@ -38,6 +38,7 @@ export type FeedActions = {
 export function MediaViewer({
   item,
   url,
+  poster,
   modelName,
   actions,
   onDelete,
@@ -46,6 +47,8 @@ export function MediaViewer({
 }: {
   item: ViewerItem;
   url: string;
+  /** The video's stored first frame, shown while the clip loads (COREPRODUC-801). */
+  poster?: string;
   modelName: string;
   actions: FeedActions;
   onDelete?: () => void;
@@ -124,6 +127,7 @@ export function MediaViewer({
           <video
             key={url}
             src={url}
+            poster={poster}
             controls
             autoPlay
             loop

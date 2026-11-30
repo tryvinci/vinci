@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import { OLF_API, type OlfBatchJob, type OlfPlan } from "../lib/shows";
 import { errorText } from "../lib/upload";
+import { awaitingLine } from "./approvals";
 
 /**
  * The OLF routes the daemon serves (from `/openapi.json`). A host serves fewer for now (Vinci
@@ -29,11 +30,26 @@ export type ExportJob = { id: string; state: string; stage?: string | null; crea
  */
 export async function olf<T>(path: string, init?: RequestInit, onJob?: (job: ExportJob) => void): Promise<T> {
   const res = await fetch(OLF_API + path, init);
-  if (!res.ok) throw new Error(await errorText(res)); // a proxy's HTML page (413) becomes a sentence
+  if (!res.ok) throw new Error(await parked(await errorText(res))); // a proxy's HTML page (413) becomes a sentence
   const body = (await res.json().catch(() => ({}))) as { run_id?: string; export_id?: string };
   if (res.status === 202 && body.run_id) return { ...body, ...(await waitRun(body.run_id)) } as T;
   if (res.status === 202 && body.export_id) return (await waitExport(body.export_id, onJob)) as T;
   return body as T;
+}
+
+/** The daemon's runs (`/runs`), beside its OLF routes. */
+const RUNS = `${OLF_API.replace(/\/olf$/, "")}/runs`;
+
+/**
+ * A render over a spend limit: the daemon parks its run and answers "run <id> is awaiting_approval:
+ * <reason>" (`vinci_olf.render`). This opens the run in Cost report and gives the Studio's line, with
+ * the price and the limit (COREPRODUC-802). Any other error text comes back as it is.
+ */
+async function parked(text: string): Promise<string> {
+  const id = /^run (\w+) is awaiting_approval\b/.exec(text)?.[1];
+  if (!id) return text;
+  const run = (await fetch(`${RUNS}/${id}`).then((res) => res.json()).catch(() => ({}))) as Parameters<typeof awaitingLine>[0];
+  return awaitingLine({ ...run, id });
 }
 
 /**
@@ -47,18 +63,20 @@ export async function waitRun(id: string): Promise<{ takes: string[]; total: num
   polling.add(id);
   try {
     for (;;) {
-      const res = await fetch(`${OLF_API.replace(/\/olf$/, "")}/runs/${encodeURIComponent(id)}`);
+      const res = await fetch(`${RUNS}/${encodeURIComponent(id)}`);
       const run = (await res.json().catch(() => ({}))) as {
         state?: string;
         error?: string;
         detail?: string;
         estimate?: { total?: number };
+        awaiting_reason?: string;
         olf?: { takes?: string[]; recorded?: boolean };
       };
       if (!res.ok) throw new Error(String(run.detail || res.statusText || "The render stopped"));
       // A Shows run ends when its takes are in the show too: a busy show records on a later poll.
       const recorded = !run.olf || run.olf.recorded;
       if (run.state === "completed" && recorded) return { takes: run.olf?.takes || [], total: run.estimate?.total || 0 };
+      if (run.state === "awaiting_approval") throw new Error(awaitingLine({ ...run, id })); // not polled forever
       if ((run.state === "failed" || run.state === "cancelled") && recorded) throw new Error(run.error || `The render was ${run.state}`);
       await wait();
     }
@@ -126,8 +144,8 @@ export function message(err: unknown): string {
 /**
  * Run a batch's planned jobs one `POST /olf/render` each. A whole batch in one request outlived
  * the Studio proxy (15 min in dev, 5 min packaged) in the 2026-11-09 live test. Each job is bounded
- * by its planned price; a failed job is kept and the rest go on, but a higher price stops the run
- * (it needs a new confirm).
+ * by its planned price; a failed job is kept and the rest go on, but a higher price (it needs a new
+ * confirm) or a run that waits for approval stops the run.
  *
  * Args:
  *   onStep: Called before each job (`done` jobs finished so far) and once at the end.
@@ -150,7 +168,8 @@ export async function runJobs(
       const error = message(err);
       console.warn("[shows] batch job failed", { shot: job.shot, kind: job.kind, error });
       out.failed.push({ shot: job.shot, error });
-      if (error.startsWith("the price changed")) break;
+      // A higher price needs a new confirm; a parked run needs its approval first (COREPRODUC-802).
+      if (error.startsWith("the price changed") || error.startsWith("This run waits")) break;
     }
   }
   await onStep(jobs.length, null);

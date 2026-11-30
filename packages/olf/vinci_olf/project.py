@@ -10,7 +10,9 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import os
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
@@ -19,6 +21,9 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 log = logging.getLogger(__name__)
+# One lock.yaml read-merge-write at a time: the daemon runs a render, an approved render's
+# record and an upload in parallel threads, and two writers would drop each other's entries.
+_LOCK_FILE = threading.Lock()
 
 SPEC = "olf/0.1"
 FRAMES = 24  # frames in one second of seconds+frames notation (`3+12` is 3.5 s)
@@ -143,8 +148,15 @@ def write(data: Any, target: Path | TextIO, *, compact: bool = False) -> None:
         yaml.dump(data, target)
         return
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8") as fh:
-        yaml.dump(data, fh)
+    # Write beside the file, then swap it in: a stopped write never leaves a partial file at
+    # ``target``, so a retry can still read it (CodeRabbit on #830, first seen 2026-11-30).
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        with tmp.open("w", encoding="utf-8") as fh:
+            yaml.dump(data, fh)
+        tmp.replace(target)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _find(stem: Path) -> Path | None:
@@ -303,12 +315,14 @@ class Project:
     def add_to_lock(self, entries: dict[str, dict[str, Any]]) -> None:
         """Add new lock entries. Existing entries (and their comments) stay as they are."""
         path = self.root / "assets" / "lock.yaml"
-        doc = YAML().load(path.read_text(encoding="utf-8")) if path.is_file() else None
-        doc = doc if doc is not None else {}
-        new = {k: v for k, v in entries.items() if k not in doc}
+        with _LOCK_FILE:
+            doc = YAML().load(path.read_text(encoding="utf-8")) if path.is_file() else None
+            doc = doc if doc is not None else {}
+            new = {k: v for k, v in entries.items() if k not in doc}
+            if new:
+                doc.update(new)
+                write(doc, path)
         if new:
-            doc.update(new)
-            write(doc, path)
             self.lock.update(new)
             log.info("lock: added %s", ", ".join(new))
 
@@ -322,11 +336,12 @@ class Project:
         old = [k for k, v in self.lock.items() if isinstance(v, dict) and v.get("uri") == uri]
         if not old or not path.is_file():
             return
-        doc = YAML().load(path.read_text(encoding="utf-8"))
-        for key in old:
-            doc.pop(key, None)
-            self.lock.pop(key, None)
-        write(doc, path)
+        with _LOCK_FILE:
+            doc = YAML().load(path.read_text(encoding="utf-8"))
+            for key in old:
+                doc.pop(key, None)
+                self.lock.pop(key, None)
+            write(doc, path)
         log.info("lock: removed %s (%s was replaced)", ", ".join(old), uri)
 
 

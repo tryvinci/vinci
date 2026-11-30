@@ -48,6 +48,8 @@ export type ImageFeedItem = {
   aspect?: string;
   resolution?: string;
   quality?: string;
+  /** A video's stored first frame (hosted `poster_id`, COREPRODUC-801). None: the browser draws it from the clip. */
+  posterId?: string;
 };
 
 export type ImageControls = {

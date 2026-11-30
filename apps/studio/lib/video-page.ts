@@ -61,6 +61,7 @@ export type VideoFeedItem = {
   resolution?: string;
   seed?: string;
   steps?: string;
+  posterId?: string;
 };
 
 export type VideoControls = {
@@ -90,7 +91,8 @@ export type VideoRun = {
   workflow?: { nodes?: { model_id?: string; capability?: string }[] };
 };
 
-export type VideoAsset = { id: string; mime?: string; kind?: string; width?: number; height?: number };
+/** `poster_id`: the hosted Studio's first-frame JPEG (COREPRODUC-801); the local daemon has none. */
+export type VideoAsset = { id: string; mime?: string; kind?: string; width?: number; height?: number; poster_id?: string };
 
 export type LibraryRow = {
   id?: string;
@@ -534,6 +536,7 @@ export function feedFromRuns(runs: readonly VideoRun[], assets: readonly VideoAs
         resolution: run.inputs?.resolution == null ? "" : String(run.inputs.resolution),
         seed: run.inputs?.seed == null ? "" : String(run.inputs.seed),
         steps: run.inputs?.steps == null ? "" : String(run.inputs.steps),
+        ...(asset?.poster_id ? { posterId: asset.poster_id } : {}),
       });
     }
   }

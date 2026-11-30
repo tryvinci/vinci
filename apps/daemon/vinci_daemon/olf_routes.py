@@ -53,7 +53,7 @@ from vinci_olf.export import export
 from vinci_olf.package import pack, unpack
 from vinci_olf.project import EXTS, read
 from vinci_olf.provenance import available as c2pa_available
-from vinci_olf.render import render, run_one
+from vinci_olf.render import record_parked_runs, render, run_one
 from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
 from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
 
@@ -611,8 +611,11 @@ def new_cue(body: CueBody, request: Request) -> dict[str, Any]:
 
 
 @router.get("/project")
-def project(path: str) -> dict[str, Any]:
+def project(path: str, request: Request) -> dict[str, Any]:
+    """The show; approved renders that finished first write their takes (COREPRODUC-804)."""
     p = _project(path)
+    if record_parked_runs(request.app.state.engine, p.root):
+        p = _project(path)
     return _olf(lambda: summary(p))
 
 

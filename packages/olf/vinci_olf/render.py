@@ -15,13 +15,14 @@ import mimetypes
 import os
 import re
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vinci_olf.explain import save_inputs
 from vinci_olf.layout import shot_plan, slot_place
-from vinci_olf.project import OlfError, Project, sheets_of, write
+from vinci_olf.project import OlfError, Project, read, sheets_of, write
 from vinci_olf.qa import palette_check, palettes
 from vinci_olf.resolve import from_keyframe, hash_view, inputs_hash, resolve
 
@@ -543,16 +544,28 @@ def _sentence(text: str) -> str:
     return f"{text[:1].upper()}{text[1:]}."
 
 
-def _next_take(p: Project, shot_id: str, prefix: str) -> str:
-    """Return the next free take ID, for example ``e02/s03/sh014/kf2``."""
+def _next_take(p: Project, shot_id: str, prefix: str, held: set[str] | None = None) -> str:
+    """Return the next free take ID, for example ``e02/s03/sh014/kf2``.
+
+    ``held``: take IDs approved Shows renders claimed but have not written yet (``_held``), so a
+    render cannot take an ID that such a run writes later (CodeRabbit on #830).
+    """
     files = (p.root / "takes" / shot_id).glob(f"{prefix}*")
     used = [int(m[1]) for f in files if (m := re.fullmatch(rf"{prefix}(\d+)", f.stem))]
-    used += [
-        int(k.rsplit(prefix, 1)[1])
-        for k in p.docs
-        if re.fullmatch(rf"{re.escape(shot_id)}/{prefix}\d+", k)
-    ]
+    used += list(_numbers(shot_id, prefix, set(p.docs) | (held or set())))
     return f"{shot_id}/{prefix}{max(used, default=0) + 1}"
+
+
+def _held(engine: Any, p: Project, skip: str = "") -> set[str]:
+    """Take IDs that approved, unrecorded Shows renders of this show claimed (``record_parked``).
+
+    Empty for an engine with no run store (the hosted Studio plans with its own engine).
+    """
+    list_runs = getattr(getattr(engine, "store", None), "list_runs", None)
+    rows = [r.get("olf") or {} for r in (list_runs() if list_runs else []) if r.get("id") != skip]
+    mine = [o for o in rows if o.get("path") == str(p.root.resolve())]
+    jobs = [o["job"] for o in mine if o.get("claimed") and not o.get("recorded")]
+    return {str(n["params"].get("olf_take")) for job in jobs for n in job["nodes"]}
 
 
 def render(
@@ -663,12 +676,23 @@ def render(
         if why := voice_refused(job, str(exc)):
             raise OlfError(why) from exc
         raise
+    if run.get("state") == "awaiting_approval":  # Approve records the takes (record_parked)
+        parked = run | {"olf": {"path": str(p.root.resolve()), "job": job}}
+        engine.store.put_run(str(run["id"]), parked, run["state"])
     if run.get("state") != "completed":
         reason = run.get("awaiting_reason") or run.get("error") or "unknown"
         if why := voice_refused(job, str(reason)):  # a failed run that did not raise
             raise OlfError(why)
         raise OlfError(f"run {run.get('id')} is {run.get('state')}: {reason}")
     log.info("render %s: run %s completed", shot_id, run.get("id"))
+    result["takes"] = record_render(p, job | {"run": run["id"]}, *_collect(engine, run, nodes))
+    return result
+
+
+def _collect(
+    engine: Any, run: dict[str, Any], nodes: list[dict[str, Any]]
+) -> tuple[dict[str, bytes], dict[str, dict[str, Any]]]:
+    """Each node's output bytes (runtime CAS) and receipt, as ``record_render`` takes them."""
     outputs: dict[str, bytes] = {}
     receipts: dict[str, dict[str, Any]] = {}
     for node in nodes:
@@ -685,8 +709,92 @@ def render(
             if receipt is not None
             else {}
         )
-    result["takes"] = record_render(p, job, outputs, receipts)
-    return result
+    return outputs, receipts
+
+
+# One record at a time (an approve, a show load, a render): a take ID is checked, then written.
+_RECORDING = threading.RLock()
+
+
+def record_parked(engine: Any, run_id: str) -> list[str]:
+    """Write the takes of a Shows render that waited for approval, once (COREPRODUC-804).
+
+    ``render`` keeps the job on a run that stops at ``awaiting_approval`` (``run["olf"]``:
+    ``path``, ``job``). When that run completes after Approve, this writes its takes with
+    ``record_render``, as a render under the limit does. The take IDs move past takes written
+    while the run waited, and are saved on the run first (``claimed``), so a restart during the
+    record writes the same takes again, not new ones. A failed or cancelled run records nothing.
+    Bug fixed (first occurrence 2026-11-27, a local test; 0 user reports): an approved Shows
+    render completed with its output only in the CAS, and the show got no take.
+
+    Args:
+        engine: The ``vinci_runtime.engine.Engine`` that ran the render.
+        run_id: The run to record.
+
+    Returns:
+        The new take IDs; empty when the run has no parked job, is not completed, was recorded,
+        or the record failed (logged; the next show load tries again).
+    """
+    from vinci_olf.project import load
+
+    with _RECORDING:
+        run = engine.store.get_run(run_id) or {}
+        olf = run.get("olf")
+        if not olf or olf.get("recorded") or run.get("state") != "completed":
+            return []
+        try:
+            p = load(Path(olf["path"]))
+            if not olf.get("claimed"):  # IDs other approved runs claimed are not free either
+                olf |= {"job": _fresh_ids(p, olf["job"], _held(engine, p, run_id)), "claimed": True}
+                engine.store.put_run(run_id, run, run["state"])
+            # The final IDs are saved before a file is written: a retry reuses them (_own_ids).
+            olf["job"] = _own_ids(p, olf["job"] | {"run": run_id})
+            engine.store.put_run(run_id, run, run["state"])
+            takes = record_render(p, olf["job"], *_collect(engine, run, olf["job"]["nodes"]))
+        except Exception:  # the show moved or a file is gone: keep the run unrecorded
+            log.exception("approved render %s: takes not recorded", run_id)
+            return []
+        olf |= {"takes": takes, "recorded": True}
+        engine.store.put_run(run_id, run, run["state"])
+        log.info("approved render %s: recorded %s in %s", run_id, takes, p.root)
+        return takes
+
+
+def record_parked_runs(engine: Any, root: Path) -> list[str]:
+    """Record every approved, completed render of the show at ``root`` (a show load, a restart)."""
+    runs = [r for r in engine.store.list_runs() if r.get("state") == "completed"]
+    mine = [r for r in runs if (r.get("olf") or {}).get("path") == str(root.resolve())]
+    return [take for run in mine for take in record_parked(engine, str(run["id"]))]
+
+
+def _fresh_ids(p: Project, job: dict[str, Any], taken: set[str]) -> dict[str, Any]:
+    """Move a parked job's take IDs past the takes written while it waited, and past ``taken``
+    (IDs other approved runs claimed), by the same shift for each kind."""
+    shot, moved = job["shot"], dict[str, str]()
+    takes = {str(node["params"].get("olf_take")) for node in job["nodes"]}
+    for prefix in ("kf", "v", "a"):
+        if planned := _numbers(shot, prefix, takes):
+            free = int(_next_take(p, shot, prefix, taken).rsplit(prefix, 1)[1])
+            shift = max(0, free - min(planned))
+            moved |= {take: f"{shot}/{prefix}{n + shift}" for n, take in planned.items()}
+    if any(old != new for old, new in moved.items()):
+        log.info("parked render %s: take IDs %s", shot, moved)
+    return _renamed(job, moved)
+
+
+def _renamed(job: dict[str, Any], moved: dict[str, str]) -> dict[str, Any]:
+    """The job with its take IDs moved (``olf_take`` of each node, and ``ids``)."""
+    nodes = []
+    for node in job["nodes"]:
+        take = node["params"]["olf_take"]
+        nodes.append(node | {"params": node["params"] | {"olf_take": moved.get(take, take)}})
+    return job | {"nodes": nodes, "ids": {k: moved.get(v, v) for k, v in job["ids"].items()}}
+
+
+def _numbers(shot: str, prefix: str, ids: set[str]) -> dict[int, str]:
+    """The take numbers among ``ids`` of this shot and kind: ``{3: "<shot>/kf3"}``."""
+    found = [(re.fullmatch(rf"{re.escape(shot)}/{prefix}(\d+)", t), t) for t in ids]
+    return {int(m[1]): take for m, take in found if m}
 
 
 def take_license(p: Project) -> dict[str, Any]:
@@ -804,10 +912,11 @@ def plan_render(
         )
     if (new_kf or not engine_move) and not engine.routing_providers():
         raise OlfError("no providers are connected: run `vinci init --demo` or add a provider key")
+    held = _held(engine, p)  # IDs an approved render will still write (CodeRabbit on #830)
     ids = {
-        "keyframe": _next_take(p, shot_id, "kf") if new_kf else kf_used,
-        "video": _next_take(p, shot_id, "v"),
-        "audio": _next_take(p, shot_id, "a"),
+        "keyframe": _next_take(p, shot_id, "kf", held) if new_kf else kf_used,
+        "video": _next_take(p, shot_id, "v", held),
+        "audio": _next_take(p, shot_id, "a", held),
     }
     router = (view.get("extensions") or {}).get("x-router") or {}
     pref = router.get("prefer") or engine.config.preference or "cheapest"
@@ -1300,6 +1409,45 @@ def record_render(
     Returns:
         The new take IDs.
     """
+    with _RECORDING:  # a local run's IDs are chosen and written under one lock
+        return _record_takes(p, _own_ids(p, job) if job.get("run") else job, outputs, receipts)
+
+
+def _own_ids(p: Project, job: dict[str, Any]) -> dict[str, Any]:
+    """The final take IDs of a local run's job, all chosen before a file is written.
+
+    Each local take names its run (``extensions.x-vinci.run``). A planned ID whose take file
+    belongs to another run moves to the next free ID past every ID the job plans, so a variation
+    never lands on another variation of the same job. The run's own take (a retry) keeps its ID.
+    ``record_parked`` saves the result on the run before the write, so a retry after a failed
+    write reuses the same IDs. Bugs (CodeRabbit on #830, found in review, 0 reports): a render
+    and an approval that both planned kf1 replaced one take; a moved variation then wrote over
+    its own second variation; and a retry after a moved write made a duplicate take.
+    """
+    run, moved = str(job["run"]), dict[str, str]()
+    planned = list(dict.fromkeys(str(n["params"]["olf_take"]) for n in job["nodes"]))
+    taken = set(planned)
+    for take in planned:
+        path = p.root / "takes" / f"{take}.yaml"
+        if (
+            path.is_file()
+            and ((read(path).get("extensions") or {}).get("x-vinci") or {}).get("run") != run
+        ):
+            shot, name = take.rsplit("/", 1)
+            moved[take] = _next_take(p, shot, re.sub(r"\d+$", "", name), taken)
+            taken.add(moved[take])
+    if moved:
+        log.warning("run %s: other renders hold %s, so it writes %s", run, list(moved), moved)
+    return _renamed(job, moved)
+
+
+def _record_takes(
+    p: Project,
+    job: dict[str, Any],
+    outputs: dict[str, bytes],
+    receipts: dict[str, dict[str, Any]] | None = None,
+) -> list[str]:
+    """``record_render`` without its lock."""
     from vinci_provider_sdk.local_image import sniff_media_mime
 
     nodes, view, refs, ids = job["nodes"], job["view"], job["refs"], job["ids"]
@@ -1333,6 +1481,8 @@ def record_render(
             "status": "draft",
             "output": f"asset/{digest}",
         }
+        if job.get("run"):  # the run that wrote it: its retry may write it again (_own_ids)
+            take["extensions"] = {"x-vinci": {"run": str(job["run"])}}
         inputs: dict[str, Any] = {"references": refs} if kind == "keyframe" and refs else {}
         frames: dict[str, str] = {}
         moved = group[0].get("type") == "media"  # an engine move, exact to the frame

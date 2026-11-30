@@ -40,8 +40,8 @@ import { nodeDurations, videoBlock, type VideoRefMode } from "../lib/video-page"
 import { type ComboModel } from "./model-combo";
 import { VinciLogo } from "./ui/logo";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
-import { approvalReason, plainError, runProblem, type RunAction, type RunProblem } from "./ui/plain-text";
-import { ApprovalList, AWAITING_EVENT } from "./approvals";
+import { plainError, runProblem, type RunAction, type RunProblem } from "./ui/plain-text";
+import { ApprovalList, AWAITING_EVENT, awaitingLine } from "./approvals";
 import { availabilityRank, modelAvailability, rankModels } from "../lib/model-search";
 import {
   classifyModel,
@@ -393,7 +393,9 @@ type Run = {
   started_at?: string;
   awaiting_reason?: string;
 };
-type Asset = { id: string; mime?: string; kind?: string; uri?: string; width?: number; height?: number };
+type Asset = { id: string; mime?: string; kind?: string; uri?: string; width?: number; height?: number; poster_id?: string };
+/** A video's stored first frame on the hosted Studio (COREPRODUC-801); the local daemon has none. */
+const posterUrl = (asset?: Asset) => (asset?.poster_id ? `${API}/assets/${asset.poster_id}/file` : undefined);
 type PlanStep = { id: string; title: string; skill: string; blurb?: string; note?: string };
 type CastRow = { id?: string; name: string; assetId: string; kind?: string; refs?: string[]; soulId?: string };
 type ProviderRow = {
@@ -509,10 +511,7 @@ async function waitRun(first: Run): Promise<Run> {
     await new Promise((done) => setTimeout(done, 2000));
     run = await api<Run>(`/runs/${encodeURIComponent(run.id)}`);
   }
-  if (run.state !== "awaiting_approval") return run;
-  console.info("[studio] run waits for approval", { run: run.id, reason: run.awaiting_reason });
-  window.dispatchEvent(new CustomEvent(AWAITING_EVENT, { detail: run.id }));
-  return { ...run, error: `This run waits for your approval: ${approvalReason(run)}. Approve or cancel it in Cost report.` };
+  return run.state === "awaiting_approval" ? { ...run, error: awaitingLine(run) } : run;
 }
 
 /**
@@ -3909,6 +3908,7 @@ export function StudioClient() {
                             digest={digest}
                             thumbSrc={digest ? `${API}/assets/${digest}/file` : undefined}
                             video={Boolean(asset?.mime?.startsWith("video/"))}
+                            poster={posterUrl(asset)}
                             runState={nodeState(n.id)}
                             clock={nodeClock(n)}
                             needs={needs}
@@ -4028,7 +4028,7 @@ export function StudioClient() {
                       <span className="muted">{n.id}</span>
                       <span className="frame">
                         {asset?.mime?.startsWith("video/") ? (
-                          <video src={`${API}/assets/${digest}/file`} muted />
+                          <video src={`${API}/assets/${digest}/file`} poster={posterUrl(asset)} muted />
                         ) : (
                           <img alt="" src={`${API}/assets/${digest}/file`} />
                         )}
