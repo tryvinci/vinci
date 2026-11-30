@@ -35,6 +35,7 @@ import { AdvancedDisclosure } from "./ui/advanced";
 import { GenProgress } from "./ui/gen-progress";
 import { averageSeconds, type RunClock, type TimedRun } from "../lib/progress";
 import { plainError } from "./ui/plain-text";
+import { awaitingLine } from "./approvals";
 
 const API = "/vinci-api";
 
@@ -75,9 +76,10 @@ async function postRun(payload: { skill: string; model_id?: string; inputs: Reco
     headers: { "content-type": "application/json" },
     body: JSON.stringify(runBody(payload)), // the run stays in the tab's project (COREPRODUC-702)
   });
-  const body = (await res.json().catch(() => ({}))) as { detail?: string; state?: string; error?: unknown };
+  type Done = { id: string; state?: string; outputs?: string[]; error?: unknown; estimate?: { total?: number }; awaiting_reason?: unknown };
+  const body = (await res.json().catch(() => ({}))) as Done & { detail?: string };
   if (!res.ok) throw new Error(body.detail || res.statusText || "Run failed");
-  return body as { state?: string; outputs?: string[]; error?: unknown };
+  return body as Done;
 }
 
 async function uploadAsset(file: File): Promise<string> {
@@ -258,6 +260,8 @@ export function EffectShell(props: EffectShellProps) {
         },
       };
       const body = await postRun(payload);
+      // Over a spend limit: open it in Cost report, as Image and Video do (COREPRODUC-802).
+      if (body.state === "awaiting_approval") return setError(awaitingLine(body));
       if (body.state !== "completed" || !body.outputs?.[0]) {
         throw new Error(plainError(typeof body.error === "string" ? body.error : ""));
       }

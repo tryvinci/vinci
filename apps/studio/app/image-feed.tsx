@@ -250,6 +250,7 @@ export function ImageFeed({
                 {item.mediaKind === "video" ? (
                   <video
                     src={fileUrl(item.assetId)}
+                    poster={item.posterId ? fileUrl(item.posterId) : undefined}
                     muted
                     loop
                     playsInline
@@ -315,6 +316,7 @@ export function ImageFeed({
         <MediaViewer
           item={shown[at]}
           url={fileUrl(shown[at].assetId)}
+          poster={shown[at].posterId ? fileUrl(shown[at].posterId!) : undefined}
           modelName={modelName?.(shown[at].modelId) || shown[at].modelId}
           actions={{
             onFavorite,

@@ -2598,3 +2598,24 @@ def test_edit_yaml_saves_only_a_file_that_keeps_the_show_valid(show: Path) -> No
     write_source(load(show), "style", read_source(load(show), "style")["text"] + "# warm\n")
     with pytest.raises(OlfError, match="no such style"):
         read_source(load(show), "e02")
+
+
+def test_a_stopped_write_keeps_the_old_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stopped write leaves the old file whole and no temp file (CodeRabbit on #830)."""
+    from ruamel.yaml import YAML
+    from vinci_olf.project import write
+
+    take = tmp_path / "takes" / "kf1.yaml"
+    write({"id": "kf1", "status": "ok"}, take)
+
+    def stop(self: Any, data: Any, fh: Any) -> None:
+        fh.write("id: kf")  # part of the file, then the process stops
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(YAML, "dump", stop)
+    with pytest.raises(KeyboardInterrupt):
+        write({"id": "kf1", "status": "new"}, take)
+    assert read(take) == {"id": "kf1", "status": "ok"}
+    assert [f.name for f in take.parent.iterdir()] == ["kf1.yaml"]

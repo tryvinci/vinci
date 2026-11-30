@@ -152,11 +152,13 @@ const runs = [
 ];
 const assets = [
   { id: "v1", mime: "video/mp4" },
-  { id: "v2", mime: "video/mp4" },
+  { id: "v2", mime: "video/mp4", poster_id: "p2" },
   { id: "img", mime: "image/png" },
 ];
 const feed = feedFromRuns(runs, assets);
 if (feed[0].assetId !== "v2" || feed[0].prompt !== "cube") throw new Error("newest first");
+// The hosted Studio's first frame is the card's poster; a daemon row has none (COREPRODUC-801).
+if (feed[0].posterId !== "p2" || "posterId" in feed[1]) throw new Error("poster " + JSON.stringify(feed));
 if (feed.length !== 2) throw new Error("stills leaked");
 const pending = withPendingCards(feed, 1);
 if (!pending[0].pending || pending[1].assetId !== "v2") throw new Error("pending");

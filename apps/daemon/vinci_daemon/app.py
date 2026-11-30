@@ -471,13 +471,19 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
 
         def _approve() -> dict[str, Any]:
             try:
-                return eng.approve_run(run_id)
+                run = eng.approve_run(run_id)
             except KeyError as exc:
                 raise HTTPException(status_code=404, detail="run not found") from exc
             except ValueError as exc:  # approved twice (two Studio tabs): 409, not a 500
                 raise HTTPException(
                     status_code=409, detail="This run does not wait for approval now."
                 ) from exc
+            if run.get("olf"):  # a Shows render: its takes go in the show (COREPRODUC-804)
+                from vinci_olf.render import record_parked
+
+                record_parked(eng, run_id)
+                run = eng.store.get_run(run_id) or run
+            return run
 
         return with_journal_ack(
             request,

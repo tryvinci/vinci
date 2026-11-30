@@ -22,6 +22,8 @@ type Props = {
   digest: string | null;
   thumbSrc?: string;
   video?: boolean;
+  /** A video's stored first frame (hosted `poster_id`, COREPRODUC-801). */
+  poster?: string;
   runState: RunState;
   /** A running node's progress clock (COREPRODUC-659). */
   clock?: RunClock | null;
@@ -200,6 +202,7 @@ export function CanvasNodeCard({
   digest,
   thumbSrc,
   video,
+  poster,
   runState,
   clock,
   needs,
@@ -241,7 +244,7 @@ export function CanvasNodeCard({
   return (
     <>
       <div className="thumb">
-        {digest && thumbSrc ? video ? <video src={thumbSrc} muted /> : <img alt="" src={thumbSrc} /> : <span className="thumb-empty" aria-hidden="true" />}
+        {digest && thumbSrc ? video ? <video src={thumbSrc} poster={poster} muted /> : <img alt="" src={thumbSrc} /> : <span className="thumb-empty" aria-hidden="true" />}
         {runState?.state === "running" ? clock ? <GenProgress clock={clock} compact testId="node-progress" /> : <span className="spinner" aria-label="Running" /> : null}
         {runState?.state === "cached" ? <span className="chip-cached">Saved</span> : null}
       </div>
