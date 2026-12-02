@@ -12,6 +12,7 @@ import {
   type LibraryKind,
   type LibraryTab,
 } from "../lib/library";
+import { usePasteFile } from "./ui/focus";
 
 type Template = { id: string; title: string; blurb: string };
 
@@ -140,7 +141,7 @@ function CreateForm({
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  async function addFiles(files: FileList | null) {
+  async function addFiles(files: ArrayLike<File> | null) {
     if (!files?.length) return;
     setBusy(true);
     setError("");
@@ -160,6 +161,8 @@ function CreateForm({
       if (fileRef.current) fileRef.current.value = "";
     }
   }
+  // A pasted picture is one more reference (COREPRODUC-811).
+  usePasteFile(busy || refs.length >= LIBRARY_REF_LIMIT ? null : (file) => void addFiles([file]), "image/");
 
   function submit() {
     const made = createLibraryItem({ name, kind, refs });

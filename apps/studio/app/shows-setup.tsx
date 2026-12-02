@@ -20,6 +20,7 @@ import {
 import { projectKey, runBody } from "../lib/projects";
 import { message, olf, runJobs, send } from "./shows-api";
 import { Confirm, OlfOnly, TextModelPick, VoicePick, fileData, useTextModel } from "./shows-parts";
+import { usePasteFile } from "./ui/focus";
 
 const MEDIUMS = ["2D anime", "3D animation", "Live-action", "Stop-motion"];
 const ASPECTS = ["16:9", "9:16", "1:1"];
@@ -368,6 +369,11 @@ export function NewShow({ onCancel, onOpen }: { onCancel: () => void; onOpen: (p
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const title = show.title.trim() || "Untitled show";
+  // On the character step, a pasted picture is the sheet (COREPRODUC-811).
+  usePasteFile(
+    step === 1 ? (file) => void fileData(file).then((sheet) => (setCast((c) => ({ ...c, sheet })), setError(""))).catch((err) => setError(message(err))) : null,
+    "image/",
+  );
 
   // The draft lives in this tab's session, without the sheet image (it can be megabytes).
   useEffect(() => {
