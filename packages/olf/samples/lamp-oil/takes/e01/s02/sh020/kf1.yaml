@@ -1,0 +1,16 @@
+id: e01/s02/sh020/kf1
+kind: keyframe
+status: draft
+output: asset/5a5fb86be35e28cfdb5b7f048b7a4c5b9c390e6080173c4d3d64b462da5fb85b
+inputs_hash: sha256:89f322be09e622464f76cbf93323e75a45fa77f3111c3d6bce1a47625985a7fc
+provenance:
+  provider: wavespeed
+  model: bytedance/seedream-v4.5
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. The moon shines through a small round window in the stone wall of the tower. Its pale light falls across the iron steps.\n\nPeople and place: Location: Lighthouse stair, night. An iron spiral stair inside the white tower. Small round windows, a brass rail, stone walls. Build the real place from these words, with real materials and wear.\n\nCamera: Wide shot, 24mm lens. Background art only. No characters and no people are in the picture.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: hushed."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+  created: '2026-11-27T14:56:32Z'
+  cost:
+    amount: 0.04
+    currency: USD

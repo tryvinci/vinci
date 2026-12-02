@@ -1,0 +1,23 @@
+{
+  "characters": [
+    {
+      "id": "char/mira",
+      "voice": {
+        "description": "Lily - Velvety Actress",
+        "extensions": {
+          "elevenlabs": {
+            "voice_id": "pFZP5JQG7iQjIQuC4Bku"
+          }
+        },
+        "id": "voice/mira"
+      }
+    }
+  ],
+  "dialogue": [
+    {
+      "line": "Every drop.",
+      "speaker": "char/mira"
+    }
+  ],
+  "id": "e01/s01/sh050"
+}

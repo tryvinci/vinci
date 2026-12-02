@@ -2459,7 +2459,7 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
     """COREPRODUC-671: the sample show of the hosted Studio. The repository has its text files;
     ``media.json`` lists every media file (hash, size, type, public URL). Loaded as the host loads
     it (empty stand-ins, hashes from the list), it is valid, every locked file is listed, and every
-    shot has a chosen keyframe and clip."""
+    shot outside scene 2 has a chosen keyframe and clip."""
     import json
 
     from vinci_olf.api import lamp_oil_path, summary
@@ -2476,11 +2476,21 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
     assert {entry["uri"] for entry in p.lock.values()} == set(media)
     for rel, item in media.items():  # a shared file is named by its hash: it never changes
         assert item["url"].endswith(item["sha256"] + Path(rel).suffix)
+    # COREPRODUC-813: scene 1 (the cliff path, 7 shots, made on the hosted Studio 2026-11-27) is
+    # rendered; scene 2 (the stair) has one draft keyframe per shot and nothing chosen, so a new
+    # user can approve and animate it. The cut is 10 clips, 45 s.
     shots = summary(p)["shots"]
-    assert len(shots) == 3
-    assert all({"keyframe", "video"} <= set(s["select"] or {}) for s in shots.values())
+    assert len(shots) == 12
+    stair = [k for k in shots if k.startswith("e01/s02/")]
+    assert stair == ["e01/s02/sh010", "e01/s02/sh020"] and not any(
+        shots[k]["select"] for k in stair
+    )
+    assert {f"{k}/kf1" for k in stair} <= set(p.docs)
+    assert all(
+        {"keyframe", "video"} <= set(s["select"] or {}) for k, s in shots.items() if k not in stair
+    )
     # COREPRODUC-795: ElevenLabs premade voices (Lily, George) and sh010's real dialogue take a2,
-    # played as the separate audio of the cut, so a new user hears it with no key. No take is stale.
+    # played as the separate audio of the cut, so a new user hears it with no key.
     from vinci_olf.cut import cut_view
     from vinci_olf.resolve import stale
 
@@ -2490,12 +2500,16 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
     }
     assert voices == {"mira": "pFZP5JQG7iQjIQuC4Bku", "tomas": "JBFqnCBsd6RMkjVDRZzb"}
     assert shots["e01/s03/sh010"]["select"]["audio"] == "a2"
-    clip = cut_view(p, "e01")["clips"][0]
+    cut = cut_view(p, "e01")
+    assert len(cut["clips"]) == 10 and cut["duration"] == 45.0
+    clip = cut["clips"][7]
     assert (
         clip["audio"] == "separate"
         and clip["dialogue_take"]["file"] == "takes/e01/s03/sh010/a2.mp3"
     )
-    assert not [k for k in p.docs if p.kind(k) == "take" and stale(p, k)]
+    # sh020's chosen keyframe kf3 was drawn before its text moved the lighthouse out of frame, and
+    # its clip v1 was made from kf3 with the new text: kf3 is truly stale, so it stays marked.
+    assert [k for k in p.docs if p.kind(k) == "take" and stale(p, k)] == ["e01/s01/sh020/kf3"]
     # COREPRODUC-796: no clip or keyframe hashes a voice, so new voices (as COREPRODUC-797 picks)
     # make only the dialogue take stale.
     from vinci_olf.author import set_voice
@@ -2504,7 +2518,11 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
     for cid in ("char/mira", "char/tomas"):
         set_voice(load(root, hashes=hashes), cid, "aNewVoice796")
     p = load(root, hashes=hashes)
-    assert [k for k in p.docs if p.kind(k) == "take" and stale(p, k)] == ["e01/s03/sh010/a2"]
+    assert [k for k in p.docs if p.kind(k) == "take" and stale(p, k)] == [
+        "e01/s01/sh020/kf3",
+        *(f"e01/s01/sh0{n}0/a1" for n in (4, 5, 6)),
+        "e01/s03/sh010/a2",
+    ]
 
 
 def test_bible_edits_for_every_entry_kind(show: Path, tmp_path: Path, monkeypatch: Any) -> None:

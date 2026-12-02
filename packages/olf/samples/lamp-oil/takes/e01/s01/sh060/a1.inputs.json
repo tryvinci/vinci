@@ -1,0 +1,23 @@
+{
+  "characters": [
+    {
+      "id": "char/tomas",
+      "voice": {
+        "description": "George - Warm, Captivating Storyteller",
+        "extensions": {
+          "elevenlabs": {
+            "voice_id": "JBFqnCBsd6RMkjVDRZzb"
+          }
+        },
+        "id": "voice/tomas"
+      }
+    }
+  ],
+  "dialogue": [
+    {
+      "line": "Then tonight, you light the lamp.",
+      "speaker": "char/tomas"
+    }
+  ],
+  "id": "e01/s01/sh060"
+}

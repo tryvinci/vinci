@@ -1,0 +1,16 @@
+id: e01/s01/sh010/kf2
+kind: keyframe
+status: approved
+output: asset/13a4cf41d80035343cff85d515c3956b85d12d11288486b76e439ad8910c0be7
+inputs_hash: sha256:31850e3e6525407b8d701bd4d6393f8899df4f0829e18e7482cba6b78a0b2e99
+provenance:
+  provider: wavespeed
+  model: bytedance/seedream-v4.5
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. The cliff path at dusk. The white lighthouse stands over the sea, its lamp still dark. No people are on the path yet.\n\nPeople and place: Location: Cliff path, dusk. A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light. Build the real place from these words, with real materials and wear.\n\nCamera: Extreme wide shot, 24mm lens. A wide background painting of the place. No characters and no people are in the picture.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: cold wind, then quiet."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 21:9
+  created: '2026-11-27T14:59:43Z'
+  cost:
+    amount: 0.04
+    currency: USD

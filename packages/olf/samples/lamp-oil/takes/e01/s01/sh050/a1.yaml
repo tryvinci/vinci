@@ -1,0 +1,15 @@
+id: e01/s01/sh050/a1
+kind: audio
+status: approved
+output: asset/0b2678c59e6532302f64aafd6959ee031731d346adb36845d940c9a5e6048527
+duration: 1.0s
+inputs_hash: sha256:efa446635fdb564a26fb5f9b61d11c70e807b6707b0dbb161aac20482f2cd0e5
+provenance:
+  provider: elevenlabs
+  model: elevenlabs:multilingual-v2:2026-08
+  prompt: Every drop.
+  parameters: {}
+  created: '2026-11-27T15:20:09Z'
+  cost:
+    amount: 0.00088
+    currency: USD

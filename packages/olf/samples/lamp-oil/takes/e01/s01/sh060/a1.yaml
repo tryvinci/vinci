@@ -1,0 +1,15 @@
+id: e01/s01/sh060/a1
+kind: audio
+status: approved
+output: asset/d8e654c25dc19d798e1e7af68e8771de76a11b49d0a1fa9115efee7a1589fe40
+duration: 2.1s
+inputs_hash: sha256:b9104c44e33696d1bd1bbc02c3c13d5d48b937c2dcc593c66393c1fe53f4e58b
+provenance:
+  provider: elevenlabs
+  model: elevenlabs:multilingual-v2:2026-08
+  prompt: Then tonight, you light the lamp.
+  parameters: {}
+  created: '2026-11-27T15:20:19Z'
+  cost:
+    amount: 0.00264
+    currency: USD
