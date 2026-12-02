@@ -13,6 +13,7 @@ import {
   type LibraryTab,
 } from "../lib/library";
 import { usePasteFile } from "./ui/focus";
+import { RefThumb } from "./ui/ref-thumb";
 
 type Template = { id: string; title: string; blurb: string };
 
@@ -196,18 +197,13 @@ function CreateForm({
       />
       <div className="library-create-refs">
         {refs.map((id) => (
-          <div key={id} className="library-ref">
-            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="Reference" />
-            <button
-              type="button"
-              className="ref-remove"
-              title="Remove image"
-              aria-label="Remove image"
-              onClick={() => setRefs((rows) => rows.filter((row) => row !== id))}
-            >
-              ×
-            </button>
-          </div>
+          <RefThumb
+            key={id}
+            className="library-ref"
+            src={`/vinci-api/assets/${encodeURIComponent(id)}/file`}
+            removeLabel="Remove image"
+            onRemove={() => setRefs((rows) => rows.filter((row) => row !== id))}
+          />
         ))}
         {refs.length < LIBRARY_REF_LIMIT ? (
           <button
