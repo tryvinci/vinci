@@ -123,3 +123,23 @@ export async function uploadFile<T = { id: string }>(api: string, file: File, on
   if (!res.ok) throw new Error(await errorText(res));
   return (await res.json()) as T;
 }
+
+/**
+ * The file in a paste (COREPRODUC-809: a photo copied in WhatsApp, with no save and upload), or null
+ * to leave the paste to the browser. In a text field, text wins: a Word or Excel copy also carries a
+ * picture of the text.
+ *
+ * Args:
+ *   data: The paste's clipboard data (`files` and `types`).
+ *   inText: Whether focus is in a text field.
+ *   only: The MIME prefix a view takes ("image/"); "" takes an image, a video or an audio file.
+ */
+export function pastedFile(
+  data: { files?: ArrayLike<File> | null; types?: readonly string[] } | null | undefined,
+  inText: boolean,
+  only = "",
+): File | null {
+  if (!data || (inText && data.types?.includes("text/plain"))) return null;
+  const kinds = only ? [only] : ["image/", "video/", "audio/"];
+  return Array.from(data.files || []).find((file) => kinds.some((kind) => file.type.startsWith(kind))) || null;
+}

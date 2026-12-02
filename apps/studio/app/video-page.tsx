@@ -11,6 +11,7 @@ import { ImageFeed, useFeedTrash } from "./image-feed";
 import { VideoPanel, type PendingRef } from "./video-panel";
 import { VideoPresetOverlay } from "./video-preset-overlay";
 import { plainError } from "./ui/plain-text";
+import { usePasteFile } from "./ui/focus";
 import {
   VIDEO_HOW_STEPS,
   applyFavorites,
@@ -495,6 +496,8 @@ export function VideoPage({
     },
     [extendMode, onAudio, onClip, onEnd, onExtendMode, onExtra, onIngest, onLog, onStart, refMode, startId],
   );
+  // A pasted photo, clip or voice note goes where a dropped file goes (COREPRODUC-809).
+  usePasteFile(uploading ? null : (file) => void addFile(file));
 
   const extend = useCallback(
     async (item: VideoFeedItem) => {

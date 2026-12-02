@@ -1155,6 +1155,7 @@ export type ShortcutId =
   | "panMode"
   | "selectMode"
   | "comment"
+  | "paste"
   | "help";
 type KeySpec = { key: string; mod?: boolean; shift?: boolean };
 export type Shortcut = { id: ShortcutId; label: string; keys: string; group: "Edit" | "View"; match: KeySpec[] };
@@ -1185,6 +1186,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "panMode", label: "Pan tool (or hold Space)", keys: "H", group: "View", match: [{ key: "h" }] },
   { id: "selectMode", label: "Select tool", keys: "V", group: "View", match: [{ key: "v" }] },
   { id: "comment", label: "Comment", keys: "C", group: "Edit", match: [{ key: "c" }] },
+  // No key match: the browser's paste event brings the file, and a keydown match would block it (COREPRODUC-809).
+  { id: "paste", label: "Paste a copied image or file", keys: "⌘V", group: "Edit", match: [] },
   { id: "help", label: "Show shortcuts", keys: "?", group: "View", match: [{ key: "?", shift: true }] },
 ];
 
