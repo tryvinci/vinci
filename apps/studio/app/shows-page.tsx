@@ -184,6 +184,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // A reload (`keepView`) is for the show on screen only: it never replaces a show being opened.
   const openRun = useRef(0);
   const [listKey, setListKey] = useState(0); // a bump loads the open screen's list again
+  const deletedPaths = useRef(new Set<string>()); // shows deleted in this page (COREPRODUC-816)
   const [packing, setPacking] = useState(false); // a host Export (.volf) is running
   const mounted = useRef(true); // an import that ends after the page left opens nothing
   useEffect(() => {
@@ -277,7 +278,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (!available || show || !routes?.has("/olf/shows")) return;
     let live = true;
     olf<{ shows: OlfShowRow[] }>(withProject("/shows"))
-      .then((body) => live && setShows(body.shows || []))
+      .then((body) => live && setShows((body.shows || []).filter((row) => !deletedPaths.current.has(row.path)))) // a list read before a delete must not bring it back
       .catch((err) => console.warn("[shows] list failed", message(err)));
     return () => {
       live = false;
@@ -637,6 +638,30 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     }
   }
 
+  /**
+   * Delete a show on a host (COREPRODUC-816): the host hides it at once and purges it after 14 days.
+   * It also leaves the recent list, so the next visit does not try to open it again.
+   */
+  async function deleteShow(path: string): Promise<boolean> {
+    setError("");
+    try {
+      await olf(`/shows/${encodeURIComponent(path.replace(/^show:/, ""))}`, { method: "DELETE" });
+      console.info("[shows] deleted", { path });
+      deletedPaths.current.add(path);
+      setShows((rows) => rows.filter((row) => row.path !== path));
+      setRecent((rows) => {
+        const left = rows.filter((row) => row !== path); // the current list, so two deletes keep both out
+        window.localStorage.setItem(projectKey(RECENT_KEY), JSON.stringify(left)); // the effect skips an empty list
+        return left;
+      });
+      return true;
+    } catch (err) {
+      console.warn("[shows] delete failed", { path, error: message(err) });
+      setError(message(err));
+      return false;
+    }
+  }
+
   async function openSample() {
     setLoading(true);
     try {
@@ -816,6 +841,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         onSample={() => void openSample()}
         onImport={(file) => void importShow(file)}
         onNew={() => setCreating(true)}
+        onDelete={hosted && routes?.has("/olf/shows/{show_id}") ? deleteShow : undefined}
       />,
     );
   }
@@ -994,6 +1020,7 @@ function OpenShow({
   onSample,
   onImport,
   onNew,
+  onDelete,
 }: {
   busy: boolean;
   ready: boolean;
@@ -1010,10 +1037,35 @@ function OpenShow({
   /** A `.volf` package the person picked: `POST /olf/import`. */
   onImport: (file: File) => void;
   onNew: () => void;
+  /** A host can delete its shows (`DELETE /olf/shows/{id}`); true when it did. */
+  onDelete?: (path: string) => Promise<boolean>;
 }) {
   const [path, setPath] = useState("");
   const picker = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [armed, setArmed] = useState(""); // the show whose Delete was clicked once
+  const [deleted, setDeleted] = useState("");
+  useEffect(() => {
+    // A press outside any Delete disarms it. Blur alone is not enough: Safari does not focus a clicked
+    // button, so it sends no blur (CodeRabbit on #844).
+    if (!armed) return;
+    const outside = (ev: PointerEvent) => {
+      if (!(ev.target instanceof Element && ev.target.closest(".show-card-delete"))) setArmed("");
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [armed]);
+  const [removing, setRemoving] = useState(""); // the show whose delete is in flight: no card opens meanwhile
+  async function remove(row: { path: string; title: string }) {
+    setArmed("");
+    setDeleted(""); // a refused delete must not keep the last one's line
+    setRemoving(row.path);
+    try {
+      if (await onDelete?.(row.path)) setDeleted(`Deleted ${row.title}.`);
+    } finally {
+      setRemoving("");
+    }
+  }
   function submit(ev: FormEvent) {
     ev.preventDefault();
     if (path.trim()) onOpen(path.trim());
@@ -1094,10 +1146,26 @@ function OpenShow({
           ) : null}
           <div className="shows-grid" data-testid="shows-grid">
             {shown.map((row) => (
-              <button key={row.path} type="button" className="show-card" title={row.title} disabled={busy} onClick={() => onOpen(row.path)}>
-                <strong>{row.title}</strong>
-                <span>{row.note}</span>
-              </button>
+              <div key={row.path} className="show-card-wrap">
+                <button type="button" className="show-card" title={row.title} disabled={busy || Boolean(removing)} onClick={() => onOpen(row.path)}>
+                  <strong>{row.title}</strong>
+                  <span>{row.note}</span>
+                </button>
+                {onDelete && row.path.startsWith("show:") ? (
+                  // Two clicks, as Remove in the bible: the first arms it, the second deletes.
+                  <button
+                    type="button"
+                    className={armed === row.path ? "ghost olf-small olf-danger show-card-delete" : "ghost olf-small show-card-delete"}
+                    disabled={busy || Boolean(removing)}
+                    onClick={() => (armed === row.path ? void remove(row) : setArmed(row.path))}
+                    onBlur={() => setArmed("")}
+                    aria-label={armed === row.path ? `Delete ${row.title} now` : `Delete ${row.title}`}
+                    data-testid="shows-delete"
+                  >
+                    {removing === row.path ? "Deleting…" : armed === row.path ? "Delete show" : "Delete"}
+                  </button>
+                ) : null}
+              </div>
             ))}
           </div>
           {!shown.length ? (
@@ -1121,13 +1189,13 @@ function OpenShow({
             folders
               ? "A show is a folder in the Open Lore Format, with project.yaml at the top. The sample is a short anime show called Tidewatch."
               : // A host keeps the shows in its storage, not in folders on this computer.
-                "A show keeps its bible, episodes and shots together. The sample is Lamp Oil: one finished scene with its keyframes, clips and subtitles."
+                "A show keeps its bible, episodes and shots together. The sample is Lamp Oil: two finished scenes with voices and subtitles, and one scene to animate."
           }
         />
       )}
-      {status ? (
+      {status || deleted ? (
         <p className="olf-small-text" role="status" data-testid="shows-status">
-          {status}
+          {status || deleted}
         </p>
       ) : null}
       {error ? (

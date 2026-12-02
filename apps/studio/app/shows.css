@@ -721,6 +721,13 @@
 .show-card:disabled { opacity: 0.6; cursor: default; }
 .show-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .show-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mute); }
+/* Delete on a host's show (COREPRODUC-816): in the card's corner, dim until hovered or armed. */
+.show-card-wrap { position: relative; display: grid; min-width: 0; }
+.show-card-wrap:has(.show-card-delete) .show-card strong { padding-right: 60px; }
+.show-card-delete { position: absolute; top: 10px; right: 10px; min-height: 24px; padding: 2px 8px; color: var(--dim); background: var(--raised); }
+.show-card-delete:hover:not(:disabled) { color: var(--ink); }
+.show-card-delete.olf-danger,
+.show-card-delete.olf-danger:hover { color: var(--danger); border-color: rgb(240 113 103 / 0.4); }
 
 @media (max-width: 1180px) {
   .olf-shot-grid,

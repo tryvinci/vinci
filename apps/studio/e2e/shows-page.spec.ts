@@ -43,6 +43,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const grid = page.getByTestId("shows-grid");
     await expect(grid).toContainText("Tidewatch");
     expect(await grid.locator(".show-card").count()).toBeGreaterThanOrEqual(31);
+    await expect(grid.getByTestId("shows-delete")).toHaveCount(0); // a folder on this computer has no Delete (COREPRODUC-816)
     await expect(page.getByTestId("shows-open-sample")).toBeEnabled();
     await page.screenshot({ path: path.join(shots, "shows_open.png") });
     await page.getByTestId("shows-search").fill("grid show 7");

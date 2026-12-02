@@ -1,4 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
+import path from "node:path";
+
+const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 
 // The Studio inside a host (Vinci Platform): the doctor's host block names the pages it serves. Bugs fixed
 // on 2026-11-12 (live UI check on app.tryvinci.com): a 401 at start showed the local Studio, All tools had
@@ -140,5 +143,80 @@ test.describe("Hosted shell", () => {
     await card.locator('[data-agent="Cursor"]').getByRole("button", { name: "Copy" }).click();
     await expect(card.getByRole("status")).toHaveText("Copied the Cursor setup.");
     expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({ mcpServers: { vinci: { url } } });
+  });
+
+  // COREPRODUC-816 (first report 2026-12-02): the host had DELETE /olf/shows/{id}, but no Studio screen
+  // called it, so an old Lamp Oil sample could not make room for the new one. The fake host lists two
+  // shows; Pilot's delete fails, as a host refusal would.
+  test("a host's show card deletes the show on a second click", async ({ page }) => {
+    const shows = [
+      { path: "show:aaa111", title: "Lamp Oil", updated_at: new Date().toISOString() },
+      { path: "show:bbb222", title: "Pilot", updated_at: new Date().toISOString() },
+    ];
+    const deleted: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done)); // Lamp Oil's DELETE answers only when the test says
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-shows-recent-v1", JSON.stringify(["show:aaa111", "show:bbb222"]));
+      localStorage.setItem("vinci-shows-closed-v1", "1"); // no show opens by itself
+    });
+    await page.route(/\/vinci-api\/openapi\.json$/, async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, paths: { ...body.paths, "/olf/shows/{show_id}": { delete: {} } } } });
+    });
+    await page.route(/\/vinci-api\/olf\/shows(\/[^/?]+)?(\?|$)/, async (route) => {
+      if (route.request().method() !== "DELETE") return route.fulfill({ json: { shows } });
+      const id = new URL(route.request().url()).pathname.split("/").pop() || "";
+      deleted.push(id);
+      if (id === "bbb222") return route.fulfill({ status: 404, json: { detail: "That show is not in your Studio." } });
+      await held;
+      shows.splice(shows.findIndex((row) => row.path === `show:${id}`), 1);
+      return route.fulfill({ json: { deleted: true, purged_after_days: 14 } });
+    });
+    const booted = page.waitForResponse((res) => res.url().includes("/vinci-api/runs") && res.request().method() === "GET");
+    await openHosted(page, { ...HOST, pages: [...HOST.pages, "shows"] });
+    await booted;
+    await page.locator('nav button[aria-label="Shows"]').click();
+    const grid = page.getByTestId("shows-grid");
+    await expect(grid.locator(".show-card")).toHaveCount(2);
+    const lamp = grid.locator(".show-card-wrap", { hasText: "Lamp Oil" }).getByTestId("shows-delete");
+    await expect(lamp).toHaveText("Delete");
+    await lamp.click(); // the first click only arms it
+    await expect(lamp).toHaveText("Delete show");
+    await expect(lamp).toHaveClass(/olf-danger/);
+    await expect(lamp).toHaveCSS("color", "rgb(181, 72, 60)"); // --danger (light), after its colour transition
+    expect(deleted).toEqual([]);
+    await page.screenshot({ path: path.join(shots, "shows-delete-armed.png") });
+    await lamp.click();
+    // While the delete is in flight, no card opens (CodeRabbit on #844): it could open the show being deleted.
+    await expect(lamp).toHaveText("Deleting…");
+    await expect(grid.locator(".show-card").first()).toBeDisabled();
+    release();
+    await expect(grid.locator(".show-card")).toHaveCount(1);
+    await expect(grid.locator(".show-card")).toBeEnabled();
+    await expect(page.getByTestId("shows-status")).toHaveText("Deleted Lamp Oil.");
+    expect(deleted).toEqual(["aaa111"]);
+    // It leaves the recent list too, so the next visit does not try to open it.
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem("vinci-shows-recent-v1") || "[]"))).toEqual(["show:bbb222"]);
+    await page.screenshot({ path: path.join(shots, "shows-delete-done.png") });
+    // A click elsewhere disarms it; a refused delete keeps the card and says why.
+    const pilot = grid.getByTestId("shows-delete");
+    const heading = page.getByRole("heading", { name: /Your shows/ });
+    await pilot.click();
+    await expect(pilot).toHaveText("Delete show");
+    await heading.dispatchEvent("pointerdown"); // a press with no blur, as in Safari (CodeRabbit on #844)
+    await expect(pilot).toHaveText("Delete");
+    await pilot.click();
+    await expect(pilot).toHaveText("Delete show");
+    await heading.click();
+    await expect(pilot).toHaveText("Delete");
+    await pilot.click();
+    await pilot.click();
+    await expect(page.getByTestId("shows-error")).toContainText("That show is not in your Studio.");
+    await expect(page.getByTestId("shows-status")).toHaveCount(0); // not the last delete's line
+    await expect(grid.locator(".show-card")).toHaveCount(1);
+    expect(deleted).toEqual(["aaa111", "bbb222"]);
+    await page.screenshot({ path: path.join(shots, "shows-delete-refused.png") });
   });
 });
