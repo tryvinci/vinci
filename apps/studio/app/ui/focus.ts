@@ -1,6 +1,10 @@
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+import { pastedFile } from "../../lib/upload";
 
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
+// An open dialog or menu (All tools, Search, presets) keeps the paste; the view behind it does not take it.
+const OPEN_LAYER = '[role="dialog"], [role="menu"]';
 
 /**
  * Escape closes the open chip menu inside `root` and puts focus back on its chip (the element with
@@ -59,4 +63,31 @@ export function useDialogFocus(root: RefObject<HTMLElement | null>) {
       if (lost && back?.isConnected) back.focus();
     };
   }, [root]);
+}
+
+/**
+ * ⌘V / Ctrl+V with a file on the clipboard gives the file to `onFile` (COREPRODUC-809: Saheel pastes
+ * WhatsApp photos, 18 Nov 2026 demo). A text paste into a field stays a text paste (see `pastedFile`),
+ * and an open dialog or menu keeps the paste.
+ *
+ * Args:
+ *   onFile: Takes the pasted file; null while the view takes no paste.
+ *   only: The MIME prefix the view takes ("image/"); "" takes an image, a video or an audio file.
+ */
+export function usePasteFile(onFile: ((file: File) => void) | null, only = "") {
+  const take = useRef(onFile);
+  take.current = onFile; // each render's handler, so it sees current state
+  useEffect(() => {
+    const onPaste = (ev: ClipboardEvent) => {
+      const handler = document.querySelector(OPEN_LAYER) ? null : take.current;
+      const el = ev.target instanceof Element ? ev.target : null;
+      const file = handler ? pastedFile(ev.clipboardData, Boolean(el?.closest(TEXT_FIELD)), only) : null;
+      if (!handler || !file) return;
+      ev.preventDefault();
+      console.info("[studio] paste", { name: file.name, type: file.type, bytes: file.size });
+      handler(file);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [only]);
 }

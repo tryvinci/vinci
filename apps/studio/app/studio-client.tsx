@@ -205,6 +205,7 @@ import {
 } from "../lib/library";
 import { topWindow, useUrlPart } from "./url-part";
 import { ThemeToggle } from "./ui/theme-toggle";
+import { usePasteFile } from "./ui/focus";
 import { templateTile } from "../lib/tiles";
 
 // Shows (and its scene lab) loads only when the Shows page opens.
@@ -2062,6 +2063,41 @@ export function StudioClient() {
     return stored;
   }
 
+  /** Media nodes with an upload in flight: a second paste makes a new node (CodeRabbit on #833). */
+  const filling = useRef(new Set<string>());
+  /** Upload `file` into Media node `id`: its asset, mime and kind (image, video or audio). */
+  function fillMedia(id: string, file: File, done = "File added.") {
+    const epoch = graphEpochRef.current; // a board page switch during the upload must not edit the new page
+    filling.current.add(id);
+    void ingest(file)
+      .then((asset) => {
+        if (epoch !== graphEpochRef.current) return setLog(`${file.name} is in Assets. The board changed before the upload ended.`);
+        const kind = asset.mime?.startsWith("video/") ? "video" : asset.mime?.startsWith("audio/") ? "audio" : "image";
+        setGraph((g) => setParams(g, id, { asset: asset.id, mime: asset.mime, kind }));
+        setLog(done);
+      })
+      .catch((err) => setLog(plainError(err)))
+      .finally(() => filling.current.delete(id));
+  }
+
+  /** A file pasted on the canvas (COREPRODUC-809): it fills the selected empty Media node, else a new one. */
+  function pasteToCanvas(file: File) {
+    const node = graph.nodes.find((n) => n.id === selectedNode);
+    const empty = node?.capability === "media" && !node.params?.asset && !filling.current.has(node.id);
+    const into = empty ? node.id : insertNode("media");
+    fillMedia(into, file, "Pasted.");
+  }
+
+  /** The Image page's one reference, from the + button or a paste. */
+  function addImageRef(file: File) {
+    void ingest(file)
+      .then((asset) => {
+        setUploadId(asset.id);
+        setLog("Reference added.");
+      })
+      .catch((err) => setLog(plainError(err)));
+  }
+
   function nodeDigest(id: string): string | null {
     for (const run of [...projectRuns].reverse()) {
       const row = run.nodes?.[id];
@@ -3401,14 +3437,7 @@ export function StudioClient() {
         batch={batchCount}
         onBatch={setBatchCount}
         refs={uploadId ? [uploadId] : []}
-        onAddRef={(file) => {
-          void ingest(file)
-            .then((asset) => {
-              setUploadId(asset.id);
-              setLog("Reference added.");
-            })
-            .catch((err) => setLog(plainError(err)));
-        }}
+        onAddRef={addImageRef}
         onRemoveRef={() => (setUploadId(null), setLog("Reference removed."))}
         cast={mentionItems.map(asCastRow)}
         busy={busy}
@@ -3952,23 +3981,7 @@ export function StudioClient() {
                               nodeRefRole.current = nextRefRole(refsOf(n.params));
                               nodeRefInput.current?.click();
                             }}
-                            onUpload={
-                              n.capability === "media"
-                                ? (file) => {
-                                    void ingest(file)
-                                      .then((asset) => {
-                                        const kind = asset.mime?.startsWith("video/")
-                                          ? "video"
-                                          : asset.mime?.startsWith("audio/")
-                                            ? "audio"
-                                            : "image";
-                                        setGraph((g) => setParams(g, n.id, { asset: asset.id, mime: asset.mime, kind }));
-                                        setLog("File added.");
-                                      })
-                                      .catch((err) => setLog(plainError(err)));
-                                  }
-                                : undefined
-                            }
+                            onUpload={n.capability === "media" ? (file) => fillMedia(n.id, file) : undefined}
                           />
                         );
                       })()}
@@ -4934,6 +4947,8 @@ export function StudioClient() {
     ev.preventDefault();
     runShortcut(id);
   };
+  // ⌘V of a copied photo (COREPRODUC-809): a Media node on the canvas, the reference on Image. Video takes its own.
+  usePasteFile(page === "canvas" && view === "canvas" ? pasteToCanvas : page === "image" ? addImageRef : null, page === "image" ? "image/" : "");
   useEffect(() => {
     if (page !== "canvas" || view !== "canvas") return;
     const onKey = (ev: KeyboardEvent) => canvasKeyRef.current(ev);

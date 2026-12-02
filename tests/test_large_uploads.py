@@ -84,6 +84,29 @@ eq(await errorText(new Response("<html>oops</html>", { status: 502, statusText: 
     assert proc.returncode == 0, proc.stderr or proc.stdout
 
 
+def test_studio_takes_a_pasted_file() -> None:
+    """lib/upload.ts pastedFile (COREPRODUC-809): a copied photo pastes; text in a field stays text."""
+    proc = run_ts(
+        "apps/studio/lib/upload.ts",
+        ["pastedFile"],
+        """
+const eq = (a, b, what) => { if (a !== b) throw new Error(what + ": " + String(a?.name ?? a)); };
+const photo = new File(["x"], "image.png", { type: "image/png" });
+const clip = new File(["x"], "clip.mp4", { type: "video/mp4" });
+const doc = new File(["x"], "notes.pdf", { type: "application/pdf" });
+eq(pastedFile({ files: [photo], types: ["Files"] }, false), photo, "a WhatsApp photo on the board");
+eq(pastedFile({ files: [photo], types: ["Files"] }, true), photo, "a photo with no text, in the prompt");
+eq(pastedFile({ files: [photo], types: ["text/plain", "Files"] }, true), null, "an Excel copy in a field stays text");
+eq(pastedFile({ files: [photo], types: ["text/plain", "Files"] }, false), photo, "the same copy on the board");
+eq(pastedFile({ files: [doc, clip], types: ["Files"] }, false), clip, "the first media file");
+eq(pastedFile({ files: [clip], types: ["Files"] }, false, "image/"), null, "Image takes only images");
+eq(pastedFile({ files: [], types: ["text/plain"] }, false), null, "plain text");
+eq(pastedFile(null, false), null, "no clipboard data");
+""",
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+
+
 def test_studio_sends_a_file_straight_to_host_storage() -> None:
     """lib/upload.ts sendDirect (COREPRODUC-710, phase 2): pieces, a resume after a network failure and after a 503, complete."""
     proc = run_ts(
