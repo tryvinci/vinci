@@ -138,13 +138,16 @@ export function CanvasInspector({
                 <div key={role} className="insp-ref-slot" data-ref-role={role}>
                   <span className="insp-ref-role">{role === "style" ? "Style" : "Character"}</span>
                   {slot ? (
-                    <button type="button" className="insp-ref-thumb" onClick={() => onRemoveRef(slot.assetId)} title="Remove reference">
+                    <div className="insp-ref-thumb">
                       {asset?.mime?.startsWith("video/") ? (
                         <video src={`${apiBase}/assets/${slot.assetId}/file`} muted />
                       ) : (
-                        <img alt="" src={`${apiBase}/assets/${slot.assetId}/file`} />
+                        <img alt="Reference" src={`${apiBase}/assets/${slot.assetId}/file`} />
                       )}
-                    </button>
+                      <button type="button" className="ref-remove" onClick={() => onRemoveRef(slot.assetId)} title="Remove reference" aria-label="Remove reference">
+                        ×
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"

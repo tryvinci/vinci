@@ -163,9 +163,12 @@ export function ImagePromptBar({
           <span className="dock-tip">{refTip}</span>
         </button>
         {refs.map((id) => (
-          <button key={id} type="button" className="image-ref-chip" onClick={() => onRemoveRef(id)} title="Remove reference">
-            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="" />
-          </button>
+          <div key={id} className="image-ref-chip">
+            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="Reference" />
+            <button type="button" className="ref-remove" onClick={() => onRemoveRef(id)} title="Remove reference" aria-label="Remove reference">
+              ×
+            </button>
+          </div>
         ))}
         <button
           type="button"

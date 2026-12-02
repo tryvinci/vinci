@@ -196,15 +196,18 @@ function CreateForm({
       />
       <div className="library-create-refs">
         {refs.map((id) => (
-          <button
-            key={id}
-            type="button"
-            className="library-ref"
-            title="Remove image"
-            onClick={() => setRefs((rows) => rows.filter((row) => row !== id))}
-          >
-            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="" />
-          </button>
+          <div key={id} className="library-ref">
+            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="Reference" />
+            <button
+              type="button"
+              className="ref-remove"
+              title="Remove image"
+              aria-label="Remove image"
+              onClick={() => setRefs((rows) => rows.filter((row) => row !== id))}
+            >
+              ×
+            </button>
+          </div>
         ))}
         {refs.length < LIBRARY_REF_LIMIT ? (
           <button
