@@ -1,0 +1,175 @@
+{
+  "set": [
+    {
+      "name": "ground",
+      "shape": "plane",
+      "size": [
+        80,
+        0,
+        80
+      ],
+      "at": [
+        0,
+        0,
+        0
+      ],
+      "turn": 0
+    },
+    {
+      "name": "path",
+      "shape": "box",
+      "size": [
+        2.4,
+        0.08,
+        14
+      ],
+      "at": [
+        0,
+        0.04,
+        2.5
+      ],
+      "turn": 0
+    },
+    {
+      "name": "stone_wall",
+      "shape": "box",
+      "size": [
+        8,
+        0.7,
+        0.45
+      ],
+      "at": [
+        0.2,
+        0.35,
+        -1.5
+      ],
+      "turn": 0
+    },
+    {
+      "name": "gate_post_l",
+      "shape": "cylinder",
+      "size": [
+        0.16,
+        1.4,
+        0.16
+      ],
+      "at": [
+        1.0,
+        0.7,
+        -1.1
+      ],
+      "turn": 0
+    },
+    {
+      "name": "gate_post_r",
+      "shape": "cylinder",
+      "size": [
+        0.16,
+        1.4,
+        0.16
+      ],
+      "at": [
+        2.2,
+        0.7,
+        -1.1
+      ],
+      "turn": 0
+    },
+    {
+      "name": "wooden_gate",
+      "shape": "box",
+      "size": [
+        1.05,
+        1.1,
+        0.09
+      ],
+      "at": [
+        1.6,
+        0.55,
+        -1.1
+      ],
+      "turn": 0
+    },
+    {
+      "name": "lighthouse_tower",
+      "shape": "cylinder",
+      "size": [
+        2.5,
+        8,
+        2.5
+      ],
+      "at": [
+        5.5,
+        0,
+        -35
+      ],
+      "turn": 0
+    },
+    {
+      "name": "lamp_room",
+      "shape": "cylinder",
+      "size": [
+        1.4,
+        1.1,
+        1.4
+      ],
+      "at": [
+        5.5,
+        8,
+        -35
+      ],
+      "turn": 0
+    },
+    {
+      "name": "lamp_roof",
+      "shape": "cone",
+      "size": [
+        1.8,
+        1.3,
+        1.8
+      ],
+      "at": [
+        5.5,
+        9.1,
+        -35
+      ],
+      "turn": 0
+    },
+    {
+      "name": "dark_lamp",
+      "shape": "sphere",
+      "size": [
+        0.7,
+        0.7,
+        0.7
+      ],
+      "at": [
+        5.5,
+        8.45,
+        -35
+      ],
+      "turn": 0
+    },
+    {
+      "name": "cliff_face",
+      "shape": "rock",
+      "size": [
+        30,
+        5,
+        10
+      ],
+      "at": [
+        0,
+        0,
+        -12
+      ],
+      "turn": 0
+    }
+  ],
+  "request": "Evening on the cliff path. Tomas stands at the wooden gate at frame right with his lit lantern held low, facing left. Mira walks up the path from frame left, two full steps (about 1.5 m), carrying the oil can in both hands, and stops in front of him, facing right. The low stone wall runs behind them and the white lighthouse rises in the background.",
+  "model": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+  "scene": "e01/s01",
+  "made_at": "2026-11-27T14:36:18+00:00",
+  "from": "sh030",
+  "version": 1
+}

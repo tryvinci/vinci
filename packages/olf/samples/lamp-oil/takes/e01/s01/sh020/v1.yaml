@@ -1,0 +1,20 @@
+id: e01/s01/sh020/v1
+kind: video
+status: approved
+output: asset/865d32642da2ac30abad808b5e23ade1fe3436c7782bff27a1399c92079e9cb5
+duration: 5.9s
+inputs_hash: sha256:1e60025380a72bda0f84ac26289e5da230f0d7e12d94a696556fd115a5365e4e
+inputs:
+  first_frame: e01/s01/sh020/kf3
+provenance:
+  provider: wavespeed
+  model: minimax/hailuo-2.3/fast-pro
+  prompt: "Goal: Animate the first frame as one 2D anime shot. The action happens in the first 4 seconds. It is one single, unbroken take in the look of the first frame from the first frame to the last: no cut, dissolve, fade or change of style.\n\nFirst frame: The first frame is the shot's keyframe: keep its look, its framing, and the people, objects and place exactly as they are. Animate only the action below.\n\nCamera: One camera move only, at a steady speed: truck right.\n\nAction: Mira climbs the narrow cliff path along the low stone wall, with the dented oil can in both hands, her long red scarf blowing in the wind. The dusk sea is below her. The lighthouse is out of frame, ahead of her at frame right. The camera moves along with Mira, who walks to the right. Mira stays in the middle of the frame and the background passes behind.\n\nMotion: Limited 2D anime animation: few movements, each one clean, and shapes, hands, faces and objects keep their form from frame to frame.\n\nKeep: Nothing appears that is not in the first frame unless the action brings it in. Every light that is off in the first frame stays off unless the action lights it. No text and no subtitles appear."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture, the character leaves the middle of the frame, camera shake
+  parameters:
+    aspect_ratio: 16:9
+    duration: 6
+  created: '2026-11-27T15:27:13Z'
+  cost:
+    amount: 0.33
+    currency: USD

@@ -1,0 +1,15 @@
+id: e01/s01/sh040/a1
+kind: audio
+status: approved
+output: asset/b7ef6a5e5221a8d02bff552dcbfd08c77192ea3754dbd807079ad4b98faabcb7
+duration: 1.3s
+inputs_hash: sha256:a9be98f41eac6874c9730d57d0ceacc3045867d007f93300513b7f00d1494c35
+provenance:
+  provider: elevenlabs
+  model: elevenlabs:multilingual-v2:2026-08
+  prompt: You brought the oil.
+  parameters: {}
+  created: '2026-11-27T15:19:59Z'
+  cost:
+    amount: 0.0016
+    currency: USD

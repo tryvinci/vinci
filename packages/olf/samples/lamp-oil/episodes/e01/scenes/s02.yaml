@@ -1,0 +1,25 @@
+id: e01/s02
+heading: INT. LIGHTHOUSE STAIR - NIGHT
+location: loc/lighthouse-stair
+variant: night
+characters: [char/mira, char/tomas]
+mood: hushed
+script: |
+  Mira climbs the iron spiral stair with the oil can. Tomas follows with the lantern.
+  The moon shines through a small round window in the stone wall.
+control: {first_frame: keyframe}
+shots:
+  - id: e01/s02/sh010
+    duration: 5+00
+    description: Seen from below, Mira climbs the iron spiral stair with the oil can in both hands. Tomas follows a few steps behind her with the lit lantern, and its warm light moves on the stone walls.
+    camera: {framing: wide, angle: low, lens: 24mm, move: static}
+    characters: [char/mira, char/tomas]
+    props: [prop/oil-can]
+    blocking:
+      char/mira: higher on the stair, at frame left
+      char/tomas: lower on the stair, at frame right, the lantern raised
+  - id: e01/s02/sh020
+    duration: 3+00
+    description: The moon shines through a small round window in the stone wall of the tower. Its pale light falls across the iron steps.
+    camera: {framing: wide, lens: 24mm, template: cam/pillow-shot}
+    characters: []

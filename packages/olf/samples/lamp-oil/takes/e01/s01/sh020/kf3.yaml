@@ -1,0 +1,19 @@
+id: e01/s01/sh020/kf3
+kind: keyframe
+status: approved
+output: asset/747d1396a17a2689557fae8bd1d5e0b9964f7acd05c71a4d6cb6d6dccf345a18
+inputs_hash: sha256:8427225d5a2ab08433bc5b479ffff9050f6294370fc5f2a1fc192ca072265b84
+inputs:
+  references:
+  - asset/15af924ab240eae3ddbc1319c59018b3f77a27fb9daf8418b96214a6b30b96da
+provenance:
+  provider: wavespeed
+  model: bytedance/seedream-v4.5/edit
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. Mira climbs the narrow cliff path toward the lighthouse with the dented oil can in both hands, her long red scarf blowing in the wind. The lighthouse lamp at the top of the tower is still dark.\n\nReferences: Image 1 is Mira's model sheet, one person shown in several views: use it only for Mira's face, hair, build and clothing. Mira appears one time only, in this shot's pose; its background and its row of views are not copied.\n\nPeople and place: Exactly 1 person is in the picture, one time only. Mira is in the middle of the frame, turned toward frame right. Mira: Young lighthouse keeper, about 17. Short dark-brown hair, amber eyes, a long red scarf, a navy duffle coat over a cream cable sweater, a brown plaid skirt, dark grey socks, brown lace-up boots. Prop: A dented tin oil can with a long spout and a brass cap. Location: Cliff path, dusk. A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light. Build the real place from these words, with real materials and wear.\n\nCamera: Wide shot, 24mm lens.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: cold wind, then quiet.\n\nKeep: Keep each person's face, hair and clothing as in their sheet, each person one time only, who stands on which side, and the light of the scene."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+  created: '2026-11-27T15:14:10Z'
+  cost:
+    amount: 0.04
+    currency: USD

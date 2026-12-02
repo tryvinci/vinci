@@ -1,0 +1,20 @@
+id: e01/s01/sh010/v1
+kind: video
+status: approved
+output: asset/a546e43095ef5b9d8fedad27dccd13a5f451788bb50f43f56b25ad785a6e3a13
+duration: 5.9s
+inputs_hash: sha256:874b23ec6386cb89e37b872c1c5c9fb91c3e976ad90654a1182a6616590850e1
+inputs:
+  first_frame: e01/s01/sh010/kf2
+provenance:
+  provider: wavespeed
+  model: minimax/hailuo-2.3/fast-pro
+  prompt: "Goal: Animate the first frame as one 2D anime shot. The action happens in the first 5 seconds. It is one single, unbroken take in the look of the first frame from the first frame to the last: no cut, dissolve, fade or change of style.\n\nFirst frame: The first frame is the shot's keyframe: keep its look, its framing, and the people, objects and place exactly as they are. Animate only the action below.\n\nCamera: One camera move only, at a steady speed: pan right.\n\nAction: The cliff path at dusk. The white lighthouse stands over the sea, its lamp still dark. No people are on the path yet. The camera pans slowly across the place from left to right. No characters are in the picture.\n\nMotion: Limited 2D anime animation: few movements, each one clean, and shapes, hands, faces and objects keep their form from frame to frame.\n\nKeep: Nothing appears that is not in the first frame unless the action brings it in. Every light that is off in the first frame stays off unless the action lights it. No text and no subtitles appear. No person enters the frame at any moment; a hand that is in the first frame may move, and no other hand or arm appears."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+    duration: 6
+  created: '2026-11-27T15:27:56Z'
+  cost:
+    amount: 0.33
+    currency: USD
