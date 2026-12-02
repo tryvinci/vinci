@@ -79,7 +79,7 @@ export function usePasteFile(onFile: ((file: File) => void) | null, only = "") {
   take.current = onFile; // each render's handler, so it sees current state
   useEffect(() => {
     const onPaste = (ev: ClipboardEvent) => {
-      const handler = document.querySelector(OPEN_LAYER) ? null : take.current;
+      const handler = ev.defaultPrevented || document.querySelector(OPEN_LAYER) ? null : take.current; // one taker per paste
       const el = ev.target instanceof Element ? ev.target : null;
       const file = handler ? pastedFile(ev.clipboardData, Boolean(el?.closest(TEXT_FIELD)), only) : null;
       if (!handler || !file) return;

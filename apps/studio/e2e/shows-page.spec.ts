@@ -545,7 +545,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("shows-notice")).toContainText("Replaced ref.png");
     await added.getByTestId("remove-reference").click();
     await expect(added.getByTestId("remove-reference")).toHaveText("Delete file");
-    await expect(added.getByTestId("remove-reference")).toHaveCSS("color", "rgb(240, 113, 103)"); // after the 140 ms fade
+    await expect(added.getByTestId("remove-reference")).toHaveCSS("color", "rgb(181, 72, 60)"); // --danger of the default Paper theme, after the 140 ms fade (COREPRODUC-810)
     await page.screenshot({ path: path.join(shots, "shows_bible_location_remove.png") });
     await added.getByTestId("remove-reference").click();
     await expect(page.getByTestId("shows-notice")).toContainText("Removed ref.png");

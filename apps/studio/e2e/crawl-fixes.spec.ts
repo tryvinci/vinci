@@ -706,7 +706,7 @@ test.describe("Production crawl fixes on a host", () => {
     await page.goto("/#keys");
     const higgs = page.locator('[data-host-key="mcp_higgsfield"]');
     const magnific = page.locator('[data-host-key="mcp_magnific"]');
-    await expect(magnific.getByTestId("balance-mcp_magnific")).toContainText("5846");
+    await expect(magnific.getByTestId("balance-mcp_magnific")).toContainText("5,846"); // money() groups digits (COREPRODUC-810)
     await page.screenshot({ path: path.join(shots, "connect_signin_rest.png") });
 
     // Sign out fails: an alert on the Magnific card, and the button works again.

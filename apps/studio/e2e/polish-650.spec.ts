@@ -186,7 +186,7 @@ test.describe("COREPRODUC-650 on a host", () => {
     });
     await page.goto("/#keys");
     const cards = page.locator(".host-key-list > .connect-sheet");
-    await expect(cards).toHaveCount(3);
+    await expect(cards).toHaveCount(4); // 3 providers + "Connect an agent" (COREPRODUC-777; test fixed in COREPRODUC-810)
     await expect(page.getByRole("link", { name: "Get a Wavespeed key" })).toHaveAttribute("href", "https://wavespeed.ai/accesskey");
     await expect(page.getByRole("link", { name: "Higgsfield docs" })).toHaveAttribute("href", "https://docs.higgsfield.ai");
     await expect(page.getByRole("link", { name: "Magnific docs" })).toHaveAttribute("href", "https://docs.magnific.com/introduction");

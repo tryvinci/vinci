@@ -1131,10 +1131,14 @@ export function StudioClient() {
     setAdaptPresets(body.presets || []);
   }, []);
 
+  /** Bumped per source pick: an older upload that ends later does not replace a newer source (CodeRabbit on #836). */
+  const adaptPick = useRef(0);
   const uploadAdaptSource = useCallback(
     async (file: File) => {
+      const pick = ++adaptPick.current;
       try {
         const asset = await uploadFile(API, file);
+        if (pick !== adaptPick.current) return;
         setAdaptSourceId(asset.id);
         await loadMedia();
         setLog("Source added.");
@@ -3568,7 +3572,7 @@ export function StudioClient() {
       onLayoutChange: setAdaptLayout,
       onFitChange: setAdaptFit,
       onTargetsChange: setAdaptTargets,
-      onUseLastStill: () => lastStill && setAdaptSourceId(lastStill),
+      onUseLastStill: () => lastStill && (adaptPick.current++, setAdaptSourceId(lastStill)),
       onEstimate: () => void estimateAdapt(),
       onRun: () => void runAdapt(),
       onOpenFlow: () => setAdaptView("flow"),
@@ -4948,7 +4952,12 @@ export function StudioClient() {
     runShortcut(id);
   };
   // ⌘V of a copied photo (COREPRODUC-809): a Media node on the canvas, the reference on Image. Video takes its own.
-  usePasteFile(page === "canvas" && view === "canvas" ? pasteToCanvas : page === "image" ? addImageRef : null, page === "image" ? "image/" : "");
+  const pasteTo =
+    page === "canvas" && view === "canvas" ? pasteToCanvas
+      : page === "image" ? addImageRef
+        : page === "adapts" ? (file: File) => void uploadAdaptSource(file) // COREPRODUC-811
+          : null;
+  usePasteFile(pasteTo, page === "canvas" ? "" : "image/");
   useEffect(() => {
     if (page !== "canvas" || view !== "canvas") return;
     const onKey = (ev: KeyboardEvent) => canvasKeyRef.current(ev);
