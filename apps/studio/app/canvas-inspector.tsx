@@ -20,6 +20,7 @@ import {
 import type { GraphNode } from "../lib/canvas-graph";
 import type { LibraryItem } from "../lib/library";
 import { PromptMention } from "./prompt-mention";
+import { RefThumb } from "./ui/ref-thumb";
 
 type Asset = { id: string; mime?: string };
 
@@ -138,16 +139,12 @@ export function CanvasInspector({
                 <div key={role} className="insp-ref-slot" data-ref-role={role}>
                   <span className="insp-ref-role">{role === "style" ? "Style" : "Character"}</span>
                   {slot ? (
-                    <div className="insp-ref-thumb">
-                      {asset?.mime?.startsWith("video/") ? (
-                        <video src={`${apiBase}/assets/${slot.assetId}/file`} muted />
-                      ) : (
-                        <img alt="Reference" src={`${apiBase}/assets/${slot.assetId}/file`} />
-                      )}
-                      <button type="button" className="ref-remove" onClick={() => onRemoveRef(slot.assetId)} title="Remove reference" aria-label="Remove reference">
-                        ×
-                      </button>
-                    </div>
+                    <RefThumb
+                      className="insp-ref-thumb"
+                      src={`${apiBase}/assets/${slot.assetId}/file`}
+                      video={Boolean(asset?.mime?.startsWith("video/"))}
+                      onRemove={() => onRemoveRef(slot.assetId)}
+                    />
                   ) : (
                     <button
                       type="button"

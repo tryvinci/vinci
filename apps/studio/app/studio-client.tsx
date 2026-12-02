@@ -778,6 +778,8 @@ export function StudioClient() {
   const [duration, setDuration] = useState("");
   const [scale, setScale] = useState("4x");
   const [uploadId, setUploadId] = useState<string | null>(null);
+  /** The Image reference still uploading: local preview and progress (COREPRODUC-815). */
+  const [refUpload, setRefUpload] = useState<{ url: string; share: number } | null>(null);
   const [graphHistory, setGraphHistory] = useState(() => startHistory(EMPTY_GRAPH));
   const graph = graphHistory.present;
   /** Every canvas edit goes through here so it can be undone. */
@@ -2054,12 +2056,13 @@ export function StudioClient() {
     } else return;
   }
 
-  async function ingest(file: File): Promise<Asset> {
+  async function ingest(file: File, onShare?: (share: number) => void): Promise<Asset> {
     // COREPRODUC-650 image-14: a 4 s upload showed nothing. The line goes when the upload ends;
-    // callers then say what they did with the file.
-    let uploading = `Uploading ${file.name}…`;
-    setLog(uploading);
-    const progress = (share: number) => setLog((uploading = `Uploading ${file.name}… ${Math.round(share * 100)}%`)); // a large file on a host
+    // callers then say what they did with the file. A caller that shows progress on the file itself
+    // passes onShare, and the status line stays out of it (COREPRODUC-815).
+    let uploading = onShare ? "" : `Uploading ${file.name}…`;
+    if (uploading) setLog(uploading);
+    const progress = onShare || ((share: number) => setLog((uploading = `Uploading ${file.name}… ${Math.round(share * 100)}%`))); // a large file on a host
     const asset = await uploadFile<Asset>(API, file, progress).finally(() => setLog((cur) => (cur === uploading ? "" : cur)));
     const mime = asset.mime && asset.mime !== "application/octet-stream" ? asset.mime : file.type || asset.mime;
     const stored = { ...asset, mime };
@@ -2094,12 +2097,20 @@ export function StudioClient() {
 
   /** The Image page's one reference, from the + button or a paste. */
   function addImageRef(file: File) {
-    void ingest(file)
+    if (refUpload) return setLog("Wait for the upload to finish."); // one reference upload at a time (CodeRabbit on #842)
+    setLog(""); // the chip shows this upload; an old "Reference added." would say otherwise
+    const url = URL.createObjectURL(file);
+    setRefUpload({ url, share: 0 }); // the chip shows the file and its progress (COREPRODUC-815)
+    void ingest(file, (share) => setRefUpload((cur) => (cur?.url === url ? { url, share } : cur)))
       .then((asset) => {
         setUploadId(asset.id);
         setLog("Reference added.");
       })
-      .catch((err) => setLog(plainError(err)));
+      .catch((err) => setLog(plainError(err)))
+      .finally(() => {
+        setRefUpload((cur) => (cur?.url === url ? null : cur));
+        URL.revokeObjectURL(url);
+      });
   }
 
   function nodeDigest(id: string): string | null {
@@ -3441,6 +3452,7 @@ export function StudioClient() {
         batch={batchCount}
         onBatch={setBatchCount}
         refs={uploadId ? [uploadId] : []}
+        pendingRef={refUpload}
         onAddRef={addImageRef}
         onRemoveRef={() => (setUploadId(null), setLog("Reference removed."))}
         cast={mentionItems.map(asCastRow)}

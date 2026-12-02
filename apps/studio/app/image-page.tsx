@@ -68,6 +68,7 @@ export function ImagePage({
   batch,
   onBatch,
   refs,
+  pendingRef,
   onAddRef,
   onRemoveRef,
   cast,
@@ -112,6 +113,7 @@ export function ImagePage({
   batch: number;
   onBatch: (value: number) => void;
   refs: string[];
+  pendingRef?: { url: string; share: number } | null;
   onAddRef: (file: File) => void;
   onRemoveRef: (id: string) => void;
   cast: MentionRow[];
@@ -303,6 +305,7 @@ export function ImagePage({
         batch={batch}
         onBatch={(n) => onBatch(clampBatch(n))}
         refs={refs}
+        pendingRef={pendingRef}
         onAddRef={onAddRef}
         onRemoveRef={onRemoveRef}
         cast={cast}

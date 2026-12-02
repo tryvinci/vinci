@@ -45,7 +45,8 @@ test.describe("COREPRODUC-650 Studio polish", () => {
     await page.keyboard.press("Escape");
 
     await page.getByTestId("image-bar").locator("input[type=file]").setInputFiles(PNG);
-    await expect(log(page)).toHaveText("Uploading ref.png…");
+    // image-14: the upload shows on the reference chip now, not in the status line (COREPRODUC-815).
+    await expect(page.locator(".image-ref-chip")).toHaveCount(1);
     await page.screenshot({ path: path.join(shots, "p650_image14_uploading.png") });
     await expect(log(page)).toHaveText("Reference added.");
     await page.getByTitle("Remove reference").click();

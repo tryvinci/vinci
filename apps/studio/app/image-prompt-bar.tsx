@@ -15,6 +15,7 @@ import { ImageModelPicker } from "./image-model-picker";
 import { optionDefault } from "../lib/model-capabilities";
 import { PromptMention, startMention } from "./prompt-mention";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
+import { RefThumb } from "./ui/ref-thumb";
 import { ProblemNote } from "./ui/problem-note";
 import type { RunAction, RunProblem } from "./ui/plain-text";
 
@@ -40,6 +41,7 @@ export function ImagePromptBar({
   batch,
   onBatch,
   refs,
+  pendingRef,
   onAddRef,
   onRemoveRef,
   cast,
@@ -65,6 +67,8 @@ export function ImagePromptBar({
   batch: number;
   onBatch: (value: number) => void;
   refs: string[];
+  /** A reference still uploading: its local preview and progress (0..1). */
+  pendingRef?: { url: string; share: number } | null;
   onAddRef: (file: File) => void;
   onRemoveRef: (id: string) => void;
   cast: MentionRow[];
@@ -163,13 +167,9 @@ export function ImagePromptBar({
           <span className="dock-tip">{refTip}</span>
         </button>
         {refs.map((id) => (
-          <div key={id} className="image-ref-chip">
-            <img src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} alt="Reference" />
-            <button type="button" className="ref-remove" onClick={() => onRemoveRef(id)} title="Remove reference" aria-label="Remove reference">
-              ×
-            </button>
-          </div>
+          <RefThumb key={id} className="image-ref-chip" src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} onRemove={() => onRemoveRef(id)} />
         ))}
+        {pendingRef ? <RefThumb className="image-ref-chip" src={pendingRef.url} share={pendingRef.share} /> : null}
         <button
           type="button"
           className={"image-ref-add" + (menu === "mention" ? " on" : "")}
