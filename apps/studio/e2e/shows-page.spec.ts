@@ -617,6 +617,101 @@ test.describe("Shows (OLF movie engine)", () => {
     expect(errors.filter((line) => !/status of 400/.test(line))).toEqual([]);
   });
 
+  test("bible column: one episode's entries, All entries, an entry of another episode (COREPRODUC-817)", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.removeItem("vinci-shows-recent-v1");
+    });
+    await page.goto("/");
+    const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
+    rmSync(sample, { recursive: true, force: true });
+    cpSync(SAMPLE, sample, { recursive: true });
+    // A second episode, E03: its own character, location and prop in a shot, and a scene with no shots
+    // yet whose cast (Mira, with her voice) and location count too. Fox mask and Ribbon are in no episode.
+    const put = (file: string, lines: string[]) => {
+      mkdirSync(path.dirname(path.join(sample, file)), { recursive: true });
+      writeFileSync(path.join(sample, file), `${lines.join("\n")}\n`);
+    };
+    put("bible/characters/oren/oren.yaml", ["id: char/oren", "name: Oren", "description: Old harbor master with a grey beard.", "sheet: sheet.png"]);
+    cpSync(path.join(SAMPLE, "bible/characters/mira/sheet.png"), path.join(sample, "bible/characters/oren/sheet.png"));
+    put("bible/locations/harbor/harbor.yaml", ["id: loc/harbor", "name: Harbor", "description: A small stone harbor at dawn."]);
+    put("episodes/e03/episode.yaml", ["id: e03", "title: The Harbor", "scenes: [e03/s01, e03/s02]"]);
+    put("episodes/e03/scenes/s01.yaml", [
+      "id: e03/s01",
+      "heading: EXT. HARBOR - DAWN",
+      "location: loc/harbor",
+      "characters: [char/oren]",
+      "shots:",
+      "  - id: e03/s01/sh010",
+      "    duration: 3s",
+      "    description: Oren rings the bell on the pier.",
+      "    camera: { framing: medium, angle: eye_level, lens: 35mm, move: static }",
+      "    props: [prop/bell]",
+    ]);
+    put("episodes/e03/scenes/s02.yaml", ["id: e03/s02", "heading: INT. LAMP ROOM - NIGHT", "location: loc/lighthouse", "characters: [char/mira]", "shots: []"]);
+    const season = path.join(sample, "seasons/01.yaml");
+    writeFileSync(season, readFileSync(season, "utf8").replace("episodes: [e02]", "episodes: [e02, e03]"));
+
+    await page.locator('nav button[aria-label="Shows"]').click();
+    await page.getByTestId("shows-open-sample").click();
+    await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
+    const list = page.getByTestId("shows-bible-list");
+    const scope = page.getByTestId("bible-scope");
+    const entry = page.getByTestId("shows-entry");
+    const rows = () => list.locator(".shows-list-group button").allInnerTexts();
+    const e02 = ["Mira Sol", "Lamp room", "Brass key", "Mira's voice", "Slow push on an object"];
+
+    // From a shot page of E03 (no left panel), a cast link opens the Bible on E03's entries.
+    await page.getByTestId("shows-episode-list").getByRole("button", { name: "E03 · The Harbor" }).click();
+    await page.locator('[data-testid="shot-card"][data-shot="e03/s01/sh010"]').click();
+    await page.getByTestId("shot-step-keyframe").click();
+    await page.getByTestId("shot-cast").getByRole("button", { name: "Oren" }).click();
+    await expect(entry).toHaveAttribute("data-entry", "char/oren");
+    await expect(scope).toHaveValue("e03");
+    await expect(scope.locator("option")).toHaveText(["E02 · The Second Light", "E03 · The Harbor", "All entries"]);
+    await expect(page.getByTestId("bible-scope-count")).toHaveText("6 of 10 entries");
+    await expect.poll(rows).toEqual(["Mira Sol", "Oren", "Harbor", "Lamp room", "Bell", "Mira's voice"]);
+    await page.screenshot({ path: path.join(shots, "shows_bible_scope_episode.png") });
+
+    // All entries: the whole bible, also the entries that no episode uses.
+    await scope.selectOption("*");
+    await expect(page.getByTestId("bible-scope-count")).toHaveText("10 entries");
+    await expect.poll(rows).toEqual(["Mira Sol", "Oren", "Harbor", "Lamp room", "Bell", "Brass key", "Fox mask", "Ribbon", "Mira's voice", "Slow push on an object"]);
+    await page.screenshot({ path: path.join(shots, "shows_bible_scope_all.png") });
+
+    // Another episode: the open entry stays listed, and says it is not in that episode.
+    await scope.selectOption("e02");
+    await expect(page.getByTestId("bible-scope-count")).toHaveText("5 of 10 entries");
+    await expect.poll(rows).toEqual(["Mira Sol", "Oren · not in E02", ...e02.slice(1)]);
+    await expect(list.getByRole("button", { name: "Oren · not in E02" })).toHaveClass("on");
+
+    // A link to an entry of no episode (Mira's accessory) opens it, listed; so does Back.
+    await list.getByRole("button", { name: "Mira Sol" }).click();
+    await entry.getByRole("button", { name: "prop/ribbon" }).click();
+    await expect(entry).toHaveAttribute("data-entry", "prop/ribbon");
+    await expect.poll(rows).toEqual([...e02.slice(0, 3), "Ribbon · not in E02", ...e02.slice(3)]);
+    await page.screenshot({ path: path.join(shots, "shows_bible_scope_link.png") });
+    await list.getByRole("button", { name: "Brass key" }).click();
+    await expect.poll(rows).toEqual(e02);
+    await page.goBack();
+    await expect(entry).toHaveAttribute("data-entry", "prop/ribbon");
+    await expect(list.getByRole("button", { name: "Ribbon · not in E02" })).toHaveClass("on");
+
+    // The sections follow the picked episode: Storyboard opens E02, Bible its first character.
+    await page.getByTestId("shows-section-storyboard").click();
+    await expect(page.locator(".top-crumb")).toContainText("E02 · The Second Light");
+    await page.getByTestId("shows-section-bible").click();
+    await expect(entry).toHaveAttribute("data-entry", "char/mira");
+    await expect(scope).toHaveValue("e02");
+    expect(errors).toEqual([]);
+  });
+
   test("new show wizard and shot list from script", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];

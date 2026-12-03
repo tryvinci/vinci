@@ -46,7 +46,7 @@ import { BibleView, IssuesView } from "./shows-bible";
 import { OlfOnly } from "./shows-parts";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
-import { type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
+import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { NewShow } from "./shows-setup";
 import { ShotView } from "./shows-shot";
 import { ShotsTable, StoryboardView } from "./shows-storyboard";
@@ -141,6 +141,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const [progress, setProgress] = useState(""); // a host import's upload percent, then its job: kept until it ends
   const [error, setError] = useState("");
   const [route, setRoute] = useState<Route>({ view: "issues" });
+  // The Bible column's episode (COREPRODUC-817): each episode page (storyboard, shots, cut, shot) sets
+  // it, so the Bible opens on the episode the person came from; the column's menu picks another.
+  const [bibleScope, setBibleScope] = useState<BibleScope>({ episode: "", all: false });
+  const routeEp = route.view === "shot" ? route.shot.split("/")[0] : "episode" in route ? route.episode : "";
+  useEffect(() => {
+    if (routeEp) setBibleScope({ episode: routeEp, all: false });
+  }, [routeEp]);
+  const showPath = show?.path || "";
+  useEffect(() => {
+    // Another show starts with its own episode context, not the last show's (CodeRabbit on #846): a
+    // refresh or a Bible link in the same show keeps the scope, because the path does not change.
+    setBibleScope({ episode: routeEp, all: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the show changes
+  }, [showPath]);
   // The detail remembers its shot, so a reload keeps the old one on screen and a new shot never shows it.
   const [detail, setDetail] = useState<{ shot: string; body: OlfShotDetail } | null>(null);
   const [busy, setBusy] = useState<Record<string, RenderKind>>({});
@@ -860,7 +874,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         <ShowNav
           show={show}
           route={route}
+          scope={bibleScope}
           onRoute={setRoute}
+          onScope={setBibleScope}
           onNewEpisode={async (title, season) => {
             const out = await author<{ episode: string }>("POST", "/episode", { title, season }, (o) => `Added episode ${o.episode.toUpperCase()} · ${title}`);
             if (out) setRoute({ view: "storyboard", episode: out.episode });

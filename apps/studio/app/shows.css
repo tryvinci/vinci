@@ -76,6 +76,8 @@
 .shows-list { display: grid; gap: 2px; }
 .shows-list-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .shows-list .eyebrow { margin: 14px 12px 4px; }
+/* The Bible column (COREPRODUC-817): a muted note on an open entry of another episode. */
+.shows-list button .muted { color: var(--mute); }
 
 /* Main stage */
 .shows-main { min-width: 0; overflow: auto; padding: 28px 32px 72px; }

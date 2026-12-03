@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import {
   BIBLE_KINDS,
   OLF_API,
@@ -22,12 +22,39 @@ import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
 /** Where the Shows page is (`lib/shows.ts`, so the URL helpers there can use it). */
 export type Route = ShowRoute;
 
-/** The episode a route belongs to (bible and issues fall back to the first episode). */
-export function routeEpisode(show: OlfShow, route: Route): string | undefined {
+/**
+ * The Bible column's episode (COREPRODUC-817): the last episode the person had open or picked in
+ * the column. `all` lists the whole bible and keeps the episode for the section buttons.
+ */
+export type BibleScope = { episode: string; all: boolean };
+
+/**
+ * The episode a route belongs to.
+ *
+ * Args:
+ *   last: for bible and issues routes, the episode the person had open last (BibleScope). An
+ *     episode the show does not have (another show, a deleted episode) falls back to the first one.
+ */
+export function routeEpisode(show: OlfShow, route: Route, last = ""): string | undefined {
   if (route.view === "storyboard" || route.view === "shots" || route.view === "cut") return route.episode;
   // A shot ID starts with its episode ID (`e02/s03/sh014`), even after the shot leaves the show.
   if (route.view === "shot") return route.shot.split("/")[0];
-  return episodeGroups(show)[0]?.episodes[0]?.id;
+  return show.episodes.some((ep) => ep.id === last) ? last : episodeGroups(show)[0]?.episodes[0]?.id;
+}
+
+/**
+ * The bible entries one episode uses (COREPRODUC-817): the entries of its shots (the engine's
+ * `used_in`: cast, their voices, props, location, camera template), the location and cast of its
+ * scenes (a scene with no shots yet lists them too), and the voices of that cast.
+ */
+function episodeEntries(show: OlfShow, episode: string): Set<string> {
+  const scenes = show.episodes.find((ep) => ep.id === episode)?.scenes || [];
+  const ids = new Set(scenes.flatMap((scene) => [scene.location || "", ...(scene.characters || [])]));
+  for (const kind of BIBLE_KINDS) {
+    for (const row of show.bible[kind.id] || []) if (row.used_in.some((shot) => shot.startsWith(`${episode}/`))) ids.add(row.id);
+  }
+  for (const row of show.bible.character) if (ids.has(row.id) && typeof row.data.voice === "string") ids.add(row.data.voice);
+  return ids;
 }
 
 /**
@@ -43,10 +70,15 @@ function bibleGroups(show: OlfShow): { label: string; rows: OlfEntry[] }[] {
   ].filter((group) => group.rows.length);
 }
 
-/** The sections of a show, in the design's order. Cut opens full width with tabs in the top bar. */
+/**
+ * The sections of a show, in the design's order. Cut opens full width with tabs in the top bar.
+ * Bible opens the first character of the episode (COREPRODUC-817), else the show's first one.
+ */
 function sections(show: OlfShow, route: Route, episode: string) {
+  const used = episodeEntries(show, episode);
+  const first = (show.bible.character.find((row) => used.has(row.id)) || show.bible.character[0])?.id || "style";
   return [
-    { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: show.bible.character[0]?.id || "style" } },
+    { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } },
     { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", go: { view: "storyboard", episode } },
     { id: "shots", label: "Shots", on: route.view === "shots", go: { view: "shots", episode } },
     { id: "cut", label: "Cut", on: route.view === "cut", go: { view: "cut", episode } },
@@ -57,25 +89,43 @@ function sections(show: OlfShow, route: Route, episode: string) {
  * Left panel (Claude Design editor): the sections as a list (Bible, Storyboard, Shots, Cut), then
  * the episodes by season, or the bible entries while the Bible is open. The shot page and the Cut
  * screen have no panel.
+ *
+ * The Bible lists the entries of one episode (COREPRODUC-817): a big show has hundreds. A menu picks
+ * the episode or All entries, under a count ("6 of 10 entries"). The open entry is always listed,
+ * also when a link or Back opens an entry of another episode.
  */
 export function ShowNav({
   show,
   route,
+  scope,
   onRoute,
+  onScope,
   onNewEpisode,
 }: {
   show: OlfShow;
   route: Route;
+  /** The Bible column's episode, kept by the page across the shot page and the Cut screen. */
+  scope: BibleScope;
   onRoute: (route: Route) => void;
+  onScope: (scope: BibleScope) => void;
   /** Design "+ New episode": the title, and the season of the last group (if any). */
   onNewEpisode: (title: string, season: string | null) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const groups = episodeGroups(show);
-  const episode = routeEpisode(show, route) || "";
+  const episode = routeEpisode(show, route, scope.episode) || "";
   const inBible = route.view === "bible";
-  const entryOn = (id: string) => (route.view === "bible" && route.entry === id ? "on" : "");
+  const open = route.view === "bible" ? route.entry : "";
+  const entryOn = (id: string) => (open === id ? "on" : "");
+  // The picked episode's entries; null lists the whole bible.
+  const picked = useMemo(() => (scope.all || !episode ? null : episodeEntries(show, episode)), [show, scope.all, episode]);
+  const bible = bibleGroups(show);
+  const total = bible.reduce((sum, group) => sum + group.rows.length, 0);
+  const used = bible.reduce((sum, group) => sum + group.rows.filter((row) => picked?.has(row.id)).length, 0);
+  const listed = bible
+    .map((group) => ({ ...group, rows: group.rows.filter((row) => !picked || picked.has(row.id) || row.id === open) }))
+    .filter((group) => group.rows.length);
   return (
     <aside className="shows-nav" data-testid="shows-nav">
       <nav className="shows-sections" aria-label="Show sections">
@@ -94,16 +144,44 @@ export function ShowNav({
       </nav>
       {inBible ? (
         <div className="shows-list" data-testid="shows-bible-list">
+          {groups.length ? (
+            <>
+              <p className="eyebrow" data-testid="bible-scope-count">
+                {picked ? `${used} of ${total} entries` : `${total} entries`}
+              </p>
+              {/* "*" is All entries: the whole bible. */}
+              <select
+                className="olf-input olf-small"
+                value={picked ? episode : "*"}
+                onChange={(event) => {
+                  const all = event.target.value === "*";
+                  console.info("[shows] bible scope", all ? "all" : event.target.value);
+                  onScope(all ? { episode, all } : { episode: event.target.value, all });
+                }}
+                aria-label="Bible entries of"
+                title="The entries this episode uses. All entries lists the whole bible."
+                data-testid="bible-scope"
+              >
+                {groups.flatMap((group) => group.episodes).map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.id.toUpperCase()} · {ep.title || "Episode"}
+                  </option>
+                ))}
+                <option value="*">All entries</option>
+              </select>
+            </>
+          ) : null}
           <p className="eyebrow">Style</p>
           <button type="button" className={entryOn("style")} onClick={() => onRoute({ view: "bible", entry: "style" })}>
             {String(show.style?.data.look?.medium || "Style")} · {String(show.style?.data.id || "main").replace("style/", "")}
           </button>
-          {bibleGroups(show).map((group) => (
+          {listed.map((group) => (
             <div key={group.label} className="shows-list-group">
               <p className="eyebrow">{group.label}</p>
               {group.rows.map((row) => (
                 <button key={row.id} type="button" className={entryOn(row.id)} onClick={() => onRoute({ view: "bible", entry: row.id })}>
                   {entryName(row)}
+                  {picked && !picked.has(row.id) ? <span className="muted"> · not in {episode.toUpperCase()}</span> : null}
                 </button>
               ))}
             </div>
