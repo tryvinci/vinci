@@ -149,6 +149,8 @@ export type OlfShow = {
   hashes?: Record<string, string>;
   /** Renders a host runs after its answer (202): the page polls each run, also after a reload. */
   renders?: { run_id: string; shot: string; kind: RenderKind }[];
+  /** A host's sample (`sample:lamp-oil`): read-only, always the current version. Make a copy to change it. */
+  read_only?: boolean;
 };
 /** A row of `GET /olf/shows`: the open screen lists the daemon's (or the host's) shows. */
 export type OlfShowRow = { path: string; title: string; updated_at?: string };

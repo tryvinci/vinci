@@ -2,7 +2,7 @@ id: e01/s01/sh010/kf2
 kind: keyframe
 status: approved
 output: asset/13a4cf41d80035343cff85d515c3956b85d12d11288486b76e439ad8910c0be7
-inputs_hash: sha256:31850e3e6525407b8d701bd4d6393f8899df4f0829e18e7482cba6b78a0b2e99
+inputs_hash: sha256:e5fbcb15e0ae6fec4632648a98fcadac64c97f33dab5461bb2f01737d32ee9af
 provenance:
   provider: wavespeed
   model: bytedance/seedream-v4.5
@@ -14,3 +14,4 @@ provenance:
   cost:
     amount: 0.04
     currency: USD
+kept_from: sha256:31850e3e6525407b8d701bd4d6393f8899df4f0829e18e7482cba6b78a0b2e99

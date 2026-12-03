@@ -1,0 +1,22 @@
+id: e01/s02/sh020/kf2
+kind: keyframe
+status: draft
+output: asset/bc0bcc2f5722d53b4b979a769d668057643ef17da18ba5ff058e3a2f18bded08
+extensions:
+  x-vinci:
+    run: d3c2a4f89d354f1a87af0b0aa890ae45
+inputs_hash: sha256:b58435a533f89d83131bb0789512ae6d22a49802949a2461ac29ea753b94d82c
+inputs:
+  references:
+  - asset/3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081
+provenance:
+  provider: wavespeed
+  model: wavespeed:seedream-4.5:2026-08
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. The moon shines through a small round window in the stone wall of the tower. Its pale light falls across the iron steps.\n\nReferences: Image 1 shows the place: use it for the set and its light only.\n\nPeople and place: Location: Lighthouse stair, night. An iron spiral stair inside the white tower. Small round windows, a brass rail, stone walls. Build the real place from these words, with real materials and wear.\n\nCamera: Wide shot, 24mm lens. Background art only. No characters and no people are in the picture.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: hushed."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+  created: '2026-12-03T12:14:40Z'
+  cost:
+    amount: 0.04
+    currency: USD

@@ -200,6 +200,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const [listKey, setListKey] = useState(0); // a bump loads the open screen's list again
   const deletedPaths = useRef(new Set<string>()); // shows deleted in this page (COREPRODUC-816)
   const [packing, setPacking] = useState(false); // a host Export (.volf) is running
+  const [copying, setCopying] = useState(false); // Make a copy of a host's read-only sample is running
   const mounted = useRef(true); // an import that ends after the page left opens nothing
   useEffect(() => {
     mounted.current = true;
@@ -404,6 +405,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   useEffect(() => {
     showRef.current = show;
   }, [show]);
+  const routeRef = useRef(route); // the place on screen now: a copy of the sample that ends later opens there
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
   useEffect(() => {
     const onPop = () => {
       if (urlParts()[0] !== "shows") return;
@@ -687,6 +692,31 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     }
   }
 
+  /**
+   * Make a copy of a host's read-only sample: a new show of the person in this project, opened at the
+   * same place. The sample itself stays read-only, so a later update of it reaches everyone.
+   */
+  async function copySample() {
+    if (!show) return;
+    setCopying(true);
+    const from = show.path;
+    try {
+      const { path } = await olf<{ path: string }>("/sample/copy", send("POST", runBody({})));
+      // Close show or another show leaves the sample: the copy is in Your shows and does not open. A reload of
+      // the sample stays on it, and the copy opens at the place on screen now. A Back or Forward lookup of another
+      // show (`linking`) wins too (CodeRabbit on #848, three rounds).
+      const stays = mounted.current && shownPath.current === from && !opening.current && linking.current === 0;
+      console.info("[shows] copied the sample", { from, path, opens: stays });
+      if (!stays) return;
+      if (await open(path, false, routeRef.current)) setNotice(`Made a copy of ${show.title}. It is in Your shows, and you can change it.`);
+    } catch (err) {
+      console.warn("[shows] copy of the sample failed", { error: message(err) });
+      setNotice(message(err));
+    } finally {
+      setCopying(false);
+    }
+  }
+
   /** Render one shot; `model` is a person's pick (else routing); `total` is the price they saw. */
   async function render(id: string, kind: RenderKind, yes = false, count = 1, model?: string, total?: number) {
     if (!show) return;
@@ -807,8 +837,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               onRoute={setRoute}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
-              onExport={hosted ? () => void exportPackage() : undefined}
+              onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
               exporting={packing}
+              onCopy={show?.read_only ? () => void copySample() : undefined}
+              copying={copying}
               switcher={switcher}
             />,
             topSlot,
@@ -1205,7 +1237,7 @@ function OpenShow({
             folders
               ? "A show is a folder in the Open Lore Format, with project.yaml at the top. The sample is a short anime show called Tidewatch."
               : // A host keeps the shows in its storage, not in folders on this computer.
-                "A show keeps its bible, episodes and shots together. The sample is Lamp Oil: two finished scenes with voices and subtitles, and one scene to animate."
+                "A show keeps its bible, episodes and shots together. The sample is Lamp Oil: two finished scenes with voices and subtitles, and one scene to animate. It opens read-only; Make a copy to change it."
           }
         />
       )}

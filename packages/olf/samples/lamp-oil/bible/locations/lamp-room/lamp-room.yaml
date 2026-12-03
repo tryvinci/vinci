@@ -2,3 +2,5 @@ id: loc/lamp-room
 name: Lamp room
 description: A round glass room at the top of the tower. The great lamp and its ring lens stand at the centre. The sea on all sides.
 variants: [night]
+references:
+  background: background.png

@@ -2485,7 +2485,7 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
     assert stair == ["e01/s02/sh010", "e01/s02/sh020"] and not any(
         shots[k]["select"] for k in stair
     )
-    assert {f"{k}/kf1" for k in stair} <= set(p.docs)
+    assert {f"{k}/kf2" for k in stair} <= set(p.docs)  # COREPRODUC-819: drawn with the stair plate
     assert all(
         {"keyframe", "video"} <= set(s["select"] or {}) for k, s in shots.items() if k not in stair
     )
@@ -2507,22 +2507,49 @@ def test_the_lamp_oil_sample_is_valid_with_its_media_links(tmp_path: Path) -> No
         clip["audio"] == "separate"
         and clip["dialogue_take"]["file"] == "takes/e01/s03/sh010/a2.mp3"
     )
-    # sh020's chosen keyframe kf3 was drawn before its text moved the lighthouse out of frame, and
-    # its clip v1 was made from kf3 with the new text: kf3 is truly stale, so it stays marked.
-    assert [k for k in p.docs if p.kind(k) == "take" and stale(p, k)] == ["e01/s01/sh020/kf3"]
+    # COREPRODUC-819: each location has one finalized background (no people, its variant's light),
+    # and every shot's keyframe sends it. The takes were drawn again with it (2026-12-03), so no
+    # take is stale. Three shots keep their old takes with Keep: sh010 (no 21:9 i2i route,
+    # COREPRODUC-820), and s01/sh040 and s03/sh050, where both new tries drew a lit lamp.
+    from vinci_olf.render import references
+    from vinci_olf.resolve import inputs_hash, resolve, take_frames
+
+    places = ("cliff-path", "lighthouse-stair", "lamp-room")
+    backgrounds = {media[f"bible/locations/{n}/background.png"]["sha256"] for n in places}
+    assert len(media) == 37 and all(
+        {f"asset/{h}" for h in backgrounds} & set(references(resolve(p, k))) for k in shots
+    )
+    takes = [k for k in p.docs if p.kind(k) == "take"]
+    dialogue = [f"e01/s01/sh0{n}0/a1" for n in (4, 5, 6)] + ["e01/s03/sh010/a2"]
+    assert len(takes) == 26 and not [k for k in takes if stale(p, k)]
+    kept = ["e01/s01/sh010", "e01/s01/sh040", "e01/s03/sh050"]
+    assert sorted(k for k in takes if "kept_from" in p.docs[k].data) == [
+        f"{s}/{t}"
+        for s in kept
+        for t in (shots[s]["select"]["keyframe"], shots[s]["select"]["video"])
+    ]
+    assert [c["take"] for c in cut["clips"]] == [
+        f"{k}/{shots[k]['select']['video']}" for k in shots if k not in stair
+    ]
     # COREPRODUC-796: no clip or keyframe hashes a voice, so new voices (as COREPRODUC-797 picks)
-    # make only the dialogue take stale.
+    # change only the dialogue takes' hashes.
     from vinci_olf.author import set_voice
 
-    hashes = {rel: item["sha256"] for rel, item in media.items()}
+    def now(p: Any) -> list[str]:
+        """Each take's current inputs hash, in the order of ``takes``."""
+        out = []
+        for k in takes:
+            take, view = p.docs[k].data, resolve(p, k.rsplit("/", 1)[0])
+            out.append(inputs_hash(view, take["kind"], take_frames(p, take)))
+        return out
+
+    hashes, before = {rel: item["sha256"] for rel, item in media.items()}, now(p)
     for cid in ("char/mira", "char/tomas"):
         set_voice(load(root, hashes=hashes), cid, "aNewVoice796")
-    p = load(root, hashes=hashes)
-    assert [k for k in p.docs if p.kind(k) == "take" and stale(p, k)] == [
-        "e01/s01/sh020/kf3",
-        *(f"e01/s01/sh0{n}0/a1" for n in (4, 5, 6)),
-        "e01/s03/sh010/a2",
+    changed = [
+        k for k, a, b in zip(takes, before, now(load(root, hashes=hashes)), strict=True) if a != b
     ]
+    assert changed == dialogue
 
 
 def test_bible_edits_for_every_entry_kind(show: Path, tmp_path: Path, monkeypatch: Any) -> None:

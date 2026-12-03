@@ -2,7 +2,7 @@ id: e01/s01/sh040/kf2
 kind: keyframe
 status: approved
 output: asset/09fb9c2f64e613927241690a89b17bc1db7654d8dbf06c2d995fa2b923b81d8b
-inputs_hash: sha256:e105be6cefa39032e745ea6ea22322d0f73c8e04455cb972044a27440f765c3d
+inputs_hash: sha256:78481b90af76e69727532ea9adc0c4bb80dc805f3a8c55261a32ee991ec07900
 inputs:
   references:
   - asset/15af924ab240eae3ddbc1319c59018b3f77a27fb9daf8418b96214a6b30b96da
@@ -18,3 +18,4 @@ provenance:
   cost:
     amount: 0.04
     currency: USD
+kept_from: sha256:e105be6cefa39032e745ea6ea22322d0f73c8e04455cb972044a27440f765c3d

@@ -1,0 +1,95 @@
+{
+  "blocking": {
+    "char/mira": "walks in from frame left and stops facing Tomas, the oil can in both hands",
+    "char/tomas": "at the wooden gate at frame right, the lantern held low, facing Mira"
+  },
+  "camera": {
+    "angle": "eye_level",
+    "framing": "wide",
+    "lens": "35mm",
+    "move": "static",
+    "render": "reference",
+    "template": {
+      "avoid": [
+        "both characters face the camera",
+        "the characters swap sides",
+        "camera movement"
+      ],
+      "id": "cam/two-shot-axis",
+      "keyframe": "{a} stands at frame left and {b} at frame right. They face each other.",
+      "prompt": "Static camera. {a} keeps to the left side of the frame and {b} to the right side. They face each other and talk.\n"
+    }
+  },
+  "characters": [
+    {
+      "description": "Young lighthouse keeper, about 17. Short dark-brown hair, amber eyes, a long red scarf, a navy duffle coat over a cream cable sweater, a brown plaid skirt, dark grey socks, brown lace-up boots.\n",
+      "id": "char/mira",
+      "name": "Mira",
+      "sheet": "asset/15af924ab240eae3ddbc1319c59018b3f77a27fb9daf8418b96214a6b30b96da"
+    },
+    {
+      "description": "The old lighthouse keeper, about 70. White beard, grey hair under a dark-green knitted cap, small round glasses, a brown scarf, a yellow-brown oilskin coat with dark-blue shoulder and elbow patches over a brown waistcoat with a watch chain, dark-blue trousers, black rubber boots, a brass lantern.\n",
+      "id": "char/tomas",
+      "name": "Tomas",
+      "sheet": "asset/d1585a12ff4c30dfa1ff3e6a3dc332c9fc6029b8e93e33cb6ccb114a85b26124"
+    }
+  ],
+  "control": {
+    "first_frame": "asset/13c4d505a23d9d8605059dcd0f063cb00f61ceed329f66cd14c825bfa170f7ee",
+    "reference_video": "asset/3f854920df0cc13af5a8a845461eab816123f0e75074f712a1401f0ae64dad98",
+    "storyboard": "asset/eeac745b1b242e7914712db7d19506cee41feee8460851e35d2a5c05a23cdef7"
+  },
+  "defaults": {
+    "aspect": "16:9",
+    "fps": 24,
+    "resolution": "1920x1080"
+  },
+  "description": "Tomas waits at the wooden gate with his brass lantern lit. Mira walks up the path to him and stops in front of him, the oil can in both hands. Behind them the lighthouse lamp is still dark: no light at the top of the tower.",
+  "duration": 4,
+  "heading": "EXT. CLIFF PATH - DUSK",
+  "id": "e01/s01/sh030",
+  "location": {
+    "description": "A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light.",
+    "id": "loc/cliff-path",
+    "name": "Cliff path",
+    "references": {
+      "background": "asset/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff"
+    },
+    "variant": "dusk"
+  },
+  "mood": "cold wind, then quiet",
+  "props": [
+    {
+      "description": "A dented tin oil can with a long spout and a brass cap.",
+      "id": "prop/oil-can"
+    }
+  ],
+  "script": "The cliff path at dusk. The white lighthouse stands over the sea, its lamp still dark.\nMira climbs the path with the oil can in both hands, her red scarf in the wind.\nTomas waits at the wooden gate, his brass lantern lit. Mira stops in front of him.\nTOMAS: You brought the oil.\nMIRA: Every drop.\nTOMAS: Then tonight, you light the lamp.\nMira looks up at the dark lamp at the top of the tower.\n",
+  "style": {
+    "id": "style/main",
+    "lenses": [
+      "24mm",
+      "35mm",
+      "50mm",
+      "85mm"
+    ],
+    "look": {
+      "grade": "blue dusk shadows, warm lamp light, soft contrast",
+      "grain": "none",
+      "medium": "2D anime",
+      "palette": [
+        "#1d2b44",
+        "#f2b25c",
+        "#c9563c",
+        "#e9e2d0"
+      ]
+    },
+    "negative": [
+      "text",
+      "watermark",
+      "extra limbs",
+      "extra fingers",
+      "painterly texture"
+    ]
+  }
+}

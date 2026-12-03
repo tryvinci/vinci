@@ -3,7 +3,7 @@ kind: video
 status: approved
 output: asset/de1edc0c70a5111d4be5642b92eafdcd0143b3cb47a2122d6c7ce8854530818b
 duration: 8.0s
-inputs_hash: sha256:238d346c7507719dd30df3b27453c760945a0bb39da5c2621beb4952a59e0790
+inputs_hash: sha256:3fc20aafe35e6e2e0f58f346e34bf0512d96587ba36f9442236a75c965fdd11e
 inputs:
   first_frame: e01/s03/sh050/kf4
 provenance:
@@ -18,3 +18,4 @@ provenance:
   cost:
     amount: 192
     currency: Magnific credits
+kept_from: sha256:238d346c7507719dd30df3b27453c760945a0bb39da5c2621beb4952a59e0790

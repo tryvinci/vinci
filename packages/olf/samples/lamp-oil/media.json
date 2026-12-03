@@ -11,6 +11,24 @@
   "size": 2872885,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/d1585a12ff4c30dfa1ff3e6a3dc332c9fc6029b8e93e33cb6ccb114a85b26124.png"
  },
+ "bible/locations/cliff-path/background.png": {
+  "mime": "image/png",
+  "sha256": "9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff",
+  "size": 2110007,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff.png"
+ },
+ "bible/locations/lamp-room/background.png": {
+  "mime": "image/png",
+  "sha256": "c3ab68f6aa9d36fbb4c6f6be011f2f95d7f55cc3c17bbe45c3c83d621b4bacb2",
+  "size": 3188803,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/c3ab68f6aa9d36fbb4c6f6be011f2f95d7f55cc3c17bbe45c3c83d621b4bacb2.png"
+ },
+ "bible/locations/lighthouse-stair/background.png": {
+  "mime": "image/png",
+  "sha256": "3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081",
+  "size": 3483594,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081.png"
+ },
  "bible/props/great-lamp/ref.png": {
   "mime": "image/png",
   "sha256": "2ddcb401aa3eb2c4922edcc3fda48663357d66c498d02135d783685d081ba1ef",
@@ -59,29 +77,29 @@
   "size": 631515,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/a546e43095ef5b9d8fedad27dccd13a5f451788bb50f43f56b25ad785a6e3a13.mp4"
  },
- "takes/e01/s01/sh020/kf3.jpg": {
+ "takes/e01/s01/sh020/kf4.jpg": {
   "mime": "image/jpeg",
-  "sha256": "747d1396a17a2689557fae8bd1d5e0b9964f7acd05c71a4d6cb6d6dccf345a18",
-  "size": 757286,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/747d1396a17a2689557fae8bd1d5e0b9964f7acd05c71a4d6cb6d6dccf345a18.jpg"
+  "sha256": "1de9f341843b227c9e2c191ff28b6c68ed0667c6f88d74d2f9db688ddfce5cb4",
+  "size": 676118,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/1de9f341843b227c9e2c191ff28b6c68ed0667c6f88d74d2f9db688ddfce5cb4.jpg"
  },
- "takes/e01/s01/sh020/v1.mp4": {
+ "takes/e01/s01/sh020/v2.mp4": {
   "mime": "video/mp4",
-  "sha256": "865d32642da2ac30abad808b5e23ade1fe3436c7782bff27a1399c92079e9cb5",
-  "size": 1098667,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/865d32642da2ac30abad808b5e23ade1fe3436c7782bff27a1399c92079e9cb5.mp4"
+  "sha256": "f28328bdd2ea452b074e82a0c07b32a2f6ed5891f2e08dd0bf7141785fb5ff3d",
+  "size": 703474,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/f28328bdd2ea452b074e82a0c07b32a2f6ed5891f2e08dd0bf7141785fb5ff3d.mp4"
  },
- "takes/e01/s01/sh030/kf2.jpg": {
+ "takes/e01/s01/sh030/kf3.jpg": {
   "mime": "image/jpeg",
-  "sha256": "402199724ba551f53c027200fdf4a1fe2aaab092acee64be4c97f31f74b495d4",
-  "size": 837660,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/402199724ba551f53c027200fdf4a1fe2aaab092acee64be4c97f31f74b495d4.jpg"
+  "sha256": "13c4d505a23d9d8605059dcd0f063cb00f61ceed329f66cd14c825bfa170f7ee",
+  "size": 692313,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/13c4d505a23d9d8605059dcd0f063cb00f61ceed329f66cd14c825bfa170f7ee.jpg"
  },
- "takes/e01/s01/sh030/v1.mp4": {
+ "takes/e01/s01/sh030/v2.mp4": {
   "mime": "video/mp4",
-  "sha256": "ce16eb29f1ac911a79a085d80e1e62f929c7f69d734ad4df3ff84aa2178f5ab0",
-  "size": 1712483,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/ce16eb29f1ac911a79a085d80e1e62f929c7f69d734ad4df3ff84aa2178f5ab0.mp4"
+  "sha256": "0c20b139714a9c37ef95b9a72d58351f102746cc08138b8cfdf208ee2d553218",
+  "size": 1125017,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/0c20b139714a9c37ef95b9a72d58351f102746cc08138b8cfdf208ee2d553218.mp4"
  },
  "takes/e01/s01/sh040/a1.wav": {
   "mime": "audio/wav",
@@ -107,17 +125,17 @@
   "size": 98160,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/0b2678c59e6532302f64aafd6959ee031731d346adb36845d940c9a5e6048527.wav"
  },
- "takes/e01/s01/sh050/kf3.jpg": {
+ "takes/e01/s01/sh050/kf4.jpg": {
   "mime": "image/jpeg",
-  "sha256": "b8da7696a98bf0117532d4d2b0eba88480b724e28d4d66017a3edb3d06eaed45",
-  "size": 742558,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/b8da7696a98bf0117532d4d2b0eba88480b724e28d4d66017a3edb3d06eaed45.jpg"
+  "sha256": "4f88d22e7107e5d5892538a9c2c8ce474d36c44b803a5e5da3a0e1eef36828de",
+  "size": 688361,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/4f88d22e7107e5d5892538a9c2c8ce474d36c44b803a5e5da3a0e1eef36828de.jpg"
  },
- "takes/e01/s01/sh050/v1.mp4": {
+ "takes/e01/s01/sh050/v2.mp4": {
   "mime": "video/mp4",
-  "sha256": "2d79ed692378df6d845002c1608b6c56a133fe015a8588e5647ba27455b265ea",
-  "size": 616241,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/2d79ed692378df6d845002c1608b6c56a133fe015a8588e5647ba27455b265ea.mp4"
+  "sha256": "d040627ebd28b135b6645a4b3277d38799bcae9804ff78313f0bd74503f18fad",
+  "size": 513215,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/d040627ebd28b135b6645a4b3277d38799bcae9804ff78313f0bd74503f18fad.mp4"
  },
  "takes/e01/s01/sh060/a1.wav": {
   "mime": "audio/wav",
@@ -125,41 +143,41 @@
   "size": 205158,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/d8e654c25dc19d798e1e7af68e8771de76a11b49d0a1fa9115efee7a1589fe40.wav"
  },
- "takes/e01/s01/sh060/kf2.jpg": {
+ "takes/e01/s01/sh060/kf3.jpg": {
   "mime": "image/jpeg",
-  "sha256": "746fee75dc9d9f442f7080bf75181d46de25c3f7faea0527506210b0158fd31d",
-  "size": 733728,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/746fee75dc9d9f442f7080bf75181d46de25c3f7faea0527506210b0158fd31d.jpg"
+  "sha256": "220e301c864a33539b7210177dbac88c3cf827da749766daf86d3513530e4f90",
+  "size": 638957,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/220e301c864a33539b7210177dbac88c3cf827da749766daf86d3513530e4f90.jpg"
  },
- "takes/e01/s01/sh060/v1.mp4": {
+ "takes/e01/s01/sh060/v2.mp4": {
   "mime": "video/mp4",
-  "sha256": "612562f7cdbca6482313d0f720ce594a1a47e707eb781a51203833a4ddac6d8d",
-  "size": 517786,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/612562f7cdbca6482313d0f720ce594a1a47e707eb781a51203833a4ddac6d8d.mp4"
+  "sha256": "3277c043743ba060fb640cdef57e062cb2f6370799c7850ee41ea05d7c4d71e0",
+  "size": 363813,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/3277c043743ba060fb640cdef57e062cb2f6370799c7850ee41ea05d7c4d71e0.mp4"
  },
- "takes/e01/s01/sh070/kf4.jpg": {
+ "takes/e01/s01/sh070/kf6.jpg": {
   "mime": "image/jpeg",
-  "sha256": "5842ba16a473fbda285d00dd6607c56dcdda121531858840d53df613dcd43649",
-  "size": 699186,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/5842ba16a473fbda285d00dd6607c56dcdda121531858840d53df613dcd43649.jpg"
+  "sha256": "bc47e8a533699805478d5d9ddcc1f9decfac2360675e5797962d279b132fd93a",
+  "size": 584813,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/bc47e8a533699805478d5d9ddcc1f9decfac2360675e5797962d279b132fd93a.jpg"
  },
- "takes/e01/s01/sh070/v1.mp4": {
+ "takes/e01/s01/sh070/v2.mp4": {
   "mime": "video/mp4",
-  "sha256": "211be7ef9e3703b5ca4915341f0e6c3263d2ff09066a25b1f328d9562a615753",
-  "size": 795827,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/211be7ef9e3703b5ca4915341f0e6c3263d2ff09066a25b1f328d9562a615753.mp4"
+  "sha256": "ec03726f7b9a7c645eef0aecdbfa19446da6ee48d406a3d3036957fb6f0c48eb",
+  "size": 703037,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/ec03726f7b9a7c645eef0aecdbfa19446da6ee48d406a3d3036957fb6f0c48eb.mp4"
  },
- "takes/e01/s02/sh010/kf1.jpg": {
+ "takes/e01/s02/sh010/kf2.jpg": {
   "mime": "image/jpeg",
-  "sha256": "489d4d0af3cfe28e8a81d57eeacaaf644f9cf65e4816f257be2e8fb1addb34be",
-  "size": 856667,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/489d4d0af3cfe28e8a81d57eeacaaf644f9cf65e4816f257be2e8fb1addb34be.jpg"
+  "sha256": "0039a933c31deab6126dd7cca9b26866b6b3c382eb245c93b00639fc88455dda",
+  "size": 847754,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/0039a933c31deab6126dd7cca9b26866b6b3c382eb245c93b00639fc88455dda.jpg"
  },
- "takes/e01/s02/sh020/kf1.jpg": {
+ "takes/e01/s02/sh020/kf2.jpg": {
   "mime": "image/jpeg",
-  "sha256": "5a5fb86be35e28cfdb5b7f048b7a4c5b9c390e6080173c4d3d64b462da5fb85b",
-  "size": 699822,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/5a5fb86be35e28cfdb5b7f048b7a4c5b9c390e6080173c4d3d64b462da5fb85b.jpg"
+  "sha256": "bc0bcc2f5722d53b4b979a769d668057643ef17da18ba5ff058e3a2f18bded08",
+  "size": 654999,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/bc0bcc2f5722d53b4b979a769d668057643ef17da18ba5ff058e3a2f18bded08.jpg"
  },
  "takes/e01/s03/sh010/a2.mp3": {
   "mime": "audio/mpeg",
@@ -167,23 +185,17 @@
   "size": 39020,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/e1d52ba1f42f8ba7e390e7a507686bcac9dae2ea1bb719f28d766c7ece0a9c49.mp3"
  },
- "takes/e01/s03/sh010/kf2.jpg": {
+ "takes/e01/s03/sh010/kf3.jpg": {
   "mime": "image/jpeg",
-  "sha256": "bda882c669f7b0da66a02648cdc12f86c4187b1f442e78d7bf272f3df16845d8",
-  "size": 664720,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/bda882c669f7b0da66a02648cdc12f86c4187b1f442e78d7bf272f3df16845d8.jpg"
+  "sha256": "1f5ebe9bdcd845a20459ac66a17b9609f8383855447b488d7a1fc90174e952a2",
+  "size": 862958,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/1f5ebe9bdcd845a20459ac66a17b9609f8383855447b488d7a1fc90174e952a2.jpg"
  },
- "takes/e01/s03/sh010/v4.mp4": {
+ "takes/e01/s03/sh010/v5.mp4": {
   "mime": "video/mp4",
-  "sha256": "3c6ae829c068cc57acfebf2def9fb602f2d014f86ea16f87acc9a7e9ffb2ff9b",
-  "size": 1030151,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/3c6ae829c068cc57acfebf2def9fb602f2d014f86ea16f87acc9a7e9ffb2ff9b.mp4"
- },
- "takes/e01/s03/sh050/kf3.png": {
-  "mime": "image/png",
-  "sha256": "ed94e5843d834be58a8e04ab4330e8517dc482183404e39857ce50a7b0e67e8e",
-  "size": 3413949,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/ed94e5843d834be58a8e04ab4330e8517dc482183404e39857ce50a7b0e67e8e.png"
+  "sha256": "e50bc3b2e2a0598d9827a4591817cfece1488629a2e46a29ec6c75bb36e6b319",
+  "size": 1203242,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/e50bc3b2e2a0598d9827a4591817cfece1488629a2e46a29ec6c75bb36e6b319.mp4"
  },
  "takes/e01/s03/sh050/kf4.png": {
   "mime": "image/png",
@@ -197,16 +209,16 @@
   "size": 4269781,
   "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/de1edc0c70a5111d4be5642b92eafdcd0143b3cb47a2122d6c7ce8854530818b.mp4"
  },
- "takes/e01/s03/sh090/kf3.png": {
-  "mime": "image/png",
-  "sha256": "645ea0bf44355bbf0432ea55e71fede1d78abca5983a9d68affe5fa2fc8e32e0",
-  "size": 3347481,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/645ea0bf44355bbf0432ea55e71fede1d78abca5983a9d68affe5fa2fc8e32e0.png"
+ "takes/e01/s03/sh090/kf4.jpg": {
+  "mime": "image/jpeg",
+  "sha256": "03f29fc639b7feb0d17933b3d2fbbd2edede256fbb7fed419d4bd3d2e39d2114",
+  "size": 840953,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/03f29fc639b7feb0d17933b3d2fbbd2edede256fbb7fed419d4bd3d2e39d2114.jpg"
  },
- "takes/e01/s03/sh090/v4.mp4": {
+ "takes/e01/s03/sh090/v5.mp4": {
   "mime": "video/mp4",
-  "sha256": "52a15e0f62005dfffb48f15eda870a23b959ac4b6a716847bd3fcbb2d3c3b75d",
-  "size": 7196957,
-  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/52a15e0f62005dfffb48f15eda870a23b959ac4b6a716847bd3fcbb2d3c3b75d.mp4"
+  "sha256": "3a10f28c82bac5a12d148134954e4f0dce91b8707e685cb5eaacf3f82c68aaaf",
+  "size": 6922537,
+  "url": "https://storage.googleapis.com/vinci-dev-engram-backend-workloads/samples/lamp-oil/3a10f28c82bac5a12d148134954e4f0dce91b8707e685cb5eaacf3f82c68aaaf.mp4"
  }
 }

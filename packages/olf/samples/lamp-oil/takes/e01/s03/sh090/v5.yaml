@@ -1,0 +1,23 @@
+id: e01/s03/sh090/v5
+kind: video
+status: approved
+output: asset/3a10f28c82bac5a12d148134954e4f0dce91b8707e685cb5eaacf3f82c68aaaf
+extensions:
+  x-vinci:
+    run: d7ea699cbc5f4f59881ec7ecb8986d6f
+duration: 8.000s
+inputs_hash: sha256:5930666228db1fe70d99f5eb33a73d44cf64ac35832be245b155b59c67c61b82
+inputs:
+  first_frame: e01/s03/sh090/kf4
+provenance:
+  provider: local
+  model: local:ffmpeg:v1
+  parameters:
+    move: pull_out
+    amount: 0.4
+    ease: in_out
+    hold_end: 2
+  created: '2026-12-03T12:22:32Z'
+  cost:
+    amount: 0.0
+    currency: USD

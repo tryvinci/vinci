@@ -22,6 +22,9 @@
     "description": "A round glass room at the top of the tower. The great lamp and its ring lens stand at the centre. The sea on all sides.",
     "id": "loc/lamp-room",
     "name": "Lamp room",
+    "references": {
+      "background": "asset/c3ab68f6aa9d36fbb4c6f6be011f2f95d7f55cc3c17bbe45c3c83d621b4bacb2"
+    },
     "variant": "night"
   },
   "mood": "hushed, then warm",

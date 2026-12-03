@@ -242,6 +242,8 @@ export function ShowTop({
   onClose,
   onExport,
   exporting = false,
+  onCopy,
+  copying = false,
   switcher,
 }: {
   show: OlfShow | null;
@@ -252,6 +254,9 @@ export function ShowTop({
   /** A host packs the show in a worker job, then downloads it (COREPRODUC-699); local Export is a link. */
   onExport?: () => void;
   exporting?: boolean;
+  /** A host's read-only sample (COREPRODUC-818): Make a copy, in place of Export, on every page of the show. */
+  onCopy?: () => void;
+  copying?: boolean;
   /** The project switcher (COREPRODUC-702): on the open screen only, so a switch never leaves a show of another project open. */
   switcher?: ReactNode;
 }) {
@@ -263,6 +268,17 @@ export function ShowTop({
       </span>
     );
   }
+  const copy = onCopy ? (
+    <>
+      <span className="top-file" title="This is Vinci's sample show. It always shows the newest version, and nobody can change it.">
+        read-only sample
+      </span>
+      <button type="button" className="run olf-small" disabled={copying} onClick={onCopy} data-testid="sample-copy"
+        title="Make your own copy in this project, to edit and render it.">
+        {copying ? "Copying…" : "Make a copy"}
+      </button>
+    </>
+  ) : null;
   if (route.view === "shot" && show.shots[route.shot]) {
     const id = route.shot;
     const { prev, next } = neighbors(episodeOf(show, id), id);
@@ -279,6 +295,7 @@ export function ShowTop({
           {takesOf(show, id).some((take) => take.stale) ? <StalePill /> : null}
         </span>
         <span className="top-actions">
+          {copy}
           <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && onRoute({ view: "shot", shot: prev })} aria-label="Previous shot">
             ‹
           </button>
@@ -346,7 +363,9 @@ export function ShowTop({
           ↻
         </button>
         {/* Design "Share", named Export (COREPRODUC-699): the show as one .volf package (SPEC.md, Package). */}
-        {onExport ? (
+        {copy ? (
+          copy
+        ) : onExport ? (
           <OlfOnly path="/olf/package">
             <button
               type="button"
