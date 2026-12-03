@@ -4,12 +4,12 @@ synopsis: Mira brings the lamp oil up the cliff, and Tomas asks her to light the
 scenes: [e01/s01, e01/s02, e01/s03]
 cut:
   - { take: e01/s01/sh010/v1 }
-  - { take: e01/s01/sh020/v1 }
-  - { take: e01/s01/sh030/v1 }
+  - { take: e01/s01/sh020/v2 }
+  - { take: e01/s01/sh030/v2 }
   - { take: e01/s01/sh040/v1, audio: separate }
-  - { take: e01/s01/sh050/v1, audio: separate }
-  - { take: e01/s01/sh060/v1, audio: separate }
-  - { take: e01/s01/sh070/v1 }
-  - { take: e01/s03/sh010/v4, audio: separate }
+  - { take: e01/s01/sh050/v2, audio: separate }
+  - { take: e01/s01/sh060/v2, audio: separate }
+  - { take: e01/s01/sh070/v2 }
+  - { take: e01/s03/sh010/v5, audio: separate }
   - { take: e01/s03/sh050/v3 }
-  - { take: e01/s03/sh090/v4 }
+  - { take: e01/s03/sh090/v5 }

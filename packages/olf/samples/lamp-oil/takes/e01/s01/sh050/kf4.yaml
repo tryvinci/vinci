@@ -1,0 +1,24 @@
+id: e01/s01/sh050/kf4
+kind: keyframe
+status: approved
+output: asset/4f88d22e7107e5d5892538a9c2c8ce474d36c44b803a5e5da3a0e1eef36828de
+extensions:
+  x-vinci:
+    run: 017ea59e42734d769995e56d555dc275
+inputs_hash: sha256:9c3cf57945fe440678698008226cb54d5d827768f44825760f9b23c5b77313c2
+inputs:
+  references:
+  - asset/15af924ab240eae3ddbc1319c59018b3f77a27fb9daf8418b96214a6b30b96da
+  - asset/d1585a12ff4c30dfa1ff3e6a3dc332c9fc6029b8e93e33cb6ccb114a85b26124
+  - asset/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff
+provenance:
+  provider: wavespeed
+  model: wavespeed:seedream-4.5:2026-08
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. Over-the-shoulder shot: the back of Tomas's green cap and his oilskin shoulder fill frame right, close to the camera. Mira faces him at frame left, lifts the oil can a little and answers.\n\nReferences: Image 1 is Mira's model sheet, one person shown in several views: use it only for Mira's face, hair, build and clothing. Mira appears one time only, in this shot's pose; its background and its row of views are not copied. Image 2 is Tomas's model sheet, one person shown in several views: use it only for Tomas's face, hair, build and clothing. Tomas appears one time only, in this shot's pose; its background and its row of views are not copied. Image 3 shows the place: use it for the set and its light only.\n\nPeople and place: Exactly 2 people are in the picture, each one time only. Mira is at the left of the frame, turned toward frame right. Tomas is at the right of the frame, close to the camera, seen from behind: only the back of the head and the shoulders show. Mira: Young lighthouse keeper, about 17. Short dark-brown hair, amber eyes, a long red scarf, a navy duffle coat over a cream cable sweater, a brown plaid skirt, dark grey socks, brown lace-up boots. Tomas: The old lighthouse keeper, about 70. White beard, grey hair under a dark-green knitted cap, small round glasses, a brown scarf, a yellow-brown oilskin coat with dark-blue shoulder and elbow patches over a brown waistcoat with a watch chain, dark-blue trousers, black rubber boots, a brass lantern. Prop: A dented tin oil can with a long spout and a brass cap. Location: Cliff path, dusk. A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light. Build the real place from these words, with real materials and wear.\n\nCamera: Medium shot, 35mm lens. Over-the-shoulder shot. The back of Tomas's head and shoulder are at frame right, near the camera. Mira is at frame left and faces Tomas. From left to right: Mira, then Tomas, as on their side of the scene's line.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: cold wind, then quiet.\n\nKeep: Keep each person's face, hair and clothing as in their sheet, each person one time only, who stands on which side, and the light of the scene."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+  created: '2026-12-03T12:11:22Z'
+  cost:
+    amount: 0.04
+    currency: USD

@@ -1,0 +1,23 @@
+id: e01/s01/sh060/kf3
+kind: keyframe
+status: approved
+output: asset/220e301c864a33539b7210177dbac88c3cf827da749766daf86d3513530e4f90
+extensions:
+  x-vinci:
+    run: 67fe8cf5ce424c5bbe64b549f6d52e4c
+inputs_hash: sha256:35263ad8f2f173783260e4aea3993298fed4bb50522cd8d6d4c69492280a21b5
+inputs:
+  references:
+  - asset/d1585a12ff4c30dfa1ff3e6a3dc332c9fc6029b8e93e33cb6ccb114a85b26124
+  - asset/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff
+provenance:
+  provider: wavespeed
+  model: wavespeed:seedream-4.5:2026-08
+  prompt: "Goal: One 2D anime keyframe, a single still picture. It is the first frame of the shot: draw the moment the shot starts. Close-up of Tomas: his head and shoulders fill the frame. He looks toward frame left at Mira and speaks, kind and serious.\n\nReferences: Image 1 is Tomas's model sheet, one person shown in several views: use it only for Tomas's face, hair, build and clothing. Tomas appears one time only, in this shot's pose; its background and its row of views are not copied. Image 2 shows the place: use it for the set and its light only.\n\nPeople and place: Exactly 1 person is in the picture, one time only. Tomas is in the middle of the frame, close to the camera, turned toward frame left. Tomas: The old lighthouse keeper, about 70. White beard, grey hair under a dark-green knitted cap, small round glasses, a brown scarf, a yellow-brown oilskin coat with dark-blue shoulder and elbow patches over a brown waistcoat with a watch chain, dark-blue trousers, black rubber boots, a brass lantern. At the right of the frame, looking toward frame left. Location: Cliff path, dusk. A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light. Build the real place from these words, with real materials and wear.\n\nCamera: Close up shot, 50mm lens.\n\nLook: Style: medium 2D anime; palette #1d2b44, #f2b25c, #c9563c, #e9e2d0; grade blue dusk shadows, warm lamp light, soft contrast; grain none. Mood: cold wind, then quiet.\n\nKeep: Keep each person's face, hair and clothing as in their sheet, each person one time only, who stands on which side, and the light of the scene."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+  created: '2026-12-03T12:12:09Z'
+  cost:
+    amount: 0.04
+    currency: USD

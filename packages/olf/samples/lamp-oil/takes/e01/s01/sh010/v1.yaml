@@ -3,7 +3,7 @@ kind: video
 status: approved
 output: asset/a546e43095ef5b9d8fedad27dccd13a5f451788bb50f43f56b25ad785a6e3a13
 duration: 5.9s
-inputs_hash: sha256:874b23ec6386cb89e37b872c1c5c9fb91c3e976ad90654a1182a6616590850e1
+inputs_hash: sha256:93268fe694ed87f3214dcb64889873180ba2dfa7354e966451398075f64a3190
 inputs:
   first_frame: e01/s01/sh010/kf2
 provenance:
@@ -18,3 +18,4 @@ provenance:
   cost:
     amount: 0.33
     currency: USD
+kept_from: sha256:874b23ec6386cb89e37b872c1c5c9fb91c3e976ad90654a1182a6616590850e1

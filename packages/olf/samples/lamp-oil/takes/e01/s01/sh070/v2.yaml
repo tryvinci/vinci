@@ -1,0 +1,23 @@
+id: e01/s01/sh070/v2
+kind: video
+status: approved
+output: asset/ec03726f7b9a7c645eef0aecdbfa19446da6ee48d406a3d3036957fb6f0c48eb
+extensions:
+  x-vinci:
+    run: b16cfaac73d6470e8968a5fc86587293
+duration: 5.9s
+inputs_hash: sha256:9ebe3850e12b5aac87cacb9d319357793fbd231378de4d7a0664f48838939571
+inputs:
+  first_frame: e01/s01/sh070/kf6
+provenance:
+  provider: wavespeed
+  model: wavespeed:hailuo-2.3-fast-pro:2026-09
+  prompt: "Goal: Animate the first frame as one 2D anime shot. The action happens in the first 3 seconds. It is one single, unbroken take in the look of the first frame from the first frame to the last: no cut, dissolve, fade or change of style.\n\nFirst frame: The first frame is the shot's keyframe: keep its look, its framing, and the people, objects and place exactly as they are. Animate only the action below.\n\nCamera: One camera move only, at a steady speed: push in.\n\nAction: Close-up of Mira: her face and red scarf fill the frame against the deep blue dusk sky. She looks up toward frame right, at the tower out of frame, and decides. No building is in the picture. A slow, steady push toward Mira's eyes. Only the eyes move.\n\nMotion: Limited 2D anime animation: few movements, each one clean, and shapes, hands, faces and objects keep their form from frame to frame.\n\nKeep: Nothing appears that is not in the first frame unless the action brings it in. Every light that is off in the first frame stays off unless the action lights it. No text and no subtitles appear."
+  negative_prompt: text, watermark, extra limbs, extra fingers, painterly texture
+  parameters:
+    aspect_ratio: 16:9
+    duration: 6
+  created: '2026-12-03T12:26:36Z'
+  cost:
+    amount: 0.33
+    currency: USD

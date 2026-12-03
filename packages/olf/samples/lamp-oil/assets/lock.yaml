@@ -41,14 +41,6 @@ asset/1a139770d74498220df14cd88f3897e5f7ef5d0e148ae20eb0fe68a03827467b:
   license:
     owner: Vinci
     terms: CC-BY-4.0
-asset/ed94e5843d834be58a8e04ab4330e8517dc482183404e39857ce50a7b0e67e8e:
-  uri: takes/e01/s03/sh050/kf3.png
-  hash: sha256:ed94e5843d834be58a8e04ab4330e8517dc482183404e39857ce50a7b0e67e8e
-  type: image/png
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
 asset/ff1f50dd0c2be5e1f827f76b7aeb80d5cd0aaeb3fc83157404b7f68603985797:
   uri: takes/e01/s03/sh050/kf4.png
   hash: sha256:ff1f50dd0c2be5e1f827f76b7aeb80d5cd0aaeb3fc83157404b7f68603985797
@@ -65,22 +57,6 @@ asset/de1edc0c70a5111d4be5642b92eafdcd0143b3cb47a2122d6c7ce8854530818b:
   license:
     owner: Vinci
     terms: CC-BY-4.0
-asset/645ea0bf44355bbf0432ea55e71fede1d78abca5983a9d68affe5fa2fc8e32e0:
-  uri: takes/e01/s03/sh090/kf3.png
-  hash: sha256:645ea0bf44355bbf0432ea55e71fede1d78abca5983a9d68affe5fa2fc8e32e0
-  type: image/png
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/52a15e0f62005dfffb48f15eda870a23b959ac4b6a716847bd3fcbb2d3c3b75d:
-  uri: takes/e01/s03/sh090/v4.mp4
-  hash: sha256:52a15e0f62005dfffb48f15eda870a23b959ac4b6a716847bd3fcbb2d3c3b75d
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
 asset/a2af9664a0a4e2ecca4c1897318ff21dd947f56af4a56f2101f14fbbd31c4c3e:
   uri: storyboards/e01/s03/sh010.png
   hash: sha256:a2af9664a0a4e2ecca4c1897318ff21dd947f56af4a56f2101f14fbbd31c4c3e
@@ -92,22 +68,6 @@ asset/a2af9664a0a4e2ecca4c1897318ff21dd947f56af4a56f2101f14fbbd31c4c3e:
 asset/dfd3d394693c23047d0559c5955c40abc96085c5319bea5e3297d9932e5a44dc:
   uri: storyboards/e01/s03/sh010.mp4
   hash: sha256:dfd3d394693c23047d0559c5955c40abc96085c5319bea5e3297d9932e5a44dc
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/bda882c669f7b0da66a02648cdc12f86c4187b1f442e78d7bf272f3df16845d8:
-  uri: takes/e01/s03/sh010/kf2.jpg
-  hash: sha256:bda882c669f7b0da66a02648cdc12f86c4187b1f442e78d7bf272f3df16845d8
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/3c6ae829c068cc57acfebf2def9fb602f2d014f86ea16f87acc9a7e9ffb2ff9b:
-  uri: takes/e01/s03/sh010/v4.mp4
-  hash: sha256:3c6ae829c068cc57acfebf2def9fb602f2d014f86ea16f87acc9a7e9ffb2ff9b
   type: video/mp4
   source: generated
   license:
@@ -145,89 +105,9 @@ asset/13a4cf41d80035343cff85d515c3956b85d12d11288486b76e439ad8910c0be7:
   license:
     owner: Vinci
     terms: CC-BY-4.0
-asset/211be7ef9e3703b5ca4915341f0e6c3263d2ff09066a25b1f328d9562a615753:
-  uri: takes/e01/s01/sh070/v1.mp4
-  hash: sha256:211be7ef9e3703b5ca4915341f0e6c3263d2ff09066a25b1f328d9562a615753
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/2d79ed692378df6d845002c1608b6c56a133fe015a8588e5647ba27455b265ea:
-  uri: takes/e01/s01/sh050/v1.mp4
-  hash: sha256:2d79ed692378df6d845002c1608b6c56a133fe015a8588e5647ba27455b265ea
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
 asset/3f854920df0cc13af5a8a845461eab816123f0e75074f712a1401f0ae64dad98:
   uri: storyboards/e01/s01/sh030.mp4
   hash: sha256:3f854920df0cc13af5a8a845461eab816123f0e75074f712a1401f0ae64dad98
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/402199724ba551f53c027200fdf4a1fe2aaab092acee64be4c97f31f74b495d4:
-  uri: takes/e01/s01/sh030/kf2.jpg
-  hash: sha256:402199724ba551f53c027200fdf4a1fe2aaab092acee64be4c97f31f74b495d4
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/489d4d0af3cfe28e8a81d57eeacaaf644f9cf65e4816f257be2e8fb1addb34be:
-  uri: takes/e01/s02/sh010/kf1.jpg
-  hash: sha256:489d4d0af3cfe28e8a81d57eeacaaf644f9cf65e4816f257be2e8fb1addb34be
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/5842ba16a473fbda285d00dd6607c56dcdda121531858840d53df613dcd43649:
-  uri: takes/e01/s01/sh070/kf4.jpg
-  hash: sha256:5842ba16a473fbda285d00dd6607c56dcdda121531858840d53df613dcd43649
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/5a5fb86be35e28cfdb5b7f048b7a4c5b9c390e6080173c4d3d64b462da5fb85b:
-  uri: takes/e01/s02/sh020/kf1.jpg
-  hash: sha256:5a5fb86be35e28cfdb5b7f048b7a4c5b9c390e6080173c4d3d64b462da5fb85b
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/612562f7cdbca6482313d0f720ce594a1a47e707eb781a51203833a4ddac6d8d:
-  uri: takes/e01/s01/sh060/v1.mp4
-  hash: sha256:612562f7cdbca6482313d0f720ce594a1a47e707eb781a51203833a4ddac6d8d
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/746fee75dc9d9f442f7080bf75181d46de25c3f7faea0527506210b0158fd31d:
-  uri: takes/e01/s01/sh060/kf2.jpg
-  hash: sha256:746fee75dc9d9f442f7080bf75181d46de25c3f7faea0527506210b0158fd31d
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/747d1396a17a2689557fae8bd1d5e0b9964f7acd05c71a4d6cb6d6dccf345a18:
-  uri: takes/e01/s01/sh020/kf3.jpg
-  hash: sha256:747d1396a17a2689557fae8bd1d5e0b9964f7acd05c71a4d6cb6d6dccf345a18
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/865d32642da2ac30abad808b5e23ade1fe3436c7782bff27a1399c92079e9cb5:
-  uri: takes/e01/s01/sh020/v1.mp4
-  hash: sha256:865d32642da2ac30abad808b5e23ade1fe3436c7782bff27a1399c92079e9cb5
   type: video/mp4
   source: generated
   license:
@@ -257,22 +137,6 @@ asset/b7ef6a5e5221a8d02bff552dcbfd08c77192ea3754dbd807079ad4b98faabcb7:
   license:
     owner: Vinci
     terms: CC-BY-4.0
-asset/b8da7696a98bf0117532d4d2b0eba88480b724e28d4d66017a3edb3d06eaed45:
-  uri: takes/e01/s01/sh050/kf3.jpg
-  hash: sha256:b8da7696a98bf0117532d4d2b0eba88480b724e28d4d66017a3edb3d06eaed45
-  type: image/jpeg
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
-asset/ce16eb29f1ac911a79a085d80e1e62f929c7f69d734ad4df3ff84aa2178f5ab0:
-  uri: takes/e01/s01/sh030/v1.mp4
-  hash: sha256:ce16eb29f1ac911a79a085d80e1e62f929c7f69d734ad4df3ff84aa2178f5ab0
-  type: video/mp4
-  source: generated
-  license:
-    owner: Vinci
-    terms: CC-BY-4.0
 asset/d8e654c25dc19d798e1e7af68e8771de76a11b49d0a1fa9115efee7a1589fe40:
   uri: takes/e01/s01/sh060/a1.wav
   hash: sha256:d8e654c25dc19d798e1e7af68e8771de76a11b49d0a1fa9115efee7a1589fe40
@@ -285,6 +149,172 @@ asset/eeac745b1b242e7914712db7d19506cee41feee8460851e35d2a5c05a23cdef7:
   uri: storyboards/e01/s01/sh030.png
   hash: sha256:eeac745b1b242e7914712db7d19506cee41feee8460851e35d2a5c05a23cdef7
   type: image/png
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff:
+  uri: bible/locations/cliff-path/background.png
+  hash: sha256:9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff
+  type: image/png
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+  extensions:
+    wavespeed:
+      provider: wavespeed
+      model: bytedance/seedream-v4.5/edit
+      from: e01/s01/sh010/kf2
+asset/3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081:
+  uri: bible/locations/lighthouse-stair/background.png
+  hash: sha256:3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081
+  type: image/png
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+  extensions:
+    wavespeed:
+      provider: wavespeed
+      model: bytedance/seedream-v4.5
+asset/c3ab68f6aa9d36fbb4c6f6be011f2f95d7f55cc3c17bbe45c3c83d621b4bacb2:
+  uri: bible/locations/lamp-room/background.png
+  hash: sha256:c3ab68f6aa9d36fbb4c6f6be011f2f95d7f55cc3c17bbe45c3c83d621b4bacb2
+  type: image/png
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+  extensions:
+    wavespeed:
+      provider: wavespeed
+      model: bytedance/seedream-v4.5/edit
+      from: bible/props/great-lamp/ref.png
+asset/1de9f341843b227c9e2c191ff28b6c68ed0667c6f88d74d2f9db688ddfce5cb4:
+  uri: takes/e01/s01/sh020/kf4.jpg
+  hash: sha256:1de9f341843b227c9e2c191ff28b6c68ed0667c6f88d74d2f9db688ddfce5cb4
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/13c4d505a23d9d8605059dcd0f063cb00f61ceed329f66cd14c825bfa170f7ee:
+  uri: takes/e01/s01/sh030/kf3.jpg
+  hash: sha256:13c4d505a23d9d8605059dcd0f063cb00f61ceed329f66cd14c825bfa170f7ee
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/4f88d22e7107e5d5892538a9c2c8ce474d36c44b803a5e5da3a0e1eef36828de:
+  uri: takes/e01/s01/sh050/kf4.jpg
+  hash: sha256:4f88d22e7107e5d5892538a9c2c8ce474d36c44b803a5e5da3a0e1eef36828de
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/220e301c864a33539b7210177dbac88c3cf827da749766daf86d3513530e4f90:
+  uri: takes/e01/s01/sh060/kf3.jpg
+  hash: sha256:220e301c864a33539b7210177dbac88c3cf827da749766daf86d3513530e4f90
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/0039a933c31deab6126dd7cca9b26866b6b3c382eb245c93b00639fc88455dda:
+  uri: takes/e01/s02/sh010/kf2.jpg
+  hash: sha256:0039a933c31deab6126dd7cca9b26866b6b3c382eb245c93b00639fc88455dda
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/bc0bcc2f5722d53b4b979a769d668057643ef17da18ba5ff058e3a2f18bded08:
+  uri: takes/e01/s02/sh020/kf2.jpg
+  hash: sha256:bc0bcc2f5722d53b4b979a769d668057643ef17da18ba5ff058e3a2f18bded08
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/1f5ebe9bdcd845a20459ac66a17b9609f8383855447b488d7a1fc90174e952a2:
+  uri: takes/e01/s03/sh010/kf3.jpg
+  hash: sha256:1f5ebe9bdcd845a20459ac66a17b9609f8383855447b488d7a1fc90174e952a2
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/03f29fc639b7feb0d17933b3d2fbbd2edede256fbb7fed419d4bd3d2e39d2114:
+  uri: takes/e01/s03/sh090/kf4.jpg
+  hash: sha256:03f29fc639b7feb0d17933b3d2fbbd2edede256fbb7fed419d4bd3d2e39d2114
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/bc47e8a533699805478d5d9ddcc1f9decfac2360675e5797962d279b132fd93a:
+  uri: takes/e01/s01/sh070/kf6.jpg
+  hash: sha256:bc47e8a533699805478d5d9ddcc1f9decfac2360675e5797962d279b132fd93a
+  type: image/jpeg
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/3a10f28c82bac5a12d148134954e4f0dce91b8707e685cb5eaacf3f82c68aaaf:
+  uri: takes/e01/s03/sh090/v5.mp4
+  hash: sha256:3a10f28c82bac5a12d148134954e4f0dce91b8707e685cb5eaacf3f82c68aaaf
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/f28328bdd2ea452b074e82a0c07b32a2f6ed5891f2e08dd0bf7141785fb5ff3d:
+  uri: takes/e01/s01/sh020/v2.mp4
+  hash: sha256:f28328bdd2ea452b074e82a0c07b32a2f6ed5891f2e08dd0bf7141785fb5ff3d
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/d040627ebd28b135b6645a4b3277d38799bcae9804ff78313f0bd74503f18fad:
+  uri: takes/e01/s01/sh050/v2.mp4
+  hash: sha256:d040627ebd28b135b6645a4b3277d38799bcae9804ff78313f0bd74503f18fad
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/3277c043743ba060fb640cdef57e062cb2f6370799c7850ee41ea05d7c4d71e0:
+  uri: takes/e01/s01/sh060/v2.mp4
+  hash: sha256:3277c043743ba060fb640cdef57e062cb2f6370799c7850ee41ea05d7c4d71e0
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/ec03726f7b9a7c645eef0aecdbfa19446da6ee48d406a3d3036957fb6f0c48eb:
+  uri: takes/e01/s01/sh070/v2.mp4
+  hash: sha256:ec03726f7b9a7c645eef0aecdbfa19446da6ee48d406a3d3036957fb6f0c48eb
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/0c20b139714a9c37ef95b9a72d58351f102746cc08138b8cfdf208ee2d553218:
+  uri: takes/e01/s01/sh030/v2.mp4
+  hash: sha256:0c20b139714a9c37ef95b9a72d58351f102746cc08138b8cfdf208ee2d553218
+  type: video/mp4
+  source: generated
+  license:
+    owner: Vinci
+    terms: CC-BY-4.0
+asset/e50bc3b2e2a0598d9827a4591817cfece1488629a2e46a29ec6c75bb36e6b319:
+  uri: takes/e01/s03/sh010/v5.mp4
+  hash: sha256:e50bc3b2e2a0598d9827a4591817cfece1488629a2e46a29ec6c75bb36e6b319
+  type: video/mp4
   source: generated
   license:
     owner: Vinci

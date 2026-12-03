@@ -1,0 +1,77 @@
+{
+  "blocking": {
+    "char/mira": "higher on the stair, at frame left",
+    "char/tomas": "lower on the stair, at frame right, the lantern raised"
+  },
+  "camera": {
+    "angle": "low",
+    "framing": "wide",
+    "lens": "24mm"
+  },
+  "characters": [
+    {
+      "description": "Young lighthouse keeper, about 17. Short dark-brown hair, amber eyes, a long red scarf, a navy duffle coat over a cream cable sweater, a brown plaid skirt, dark grey socks, brown lace-up boots.\n",
+      "id": "char/mira",
+      "name": "Mira",
+      "sheet": "asset/15af924ab240eae3ddbc1319c59018b3f77a27fb9daf8418b96214a6b30b96da"
+    },
+    {
+      "description": "The old lighthouse keeper, about 70. White beard, grey hair under a dark-green knitted cap, small round glasses, a brown scarf, a yellow-brown oilskin coat with dark-blue shoulder and elbow patches over a brown waistcoat with a watch chain, dark-blue trousers, black rubber boots, a brass lantern.\n",
+      "id": "char/tomas",
+      "name": "Tomas",
+      "sheet": "asset/d1585a12ff4c30dfa1ff3e6a3dc332c9fc6029b8e93e33cb6ccb114a85b26124"
+    }
+  ],
+  "defaults": {
+    "aspect": "16:9",
+    "fps": 24,
+    "resolution": "1920x1080"
+  },
+  "description": "Seen from below, Mira climbs the iron spiral stair with the oil can in both hands. Tomas follows a few steps behind her with the lit lantern, and its warm light moves on the stone walls.",
+  "heading": "INT. LIGHTHOUSE STAIR - NIGHT",
+  "id": "e01/s02/sh010",
+  "location": {
+    "description": "An iron spiral stair inside the white tower. Small round windows, a brass rail, stone walls.",
+    "id": "loc/lighthouse-stair",
+    "name": "Lighthouse stair",
+    "references": {
+      "background": "asset/3b36266ef31622b118d631e13dd6236a12c6b43fec9012cb9b2a0eda080b7081"
+    },
+    "variant": "night"
+  },
+  "mood": "hushed",
+  "props": [
+    {
+      "description": "A dented tin oil can with a long spout and a brass cap.",
+      "id": "prop/oil-can"
+    }
+  ],
+  "script": "Mira climbs the iron spiral stair with the oil can. Tomas follows with the lantern.\nThe moon shines through a small round window in the stone wall.\n",
+  "style": {
+    "id": "style/main",
+    "lenses": [
+      "24mm",
+      "35mm",
+      "50mm",
+      "85mm"
+    ],
+    "look": {
+      "grade": "blue dusk shadows, warm lamp light, soft contrast",
+      "grain": "none",
+      "medium": "2D anime",
+      "palette": [
+        "#1d2b44",
+        "#f2b25c",
+        "#c9563c",
+        "#e9e2d0"
+      ]
+    },
+    "negative": [
+      "text",
+      "watermark",
+      "extra limbs",
+      "extra fingers",
+      "painterly texture"
+    ]
+  }
+}

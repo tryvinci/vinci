@@ -32,6 +32,9 @@
     "description": "A narrow path up a grassy cliff to a white lighthouse. A low stone wall, a wooden gate, the sea below. The lighthouse is not lit yet - its glass lamp room at the top of the tower is black and empty of light.",
     "id": "loc/cliff-path",
     "name": "Cliff path",
+    "references": {
+      "background": "asset/9a167e6995f9e1fbd0f11f03cec125dbc84eb6f2c575f884054c9f05e5c0a0ff"
+    },
     "variant": "dusk"
   },
   "mood": "cold wind, then quiet",
