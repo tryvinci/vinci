@@ -929,7 +929,7 @@ export function guideStep(show: OlfShow | null, route: ShowRoute, creating: bool
   }
   if (!takesOf(show, shot, "keyframe").length) {
     if (stage && !show.shots[shot].storyboard) {
-      return step(6, "Shot", "Stage the shot in 3D", "Describe the scene and click Build the scene: each character becomes a colored pin in a 3D set, seen through this shot's camera. Pick the try you like, then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-request", "shot-step-stage"], { dim: false });
+      return step(6, "Shot", "Stage the shot in 3D", "Click Copy prompt and paste it in your agent (Claude Code, any chat). Drop the HTML file it makes on the stage: each character becomes a colored pin in a 3D set, seen through this shot's camera. Then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-empty", "shot-step-stage"], { dim: false, tip: "Open the HTML file to see the scene before you drop it." });
     }
     return step(6 + x, "Shot", "Draw a keyframe", `A keyframe is the still that gives the video its look${stage ? ". It follows your 3D layout" : ""}. The price is on the button.`, ["render-keyframe", "shot-step-keyframe"], { tip: "Set Keyframes per draw to 2 or more to compare takes side by side." });
   }

@@ -698,7 +698,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    * same place. The sample itself stays read-only, so a later update of it reaches everyone.
    */
   async function copySample() {
-    if (!show) return;
+    if (!show || copying) return; // one copy at a time: the Stage card's button stays enabled (CodeRabbit on #858)
     setCopying(true);
     const from = show.path;
     try {
@@ -1004,6 +1004,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onCamerawork={(template) => author("POST", "/camerawork", { shot: shotId, template })}
             onExplain={(take) => olf<OlfStaleCause>(`/stale?path=${encodeURIComponent(show.path)}&take=${encodeURIComponent(take)}`)}
             onKeep={(take) => void author("POST", "/keep", { take }, () => `Kept ${takeName(take)}: it is fresh until an input changes again`)}
+            onCopy={show.read_only ? () => void copySample() : undefined}
             onStoryboard={(draw, n, pin) =>
               draw().then(
                 (drawn) => {

@@ -3,9 +3,10 @@ shot, read its answer, and use a try as a shot's keyframe layout.
 
 A request goes to a scene (``e02/s03``: build its room) or to a shot (``e02/s03/sh014``: stage
 it in the scene's room; a scene with no room yet gets the room and the shot in one answer).
-The model answers with a scene description in JSON (``vinci_olf.scene``); it never writes
-code. The same prompt runs on any text model, or is copied for the person's own agent, and a
-pasted answer is read the same way.
+The model answers with a scene description in JSON (``vinci_olf.scene``); Vinci never runs code
+a model wrote. The Studio copies the prompt for the person's own agent (``agent_prompt``): the
+agent answers with one HTML file that shows the scene, with the JSON inside it, and ``parse``
+reads only that JSON. The API still runs the same prompt on a text model (JSON only).
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ STAGING = ("camera", "cast", "groups", "props")  # what a shot try holds beside 
 # staged a try in (CodeRabbit on #725). Saves take milliseconds; the model call is outside.
 _SAVING = threading.Lock()
 
+JSON_ONLY = "Answer with one JSON object and nothing else."
 PIECE = (
     '{ "name": "desk", "shape": "box|cylinder|cone|sphere|plane|rock", '
     '"size": [width, height, depth], "at": [x, y, z], "turn": degrees }'
@@ -64,7 +66,16 @@ RULES = (
     "Metres; y is up and the floor is y = 0. A piece's `at` is the centre of its bottom, so "
     "`y` 0 stands on the floor and a lamp on a 0.5 m base has `y` 0.5. Use only basic shapes; "
     "give each piece a short `name`. No colors, no lights, no materials: the look comes from "
-    "the show's references. Answer with one JSON object and nothing else."
+    "the show's references. " + JSON_ONLY
+)
+# The person's own agent answers with an HTML file they can open and look at (``agent_prompt``).
+AGENT = (
+    "Answer with one self-contained HTML file named {name}.html that shows the scene, so the "
+    "person can open it and look: three.js from a CDN, plain gray shapes, each person a simple "
+    "1.7 m figure labeled with their slot, seen from the camera. Put the JSON object in that "
+    'file in <script type="application/json" id="vinci-scene"></script>: Vinci reads only that '
+    "JSON, and builds the scene itself. With file tools, save the file and say where; in a chat, "
+    "reply with the whole file."
 )
 ROOM_SYSTEM = (
     "You build the 3D set of one scene of an animated show, as a list of set pieces. "
@@ -92,6 +103,11 @@ SHOT_SYSTEM = (
     "only. " + RULES
 )
 BOTH = 'The scene has no set yet: add "set": [' + PIECE + "] to the same object, built first. "
+# With no notes (the Studio's one-click Copy prompt), the words of the show say what to build.
+NO_NOTES = {
+    "scene": "Build the room that the words above describe.",
+    "shot": "Stage the shot as its description and the script above say.",
+}
 
 
 def prompt_for(
@@ -102,17 +118,18 @@ def prompt_for(
     Args:
         p: The loaded project.
         target: A scene (build its room) or a shot (stage it).
-        request: What the person asks for.
+        request: What the person asks for; empty: the words of the show say it (``NO_NOTES``).
         room: The room version to stage the shot in; the newest when None.
         base: A try of the shot to start from (the compare screen's "change for a new try").
 
     Raises:
-        OlfError: The scene or the shot is missing, or the request is empty.
+        OlfError: The scene or the shot is missing, or the request is over 2,000 characters.
     """
     request = " ".join(str(request or "").split())
-    if not request or len(request) > 2000:
+    if len(request) > 2000:
         raise OlfError("describe the scene in one or a few sentences (at most 2,000 characters)")
     kind = p.kind(target)
+    request = request or NO_NOTES.get(kind, "")
     if kind == "scene" and target in p.docs:
         return ROOM_SYSTEM, _scene_words(p, target) + f"\n\nThe person wants:\n{request}"
     if kind != "shot" or target not in p.docs:
@@ -218,11 +235,30 @@ def build(
     from vinci_olf.script import ask
 
     system, prompt = prompt_for(p, target, request, room, base)
+    if run.get("copy"):  # the person's own agent: no model runs, $0
+        return {"prompt": agent_prompt(system, prompt, target), "text": None}
     out = ask(prompt, system, mock_reply=json.dumps(_demo(p, target)), **run)
     if out.get("text") is None:  # a copied prompt, or a dry run for the price
         return out
     model = str(((out.get("plan") or [{}])[0] or {}).get("model") or "")
     return out | answer_or_error(p, target, out["text"], request=request, model=model, room=room)
+
+
+def agent_prompt(system: str, prompt: str, target: str) -> str:
+    """The whole scene lab prompt for the person's own agent (Claude Code, any chat).
+
+    The JSON-only rule becomes ``AGENT``: one HTML file that shows the scene, with the scene
+    description in its ``vinci-scene`` tag. The person can open the file to look before they
+    paste it back; ``parse`` reads only the JSON, so no code from the answer runs.
+
+    Args:
+        system: ``prompt_for``'s system text.
+        prompt: ``prompt_for``'s prompt.
+        target: The scene or shot, for the file name (``e02-s03-sh014.html``).
+    """
+    text = system.replace(JSON_ONLY, AGENT.format(name=target.replace("/", "-")))
+    log.info("scene lab: copied the agent prompt for %s (%d characters)", target, len(prompt))
+    return f"{text}\n\n---\n\n{prompt}"
 
 
 def answer_or_error(p: Project, target: str, text: str, **saving: Any) -> dict[str, Any]:
@@ -339,19 +375,32 @@ def keep_room(
 
 
 def parse(text: str) -> dict[str, Any]:
-    """The JSON object of an answer: a fenced block, or the outermost braces.
+    """The JSON object of an answer: the ``vinci-scene`` tag of an agent's HTML file
+    (``agent_prompt``), else a fenced block, else the outermost braces.
 
     Raises:
         OlfError: No JSON object, with the line and the reason.
     """
-    fenced = re.search(r"```(?:json)?\s*(.*?)```", str(text or ""), re.S)
-    body = fenced.group(1) if fenced else str(text or "")
+    text = str(text or "")
+    # Exactly id="vinci-scene", also in case: not data-id, not vinci-scene-preview, not
+    # VINCI-SCENE (PR-Agent, CodeRabbit on #858). Tag and attribute names ignore case.
+    tag = re.search(
+        r"(?i:<script\b[^>]*?(?<![\w-])id\s*=\s*)[\"']?vinci-scene(?=[\"'\s>])[^>]*>(.*?)(?i:</script\s*>)",
+        text,
+        re.S,
+    )
+    fenced = tag or re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    body = fenced.group(1) if fenced else text
+    # An HTML file without the tag is refused; JSON, bare or fenced, may hold "<html" in a string.
+    if not tag and not body.lstrip().startswith("{") and re.search(r"<html|<!doctype", body, re.I):
+        raise OlfError('the HTML file has no <script type="application/json" id="vinci-scene"> tag')
     if not fenced and "{" in body and "}" in body[body.index("{") :]:  # else: not JSON, below
         body = body[body.index("{") : body.rindex("}") + 1]
     try:
         data = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise OlfError(f"the answer is not JSON: line {exc.lineno}: {exc.msg}") from exc
+        where = "the vinci-scene tag of the HTML file" if tag else "the answer"
+        raise OlfError(f"{where} is not JSON: line {exc.lineno}: {exc.msg}") from exc
     if not isinstance(data, dict):
         raise OlfError("the answer is not one JSON object")
     return data

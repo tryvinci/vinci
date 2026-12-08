@@ -905,7 +905,12 @@
 .scene-lab-view { position: relative; overflow: hidden; border-radius: var(--radius-lg); border: 1px solid var(--glass-line); background: var(--media); }
 .scene-lab-view canvas { display: block; width: 100%; height: 100%; }
 .scene-lab-tools { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
-.scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]) { background: rgb(8 10 12 / 0.55); }
+/* Chips over the 3D view: light text on a dark glass in both themes (the light theme's dim text was unreadable there). */
+.scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]),
+.scene-lab-play { background: rgb(8 10 12 / 0.55); color: rgb(255 255 255 / 0.88); border-color: rgb(255 255 255 / 0.16); }
+.scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]):hover,
+.scene-lab-play:hover { color: #fff; border-color: rgb(255 255 255 / 0.4); }
+.scene-lab-tools option { color: initial; }
 .scene-lab-tries { flex-wrap: wrap; }
 .scene-lab-issues { margin: 0; padding-left: 26px; }
 .scene-lab-from { display: grid; gap: 3px; color: var(--dim); }
@@ -913,6 +918,15 @@
 .scene-lab-pin { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
 .scene-lab-pin i { width: 9px; height: 9px; border-radius: 50%; }
 .scene-lab-use { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+/* The build steps (COREPRODUC-829): copy the prompt, drop the HTML file. The empty stage shows them in a card. */
+.scene-lab-steps { display: grid; gap: 14px; }
+.scene-lab-start { display: grid; gap: 10px; align-content: start; padding: 22px; }
+.scene-lab-start h3 { margin: 0; }
+.scene-lab-notes summary { cursor: pointer; color: var(--dim); }
+.scene-lab-notes textarea { margin-top: 6px; }
+.scene-lab-drop { display: grid; gap: 4px; place-items: center; text-align: center; padding: 22px 16px; border: 1.5px dashed var(--line); border-radius: var(--radius-lg); cursor: pointer; }
+.scene-lab-drop:hover, .scene-lab-drop.is-over { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 8%, transparent); }
+.scene-lab-fix { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0 -16px; }
 /* The scene lab's other screens (COREPRODUC-723) open full screen over the Studio. */
 .scene-lab.is-full { position: fixed; inset: 0; z-index: 60; margin: 0; overflow: auto; border-radius: 0; align-content: start; background: var(--bg); }
 .scene-lab-head-tools .scene-lab-tools { position: static; }

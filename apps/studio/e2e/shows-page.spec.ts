@@ -964,20 +964,59 @@ test.describe("Shows (OLF movie engine)", () => {
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("shot-step-stage").click();
 
-    // A try pasted from the person's own agent ($0): one person walks 1 m to the right.
+    // The empty stage is the two build steps; the tries, the tools and the camera fields wait for the first try.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const start = shot.getByTestId("scene-lab-empty");
+    await expect(start).toContainText("Stage this shot in 3D");
+    await expect(shot.getByTestId("scene-lab-model")).toHaveCount(0); // no built-in model
+    await expect(shot.getByTestId("scene-lab-tries")).toHaveCount(0);
+    await expect(shot.getByTestId("scene-lab-open-room")).toHaveCount(0);
+    await expect(shot.getByTestId("shot-camera")).toHaveCount(0);
+    await shot.getByTestId("scene-lab-edit-camera").click(); // the camera fields on request
+    await expect(shot.getByTestId("shot-camera")).toBeVisible();
+    // 1 · Copy prompt works in one click: no notes, the shot's own words say what to stage ($0).
+    await start.getByTestId("scene-lab-build").click();
+    await expect(start.getByTestId("scene-lab-copied")).toBeVisible();
+    const prompt = await page.evaluate(() => navigator.clipboard.readText());
+    expect(prompt).toContain('<script type="application/json" id="vinci-scene">');
+    expect(prompt).toContain("e02-s03-sh014.html");
+    expect(prompt).toContain("Stage the shot as its description and the script above say.");
+    // 2 · ⌘V anywhere on the page saves the agent's answer at once (the bare JSON works too): one person walks 1 m to the right.
     const answer = {
       set: [{ name: "table", shape: "box", size: [1.2, 0.75, 0.8], at: [1.5, 0, -1], turn: 30 }],
       camera: { at: [0, 1.6, 6], looks_at: [0, 1.2, 0] },
       cast: [{ slot, at: [0, 0, 0], end: { at: [1, 0, 0] } }],
     };
-    await shot.getByTestId("scene-lab-paste").click();
-    await shot.getByTestId("scene-lab-answer").fill(JSON.stringify(answer));
-    await shot.getByRole("button", { name: "Save as a try" }).click();
+    const pasteText = (text: string) =>
+      page.evaluate((t) => {
+        const data = new DataTransfer();
+        data.setData("text/plain", t);
+        document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+      }, text);
+    await pasteText(JSON.stringify(answer));
     await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1);
-    // A new try starts from the picked try by default; Paste stays on screen A.
+    await expect(start).toHaveCount(0); // the scene fills the stage
+    // With a try, the right column's one job is Use; the build steps wait behind + New try.
+    await expect(shot.getByTestId("scene-lab-use-try")).toBeVisible();
+    await expect(shot.getByTestId("scene-lab-build")).toHaveCount(0);
+    // A warning has Copy fix prompt: it copies the warnings as the notes and opens the build steps on try 1.
+    await expect(shot.getByTestId("scene-lab-issues")).toBeVisible();
+    await shot.getByTestId("scene-lab-fix").click();
+    await expect(shot.getByTestId("scene-lab-copied")).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Fix these problems of try 1, and change nothing else:");
     await expect(shot.getByTestId("scene-lab-from-current")).toBeChecked();
     await expect(shot.locator("label.olf-check")).toHaveText("Start from try 1");
-    await expect(shot.getByTestId("scene-lab-paste")).toBeVisible();
+    await expect(shot.getByTestId("scene-lab-drop")).toBeVisible();
+    // Drop the agent's HTML file: Vinci reads its vinci-scene JSON, saves try 2 in try 1's room, and the build steps close.
+    const html = `<!doctype html><html><body><script type="application/json" id="vinci-scene">${JSON.stringify(answer)}</script><script>const preview = {};</script></body></html>`;
+    const files = await page.evaluateHandle((text) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], "e02-s03-sh014.html", { type: "text/html" }));
+      return data;
+    }, html);
+    await shot.getByTestId("scene-lab-drop").dispatchEvent("drop", { dataTransfer: files });
+    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(2);
+    await expect(shot.getByTestId("scene-lab-drop")).toHaveCount(0);
     await expect(shot.getByRole("button", { name: "Play" })).toBeVisible(); // a walk plays
 
     // The camera fields in the stage's side panel: a pan has a direction; Render is here too.
@@ -999,6 +1038,12 @@ test.describe("Shows (OLF movie engine)", () => {
     const lab = page.getByTestId("scene-lab-motion");
     const plan = lab.getByTestId("scene-lab-plan");
     await expect(plan).toBeVisible();
+    // A hand-edit screen has no build steps: ⌘V of an answer there saves nothing (PR-Agent on #858).
+    let pastes = 0;
+    page.on("request", (req) => void (req.url().includes("/olf/scene/paste") && pastes++));
+    await pasteText(JSON.stringify(answer));
+    await page.waitForTimeout(300);
+    expect(pastes).toBe(0);
     await expect(lab.getByTestId("scene-lab-walk-speed")).toHaveText("1.00 m · 0.25 m/s"); // 1 m in 4 s
     await lab.getByLabel("Start (s)").fill("2");
     await expect(lab.getByTestId("scene-lab-walk-speed")).toHaveText("1.00 m · 0.50 m/s");
@@ -1013,7 +1058,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(lab.getByTestId("scene-lab-walk-speed")).not.toHaveText("1.00 m · 0.50 m/s"); // a longer walk now
     await page.screenshot({ path: path.join(shots, "shows_stage_floor_plan.png") });
     await lab.getByTestId("scene-lab-save").click();
-    await expect(lab.locator("h3")).toContainText("try 2"); // the edit is a new try; try 1 stays
+    await expect(lab.locator("h3")).toContainText("try 3"); // the edit is a new try; tries 1 and 2 stay
     expect(errors).toEqual([]);
   });
 
@@ -1373,10 +1418,22 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(guide).toContainText("Stage the shot in 3D");
     await expect(shot.getByTestId("pill-frame")).toBeVisible(); // before the stage: the flat 2D pills
     await shot.getByTestId("shot-step-stage").click();
-    await shot.getByTestId("scene-lab-request").fill("Mira kneels by the open floorboard in the lamp room, a brass key in her right hand.");
+    // The empty stage is the build card: the ring goes around it, and the guide card sits beside it.
+    await ringOn(shot.getByTestId("scene-lab-empty"));
     await snap("shows_guide_06_stage");
+    // Copy the prompt to the agent (one click), then choose the HTML file it made: Vinci reads only its vinci-scene JSON.
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await shot.getByTestId("scene-lab-build").click();
-    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1, { timeout: 60_000 });
+    await expect(shot.getByTestId("scene-lab-copied")).toBeVisible();
+    const project = await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(sample)}`)).json();
+    const scene = {
+      set: [{ name: "floorboard", shape: "box", size: [1, 0.05, 0.6], at: [0.6, 0, -0.4] }],
+      camera: { at: [0, 1.6, 6], looks_at: [0, 1.2, 0] },
+      cast: [{ slot: String(project.shots["e02/s03/sh014"].pills.start[0].slot), at: [0, 0, 0], faces: "camera" }],
+    };
+    const html = `<!doctype html><html><body><script type="application/json" id="vinci-scene">${JSON.stringify(scene)}</script><script type="module">const preview = { three: true };</script></body></html>`;
+    await shot.getByTestId("scene-lab-file").setInputFiles({ name: "e02-s03-sh014.html", mimeType: "text/html", buffer: Buffer.from(html) });
+    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1, { timeout: 60_000 }); // saved at once
     await ringOn(shot.getByTestId("scene-lab-use-try"));
     await snap("shows_guide_06_stage_use");
     await shot.getByTestId("scene-lab-use-try").click();
