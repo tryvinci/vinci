@@ -7,7 +7,7 @@ const PNG = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch
 const PNG2 = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch/bible/characters/mira/sheet.png");
 
 async function boot(page: Page, hash = "") {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   // A new project per test: the board and the feeds live on the daemon (COREPRODUC-702), which every
   // test of this file shares, so a test would otherwise see the nodes and runs of the ones before it.
   const made = await page.request.post("/vinci-api/projects", { data: { name: `e2e ${test.info().title.slice(0, 60)}` } });
@@ -620,7 +620,7 @@ const HOST = {
 };
 
 async function openHosted(page: Page, hash = "") {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
     const res = await route.fetch();
     await route.fulfill({ response: res, json: { ...(await res.json()), host: HOST } });
@@ -674,7 +674,7 @@ test.describe("Production crawl fixes on a host", () => {
       mcp_magnific: { display_name: "Magnific", configured: true, auth_state: "connected" },
     };
     const host = { ...HOST, keys: ["wavespeed", "mcp_higgsfield", "mcp_magnific"] };
-    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
     await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
       const res = await route.fetch();
       const body = await res.json();
@@ -769,7 +769,7 @@ test.describe("Refused and failed runs on a host (COREPRODUC-692)", () => {
   const REFUSED = "Magnific refused the request: not enough credits. Vinci charged nothing.";
 
   async function openWithCredits(page: Page, hash = "") {
-    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
     await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
       const res = await route.fetch();
       const host = { ...HOST, links: [...HOST.links, { title: "Credits", href: "/dashboard/pricing" }] };

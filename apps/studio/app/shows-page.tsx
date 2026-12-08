@@ -47,6 +47,7 @@ import { OlfOnly } from "./shows-parts";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
+import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
 import { NewShow } from "./shows-setup";
 import { ShotView } from "./shows-shot";
 import { ShotsTable, StoryboardView } from "./shows-storyboard";
@@ -847,6 +848,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           )
         : null}
       {node}
+      {available ? <ShowsGuide show={show} route={route} creating={creating} loading={loading} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1149,6 +1151,10 @@ function OpenShow({
           }}
         />
       </OlfOnly>
+      {/* Opens the Shows guide again from step 1, also after Skip guide or Finish. */}
+      <button className="ghost" type="button" onClick={() => window.dispatchEvent(new Event(GUIDE_EVENT))} title="Show the step-by-step Shows guide again" data-testid="shows-guide-open">
+        Guide
+      </button>
     </>
   );
   const folderForm = folders ? (

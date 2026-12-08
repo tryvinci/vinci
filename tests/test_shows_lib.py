@@ -64,6 +64,7 @@ NAMES = [
     "routePart",
     "partRoute",
     "matchShows",
+    "guideStep",
 ]
 SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
@@ -451,3 +452,47 @@ for (const place of places) {
 if (routePart({ view: "shot", shot: "e01/s03/sh010" }) !== "shot/e01/s03/sh010") throw new Error("shot part");
 if (partRoute("cut") !== null || partRoute("nope/e01") !== null || partRoute("") !== null) throw new Error("unknown parts");
 """)
+
+
+def test_guide_step_follows_the_show() -> None:
+    """The Shows guide reads its step from the show, not from clicks: a reload keeps the card."""
+    _run("""
+const at = (s, route, marks = ["show", "bible"], creating = false, stage = false) => {
+  const g = guideStep(s, route, creating, stage, marks);
+  return g === "done" ? "done" : g.n + "/" + g.total + " " + g.chapter + " " + g.targets[0] + (g.dim ? "" : " lit");
+};
+const board = { view: "storyboard", episode: "e02" };
+const shot = (id) => ({ view: "shot", shot: "e02/s03/" + id });
+eq(at(null, board), "1/10 Show shows-new", "open screen");
+eq(at(null, board, [], true), "2/10 Show setup-create lit", "wizard: not dimmed, people type in it");
+const fresh = { ...show, issues: [], takes: { ...show.takes } };
+delete fresh.takes["e02/s03/sh014/v1"];
+// The bible comes before the first shot: open it, then the sheet lesson, whose Got it saves "bible".
+eq(at(fresh, board, ["show"]), "3/10 Bible shows-section-bible", "open the bible");
+eq(at(fresh, { view: "bible", entry: "char/mira" }, ["show"]), "4/10 Bible sheet-view", "the sheet lesson");
+eq(guideStep(fresh, { view: "bible", entry: "char/mira" }, false, false, []).mark, "bible", "a Got it step");
+eq(at(fresh, board), "5/10 Storyboard shot-card", "storyboard: open a shot");
+eq(at(fresh, shot("sh016")), "6/10 Shot render-keyframe", "no keyframe yet");
+eq(at(fresh, shot("sh015")), "7/10 Shot approve-keyframe", "a keyframe, none chosen: the keyframe's Approve, not an audio take's");
+eq(at(fresh, shot("sh014")), "8/10 Shot render-video", "chosen keyframe, no video");
+eq(at(fresh, shot("gone")), "5/10 Storyboard shot-card", "a shot that left the show");
+eq(at({ ...fresh, issues: [{ level: "error" }] }, board, ["show"]), "3/10 Show shows-banner", "errors lock render first, before the bible");
+eq(at({ ...fresh, shots: {}, takes: {} }, board), "5/10 Storyboard script-open", "an empty project: add a shot first");
+// A video take: approve it; an approved video sends the person to the Cut, and the Cut ends the course.
+const drafted = { ...show, issues: [], takes: { ...show.takes } };
+eq(at(drafted, shot("sh014")), "9/10 Shot approve-video", "approve the video: the video's Approve, not the chosen keyframe's");
+drafted.takes["e02/s03/sh014/v1"] = { ...drafted.takes["e02/s03/sh014/v1"], status: "approved" };
+eq(at(drafted, shot("sh014")), "10/10 Cut shows-section-cut", "an approved video: open the Cut");
+eq(guideStep(drafted, shot("sh014"), false, false, ["bible"]).targets[1], "shot-back", "from a shot page: back first");
+eq(at(drafted, { view: "cut", episode: "e02" }), "done", "the Cut with an approved video ends the course");
+// With the 3D scene lab: Stage comes before the keyframe, and the steps after it move up by one.
+const staged = (s, route) => at(s, route, ["bible"], false, true);
+eq(staged(null, board), "1/11 Show shows-new", "open screen, dimmed around New show");
+eq(staged(fresh, shot("sh016")), "6/11 Shot scene-lab-use-try lit", "no layout: stage it in 3D, not dimmed");
+fresh.shots["e02/s03/sh016"] = { ...fresh.shots["e02/s03/sh016"], storyboard: "storyboards/e02/s03/sh016.png" };
+eq(staged(fresh, shot("sh016")), "7/11 Shot render-keyframe", "a 3D layout: draw the keyframe");
+eq(staged(fresh, shot("sh015")), "8/11 Shot approve-keyframe", "a keyframe skips the stage");
+eq(staged(fresh, shot("sh014")), "9/11 Shot render-video", "render the video");
+eq(staged(drafted, shot("sh014")), "11/11 Cut shows-section-cut", "the Cut is the last step");
+""")
+

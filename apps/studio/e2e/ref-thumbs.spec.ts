@@ -13,7 +13,7 @@ const PNG = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch
  * the Canvas start cards.
  */
 async function open(page: Page, rail: "Canvas" | "Image" | "Library") {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   const made = await page.request.post("/vinci-api/projects", { data: { name: `e2e ${test.info().title.slice(0, 60)}` } });
   const { id } = (await made.json()) as { id: string };
   const booted = page.waitForResponse((res) => res.url().includes("/vinci-api/runs") && res.request().method() === "GET");

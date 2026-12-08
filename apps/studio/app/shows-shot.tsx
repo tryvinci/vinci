@@ -423,6 +423,12 @@ export function ShotView({
                 />
               ) : picture?.file ? (
                 <img src={fileUrl(show.path, picture.file)} alt="" />
+              ) : shot.storyboard ? (
+                // The 3D pin frame from the stage: the layout the next keyframe follows, not the flat pills.
+                <>
+                  <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="3D layout of this shot" data-testid="shot-preview-layout" />
+                  <span className="olf-pills-tag">3D layout: no keyframe yet</span>
+                </>
               ) : shot.pills?.start.length ? (
                 <>
                   <PillFrame pills={shot.pills} />
@@ -454,6 +460,7 @@ export function ShotView({
                       className={`olf-strip-item${take?.id === row.id ? " on" : ""}${isChosen ? " chosen" : ""}${row.stale ? " is-stale" : ""}`}
                       onClick={() => setCurrent(row.id)}
                       data-testid="strip-take"
+                      data-guide={`strip-${row.kind}`}
                       data-take={row.id}
                     >
                       <span className="olf-strip-media">
@@ -821,7 +828,7 @@ function TakeDetails({ take, onApprove, onReject }: { take: OlfTake; onApprove: 
       aside={
         <>
           {take.stale ? <StalePill /> : null}
-          <button type="button" className="olf-chip-btn" aria-pressed={approved} onClick={onApprove}>
+          <button type="button" className="olf-chip-btn" aria-pressed={approved} onClick={onApprove} data-testid="take-approve" data-guide={`approve-${take.kind}`}>
             {approved ? "Approved" : "Approve"}
           </button>
           <button type="button" className="olf-chip-btn" aria-pressed={rejected} onClick={onReject}>
