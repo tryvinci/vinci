@@ -210,6 +210,19 @@ export function extrasOf(group: OlfGroup, camera: V3): { at: V3; yaw: number }[]
   });
 }
 
+/** The name tags over the lab's pins: each person whose slot has a character name, with their height.
+ * Only the lab view gets tags (`lab` true); a frame or a pin video for a model gets none, so no text
+ * can reach a model's input.
+ *
+ * @param cast The try's named people.
+ * @param names Each slot's character name.
+ * @param lab True only for the live lab view.
+ * @returns One tag per named person, or none outside the lab.
+ */
+export function nameTags(cast: OlfPerson[], names: Record<string, string>, lab: boolean): { slot: string; name: string; height: number }[] {
+  return lab ? cast.filter((p) => names[p.slot]).map((p) => ({ slot: p.slot, name: names[p.slot], height: p.height ?? HEIGHT })) : [];
+}
+
 /** How to place a piece's unit shape: its centre (the bottom is `at`), its scale and its turn. */
 export function pieceTransform(piece: OlfPiece): { position: V3; scale: V3; yaw: number } {
   const [w, h, d] = piece.size;

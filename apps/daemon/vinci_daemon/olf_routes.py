@@ -25,6 +25,7 @@ from vinci_olf.api import library, sample_path, shot_detail, summary
 from vinci_olf.author import (
     _slug,
     add_character,
+    add_entry,
     add_episode,
     add_form,
     add_scene,
@@ -33,6 +34,7 @@ from vinci_olf.author import (
     add_storyboard,
     apply_template,
     clone_voice,
+    delete_item,
     new_show,
     read_source,
     replace_sheet,
@@ -40,6 +42,7 @@ from vinci_olf.author import (
     set_reference,
     set_scene_cast,
     set_shot,
+    set_shot_direction,
     set_variant,
     set_voice,
     write_source,
@@ -317,6 +320,36 @@ class VariantBody(BaseModel):
     entry: str
     name: str
     remove: bool = False
+
+
+class DeleteBody(BaseModel):
+    """An episode, scene or shot to delete with what it owns (COREPRODUC-831)."""
+
+    path: str
+    target: str
+
+
+class NewEntryBody(BaseModel):
+    """A new location or prop of the bible (COREPRODUC-831); ``image`` (base64, a ``data:`` URL
+    is fine) is its first reference, named by ``label``."""
+
+    path: str
+    kind: str
+    name: str
+    description: str
+    image: str | None = None
+    label: str | None = None
+
+
+class DirectionBody(BaseModel):
+    """A shot's own cast, props and dialogue (COREPRODUC-831): a field left out stays as it is,
+    ``null`` takes the scene's again, ``[]`` states none."""
+
+    path: str
+    shot: str
+    characters: list[str] | None = None
+    props: list[str] | None = None
+    dialogue: list[dict[str, Any]] | None = None
 
 
 def _project(path: str) -> Project:
@@ -825,6 +858,28 @@ def edit_scene(body: SceneCast) -> dict[str, list[str]]:
     return {"characters": _olf(lambda: set_scene_cast(p, body.scene, body.characters))}
 
 
+@router.patch("/shot/direction")
+def edit_direction(body: DirectionBody) -> dict[str, Any]:
+    """Set a shot's own cast, props and dialogue lines (only the fields the body names)."""
+    p = _project(body.path)
+    fields = {
+        k: getattr(body, k)
+        for k in ("characters", "props", "dialogue")
+        if k in body.model_fields_set
+    }
+    log.info("olf: shot %s direction %s in %s", body.shot, sorted(fields), p.root)
+    return _olf(lambda: set_shot_direction(p, body.shot, **fields))
+
+
+@router.post("/delete")
+def delete(body: DeleteBody) -> dict[str, Any]:
+    """Delete an episode, scene or shot with its takes, plans and storyboards; its clips leave
+    the cut. Something else that uses it is a 400, and then nothing changes."""
+    p = _project(body.path)
+    log.info("olf: delete %s in %s", body.target, p.root)
+    return _olf(lambda: delete_item(p, body.target))
+
+
 @router.post("/episode")
 def new_episode(body: NewEpisode) -> dict[str, str]:
     p = _project(body.path)
@@ -975,6 +1030,15 @@ def edit_entry(body: EntryBody) -> dict[str, str]:
     log.info("olf: entry %s in %s", body.entry, p.root)
     name, text = body.name, body.description
     return {"entry": _olf(lambda: set_entry(p, body.entry, name=name, description=text))}
+
+
+@router.post("/entry")
+def new_entry(body: NewEntryBody) -> dict[str, str]:
+    """Add a location or prop to the bible, with a first reference image when one is sent."""
+    p = _project(body.path)
+    log.info("olf: new %s %r in %s", body.kind, body.name, p.root)
+    opts = {"image": body.image, "label": body.label}
+    return {"entry": _olf(lambda: add_entry(p, body.kind, body.name, body.description, **opts))}
 
 
 @router.post("/reference")
@@ -1146,9 +1210,7 @@ def share(path: str) -> FileResponse:
 
 
 @router.post("/import")
-def import_show(
-    request: Request, file: UploadFile, project_id: str = Form("")
-) -> dict[str, Any]:
+def import_show(request: Request, file: UploadFile, project_id: str = Form("")) -> dict[str, Any]:
     """Unpack a ``.volf`` package as a new show in ``$VINCI_HOME/shows`` (design: Import show).
 
     The folder is named after the show ID (``tidewatch``, then ``tidewatch-2``...), so an import

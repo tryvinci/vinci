@@ -206,6 +206,32 @@ export type Drawn = string | { frame: string; video: string; raw: boolean };
 export const CANVASES = ["21:9", "2:1", "9:16", "1:1"];
 /** A pill's stripe when it has no color of its own (a pill keeps its character's color). */
 export const SLOT_COLORS: Record<string, string> = { a: "#1c9fb8", b: "#e08a00", c: "#c2255c" };
+/** The pin stripes of `vinci_olf.layout` (`STRIPES` of each of its `COLORS`, in order): the color a
+ * character's pin wears, and its word in a prompt. */
+export const PIN_STRIPES: [string, string][] = [
+  ["#e3261f", "red"],
+  ["#ffe600", "yellow"],
+  ["#1fa84a", "green"],
+  ["#1f5fe3", "blue"],
+  ["#d81fb5", "magenta"],
+  ["#ff7a00", "orange"],
+  ["#9fe01f", "lime"],
+  ["#ff5fa2", "pink"],
+  ["#8a4b1d", "brown"],
+  ["#7a1fd8", "purple"],
+];
+
+/** A character's pin stripes for the whole show, as `vinci_olf.layout.staging` gives them: the bible's
+ * characters, sorted by ID, take the colors in turn. A shot gives another color only when an earlier
+ * character of that shot has this one (its pills then say so).
+ *
+ * @returns The stripe color and its word, or undefined when `id` is not a character of the show.
+ */
+export function showStripe(show: OlfShow, id: string): [string, string] | undefined {
+  const ids = (show.bible.character || []).map((entry) => entry.id).sort();
+  const n = ids.indexOf(id);
+  return n < 0 ? undefined : PIN_STRIPES[n % PIN_STRIPES.length];
+}
 /** Frames in one second of seconds+frames notation (`3+12` is 3.5 s), as in the engine. */
 export const FRAMES = 24;
 /** One render of a batch (`POST /olf/batch`): what, why, its price, and its takes or error. */
@@ -375,15 +401,16 @@ export function templateLabel(data: OlfData): string {
  * The Camerawork menu of a shot: the show's own templates first, then the library by family. A
  * library template that the show has a copy of (its `source`) is listed one time, as the show's.
  */
-export function cameraworkMenu(show: OlfShow, library: readonly OlfData[]): { label: string; rows: { value: string; label: string }[] }[] {
+export function cameraworkMenu(show: OlfShow, library: readonly OlfData[]): { label: string; rows: { value: string; label: string; data: OlfData }[] }[] {
   const mine = show.bible.camerawork || [];
   const copied = new Set(mine.map((entry) => String(entry.data.source || "").split("@")[0]));
-  const groups = [{ label: "In this show", rows: mine.map((entry) => ({ value: entry.id, label: templateLabel(entry.data) })) }];
+  // `data`: the template itself, for the visual preset picker (its camera, name, intent).
+  const groups = [{ label: "In this show", rows: mine.map((entry) => ({ value: entry.id, label: templateLabel(entry.data), data: entry.data })) }];
   for (const row of library) {
     if (copied.has(row.id)) continue;
     const label = `Library · ${words(row.family)}`;
     const group = groups.find((g) => g.label === label) || groups[groups.push({ label, rows: [] }) - 1];
-    group.rows.push({ value: row.id, label: templateLabel(row) });
+    group.rows.push({ value: row.id, label: templateLabel(row), data: row });
   }
   return groups.filter((group) => group.rows.length);
 }

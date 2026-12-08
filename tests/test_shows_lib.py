@@ -65,6 +65,8 @@ NAMES = [
     "partRoute",
     "matchShows",
     "guideStep",
+    "showStripe",
+    "PIN_STRIPES",
 ]
 SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
@@ -416,6 +418,8 @@ const mine = { bible: { camerawork: [
 eq(cameraworkMenu(mine, [tu, talk]).map((g) => [g.label, g.rows.map((r) => r.value)]),
    [["In this show", ["cam/tu-to-eyes", "cam/key-insert"]], ["Library · Dialogue", ["anime/kuchipaku-hold"]]], "a copy is listed one time, as the show's");
 eq(cameraworkMenu(mine, []).length, 1, "an older daemon has no library: the show's own templates stay");
+// The visual preset picker reads each row's template: its camera, name and intent.
+eq(cameraworkMenu(none, [tu]).flatMap((g) => g.rows.map((r) => r.data.camera.render)), ["engine"], "rows carry the template");
 """
     )
 
@@ -496,3 +500,23 @@ eq(staged(fresh, shot("sh014")), "9/11 Shot render-video", "render the video");
 eq(staged(drafted, shot("sh014")), "11/11 Cut shows-section-cut", "the Cut is the last step");
 """)
 
+
+
+def test_show_stripes_match_the_engine() -> None:
+    """The Bible's stripe badge: the bible's characters, sorted by ID, take the engine's pin stripes in
+    turn (vinci_olf.layout COLORS -> STRIPES), so the badge is the pin's real color."""
+    from vinci_olf.layout import COLORS, STRIPES
+
+    engine = [list(STRIPES[color]) for color in COLORS]
+    _run(
+        f"""
+eq(PIN_STRIPES, {engine!r}, "the same stripes, in the same order, as the engine");
+const cast3 = {{ bible: {{ character: [{{ id: "char/tomas" }}, {{ id: "char/mira" }}, {{ id: "char/ada" }}] }} }};
+eq(showStripe(cast3, "char/ada"), ["#e3261f", "red"], "sorted by ID: ada first");
+eq(showStripe(cast3, "char/mira"), ["#ffe600", "yellow"], "mira second");
+eq(showStripe(cast3, "char/tomas"), ["#1fa84a", "green"], "tomas third");
+eq(showStripe(cast3, "loc/lamp-room"), undefined, "not a character: no stripes");
+const many = {{ bible: {{ character: Array.from({{ length: 11 }}, (_, i) => ({{ id: `char/c${{String(i).padStart(2, "0")}}` }})) }} }};
+eq(showStripe(many, "char/c10"), ["#e3261f", "red"], "the eleventh takes the first color again");
+"""
+    )

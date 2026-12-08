@@ -915,8 +915,60 @@
 .scene-lab-issues { margin: 0; padding-left: 26px; }
 .scene-lab-from { display: grid; gap: 3px; color: var(--dim); }
 .scene-lab-from b { color: var(--ink); font-weight: 600; }
-.scene-lab-pin { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
-.scene-lab-pin i { width: 9px; height: 9px; border-radius: 50%; }
+/* Name tags over the lab's pins: HTML over the canvas, never pixels of a frame or pin video sent to a model. */
+.scene-lab-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.scene-lab-tag {
+  position: absolute; left: 0; top: 0; padding: 2px 7px; border-radius: var(--pill); white-space: nowrap;
+  font-size: 11px; font-weight: 600; line-height: 1.4; color: #fff; background: rgb(8 10 12 / 0.62);
+  border: 1px solid rgb(255 255 255 / 0.18); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); opacity: 0.92;
+}
+/* A pin's stripes as a swatch: its color and near-black 45° bands, as on the 3D pin. */
+.olf-stripe {
+  display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 4px; vertical-align: -2px;
+  background: repeating-linear-gradient(45deg, var(--stripe) 0 3px, #141414 3px 6px); box-shadow: 0 0 0 1px var(--line-2);
+}
+/* The cast legend (Stage, Keyframe layout): sheet, stripes, name, slot; one line of how to read the pins. */
+.olf-cast-legend { display: grid; gap: 6px; }
+.olf-cast-legend ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.olf-cast-legend li { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
+.olf-cast-legend li img, .olf-cast-nosheet { flex: none; width: 34px; height: 34px; object-fit: cover; border-radius: 6px; background: var(--media); border: 1px solid var(--line); }
+.olf-cast-legend li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-cast-legend li code { margin-left: auto; color: var(--dim); }
+.olf-cast-legend p { margin: 0; }
+.olf-pin-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; vertical-align: 5px; padding: 3px 9px; border-radius: var(--pill); border: 1px solid var(--line-2); font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--dim); }
+/* The live camera move preview (Shot camera, the preset cards, a camerawork bible page). */
+.move-preview { display: grid; gap: 4px; max-width: 440px; }
+.move-preview svg { display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-card); border: 1px solid var(--line); overflow: hidden; }
+.move-preview-bg { fill: var(--media); }
+.move-preview line { stroke: rgb(var(--on) / 0.32); stroke-width: 0.5; }
+.move-preview-pin rect { stroke-width: 0.5; }
+.move-preview-ghost { opacity: 0.45; }
+.move-preview-ghost line, .move-preview-ghost rect { stroke-dasharray: 1.5 1.5; }
+.move-preview .move-preview-arrow { stroke: var(--teal); stroke-width: 1.2; }
+.move-preview-head { fill: var(--teal); }
+.move-preview-plan rect { fill: var(--raised); fill-opacity: 0.85; stroke: var(--line-2); stroke-width: 0.5; }
+.move-preview-way { fill: none; stroke: var(--teal); stroke-width: 0.8; }
+.move-preview .move-preview-aim { stroke: var(--ink); stroke-width: 0.6; }
+.move-preview-cam { fill: var(--ink); }
+.move-preview-words { font-size: 12px; color: var(--dim); }
+.scene-lab-from .move-preview { margin: 4px 0; }
+/* The visual move preset picker: a dialog of cards, grouped as the menu. */
+.preset-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.4); }
+.preset-picker { width: min(920px, 100%); max-height: min(86vh, 900px); overflow: auto; display: grid; gap: 14px; padding: 18px; background: var(--panel); }
+.preset-picker header { display: flex; align-items: baseline; gap: 12px; }
+.preset-picker header h3 { margin: 0; }
+.preset-picker header button { margin-left: auto; }
+.preset-picker h4 { margin: 0 0 8px; }
+.preset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.preset-card {
+  display: grid; gap: 5px; align-content: start; text-align: left; padding: 8px; border-radius: var(--r-card);
+  border: 1px solid var(--line-2); background: var(--raised); color: var(--ink); cursor: pointer; font: inherit;
+}
+.preset-card:hover, .preset-card:focus-visible { border-color: var(--teal); }
+.preset-card[aria-pressed="true"] { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
+.preset-none { grid-template-columns: auto 1fr; align-items: baseline; gap: 10px; }
+.preset-badge { justify-self: start; font-size: 11px; padding: 1px 8px; color: var(--dim); }
+.preset-badge.is-engine { color: var(--teal-text); border-color: var(--teal); }
 .scene-lab-use { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 /* The build steps (COREPRODUC-829): copy the prompt, drop the HTML file. The empty stage shows them in a card. */
 .scene-lab-steps { display: grid; gap: 14px; }

@@ -7,7 +7,7 @@ from ts_module import run_ts
 
 LIB = "apps/studio/lib/scenelab.ts"
 NAMES = ["ease", "verticalFov", "yawFor", "placeAt", "cameraAt", "extrasOf", "pieceTransform"]
-NAMES += ["HEIGHT", "staging", "tryChanges", "roomChanges", "aimAt", "cameraPose", "ANIMATED_MOVES"]
+NAMES += ["HEIGHT", "staging", "tryChanges", "roomChanges", "aimAt", "cameraPose", "ANIMATED_MOVES", "nameTags"]
 HEAD = r"""
 const assert = (ok, what) => { if (!ok) throw new Error(what); };
 const near = (a, b, what, tol = 1e-9) => assert(Math.abs(a - b) < tol, `${what}: ${a} != ${b}`);
@@ -198,4 +198,66 @@ const orb = cameraPose(oblique, { move: "orbit", amount: 0.5 }, 1).at;
 near(Math.hypot(orb[0], orb[2]), Math.hypot(0.2, 0.2), "oblique orbit keeps its radius");
 """
     result = run_ts(LIB, NAMES, body)
+    assert result.returncode == 0, result.stderr
+
+
+def test_name_tags_only_in_the_lab() -> None:
+    """The lab view's name tags: one per named person, over their head; a frame or a pin video for a
+    model (`lab` false) gets none, so no text reaches a model's input."""
+    body = HEAD + r"""
+const cast = [{ slot: "a", at: [0, 0, 0], height: 1.5 }, { slot: "b", at: [1, 0, 0] }, { slot: "c", at: [2, 0, 0] }];
+const names = { a: "Mira Sol", b: "Tomas" };
+const tags = nameTags(cast, names, true);
+assert(JSON.stringify(tags) === JSON.stringify([{ slot: "a", name: "Mira Sol", height: 1.5 }, { slot: "b", name: "Tomas", height: HEIGHT }]), JSON.stringify(tags));
+assert(nameTags(cast, names, false).length === 0, "no tags outside the lab");
+assert(nameTags(cast, {}, true).length === 0, "no names: no tags");
+"""
+    result = run_ts(LIB, NAMES, body)
+    assert result.returncode == 0, result.stderr
+
+
+def test_frame_and_pin_video_never_draw_tags() -> None:
+    """The invariant behind the name tags: `renderSceneFrame` and `recordMove` build the scene with
+    `lab: false` and refuse a scene with tags, and only `SceneViewer` (the live lab) draws them, as
+    HTML over the canvas."""
+    from pathlib import Path
+
+    src = (Path(__file__).resolve().parents[1] / "apps/studio/lib/scenelab-gl.ts").read_text()
+    for fn in ("export function renderSceneFrame", "export async function recordMove"):
+        body = src[src.index(fn) : src.index("\n}\n", src.index(fn))]
+        assert "{ ...opts, lab: false }" in body, fn
+        assert "must carry no name tags" in body, fn
+    assert src.count("scene-lab-tag") == 2 and src.index("scene-lab-tag") > src.index("export class SceneViewer"), "tags only in the viewer"
+
+
+def test_camera_sketch_follows_the_move() -> None:
+    """The camera move mini-preview (apps/studio/lib/camera-sketch.ts) plays `cameraPose`: a push
+    grows the pin, a pan slides it, a truck moves the camera on the plan, a static or handheld shot
+    stays put on the plan while handheld drifts and shake jitters the frame."""
+    names = ["sketchFrame", "sketchPath", "wobble", "moveWords", "SKETCH_CAMERA"]
+    body = HEAD + r"""
+const pin = (move, t, u) => sketchFrame(move, t, 16 / 9, u).pins[0];
+const tall = (p) => p.y - p.top;
+const [s0, s1] = [pin({ move: "push_in", amount: 0.35 }, 0), pin({ move: "push_in", amount: 0.35 }, 1)];
+near(s0.x, 0.5, "the first pin is in the middle", 1e-6);
+near(tall(s1) / tall(s0), 1 / 0.65, "a 0.35 push: the pin is about 1/0.65 as tall", 0.02);
+assert(tall(pin({ move: "pull_out", amount: 0.5 }, 1)) < tall(s0), "a pull shrinks the pin");
+assert(pin({ move: "pan", direction: "right" }, 1).x < 0.5, "pan right: the pin slides left in frame");
+assert(pin({ move: "pan", direction: "left" }, 1).x > 0.5, "pan left: the pin slides right");
+assert(pin({ move: "tilt", direction: "up" }, 1).top > s0.top, "tilt up: the pin goes down in frame");
+const truck = sketchPath({ move: "truck", direction: "right" });
+assert(truck[0][0] === 0 && truck[truck.length - 1][0] > 0.5, "truck right: the camera moves +x on the plan");
+const still = sketchPath({ move: "static" });
+assert(still.every(([x, z]) => x === 0 && z === SKETCH_CAMERA.at[2]), "static: the camera holds");
+assert(JSON.stringify(pin({ move: "static" }, 0.3)) === JSON.stringify(pin({ move: "static" }, 0.9)), "static: the frame holds");
+const hand = [0.1, 0.4].map((u) => pin({ move: "handheld" }, 0.5, u).x);
+assert(Math.abs(hand[0] - hand[1]) > 1e-4 && Math.abs(hand[0] - 0.5) < 0.05, "handheld drifts a little");
+const [w0, w1] = [wobble({ move: "shake" }, 0, 0.5), wobble({ move: "shake" }, 1, 0.5)];
+near(w0[0], w1[0], "the shake loops with no jump", 1e-9);
+assert(wobble({ move: "pan" }, 0.3, 0.5).every((v) => v === 0), "a pan has no wobble");
+assert(sketchFrame({ move: "dolly" }, 1).lines.length > 20, "the grid and the box are drawn");
+assert(moveWords({ move: "pan", direction: "right", amount: 0.3, ease: "in_out" }) === "Pan right · 0.3 · ease in out", moveWords({ move: "pan", direction: "right", amount: 0.3, ease: "in_out" }));
+assert(moveWords({}) === "Static · the camera holds", "no move: static");
+"""
+    result = run_ts("apps/studio/lib/camera-sketch.ts", names, body)
     assert result.returncode == 0, result.stderr
