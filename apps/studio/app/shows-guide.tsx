@@ -132,7 +132,8 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
 
   if (off || (loading && !show)) return null; // no "Start a show" flash while a show opens
   // A target on the right: the card goes to its left when there is room, so it never covers the column
-  // under the target (the render panel, the stage form). Else under the target, or above it. No target: bottom right.
+  // under the target (the render panel, the stage form). Else under the target, or above it; a target too
+  // tall for both (the empty stage's build card) gets the card on its right. No target: bottom right.
   let place: CSSProperties = { right: 24, bottom: 24 };
   if (box) {
     const width = Math.min(CARD_W, window.innerWidth - 32); // as the CSS width: min(300px, 100vw - 32px)
@@ -142,7 +143,11 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
       place = { left: box.left - 12 - width, top: Math.max(16, Math.min(box.top, window.innerHeight - box.card - 16)) };
     } else {
       const left = Math.max(16, Math.min(right ? box.left + box.width - width : box.left, window.innerWidth - width - 16));
-      place = { left, top: below + box.card + 16 < window.innerHeight ? below : Math.max(16, box.top - 12 - box.card) }; // above, kept on screen
+      const fitsBelow = below + box.card + 16 < window.innerHeight;
+      const beside = !fitsBelow && box.top - 12 - box.card < 16 && box.left + box.width + 12 + width <= window.innerWidth - 16;
+      place = beside
+        ? { left: box.left + box.width + 12, top: Math.max(16, Math.min(box.top, window.innerHeight - box.card - 16)) }
+        : { left, top: fitsBelow ? below : Math.max(16, box.top - 12 - box.card) }; // above, kept on screen
     }
   }
   const close = () => {

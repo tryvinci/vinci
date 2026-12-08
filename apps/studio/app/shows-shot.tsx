@@ -81,6 +81,7 @@ export function ShotView({
   onExplain,
   onKeep,
   onStoryboard,
+  onCopy,
 }: {
   show: OlfShow;
   id: string;
@@ -105,6 +106,8 @@ export function ShotView({
   /** Draw the shot's 3D pill frame (`draw` gives a PNG `data:` URL) and save it as its keyframe layout
    * (`POST /olf/storyboard`); with `n`, the frame of scene lab try `n`, saved with its pills (`POST /olf/scene/use`). */
   onStoryboard: (draw: () => Promise<Drawn>, n?: number, pin?: string) => Promise<unknown>;
+  /** Make a copy of a host's read-only sample: the Stage's sample card offers it too. */
+  onCopy?: () => void;
 }) {
   const shot = show.shots[id];
   const labRoute = useOlfRoute("/olf/scene"); // an older host has no scene lab: no Stage step
@@ -407,7 +410,7 @@ export function ShotView({
         </nav>
       ) : null}
       {step === "stage" ? (
-        <SceneLab show={show} id={id} locked={locked} onUse={(n, draw, pin) => onStoryboard(draw, n, pin)} camera={cameraFields} />
+        <SceneLab show={show} id={id} locked={locked} onUse={(n, draw, pin) => onStoryboard(draw, n, pin)} camera={cameraFields} onCopy={onCopy} />
       ) : (
         <div className="olf-shot-grid">
           <div className="olf-shot-main">

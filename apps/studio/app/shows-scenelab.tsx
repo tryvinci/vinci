@@ -4,9 +4,9 @@ import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } fr
 import { PIN_SHAPES, type PinShape, aspectOf } from "../lib/pillframe";
 import { ANIMATED_MOVES, type OlfRoom, type OlfShotTry, type ShotMove } from "../lib/scenelab";
 import type { SceneOptions, SceneViewer } from "../lib/scenelab-gl";
-import { COPY_PROMPT, type Drawn, type OlfShow, type OlfTextStep, durationSeconds, framingShort, takesOf, textStepQuestion } from "../lib/shows";
+import { type Drawn, type OlfShow, durationSeconds, framingShort, takesOf } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
-import { Confirm, PinStale, TextModelPick, useTextModel } from "./shows-parts";
+import { Confirm, PinStale } from "./shows-parts";
 import { CompareTries, SceneRoom, TryEditor } from "./shows-scenelab-screens";
 
 /** `GET /olf/scene` (`vinci_olf.scene_lab.overview`). For a shot: its tries and the rooms they
@@ -29,7 +29,7 @@ type Move = ShotMove & { lens?: string };
 const TITLES: Record<Mode, string> = {
   lab: "Scene lab",
   compare: "Compare tries",
-  people: "Edit by hand",
+  people: "Edit positions",
   motion: "Motion: start, end and the camera move",
   background: "Background people",
   props: "Props and camera",
@@ -107,17 +107,22 @@ export function SceneView({
 }
 
 /**
- * The scene lab on the shot page (prototype screen A, COREPRODUC-722). The person describes the
- * scene; a text model, or their own agent with a copied prompt, answers with a scene description
- * (JSON, never code), and `scenelab-gl.ts` builds it in 3D under the shot's camera. Each answer is a
- * try. **Use as keyframe layout** saves a try's start frame and its pills (`POST /olf/scene/use`).
- * Compare, the hand edits (people, motion, background people, props) and the scene room open full
- * screen (`shows-scenelab-screens.tsx`, COREPRODUC-723).
+ * The scene lab on the shot page (prototype screen A, COREPRODUC-722, -829). No built-in model: the
+ * empty stage is two steps, **Copy prompt** (one click: the prompt comes from the shot; notes are
+ * optional) and **drop the HTML file** the person's own agent makes (or paste it anywhere, or choose
+ * it). The file shows the scene to the person; Vinci reads only the scene description inside it
+ * (JSON, `vinci_olf.scene_lab.parse`) and `scenelab-gl.ts` builds it in 3D under the shot's camera.
+ * Each answer is a try. With a try, the right column has one job, **Use as keyframe layout** (`POST
+ * /olf/scene/use`), and the build steps wait behind **+ New try**; a try's warnings have **Copy fix
+ * prompt**. The tools (Compare, the hand edits, the scene room: `shows-scenelab-screens.tsx`,
+ * COREPRODUC-723) and the camera fields show from the first try. A host's read-only sample shows the
+ * scene and a Make a copy card, and no controls that cannot save.
  *
  * @param onUse Renders the frame (`draw`) and saves try `n` with it and its pin shape; the page
  *   reloads the show.
- * @param camera The shot camera's fields (lens, move), shown under "From the shot": the lab plays
- *   and records the move (COREPRODUC-739).
+ * @param camera The shot camera's fields (lens, move): the lab plays and records the move
+ *   (COREPRODUC-739). Before the first try they wait behind **Edit camera**.
+ * @param onCopy Make a copy of a host's read-only sample (the top bar's button).
  */
 export function SceneLab({
   show,
@@ -125,12 +130,14 @@ export function SceneLab({
   locked,
   onUse,
   camera,
+  onCopy,
 }: {
   show: OlfShow;
   id: string;
   locked: boolean;
   onUse: (n: number, draw: () => Promise<Drawn>, pin: PinShape) => Promise<unknown>;
   camera?: ReactNode;
+  onCopy?: () => void;
 }) {
   const shot = show.shots[id];
   const scene = id.slice(0, id.lastIndexOf("/"));
@@ -139,13 +146,16 @@ export function SceneLab({
   const [pick, setPick] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>("lab");
   const [request, setRequest] = useState("");
-  const [models, textModel, setTextModel] = useTextModel("scene");
-  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
-  // A build that costs money waits for Confirm, with what it builds from (a try, a room).
-  const [ask, setAsk] = useState<{ plan: OlfTextStep; extra: Record<string, unknown> } | null>(null);
-  const [paste, setPaste] = useState<string | null>(null); // null: the paste box is closed
+  // What the copied prompt builds from (its base try and room): the answer saves into that room, even when
+  // another try is picked before the drop (CodeRabbit on #858). null: not copied.
+  const [copied, setCopied] = useState<Record<string, unknown> | null>(null);
+  const [building, setBuilding] = useState(false); // + New try: the build steps under a try
+  const [camOpen, setCamOpen] = useState(false); // Edit camera, before the first try
+  const [over, setOver] = useState(false); // a file is dragged over the drop zone
+  const [saving, setSaving] = useState(false); // a dropped answer is being saved
+  const pasteRoom = useRef<unknown>(undefined); // the room a paste anywhere saves into (the open build steps')
+  const fileRef = useRef<HTMLInputElement>(null); // the drop zone's file input, for the keyboard button
   const [standin, setStandin] = useState<"pin" | "figure">("pin");
   const [free, setFree] = useState(false);
   const [pin, setPin] = useState<PinShape>("pin"); // the pin shape comparison (COREPRODUC-718)
@@ -165,6 +175,11 @@ export function SceneLab({
   const view = { move, aspect, opts: { stripes, standin, pin }, free, names };
   const target = mode === "room" ? scene : id;
   const next = (lab?.tries.reduce((n, t) => Math.max(n, t.try || 0), 0) || 0) + 1;
+  const readOnly = !!show.read_only; // a host's sample: look, and Make a copy to change it
+  const tried = !!lab?.tries.length;
+  // The build steps are on screen: the empty stage, + New try, or a full screen that builds (compare, room);
+  // the hand-edit screens have none, so ⌘V there saves nothing (PR-Agent on #858).
+  const buildOpen = !readOnly && !locked && (mode === "lab" ? building || (!!lab && !tried) : mode === "compare" || mode === "room"); // locked: the show has errors
 
   /** Read the lab again and show try `select` (else the newest); ignore superseded reloads (CodeRabbit on #741). */
   const loadGen = useRef(0);
@@ -202,9 +217,25 @@ export function SceneLab({
   useEffect(() => {
     if (mode === "room") loadRoom().catch((err) => setError(message(err)));
     setError("");
-    setCopied(false);
-    setPaste(null);
+    setCopied(null);
   }, [mode]);
+
+  // ⌘V anywhere while the build steps show saves the agent's answer, unless a text field has the
+  // focus. Only text with a brace can be an answer (JSON, or the HTML file with its JSON).
+  const takeRef = useRef<(text: string) => void>(() => undefined);
+  takeRef.current = (text) => void take(text, pasteRoom.current, "paste");
+  useEffect(() => {
+    if (!buildOpen) return;
+    const onPaste = (event: ClipboardEvent) => {
+      const field = (event.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']");
+      const text = event.clipboardData?.getData("text/plain") || "";
+      if (field || event.defaultPrevented || !text.includes("{")) return;
+      event.preventDefault();
+      takeRef.current(text);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [buildOpen]);
 
   /** After a new try or room try: show it. */
   async function saved(out: { try?: number; room_try?: number }) {
@@ -212,56 +243,52 @@ export function SceneLab({
     await load(out.try);
   }
 
-  /** Make a try: copy the prompt for the person's own agent, or ask the text model (price first).
-   * `extra` is what it builds from: `base` (a try to start from) and its `room`. */
-  async function build(confirmed?: OlfTextStep, extra: Record<string, unknown> = {}) {
+  /** Copy the prompt for the person's own agent ($0). `extra` is what it builds from: `base` (a try
+   * to start from) and its `room`. `words` are the notes; with none, the engine stages the shot from
+   * its own words (`scene_lab.prompt_for`). */
+  async function copyPrompt(extra: Record<string, unknown> = {}, words = request.trim()) {
     setError("");
-    setCopied(false);
-    const body = { path: show.path, target, request: request.trim(), ...extra };
+    // `copied` changes only when the new prompt is on the clipboard: after a failed copy the old prompt is
+    // still there, and its answer saves into its own room (CodeRabbit on #858).
     try {
-      if (textModel === COPY_PROMPT) {
-        const out = await olf<OlfTextStep>("/scene/build", send("POST", { ...body, copy: true }));
-        await navigator.clipboard.writeText(out.prompt || "");
-        console.info("[shows] scene lab prompt copied", { target, chars: out.prompt?.length });
-        setCopied(true);
-        setPaste("");
-        return;
-      }
-      const run = { ...body, model: textModel || undefined };
-      if (!confirmed) {
-        setBusy("Checking the price…");
-        const plan = await olf<OlfTextStep>("/scene/build", send("POST", { ...run, dry_run: true }));
-        if (plan.total || plan.unpriced?.length) return setAsk({ plan, extra });
-        confirmed = plan;
-      }
-      const who = models?.choices.find((row) => row.id === textModel)?.name;
-      setBusy(`Building the ${mode === "room" ? "room" : "scene"}${who ? ` with ${who}` : ""}…`);
-      const out = await olf<{ try?: number; room?: number; room_try?: number; error?: string; text?: string | null }>("/scene/build", send("POST", { ...run, yes: true, max_total: confirmed.total || 0 }));
-      console.info("[shows] scene lab try", { target, try: out.try, room: out.room, room_try: out.room_try, error: out.error });
-      if (out.error) {
-        // A refused answer is kept: it opens in the paste box to fix and save (COREPRODUC-738).
-        setPaste(out.text || "");
-        return setError(`The answer was not saved: ${out.error}. It is in the box below: fix it, then click Save as a try.`);
-      }
-      await saved(out);
+      const out = await olf<{ prompt?: string }>("/scene/build", send("POST", { path: show.path, target, request: words, ...extra, copy: true }));
+      await navigator.clipboard.writeText(out.prompt || "");
+      console.info("[shows] scene lab prompt copied", { target, chars: out.prompt?.length, notes: words.length, extra });
+      setCopied(extra);
     } catch (err) {
+      console.warn("[shows] scene lab copy failed", { target, err });
       setError(message(err));
-    } finally {
-      setBusy("");
     }
   }
 
-  /** Save an answer pasted from the person's own agent as a try (or a room try). */
-  async function pasteAnswer() {
+  /** Copy fix prompt: the picked try's warnings as the notes, starting from that try. */
+  async function copyFix() {
+    if (!staged?.issues?.length) return;
+    const words = `Fix these problems of try ${staged.try}, and change nothing else: ${staged.issues.join("; ")}`.slice(0, 1900);
+    setRequest(words);
+    setFromCurrent(true);
+    setBuilding(true); // the drop zone waits for the fixed file
+    await copyPrompt({ base: staged.try, room: staged.room }, words);
+  }
+
+  /** Save the agent's answer (its HTML file, or the JSON) at once as a try in `room` (the room of the
+   * try it started from; the newest when left out), or as a room try. `from` is for the log. */
+  async function take(text: string, room: unknown, from: string) {
+    if (!text.trim() || saving || locked) return;
     setError("");
+    setSaving(true);
     try {
-      const out = await olf<{ try?: number; room_try?: number }>("/scene/paste", send("POST", { path: show.path, target, request: request.trim(), text: paste }));
-      console.info("[shows] scene lab paste", { target, try: out.try, room_try: out.room_try });
-      setPaste(null);
-      setCopied(false);
+      const out = await olf<{ try?: number; room_try?: number }>("/scene/paste", send("POST", { path: show.path, target, request: request.trim(), room, text }));
+      console.info("[shows] scene lab answer saved", { target, from, try: out.try, room_try: out.room_try, chars: text.length });
+      setCopied(null);
+      setBuilding(false);
+      setRequest("");
       await saved(out);
     } catch (err) {
+      console.warn("[shows] scene lab answer refused", { target, from, err });
       setError(message(err));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -300,86 +327,89 @@ export function SceneLab({
     }
   }
 
-  /** The request, the model, build or copy, paste, and what happened. `extra`: what it builds from. */
-  const runBox = (extra: Record<string, unknown> = {}, first = false) => (
-    <>
-      <label className="olf-field">
-        <span className="olf-label">{mode === "room" ? "What should the room be?" : mode === "compare" ? "What should change?" : "What should the scene be?"}</span>
-        <textarea
-          className="olf-input olf-textarea"
-          value={request}
-          onChange={(event) => setRequest(event.target.value)}
-          placeholder={mode === "room" ? "A cramped lamp room: a big lamp on a round base, a desk, a ledge." : "Mira stands by the lamp; the fox watches her from the ledge."}
-          disabled={locked || !!busy}
-          data-testid="scene-lab-request"
-        />
-      </label>
-      {models ? (
-        <label className="olf-field">
-          <span className="olf-label">Run with</span>
-          <TextModelPick models={models} value={textModel} disabled={!!busy} onPick={setTextModel} testId="scene-lab-model" />
-        </label>
-      ) : null}
-      {ask ? (
-        <Confirm
-          text={textStepQuestion(ask.plan, models?.choices || [], "a try")}
-          onYes={() => {
-            const job = ask;
-            setAsk(null);
-            void build(job.plan, job.extra);
-          }}
-          onNo={() => setAsk(null)}
-        />
-      ) : null}
-      {mode === "lab" && staged ? (
-        <label className="olf-check olf-small-text">
-          <input type="checkbox" checked={fromCurrent} onChange={(e) => setFromCurrent(e.target.checked)} data-testid="scene-lab-from-current" />
-          Start from try {staged.try}
-        </label>
-      ) : null}
-      <div className="olf-row">
-        <button type="button" className="run olf-grow" disabled={locked || !!busy} onClick={() => void build(undefined, extra)} data-testid="scene-lab-build">
-          {busy && mode !== "lab" ? busy : textModel === COPY_PROMPT ? "Copy prompt" : first ? "Build the scene" : mode === "room" ? "Build a room try" : "New try"}
-        </button>
-        {mode === "compare" ? null : (
-          <button type="button" className="ghost" disabled={locked} onClick={() => setPaste(paste === null ? "" : null)} data-testid="scene-lab-paste">
-            Paste an answer
+  /** The build steps: 1 · Copy prompt (notes optional), 2 · drop, paste or choose the HTML file the
+   * agent makes; it saves at once. `extra`: what it builds from (a try and its room); once copied, what the
+   * copied prompt builds from. */
+  const runBox = (extra: Record<string, unknown> = {}) => {
+    const room = (copied ?? extra).room; // the room the answer saves into
+    pasteRoom.current = room; // ⌘V anywhere saves into it too
+    return (
+      <div className="scene-lab-steps">
+        <div className="olf-field">
+          <span className="olf-label">1 · Copy the prompt</span>
+          <button type="button" className={copied ? "ghost" : "run"} disabled={locked} onClick={() => void copyPrompt(extra)} data-testid="scene-lab-build">
+            {copied ? "Copied · copy again" : "Copy prompt for your agent"}
           </button>
-        )}
+          <span className="muted olf-small-text" data-testid={copied ? "scene-lab-copied" : undefined}>
+            {copied ? "Now paste it in your agent. " : "Paste it in Claude Code, ChatGPT or any chat. "}
+            It makes one HTML file: open it to see the scene in 3D.
+          </span>
+          <details className="scene-lab-notes" open={mode !== "lab" || !!request || undefined}>
+            <summary className="olf-small-text">{mode === "room" ? "What should the room be?" : mode === "compare" ? "What should change?" : "Add notes"} · optional</summary>
+            <textarea
+              className="olf-input olf-textarea"
+              rows={2}
+              value={request}
+              onChange={(event) => setRequest(event.target.value)}
+              placeholder={mode === "room" ? "A cramped lamp room: a big lamp on a round base, a desk, a ledge." : "Mira kneels by the lamp; the fox watches her from the ledge."}
+              aria-label="Notes for your agent"
+              data-testid="scene-lab-request"
+            />
+          </details>
+          {mode === "lab" && staged ? (
+            <label className="olf-check olf-small-text">
+              <input type="checkbox" checked={fromCurrent} onChange={(e) => setFromCurrent(e.target.checked)} data-testid="scene-lab-from-current" />
+              Start from try {(copied?.base as number | undefined) ?? staged.try}
+            </label>
+          ) : null}
+        </div>
+        <div className="olf-field">
+          <span className="olf-label">2 · Drop the HTML file it makes</span>
+          <label
+            className={`scene-lab-drop${over ? " is-over" : ""}`}
+            onDragOver={(event) => {
+              event.preventDefault();
+              setOver(true);
+            }}
+            onDragLeave={() => setOver(false)}
+            onDrop={(event) => {
+              event.preventDefault();
+              setOver(false);
+              const file = event.dataTransfer.files[0];
+              if (file) void file.text().then((text) => take(text, room, `drop ${file.name}`));
+              else void take(event.dataTransfer.getData("text/plain"), room, "drop text");
+            }}
+            data-testid="scene-lab-drop"
+          >
+            <b>{saving ? "Reading the file…" : "Drop the HTML file here"}</b>
+            <span className="muted olf-small-text">
+              or paste it anywhere (⌘V), or{" "}
+              <button type="button" className="olf-link" onClick={() => fileRef.current?.click()} data-testid="scene-lab-choose">
+                choose the file
+              </button>
+            </span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".html,.htm,.json,text/html,application/json"
+              hidden
+              onChange={async (event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = ""; // the same file can be chosen again
+                if (file) await take(await file.text(), room, `file ${file.name}`);
+              }}
+              data-testid="scene-lab-file"
+            />
+          </label>
+        </div>
+        {error ? (
+          <p className="olf-error olf-small-text" data-testid="scene-lab-error">
+            {error}
+          </p>
+        ) : null}
       </div>
-      {error ? (
-        <p className="olf-error olf-small-text" data-testid="scene-lab-error">
-          {error}
-        </p>
-      ) : null}
-      {copied ? (
-        <p className="muted olf-small-text" data-testid="scene-lab-copied">
-          Copied the prompt for {target.split("/").pop()}. Paste it in your agent (for example Claude Code), then paste its answer here.
-        </p>
-      ) : null}
-      {paste !== null ? (
-        <form
-          className="olf-field"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void pasteAnswer();
-          }}
-        >
-          <textarea
-            className="olf-input olf-textarea"
-            value={paste}
-            onChange={(event) => setPaste(event.target.value)}
-            placeholder="Paste your agent's answer (the JSON scene description)"
-            aria-label="Answer"
-            data-testid="scene-lab-answer"
-          />
-          <button type="submit" className="run olf-small" disabled={!paste.trim()}>
-            Save as a try
-          </button>
-        </form>
-      ) : null}
-    </>
-  );
+    );
+  };
 
   const toggles = (
     <div className="scene-lab-tools">
@@ -458,91 +488,106 @@ export function SceneLab({
   const roomText = lab?.versions.length ? `scene room v${lab.versions[lab.versions.length - 1]}` : "none yet: the first try builds it";
   const links: [Mode, string][] = [
     ["compare", "Compare tries"],
-    ["people", "Edit by hand · $0"],
+    ["people", "Edit positions"],
     ["motion", "Motion"],
     ["background", "Background people"],
+    ["room", "Scene room"],
   ];
+  const canPlay = !!staged && ((ANIMATED_MOVES as readonly string[]).includes(move.move || "") || typeof staged.camera.looks_at === "string" || staged.cast.some((person) => person.end));
   return (
     <section className="olf-panel scene-lab" data-testid="scene-lab">
       <div className="scene-lab-grid">
         <div className="olf-col">
-          <div className="scene-lab-view" style={{ aspectRatio: String(aspect) }}>
-            {staged && room ? (
+          {staged && room ? (
+            <div className="scene-lab-view" style={{ aspectRatio: String(aspect) }}>
               <SceneView room={room} staged={staged} move={move} aspect={aspect} opts={view.opts} free={free} viewer={viewer} label={`Try ${staged.try} in 3D`} />
-            ) : (
-              <span className="olf-preview-ph" data-testid="scene-lab-empty">
-                <b>No scene yet</b>
-                <span>Describe the scene. A model builds it in 3D under this shot&apos;s {cam.lens || "35mm"} lens.</span>
-              </span>
-            )}
-            {busy ? <span className="olf-busy">{busy}</span> : null}
-            {staged ? (
-              <>
-                {toggles}
-                {(ANIMATED_MOVES as readonly string[]).includes(move.move || "") || typeof staged.camera.looks_at === "string" || staged.cast.some((person) => person.end) ? (
-                  <button type="button" className="olf-chip-btn scene-lab-play" onClick={() => viewer.current?.play(seconds)}>
-                    Play
-                  </button>
-                ) : null}
-              </>
-            ) : null}
-          </div>
-          <div className="olf-strip-head">
-            <h3>Tries</h3>
-            <span className="muted">Each answer is a try. A keyframe gets a try&apos;s frame only when you use it.</span>
-          </div>
-          <div className="olf-row scene-lab-tries" data-testid="scene-lab-tries">
-            {lab?.tries.length ? (
-              lab.tries.map((row) => (
-                <button
-                  key={row.try}
-                  type="button"
-                  className="olf-chip-btn"
-                  aria-pressed={row.try === pick}
-                  title={row.request || ""}
-                  onClick={() => {
-                    setPick(row.try ?? null);
-                    setError("");
-                  }}
-                  data-testid="scene-lab-try"
-                >
-                  Try {row.try} · {row.model ? row.model.split("/").pop() : "by you"}
-                  {row.issues?.length ? ` · ${row.issues.length} ${row.issues.length === 1 ? "check" : "checks"}` : ""}
+              {toggles}
+              {canPlay ? (
+                <button type="button" className="olf-chip-btn scene-lab-play" onClick={() => viewer.current?.play(seconds)}>
+                  Play
                 </button>
-              ))
-            ) : (
-              <span className="muted olf-small-text">No tries yet.</span>
-            )}
-          </div>
-          {staged?.issues?.length ? (
-            <ul className="olf-box scene-lab-issues" data-testid="scene-lab-issues">
-              {staged.issues.map((issue) => (
-                <li key={issue}>{issue}</li>
-              ))}
-            </ul>
-          ) : null}
-          <div className="olf-row scene-lab-links">
-            {staged
-              ? links.map(([m, label]) => (
-                  <button key={m} type="button" className="ghost olf-small" disabled={locked} onClick={() => setMode(m)} data-testid={`scene-lab-open-${m}`}>
-                    {label}
+              ) : null}
+            </div>
+          ) : readOnly || !lab ? (
+            <div className="scene-lab-view" style={{ aspectRatio: String(aspect) }}>
+              <span className="olf-preview-ph">{lab ? <b>No scene yet</b> : "Loading the stage…"}</span>
+            </div>
+          ) : (
+            // The empty stage is the build steps: copy the prompt, drop the file (COREPRODUC-829).
+            <div className="olf-box scene-lab-start" data-testid="scene-lab-empty">
+              <h3>Stage this shot in 3D</h3>
+              <p className="muted olf-small-text">
+                Your agent builds the scene as an HTML file you can open. Vinci reads the scene from it and shows it here under this shot&apos;s {cam.lens || "35mm"} lens, each person as a pin in their character&apos;s stripes.
+              </p>
+              {runBox()}
+            </div>
+          )}
+          {tried && lab ? (
+            <>
+              <div className="olf-strip-head">
+                <h3>Tries</h3>
+                <span className="muted">Each answer is a try. A keyframe gets a try&apos;s frame only when you use it.</span>
+              </div>
+              <div className="olf-row scene-lab-tries" data-testid="scene-lab-tries">
+                {lab.tries.map((row) => (
+                  <button
+                    key={row.try}
+                    type="button"
+                    className="olf-chip-btn"
+                    aria-pressed={row.try === pick}
+                    title={row.request || ""}
+                    onClick={() => {
+                      setPick(row.try ?? null);
+                      setError("");
+                    }}
+                    data-testid="scene-lab-try"
+                  >
+                    Try {row.try} · {row.model ? row.model.split("/").pop() : "by you"}
+                    {row.issues?.length ? ` · ${row.issues.length} ${row.issues.length === 1 ? "check" : "checks"}` : ""}
                   </button>
-                ))
-              : null}
-            <button type="button" className="ghost olf-small" disabled={locked} onClick={() => setMode("room")} data-testid="scene-lab-open-room">
-              Scene room
-            </button>
-          </div>
+                ))}
+              </div>
+              {staged?.issues?.length ? (
+                <ul className="olf-box scene-lab-issues" data-testid="scene-lab-issues">
+                  {staged.issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                  {readOnly || locked ? null : (
+                    <li className="scene-lab-fix">
+                      <button type="button" className="ghost olf-small" onClick={() => void copyFix()} data-testid="scene-lab-fix">
+                        Copy fix prompt
+                      </button>
+                      <span className="muted olf-small-text">Paste it in your agent, then drop its new file.</span>
+                    </li>
+                  )}
+                </ul>
+              ) : null}
+              {readOnly ? null : (
+                <div className="olf-row scene-lab-links">
+                  {links.map(([m, label]) => (
+                    <button key={m} type="button" className="ghost olf-small" disabled={locked} onClick={() => setMode(m)} data-testid={`scene-lab-open-${m}`}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : null}
         </div>
         <div className="olf-col">
-          <p className="olf-small-text muted">
-            Describe the scene. A model builds it in 3D under this shot&apos;s camera, then Vinci swaps each person for a pin in their character&apos;s stripes.
-          </p>
           <div className="scene-lab-from olf-small-text" data-testid="scene-lab-from">
             <span className="olf-label">From the shot</span>
             <span>
               <b>Camera</b> · {framingShort(cam)}
               {cam.angle ? ` · ${cam.angle.replace("_", " ")}` : ""}
+              {!tried && camera && !readOnly ? (
+                <>
+                  {" · "}
+                  <button type="button" className="olf-link" onClick={() => setCamOpen(!camOpen)} data-testid="scene-lab-edit-camera">
+                    {camOpen ? "Hide camera" : "Edit camera"}
+                  </button>
+                </>
+              ) : null}
             </span>
             <span>
               <b>Cast</b> ·{" "}
@@ -562,42 +607,61 @@ export function SceneLab({
               <b>Look</b> · colors come from the bible&apos;s references, not this frame
             </span>
           </div>
-          {runBox(staged && fromCurrent ? { base: staged.try, room: staged.room } : {}, !lab?.tries.length)}
-          {staged ? (
-            <div className="scene-lab-use" data-testid="scene-lab-use">
-              <span className="olf-small-text">
-                <b>Try {staged.try}</b>
-                {staged.request ? ` · ${staged.request}` : ""} · room v{staged.room}
-              </span>
-              {lab?.pin_stale?.length ? <PinStale fields={lab.pin_stale} /> : null}
-              {using === "ask" ? (
-                <Confirm text={`Use try ${staged.try} as the keyframe layout? ${warning}`} onYes={() => void use()} onNo={() => setUsing(null)} />
-              ) : (
-                <button
-                  type="button"
-                  className="run"
-                  disabled={locked || !!using || !room}
-                  onClick={() => (warning ? setUsing("ask") : void use())}
-                  data-testid="scene-lab-use-try"
-                >
-                  {using === "drawing"
-                    ? cam.render === "reference"
-                      ? "Recording the pin video…"
-                      : "Saving…"
-                    : cam.render === "reference"
-                      ? "Use as keyframe layout and pin video"
-                      : "Use as keyframe layout"}
+          {readOnly ? (
+            <div className="scene-lab-use" data-testid="scene-lab-sample">
+              <b className="olf-small-text">Sample shot · read-only</b>
+              <span className="muted olf-small-text">Look around the 3D scene: Play, Free view, Pins or Figures. To stage your own tries, make a copy of the show.</span>
+              {onCopy ? (
+                <button type="button" className="run" onClick={onCopy} data-testid="scene-lab-copy-sample">
+                  Make a copy
                 </button>
-              )}
-              <span className="muted olf-small-text">
-                Saves the pin frame as this shot&apos;s keyframe layout (control.storyboard) and its places as the pills. The next keyframe gets it.
-              </span>
+              ) : null}
             </div>
+          ) : staged ? (
+            <>
+              <div className="scene-lab-use" data-testid="scene-lab-use">
+                <span className="olf-small-text">
+                  <b>Try {staged.try}</b>
+                  {staged.request ? ` · ${staged.request}` : ""}
+                </span>
+                {lab?.pin_stale?.length ? <PinStale fields={lab.pin_stale} /> : null}
+                {using === "ask" ? (
+                  <Confirm text={`Use try ${staged.try} as the keyframe layout? ${warning}`} onYes={() => void use()} onNo={() => setUsing(null)} />
+                ) : (
+                  <button
+                    type="button"
+                    className="run"
+                    disabled={locked || !!using || !room}
+                    onClick={() => (warning ? setUsing("ask") : void use())}
+                    data-testid="scene-lab-use-try"
+                  >
+                    {using === "drawing"
+                      ? cam.render === "reference"
+                        ? "Recording the pin video…"
+                        : "Saving…"
+                      : cam.render === "reference"
+                        ? "Use as keyframe layout and pin video"
+                        : "Use as keyframe layout"}
+                  </button>
+                )}
+                <span className="muted olf-small-text">
+                  Sends this 3D framing to Keyframe: the next keyframe follows it{cam.render === "reference" ? ", and the video follows its pin video" : ""}.
+                </span>
+              </div>
+              <button type="button" className="ghost olf-small" disabled={locked} onClick={() => setBuilding(!building)} data-testid="scene-lab-new-try">
+                {building ? "Close new try" : "+ New try"}
+              </button>
+              {building ? runBox(fromCurrent ? { base: staged.try, room: staged.room } : {}) : null}
+            </>
           ) : null}
-          {camera}
+          {error && !buildOpen ? (
+            <p className="olf-error olf-small-text" data-testid="scene-lab-error">
+              {error}
+            </p>
+          ) : null}
+          {!readOnly && (tried || camOpen) ? camera : null}
         </div>
       </div>
     </section>
   );
 }
-

@@ -1991,6 +1991,7 @@ def test_scene_lab_prompts_answers_and_use(show: Path) -> None:
     from PIL import Image
     from vinci_olf.scene import read_room, room_versions
     from vinci_olf.scene_lab import (
+        build,
         keep_room,
         overview,
         parse,
@@ -2009,8 +2010,11 @@ def test_scene_lab_prompts_answers_and_use(show: Path) -> None:
     assert "The scene has no set yet" in system  # the first shot builds the room too
     assert "a 50mm lens on Super 35 (28° across), frame 16:9" in prompt
     assert "  a = Mira Sol (red pin). Lighthouse keeper and fox spirit" in prompt
+    # No notes (one-click Copy prompt): the shot's own words say what to stage.
+    no_notes = "The person wants:\nStage the shot as its description and the script above say."
+    assert prompt_for(load(show), shot, "  ")[1].endswith(no_notes)
     with pytest.raises(OlfError, match="describe the scene"):
-        prompt_for(load(show), shot, "  ")
+        prompt_for(load(show), shot, "x" * 2001)
     with pytest.raises(OlfError, match="no such scene or shot"):
         prompt_for(load(show), "e02/s99", "x")
     # Answers: a fenced block or the outermost braces; JSON errors name the line.
@@ -2020,6 +2024,34 @@ def test_scene_lab_prompts_answers_and_use(show: Path) -> None:
         parse("{ nope")
     with pytest.raises(OlfError, match="not JSON: line 2"):
         parse('{"set": [\n  {"shape": box}\n]}')
+    # The person's own agent answers with an HTML file: its vinci-scene tag holds the JSON, and
+    # the page's own code (other script tags, braces) is never read.
+    copied = build(load(show), shot, "Mira by the lamp", copy=True)
+    assert copied["text"] is None
+    assert copied["prompt"].endswith("The person wants:\nMira by the lamp")
+    assert 'id="vinci-scene"' in copied["prompt"] and "e02-s03-sh014.html" in copied["prompt"]
+    assert "nothing else" not in copied["prompt"] and "The scene has no set yet" in copied["prompt"]
+    html = (
+        '<!doctype html><script>const a = {b: 1};</script>'
+        '<script type="application/json" id="vinci-scene">{"set": []}</script>'
+    )
+    assert parse(html) == {"set": []} and parse(f"```html\n{html}\n```") == {"set": []}
+    # Only the exact id: a look-alike id or a data-id before the tag is skipped.
+    alike = (
+        '<script id="vinci-scene-preview">const a = 1;</script>'
+        '<script data-id="vinci-scene">x</script>'
+        '<SCRIPT id="VINCI-SCENE">{"set": [2]}</SCRIPT>'
+        "<script type='application/json' id = 'vinci-scene'>{\"set\": [1]}</script>"
+    )
+    assert parse(alike) == {"set": [1]}
+    assert parse('<html><script id="vinci-scene">{"set": []}</script >') == {"set": []}
+    bare = {"set": [], "note": "<html> is not the answer"}  # bare JSON may hold "<html"
+    assert parse(json.dumps(bare)) == bare
+    assert parse(f"Here it is:\n```json\n{json.dumps(bare)}\n```") == bare
+    with pytest.raises(OlfError, match="no <script"):  # an HTML file without the tag
+        parse("<html><script>const a = {b: 1};</script></html>")
+    with pytest.raises(OlfError, match="vinci-scene tag of the HTML file is not JSON: line 1"):
+        parse("<html><script id='vinci-scene' type='application/json'>{bad}</script></html>")
     # The first shot of a scene with no room: one answer saves room v1 and the shot's try 1.
     lamp = {
         "name": "great lamp",
