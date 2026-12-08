@@ -6,7 +6,7 @@ const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwri
 
 /** Open the Studio on a rail page, after boot (a click before boot ends is undone). */
 async function open(page: Page, rail: "Canvas" | "Image" | "Video" | "Library" | "Shows") {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   const booted = page.waitForResponse((res) => res.url().includes("/vinci-api/runs") && res.request().method() === "GET");
   await page.goto("/");
   await booted;
@@ -140,7 +140,7 @@ test("Library: a pasted picture is one more reference; text in the name field st
 });
 
 test("Adapts: a pasted picture is the source", async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   await page.goto("/");
   await page.locator('nav button[aria-label="Image"]').hover();
   await page.getByRole("button", { name: "Adapts" }).click();
@@ -182,7 +182,7 @@ test("Adapts: an older upload that ends later does not replace a newer pasted so
     newest = (await res.json()).id;
     await route.fulfill({ response: res });
   });
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   await page.goto("/");
   await page.locator('nav button[aria-label="Image"]').hover();
   await page.getByRole("button", { name: "Adapts" }).click();

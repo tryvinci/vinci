@@ -7,7 +7,7 @@ const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwri
 
 /** Open the Studio at `url` and wait for boot (GET /runs comes after the project is picked). */
 async function boot(page: Page, url = "/") {
-  await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+  await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   const booted = page.waitForResponse((res) => res.url().split("?")[0].endsWith("/vinci-api/runs") && res.request().method() === "GET");
   await page.goto("about:blank"); // a full load, even when only the hash differs
   await page.goto(url);

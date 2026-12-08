@@ -874,3 +874,70 @@ export function partRoute(part: string): ShowRoute | null {
   if (view === "bible") return { view: "bible", entry: arg };
   return null;
 }
+
+/**
+ * A step of the Shows guide: the card text and what it points at (a `data-testid`, or a `data-guide`
+ * hook where a test ID is shared by kinds, such as Approve), first match wins.
+ * `chapter`: the part of Shows the step teaches (Show, Bible, Storyboard, Shot, Cut).
+ * `dim`: darken the page around the target; off for a step that works in a whole area (the wizard, the stage).
+ * `tip`: one line that goes past the step (what an expert knows). `mark`: a step that only teaches;
+ * its Got it button saves this mark, and the guide goes on.
+ */
+export type GuideStep = { n: number; total: number; chapter: string; title: string; copy: string; targets: string[]; dim: boolean; tip?: string; mark?: string };
+
+/**
+ * The Shows guide's next step, read from the show itself (not from clicks), so a reload, a detour
+ * or another path still lands on the right card. The course: make a show, read its bible, take one
+ * shot from the storyboard through the 3D stage, a keyframe and a video, then put it in the Cut.
+ *
+ * Args:
+ *   show: The open show, or null on the open screen.
+ *   route: Where the Shows page is.
+ *   creating: The New show wizard is open.
+ *   stage: The engine has the 3D scene lab (`/olf/scene`): the guide stages the shot in 3D before
+ *     its keyframe, so the keyframe follows a 3D pin frame, not the flat 2D pills.
+ *   marks: The teaching steps done in this browser ("bible").
+ *
+ * Returns:
+ *   The step for the guide card, or "done" when the show has an approved video and the Cut is open.
+ */
+export function guideStep(show: OlfShow | null, route: ShowRoute, creating: boolean, stage = false, marks: string[] = []): GuideStep | "done" {
+  const x = stage ? 1 : 0; // the Stage step comes before the keyframe
+  const step = (n: number, chapter: string, title: string, copy: string, targets: string[], more: Partial<GuideStep> = {}): GuideStep => ({ n, total: 10 + x, chapter, title, copy, targets, dim: true, ...more });
+  if (!show) {
+    return creating
+      ? step(2, "Show", "Set up the show", "Give it a name, add your first character with a character sheet, and paste a script.", ["setup-create", "setup-next"], { dim: false, tip: "You can add more characters, places and sheets later in the bible." })
+      : step(1, "Show", "Start a show", "A show turns a script into shots. Click New show to start.", ["shows-new"], { tip: "To look around first, open the sample show." });
+  }
+  if (issueCounts(show.issues).errors) {
+    return step(3, "Show", "Fix the issues first", "Render stays off while the show has errors. A new character often needs a sheet: open it in the Bible and add one.", ["shows-banner", "shows-section-bible"]);
+  }
+  if (!marks.includes("bible")) {
+    return route.view === "bible"
+      ? step(4, "Bible", "The character sheet", "The sheet is the face that each keyframe copies. Add a form or an outfit here when the look changes.", ["sheet-view", "shows-entry"], { mark: "bible", tip: "When you change an entry, only the takes that used it go stale. Re-render them from the storyboard." })
+      : step(3, "Bible", "Open the bible", "The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.", ["shows-section-bible"]);
+  }
+  if (Object.values(show.takes).some((take) => take.kind === "video" && take.status === "approved")) {
+    return route.view === "cut" ? "done" : step(10 + x, "Cut", "Open the Cut", "Go back to the storyboard and click Cut. The Cut plays your approved shots in order, with dialogue and sound.", ["shows-section-cut", "shot-back"]);
+  }
+  if (!Object.keys(show.shots).length) {
+    return step(5, "Storyboard", "Add your first shot", "Paste a script with Shot list from script, or add a scene and a shot by hand.", ["script-open", "add-shot", "add-scene", "new-episode"]);
+  }
+  const shot = route.view === "shot" ? route.shot : "";
+  if (!shot || !show.shots[shot]) {
+    return step(5, "Storyboard", "Open a shot", "Each card is one shot of your script. Click a card to open its page.", ["shot-card", "shots-row", "shows-section-storyboard", "shows-tab-storyboard"], { tip: "Get the still right on each card first: a still costs much less than a video." });
+  }
+  if (!takesOf(show, shot, "keyframe").length) {
+    if (stage && !show.shots[shot].storyboard) {
+      return step(6, "Shot", "Stage the shot in 3D", "Describe the scene and click Build the scene: each character becomes a colored pin in a 3D set, seen through this shot's camera. Pick the try you like, then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-request", "shot-step-stage"], { dim: false });
+    }
+    return step(6 + x, "Shot", "Draw a keyframe", `A keyframe is the still that gives the video its look${stage ? ". It follows your 3D layout" : ""}. The price is on the button.`, ["render-keyframe", "shot-step-keyframe"], { tip: "Set Keyframes per draw to 2 or more to compare takes side by side." });
+  }
+  if (!chosenKeyframe(show, shot)) {
+    return step(7 + x, "Shot", "Approve a keyframe", "Click the best take in the strip, then Approve. The video starts from it.", ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
+  }
+  if (!takesOf(show, shot, "video").length) {
+    return step(8 + x, "Shot", "Render the video", "Open the Video step and render. The price is on the button.", ["render-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
+  }
+  return step(9 + x, "Shot", "Approve the video", "Play the take. Approve it, or render again for a new take. The Cut uses approved takes only.", ["approve-video", "strip-video", "shot-step-video"]);
+}

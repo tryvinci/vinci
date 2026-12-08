@@ -21,6 +21,7 @@ const HOST = {
 async function openHosted(page: Page, host: object = HOST) {
   await page.addInitScript(() => {
     localStorage.setItem("vinci-onboard-v1", "done");
+    localStorage.setItem("vinci-shows-guide-v1", "done");
   });
   await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
     const res = await route.fetch();
@@ -73,7 +74,7 @@ test.describe("Hosted shell", () => {
     const held = new Promise<void>((resolve) => (release = resolve));
     let asked = () => {};
     const doctorAsked = new Promise<void>((resolve) => (asked = resolve));
-    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
     await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
       asked();
       await held;

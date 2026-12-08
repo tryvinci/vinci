@@ -409,6 +409,12 @@ function ShotCard({ show, id, busy, onOpen }: { show: OlfShow; id: string; busy?
       <span className="olf-card-thumb">
         {keyframe?.file ? (
           <img src={fileUrl(show.path, keyframe.file)} alt="" />
+        ) : shot.storyboard ? (
+          // A staged shot shows its 3D pin frame until it has a keyframe.
+          <>
+            <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="" />
+            <span className="olf-pills-tag">3D · {framingShort(shot.camera)}</span>
+          </>
         ) : shot.pills?.start.length ? (
           <>
             <PillFrame pills={shot.pills} />

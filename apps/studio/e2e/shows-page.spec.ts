@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type Locator, expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -26,6 +26,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -245,6 +246,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -380,6 +382,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -511,6 +514,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -575,6 +579,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -626,6 +631,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -721,6 +727,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -816,6 +823,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -941,6 +949,7 @@ test.describe("Shows (OLF movie engine)", () => {
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -1011,6 +1020,7 @@ test.describe("Shows (OLF movie engine)", () => {
   test("export a show as .volf, then import it as a new show (COREPRODUC-699)", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     // Boot reads the page from the URL when it ends (GET /runs): a rail click before that is undone.
@@ -1059,6 +1069,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     z.writestr("big/takes/clip.mp4", os.urandom(40 * 1024 * 1024))`]);
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     // The boot asks for /runs?project=… since the projects work: match the path, not the whole URL.
@@ -1088,6 +1099,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
   test("Close show sticks: no show opens by itself until one is opened (COREPRODUC-700)", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       // Only the first load starts clean, so a reload keeps the recent shows and the closed flag.
       if (!sessionStorage.getItem("e2e-clean")) localStorage.removeItem("vinci-shows-recent-v1");
       sessionStorage.setItem("e2e-clean", "1");
@@ -1164,6 +1176,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
   test("invalid show, wrong folder, engine off", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     // A broken reference: the banner and the issues list explain it, and render stays off.
@@ -1214,6 +1227,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     });
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -1277,6 +1291,156 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(shot.getByTestId("shot-canvas")).toHaveValue("21:9");
     await expect.poll(() => readFileSync(scene, "utf8")).toContain('canvas: "21:9"'); // the pick shows before the save ends
     await page.screenshot({ path: path.join(shots, "shows_previs_crosses.png") });
+    expect(errors).toEqual([]);
+  });
+
+  test("Shows guide: the bible, one shot through the 3D stage to an approved video, the Cut, then closed and opened again", async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    // No vinci-shows-guide-v1 here: a fresh browser shows the guide.
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.removeItem("vinci-shows-recent-v1");
+    });
+    await page.goto("/");
+    const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
+    rmSync(sample, { recursive: true, force: true });
+    cpSync(SAMPLE, sample, { recursive: true });
+    await page.locator('nav button[aria-label="Shows"]').click();
+    const guide = page.getByTestId("shows-guide");
+    const ring = page.locator(".shows-guide-ring");
+    // The ring sits 4 px outside its target; both are read on each poll, so a scroll in between does not matter.
+    const ringOn = (el: Locator) =>
+      expect
+        .poll(async () => {
+          const [r, t] = [await ring.boundingBox(), await el.boundingBox()];
+          return r && t ? [r.x - t.x, r.y - t.y].map((d) => (Math.abs(d + 4) <= 1 ? -4 : Math.round(d))) : null; // 1 px for rounding
+        })
+        .toEqual([-4, -4]);
+    // A screenshot waits for the scroll to end (the ring follows its target each frame) and the pictures to load.
+    const snap = async (name: string) => {
+      const at = () => page.evaluate(() => JSON.stringify(document.querySelector(".shows-guide-ring")?.getBoundingClientRect() ?? null));
+      await expect
+        .poll(async () => {
+          const before = await at();
+          await page.waitForTimeout(250);
+          return before === (await at());
+        })
+        .toBe(true);
+      await expect.poll(() => page.evaluate(() => [...document.images].every((img) => img.complete))).toBe(true);
+      await page.screenshot({ path: path.join(shots, `${name}.png`), animations: "disabled" });
+    };
+
+    // 1: the ring sits on New show; the page around it is dimmed, and the card beside it does not cover it.
+    await expect(guide).toHaveAttribute("data-step", "1");
+    await expect(guide).toContainText("Show · 1 of 11");
+    await expect(ring).toHaveClass(/is-dim/);
+    await ringOn(page.getByTestId("shows-new"));
+    await snap("shows_guide_01_start");
+    // 2: the wizard. Closing it goes back to step 1: the guide reads the page, not the clicks.
+    await page.getByTestId("shows-new").click();
+    await expect(guide).toHaveAttribute("data-step", "2");
+    await expect(ring).not.toHaveClass(/is-dim/); // people type in the wizard: no dim
+    await snap("shows_guide_02_setup");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(guide).toHaveAttribute("data-step", "1");
+
+    // 3, 4: the bible. Open it, then the sheet lesson; Got it is saved, so a reload goes on to step 5.
+    await page.getByTestId("shows-open-sample").click();
+    await expect(guide).toHaveAttribute("data-step", "3");
+    await expect(guide).toContainText("Open the bible");
+    await snap("shows_guide_03_bible");
+    await page.getByTestId("shows-section-bible").click();
+    await expect(guide).toHaveAttribute("data-step", "4");
+    await ringOn(page.getByTestId("sheet-view"));
+    await snap("shows_guide_04_sheet");
+    await page.getByTestId("shows-guide-next").click();
+    await expect(guide).toHaveAttribute("data-step", "5");
+    await page.reload();
+    await expect(guide).toHaveAttribute("data-step", "5");
+    // 5: from the bible, the ring goes to Storyboard, then to the first card.
+    await page.getByTestId("shows-section-storyboard").click();
+    await expect(guide).toContainText("Open a shot");
+    await snap("shows_guide_05_open_shot");
+    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    const shot = page.getByTestId("shot-page");
+    // 6: Stage. The ring goes to the Stage step, then the scene box, then Use as keyframe layout.
+    await expect(guide).toHaveAttribute("data-step", "6");
+    await expect(guide).toContainText("Stage the shot in 3D");
+    await expect(shot.getByTestId("pill-frame")).toBeVisible(); // before the stage: the flat 2D pills
+    await shot.getByTestId("shot-step-stage").click();
+    await shot.getByTestId("scene-lab-request").fill("Mira kneels by the open floorboard in the lamp room, a brass key in her right hand.");
+    await snap("shows_guide_06_stage");
+    await shot.getByTestId("scene-lab-build").click();
+    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1, { timeout: 60_000 });
+    await ringOn(shot.getByTestId("scene-lab-use-try"));
+    await snap("shows_guide_06_stage_use");
+    await shot.getByTestId("scene-lab-use-try").click();
+    // 7: the keyframe follows the 3D layout, and the preview shows that frame, not the 2D pills.
+    await expect(guide).toHaveAttribute("data-step", "7", { timeout: 60_000 });
+    // The storyboard card of a staged shot shows its 3D frame (until a keyframe), not the 2D pills.
+    await page.getByTestId("shot-back").click();
+    const card = page.locator('[data-shot="e02/s03/sh014"]');
+    await expect(card).toContainText("3D · ");
+    await expect(card.locator("img")).toHaveCount(1);
+    await snap("shows_guide_07_storyboard_3d");
+    await card.click();
+    await shot.getByTestId("shot-step-keyframe").click();
+    await expect(shot.getByTestId("shot-preview-layout")).toBeVisible();
+    await expect.poll(() => shot.getByTestId("shot-preview-layout").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0); // the saved 3D frame loads
+    await expect(shot.getByTestId("pill-frame")).toHaveCount(0);
+    await expect(ring).toHaveClass(/is-dim/);
+    await expect.poll(async () => (await shot.getByTestId("render-keyframe").boundingBox())!.y + 40 < 900).toBe(true); // brought into view
+    await snap("shows_guide_07_keyframe");
+    // 8 to 10: approve the keyframe, render the video, approve the video ($0, demo).
+    await shot.getByTestId("render-keyframe").click();
+    await expect(guide).toHaveAttribute("data-step", "8", { timeout: 60_000 });
+    await snap("shows_guide_08_approve");
+    await shot.getByTestId("take-approve").click();
+    await expect(guide).toHaveAttribute("data-step", "9");
+    await snap("shows_guide_09_video");
+    if (!(await shot.getByTestId("render-video").isVisible())) await shot.getByTestId("shot-step-video").click();
+    await shot.getByTestId("render-video").click();
+    await expect(guide).toHaveAttribute("data-step", "10", { timeout: 60_000 });
+    await expect(guide).toContainText("Approve the video");
+    await snap("shows_guide_10_approve_video");
+    await shot.getByTestId("take-approve").click();
+    // 11: the Cut. From the shot page the ring goes to ‹ Storyboard, then to Cut.
+    await expect(guide).toHaveAttribute("data-step", "11");
+    await ringOn(page.getByTestId("shot-back"));
+    await snap("shows_guide_11_cut");
+    await page.getByTestId("shot-back").click();
+    await page.getByTestId("shows-section-cut").click();
+    // Done in the Cut: the ring goes to Use approved takes, then to Export episode.
+    await expect(guide).toHaveAttribute("data-step", "done");
+    await expect(guide).toContainText("Your first shot is done");
+    await ringOn(page.getByTestId("cut-use-approved"));
+    await snap("shows_guide_12_done");
+    await page.getByTestId("cut-use-approved").click();
+    await ringOn(page.getByTestId("cut-export-button"));
+    await snap("shows_guide_12_done_export");
+
+    // Finish, then a reload: the guide stays closed.
+    await page.getByTestId("shows-guide-close").click();
+    await expect(guide).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByTestId("cut-page")).toBeVisible();
+    await expect(guide).toHaveCount(0);
+    // A person whose first open show already has videos (made before the guide) gets no guide: it closes quietly.
+    await page.evaluate(() => localStorage.removeItem("vinci-shows-guide-v1"));
+    await page.reload();
+    await expect(page.getByTestId("cut-page")).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("vinci-shows-guide-v1"))).toBe("done");
+    await expect(guide).toHaveCount(0);
+    // Guide on the Shows screen opens it again, from step 1.
+    await page.getByRole("button", { name: "Close show" }).click();
+    await page.getByTestId("shows-guide-open").click();
+    await expect(guide).toHaveAttribute("data-step", "1");
+    await snap("shows_guide_13_reopen");
     expect(errors).toEqual([]);
   });
 

@@ -10,7 +10,7 @@ const hash = (page: Page) => page.evaluate(() => decodeURIComponent(window.locat
 
 test.describe("URL slugs", () => {
   test.beforeEach(async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
   });
 
   test("a show, its sections and a shot page: reload, Back and an unknown show", async ({ page }) => {

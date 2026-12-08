@@ -947,3 +947,33 @@
 .scene-lab-plan-name { fill: var(--dim); letter-spacing: 0; pointer-events: none; } /* plan units are metres: a px letter-spacing would crush the name */
 .scene-lab-walk { align-items: end; }
 .scene-lab-walk .scene-lab-num { width: 76px; }
+
+/* First-shot guide (shows-guide.tsx): a card beside the next control and a ring around it. A dim step
+   darkens the page with the ring's own shadow (a cutout, clicks pass); z 38/39 stays under menus (40+). */
+.shows-guide {
+  position: fixed; z-index: 39;
+  width: min(300px, calc(100vw - 32px));
+  background: var(--glass-fallback); color: var(--ink); /* the panel surface (.olf-panel) */
+  border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
+  box-shadow: 0 24px 48px -20px rgb(0 0 0 / 0.35);
+  padding: 16px 18px 14px;
+  display: grid; gap: 6px; justify-items: start;
+  animation: vinci-pop 0.2s ease-out;
+}
+.shows-guide .eyebrow { margin: 0; color: var(--teal); letter-spacing: 0.14em; }
+.shows-guide h3 { margin: 0; font-size: 1.15rem; line-height: 1.2; }
+.shows-guide p.muted { margin: 0; color: var(--dim); line-height: 1.4; }
+/* How far along the course is: a thin teal bar under the chapter. */
+.shows-guide-bar { width: 100%; height: 3px; border-radius: 2px; background: var(--glass-line); overflow: hidden; }
+.shows-guide-bar i { display: block; height: 100%; background: var(--teal); transition: width 0.3s ease-out; }
+/* The expert line: what goes past this step. */
+.shows-guide-tip { margin: 0; padding-left: 8px; border-left: 2px solid var(--teal); color: var(--dim); font-size: 0.85rem; line-height: 1.35; }
+.shows-guide-actions { display: flex; gap: 8px; margin-top: 4px; }
+.shows-guide-ring {
+  position: fixed; z-index: 38; pointer-events: none;
+  border: 2px solid var(--teal); border-radius: 10px;
+  animation: shows-guide-pulse 1.6s ease-in-out infinite;
+}
+.shows-guide-ring.is-dim { box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55); }
+@keyframes shows-guide-pulse { 50% { border-color: color-mix(in srgb, var(--teal) 30%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .shows-guide, .shows-guide-ring { animation: none; } .shows-guide-bar i { transition: none; } }

@@ -286,7 +286,7 @@ export function ShowTop({
     return (
       <>
         <span className="top-crumb">
-          <button type="button" className="olf-back" onClick={() => onRoute({ view: "storyboard", episode: id.split("/")[0] })}>
+          <button type="button" className="olf-back" onClick={() => onRoute({ view: "storyboard", episode: id.split("/")[0] })} data-testid="shot-back">
             ‹ Storyboard
           </button>
           <span className="muted">/</span>

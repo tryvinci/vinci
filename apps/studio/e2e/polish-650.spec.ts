@@ -13,6 +13,7 @@ const MP4 = path.join(OSS, "packages/provider-sdk/vinci_provider_sdk/fixtures/mo
 async function boot(page: Page, hash = "") {
   await page.addInitScript(() => {
     localStorage.setItem("vinci-onboard-v1", "done");
+    localStorage.setItem("vinci-shows-guide-v1", "done");
     localStorage.removeItem("vinci-shows-recent-v1");
   });
   const booted = page.waitForResponse((res) => res.url().split("?")[0].endsWith("/vinci-api/runs") && res.request().method() === "GET");
@@ -172,7 +173,7 @@ test.describe("COREPRODUC-650 Studio polish", () => {
 
 test.describe("COREPRODUC-650 on a host", () => {
   test("shell-10, shell-15: Connect cards stay in one row with the rail open; provider links", async ({ page }) => {
-    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    await page.addInitScript(() => ["vinci-onboard-v1", "vinci-shows-guide-v1"].forEach((key) => localStorage.setItem(key, "done")));
     await page.route(/\/vinci-api\/doctor(\?|$)/, async (route) => {
       const res = await route.fetch();
       const host = {
