@@ -1,6 +1,7 @@
-"""Author an OLF show from the Studio: a new show and its first character, shot fields, new
-shots, scenes and episodes, sheets, forms, and for every bible entry its name, description,
-references and variants.
+"""Author an OLF show from the Studio: a new show and its first character, shot fields and
+direction (cast, props, dialogue), new shots, scenes and episodes and their deletion, sheets,
+forms, new locations and props, and for every bible entry its name, description, references
+and variants.
 
 Each edit changes only its own lines (``vinci_olf.edit._put``), so a hand-written file keeps its
 comments and style, and each edit is parsed again before it is saved. New files are written in
@@ -24,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from vinci_olf.edit import _put, _save, shot_block
+from vinci_olf.edit import _put, _save, set_cut, shot_block
 from vinci_olf.explain import upgrade_video_hashes
 from vinci_olf.project import (
     FRAMES,
@@ -38,8 +39,8 @@ from vinci_olf.project import (
     sheets_of,
     write,
 )
-from vinci_olf.resolve import MOTION
-from vinci_olf.validate import SCHEMA, schema_errors, validate
+from vinci_olf.resolve import MOTION, resolve
+from vinci_olf.validate import SCHEMA, _strings, schema_errors, validate
 
 log = logging.getLogger(__name__)
 CAMERA = SCHEMA["$defs"]["camera"]["properties"]
@@ -655,6 +656,238 @@ def add_episode(p: Project, title: str, *, season: str | None = None) -> str:
     return episode_id
 
 
+# Delete an episode, scene or shot (COREPRODUC-831). Before, a show could only grow: neither a
+# person nor an agent on the MCP could take out a wrong scene or shot (gap found 2026-12-08).
+DELETE_KINDS = ("episode", "scene", "shot")
+
+
+def _owned(p: Project, item_id: str) -> list[Path]:
+    """The files and folders that go with an episode, scene or shot: its YAML (an inline shot
+    has no file of its own), its takes, scene lab plans and storyboards, and for an episode its
+    exports and previs. Some of them may not exist."""
+    doc, root, kind = p.docs[item_id], p.root, p.kind(item_id)
+    paths = [root / top / item_id for top in ("takes", "scenes", "storyboards")]
+    paths += [root / "storyboards" / f"{item_id}{ext}" for ext in (".png", ".mp4")]
+    paths += [
+        d.path for k, d in p.docs.items() if k.startswith(f"{item_id}/") and p.kind(k) == "take"
+    ]
+    if kind == "episode":
+        paths += [doc.path.parent, root / "exports" / item_id, root / "previs" / item_id]
+    elif kind == "scene":
+        paths += [doc.path, doc.path.with_suffix("")]  # its file, and its folder of one-file shots
+    elif (scene := p.docs.get(item_id.rsplit("/", 1)[0])) is None or scene.path != doc.path:
+        paths.append(doc.path)  # a shot in its own file
+    return paths
+
+
+def _drop_shot(path: Path, shot_id: str) -> None:
+    """Take an inline shot out of its scene file; the last one leaves ``shots: []``."""
+    lines = _lines(path)
+    first, end, _ = shot_block(lines, shot_id)
+    if not first:
+        raise OlfError(f"{path.name}: could not find {shot_id} in it; nothing was deleted")
+    del lines[first - 1 : end]  # from its "- id:" line to the next shot
+    block = _block(lines, "shots")
+    if block and not any(line.lstrip().startswith("- ") for line in lines[block[0] + 1 : block[1]]):
+        _put(lines, 0, len(lines), "", "shots", "[]")
+    _save(
+        path,
+        lines,
+        lambda d: (
+            isinstance(d.get("shots"), list) and all(s.get("id") != shot_id for s in d["shots"])
+        ),
+    )
+
+
+def delete_item(p: Project, item_id: str) -> dict[str, Any]:
+    """Delete an episode, scene or shot with everything it owns, so the show stays valid.
+
+    An episode takes its scenes, shots, takes, cues, scene lab plans, storyboards, exports and
+    previs; a scene its shots and theirs; a shot its takes, plans and storyboards. Their lock
+    entries go, clips of their takes leave every cut, and the parent's ``scenes`` (or each
+    season's ``episodes``) list drops the ID. Any other use (another shot's ``control`` naming
+    one of its files, a cue of the episode) stops the delete before anything changes.
+
+    Args:
+        p: The loaded project.
+        item_id: The episode (``e01``), scene (``e01/s02``) or shot (``e01/s02/sh030``).
+
+    Returns:
+        ``{"deleted": [object IDs], "files": [project-relative paths], "cut": clips removed}``.
+
+    Raises:
+        OlfError: The ID is not an episode, scene or shot of the show, or something else uses it.
+    """
+    kind = p.kind(item_id)
+    if kind not in DELETE_KINDS or item_id not in p.docs:
+        raise OlfError(f"{item_id}: no such episode, scene or shot")
+    gone = {k for k in p.docs if k == item_id or k.startswith(f"{item_id}/")}
+    paths = sorted({p.inside(x) for x in _owned(p, item_id) if x.exists()})
+    rels = [p.rel(x) for x in paths]
+    uris = {
+        uri
+        for v in p.lock.values()
+        if isinstance(v, dict)
+        and any((uri := str(v.get("uri") or "")) == r or uri.startswith(f"{r}/") for r in rels)
+    }
+    assets = {k for k, v in p.lock.items() if isinstance(v, dict) and v.get("uri") in uris}
+    fixed = (
+        "shots",
+        "scenes",
+        "episodes",
+        "cut",
+    )  # lists this delete fixes (inline shots: own docs)
+    for key, doc in p.docs.items():
+        if key in gone or p.kind(key) == "take":  # a take's inputs are its history
+            continue
+        for text in _strings({k: v for k, v in doc.data.items() if k not in fixed}):
+            if text == item_id or text.startswith(f"{item_id}/") or text in assets:
+                raise OlfError(
+                    f"{key} uses {text}, which goes with {item_id}: change {key} first; "
+                    "nothing was deleted"
+                )
+    cut = 0
+    for eid, episode in p.of_kind("episode").items():
+        rows = episode.data.get("cut")
+        if eid in gone or not isinstance(rows, list):
+            continue
+        kept = [r for r in rows if not (isinstance(r, dict) and r.get("take") in gone)]
+        if len(kept) < len(rows):
+            set_cut(p, eid, kept)
+            cut += len(rows) - len(kept)
+    parent = p.docs.get(item_id.rsplit("/", 1)[0]) if kind != "episode" else None
+    if kind == "shot" and parent is not None and parent.path == p.docs[item_id].path:
+        _drop_shot(parent.path, item_id)
+    holders = (
+        list(p.of_kind("season").values()) if kind == "episode" else [parent] * (kind == "scene")
+    )
+    key = "episodes" if kind == "episode" else "scenes"
+    for holder in (h for h in holders if h is not None):
+        listed = holder.data.get(key)
+        if isinstance(listed, list) and item_id in listed:
+            items = [str(x) for x in listed if x != item_id]
+            lines = _lines(holder.path)
+            _list_value(lines, key, items)
+            _save(holder.path, lines, lambda d: d.get(key) == items)  # noqa: B023 - runs at once
+            holder.data = read(holder.path)
+    for path in paths:
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink(missing_ok=True)
+    for uri in sorted(uris):
+        p.drop_from_lock(uri)
+    for k in gone:
+        p.docs.pop(k, None)
+    log.info(
+        "deleted %s %s: %d objects, files %s, %d cut clips, %d lock entries",
+        kind,
+        item_id,
+        len(gone),
+        rels,
+        cut,
+        len(assets),
+    )
+    return {"deleted": sorted(gone), "files": rels, "cut": cut}
+
+
+SHOT_LISTS = {"characters": "character", "props": "prop"}  # a shot's lists of bible IDs
+
+
+def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
+    """Set a shot's own cast (``characters``), ``props`` and ``dialogue`` (COREPRODUC-831).
+
+    Each field goes on the shot in the spec's style: ``characters: [char/mira]`` and dialogue
+    lines as ``- { speaker: char/mira, line: "..." }``. ``None`` removes the field, so the shot
+    takes the scene's again; ``[]`` states none (a BG-only shot: ``characters: []``). Fields
+    the edit does not name stay as they are. The takes that used them go stale.
+
+    Args:
+        p: The loaded project.
+        shot_id: The shot.
+        **fields: ``characters`` and ``props`` (bible IDs), ``dialogue`` (``{speaker, line,
+            delivery}`` rows, each speaker a character of the bible).
+
+    Returns:
+        The fields as written (``None`` for a removed one).
+
+    Raises:
+        OlfError: The shot is missing, a field is unknown or not a list, an ID is not in the
+            bible, a dialogue line is off the schema, or a speaker (or a person in
+            ``blocking``) is not in the shot's resolved cast; then nothing is saved.
+    """
+    doc = p.docs.get(shot_id)
+    if doc is None or p.kind(shot_id) != "shot":
+        raise OlfError(f"{shot_id}: no such shot")
+    if unknown := sorted(set(fields) - {*SHOT_LISTS, "dialogue"}):
+        raise OlfError(f"a shot has no field {unknown[0]!r} to set here")
+    want: dict[str, Any] = {}
+    for key, value in fields.items():
+        if value is not None and not isinstance(value, list):
+            raise OlfError(f"{key} must be a list, or null to take the scene's")
+        if value is None:
+            want[key] = None
+            continue
+        if key == "dialogue":
+            rows = [
+                {
+                    k: " ".join(str(row[k]).split())
+                    for k in ("speaker", "line", "delivery")
+                    if row.get(k)
+                }
+                | {k: v for k, v in row.items() if k not in ("speaker", "line", "delivery")}
+                if isinstance(row, dict)
+                else row
+                for row in value
+            ]
+            if errors := schema_errors("direction", {"dialogue": rows}):
+                raise OlfError(errors[0])
+            ids, kind = [r["speaker"] for r in rows], "character"
+        else:
+            rows = list(dict.fromkeys(str(x) for x in value))  # each ID once
+            ids, kind = rows, SHOT_LISTS[key]
+        if bad := [x for x in ids if p.kind(x) != kind or x not in p.docs]:
+            raise OlfError(f"{bad[0]}: no such {kind} in the bible")
+        want[key] = rows
+    lines = _lines(doc.path)
+    for key, value in want.items():
+        first, end, indent = shot_block(lines, shot_id)  # find it again: lines move
+        text: str | list[str] | None = None
+        if key != "dialogue" or value == []:  # a flow list: [char/mira, char/tomas], or []
+            text = None if value is None else "[" + ", ".join(value) + "]"
+        elif value:  # one dialogue line per row
+            text = [
+                f"{indent}  - {{ "
+                + ", ".join(
+                    f"{k}: {v if k == 'speaker' else json.dumps(v, ensure_ascii=False)}"
+                    for k, v in row.items()
+                )
+                + " }\n"
+                for row in value
+            ]
+        _put(lines, first, end, indent, key, text)
+    old, before = doc.path.read_text(encoding="utf-8"), doc.data
+    _save(doc.path, lines, lambda d: all(_node(d, shot_id).get(k) == v for k, v in want.items()))
+    doc.data = _node(read(doc.path), shot_id)
+    try:  # validate's rule: each speaker and blocked person is in the resolved cast
+        view = resolve(p, shot_id)
+    except OlfError:  # a show broken elsewhere: the issues page names it
+        view = {}
+    cast = {c["id"] for c in view.get("characters") or []}
+    named = {str(r.get("speaker")) for r in view.get("dialogue") or []} | set(
+        view.get("blocking") or {}
+    )
+    if view and (outside := sorted(named - cast)):
+        doc.path.write_text(old, encoding="utf-8")
+        doc.data = before
+        raise OlfError(
+            f"{outside[0]} speaks or has blocking in {shot_id} but is not in its cast: "
+            "add them to characters; nothing was saved"
+        )
+    log.info("shot %s: direction %s (%s)", shot_id, want, p.rel(doc.path))
+    return want
+
+
 def decode_image(data: str) -> Any:
     """Return a Pillow image from base64 (a ``data:`` URL is fine), checked to be a real image.
 
@@ -870,6 +1103,68 @@ def set_entry(
     _save(doc.path, lines, lambda d: all(d.get(k) == v for k, v in fields.items()))
     doc.data = read(doc.path)
     log.info("%s: set %s", entry_id, ", ".join(fields))
+    return entry_id
+
+
+ENTRY_HOMES = {"location": ("loc", "locations"), "prop": ("prop", "props")}  # ID prefix, folder
+
+
+def add_entry(
+    p: Project,
+    kind: str,
+    name: str,
+    description: str,
+    *,
+    image: str | None = None,
+    label: str | None = None,
+) -> str:
+    """Add a location or a prop to the bible on its own (COREPRODUC-831).
+
+    Before, a location came only from a scene heading of an imported script, and a prop only
+    from a hand-written file. The entry is ``bible/<locations|props>/<slug>/<slug>.yaml`` with
+    the name as its slug (``Lamp Room`` -> ``loc/lamp-room``); ``image`` adds its first
+    reference picture (``add_reference``, named by ``label``).
+
+    Returns:
+        The new entry ID.
+
+    Raises:
+        OlfError: The kind is not location or prop, the name or description is empty, the
+            bible has an entry with that ID or name, or the image is not a picture.
+    """
+    if kind not in ENTRY_HOMES:
+        raise OlfError(f"add a location or a prop here, not {kind!r}")
+    prefix, folder = ENTRY_HOMES[kind]
+    name, text = (" ".join(str(x or "").split()) for x in (name, description))
+    if not _slug(name):
+        raise OlfError(f"a {kind} needs a name with a letter or a digit")
+    if not text:
+        raise OlfError(f"a {kind} needs a description")
+    slug = _slug(name)
+    entry_id = f"{prefix}/{slug}"
+    same = next(
+        (
+            k
+            for k, d in p.of_kind(kind).items()
+            if k == entry_id or str(d.data.get("name") or "").casefold() == name.casefold()
+        ),
+        None,
+    )
+    if same:
+        raise OlfError(f"the bible has {same} for {name!r} already: edit it, or pick another name")
+    path = p.inside(p.root / "bible" / folder / slug / f"{slug}.yaml")
+    if path.parent.exists():  # a file that did not load (see the issues): do not write over it
+        raise OlfError(f"{p.rel(path.parent)} is in the way: fix or remove it first")
+    if image:
+        decode_image(image)  # a bad picture stops here, before any file is written
+    data = {"id": entry_id, "name": name, "description": text}
+    if problems := schema_errors(kind, data):
+        raise OlfError(f"{entry_id}: {problems[0]}")
+    write(data, path, compact=True)
+    p.add(None, path)
+    log.info("added %s %s (%s)", kind, entry_id, p.rel(path))
+    if image:
+        add_reference(p, entry_id, image, label=label)
     return entry_id
 
 

@@ -11,7 +11,9 @@ import {
   TEXT_MODEL_KEY,
   autoLabel,
   choiceLabel,
+  findEntry,
   mediaUrl,
+  sheetsOf,
 } from "../lib/shows";
 import { message, olf, useOlfRoute } from "./shows-api";
 
@@ -344,6 +346,47 @@ export function Chips({ items, onPick }: { items?: unknown; onPick?: (item: stri
         ),
       )}
     </span>
+  );
+}
+
+/** A pin's stripes as a swatch: the color and near-black diagonal bands of its 3D pin
+ * (`pillframe-gl.stripes`), so a person matches the swatch to the pin at a glance. */
+export function StripeSwatch({ color, title, testId = "stripe-swatch" }: { color?: string; title?: string; testId?: string }) {
+  return <i className="olf-stripe" style={{ ["--stripe" as string]: color || "#00c8d7" }} title={title} data-testid={testId} />;
+}
+
+/**
+ * The cast legend of a staged shot: each person's character sheet, pin stripes, name and slot, so
+ * a person sees which pin is which character (Stage, Keyframe). The stripes are the shot's own
+ * (`pills.start[].stripe`): a character keeps the show color unless an earlier one of the shot has it.
+ *
+ * @param pills The shot's pills at the start.
+ */
+export function CastLegend({ show, pills }: { show: OlfShow; pills: OlfPill[] }) {
+  if (!pills.length) return null;
+  return (
+    <div className="olf-cast-legend" data-testid="cast-legend">
+      <ul>
+        {pills.map((pill) => {
+          const entry = pill.id ? findEntry(show, pill.id) : undefined;
+          const sheet = entry ? sheetsOf(entry)[0]?.file : undefined;
+          const name = pill.name || pill.id || `Slot ${pill.slot}`;
+          return (
+            <li key={pill.slot} data-testid="cast-legend-row" data-slot={pill.slot}>
+              {sheet ? (
+                <img src={mediaUrl(show, sheet)} alt={`Character sheet of ${name}`} data-testid="cast-legend-sheet" />
+              ) : (
+                <span className="olf-cast-nosheet" title="No character sheet" />
+              )}
+              <StripeSwatch color={pill.stripe} title={`Pin stripes of ${name}`} />
+              <b>{name}</b>
+              <code title="Slot">{pill.slot}</code>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="muted olf-small-text">Stripes link each pin to its character sheet. The white dot on the head shows where the person faces.</p>
+    </div>
   );
 }
 

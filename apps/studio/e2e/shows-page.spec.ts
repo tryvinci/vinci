@@ -7,6 +7,16 @@ import path from "node:path";
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
 
+/** Open the Stage step and its camera fields: on a shot with no try they wait behind **Edit camera**
+ * (since #858, COREPRODUC-829), so a test that sets the move or a preset opens them first. */
+async function openStageCamera(shot: Locator): Promise<void> {
+  await shot.getByTestId("shot-step-stage").click();
+  const edit = shot.getByTestId("scene-lab-edit-camera");
+  await edit.waitFor();
+  if ((await edit.textContent())?.trim() === "Edit camera") await edit.click();
+  await shot.getByTestId("shot-camera").waitFor();
+}
+
 /**
  * Shows (OLF movie engine), laid out as the Claude Design editor and keyframes first: open the
  * sample show, open a shot from the storyboard, draw and approve a keyframe at $0 in demo mode,
@@ -847,7 +857,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(shot.getByTestId("video-model")).toContainText("Mock MP4 · $0"); // a model shot so far
 
     // The move presets (Camerawork, in the Stage step's camera): the show's own, then the library.
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     const menu = shot.getByTestId("shot-camerawork");
     await expect(menu.locator('optgroup[label="In this show"] option')).toHaveText(["Slow push on an object · T.U. (jiwa) · Model · 2+00"]);
     await expect(menu.locator('optgroup[label="Library · Push"] option')).toHaveCount(5);
@@ -884,7 +894,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.screenshot({ path: path.join(shots, "shows_camerawork_take.png") });
 
     // The bible page of the template: what the camera does, what it suits, and who uses it.
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("camerawork-intent").getByRole("button", { name: "cam/tu-to-eyes" }).click();
     const entry = page.getByTestId("shows-entry");
     await expect(entry).toHaveAttribute("data-entry", "cam/tu-to-eyes");
@@ -911,7 +921,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.screenshot({ path: path.join(shots, "shows_camerawork_stale.png") });
 
     // A value typed on the shot wins over the template, and it goes in the shot's own line.
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("shot-amount").fill("0.5");
     await shot.getByTestId("shot-amount").blur();
     await expect(shot.locator(".olf-field", { hasText: "Amount · template" })).toHaveCount(0);
@@ -921,7 +931,7 @@ test.describe("Shows (OLF movie engine)", () => {
     // A model template on another shot keeps the model menu; its words go to the model.
     await page.locator(".top-shows").getByRole("button", { name: "Next shot" }).click();
     await expect(shot).toHaveAttribute("data-shot", "e02/s03/sh015");
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("shot-camerawork").selectOption("anime/reaction-cu");
     await expect(shot.getByTestId("shot-camerawork")).toHaveValue("cam/reaction-cu");
     await shot.getByTestId("shot-step-video").click();
@@ -930,7 +940,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.screenshot({ path: path.join(shots, "shows_camerawork_model.png") });
 
     // Off again: the menu is blank, and the template's line is gone.
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("shot-camerawork").selectOption("");
     await expect(shot.getByTestId("shot-camerawork")).toHaveValue("");
     await expect(shot.getByTestId("camerawork-intent")).toHaveCount(0);
@@ -1059,6 +1069,163 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.screenshot({ path: path.join(shots, "shows_stage_floor_plan.png") });
     await lab.getByTestId("scene-lab-save").click();
     await expect(lab.locator("h3")).toContainText("try 3"); // the edit is a new try; tries 1 and 2 stay
+    expect(errors).toEqual([]);
+  });
+
+  test("pins: cast legend, 3D name tags, a clean pin frame; camera: live move preview and the visual preset picker", async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400 && res.url().includes("/vinci-api/")) errors.push(`${res.status()} ${res.url()}`);
+    });
+    // The frame Use renders logs its tag count: it must be 0 (no text in a model's input).
+    const frames: unknown[] = [];
+    page.on("console", async (msg) => {
+      if (msg.text().startsWith("[shows] scene frame")) frames.push(await msg.args()[1]?.jsonValue());
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
+      localStorage.removeItem("vinci-shows-recent-v1");
+    });
+    const both = async (name: string) => {
+      // Light and dark (Graphite) screenshots of the same state, for the PR.
+      for (const theme of ["paper", "graphite"]) {
+        await page.evaluate((t) => (t === "graphite" ? (document.documentElement.dataset.theme = t) : delete document.documentElement.dataset.theme), theme);
+        await page.screenshot({ path: path.join(shots, `${name}_${theme === "graphite" ? "dark" : "light"}.png`) });
+      }
+    };
+    await page.goto("/");
+    const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
+    rmSync(sample, { recursive: true, force: true });
+    cpSync(SAMPLE, sample, { recursive: true });
+    const project = await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(sample)}`)).json();
+    const pills = project.shots["e02/s03/sh014"].pills.start as { slot: string; name: string | null; id: string | null; stripe: string }[];
+    await page.locator('nav button[aria-label="Shows"]').click();
+    await page.getByTestId("shows-open-sample").click();
+    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    const shot = page.getByTestId("shot-page");
+    await shot.getByTestId("shot-step-stage").click();
+
+    // Empty stage: the cast legend (sheet, stripes, name, slot) and the move preview, before any try.
+    const legend = shot.getByTestId("scene-lab-from").getByTestId("cast-legend");
+    await expect(legend.getByTestId("cast-legend-row")).toHaveCount(pills.length);
+    await expect(legend.getByTestId("cast-legend-row").first()).toContainText(pills[0].name || pills[0].slot);
+    await expect(legend.getByTestId("cast-legend-row").first().locator("code")).toHaveText(pills[0].slot);
+    await expect(legend).toContainText("Stripes link each pin to its character sheet. The white dot on the head shows where the person faces.");
+    const swatch = legend.getByTestId("stripe-swatch").first();
+    expect(await swatch.evaluate((el) => getComputedStyle(el).backgroundImage)).toContain("repeating-linear-gradient"); // stripes, not a flat dot
+    expect(await swatch.evaluate((el) => el.style.getPropertyValue("--stripe"))).toBe(pills[0].stripe);
+    const sheets = legend.getByTestId("cast-legend-sheet");
+    expect(await sheets.count()).toBeGreaterThan(0);
+    await expect.poll(() => sheets.first().evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    const early = shot.getByTestId("scene-lab-move-preview");
+    await expect(early).toBeVisible();
+    await expect(early).toHaveAttribute("data-live", "1");
+    await both("pins_stage_empty");
+
+    // The Shot camera panel: the preview follows Move and Direction at once.
+    await shot.getByTestId("scene-lab-edit-camera").click();
+    await expect(early).toHaveCount(0); // one preview: the panel's
+    const preview = shot.getByTestId("shot-move-preview");
+    await shot.getByTestId("shot-move").selectOption("pan");
+    await expect(preview).toHaveAttribute("data-move", "pan");
+    await shot.getByTestId("shot-direction").selectOption("left");
+    await expect(preview).toContainText("Pan left");
+    await expect(preview.locator("svg")).toHaveAttribute("aria-label", /Camera move preview: Pan left/);
+    await both("camera_preview_pan");
+
+    // The visual preset picker: cards by family, each with its move, its intent and $0 engine or Model.
+    await shot.getByTestId("shot-camerawork-browse").click();
+    const picker = page.getByTestId("camerawork-picker");
+    await expect(picker).toBeVisible();
+    const card = picker.locator('[data-testid="camerawork-card"][data-value="anime/tu-to-eyes"]');
+    await expect(card).toContainText("Track up to the eyes");
+    await expect(card).toContainText("Push from a close-up to the eyes for a realization or a decision.");
+    await expect(card.getByTestId("camerawork-card-badge")).toHaveText("$0 engine");
+    await expect(picker.locator('[data-value="anime/reaction-cu"]').getByTestId("camerawork-card-badge")).toHaveText("Model");
+    await expect(card.getByTestId("camerawork-card-preview")).toHaveAttribute("data-live", "0"); // still until hovered
+    await card.hover();
+    await expect(card.getByTestId("camerawork-card-preview")).toHaveAttribute("data-live", "1");
+    await expect(picker.getByTestId("camerawork-none")).toBeFocused(); // no preset yet: None is the picked card
+    // Modal: Tab stays inside the picker, both ways (CodeRabbit on #861).
+    for (const key of ["Shift+Tab", "Shift+Tab", "Tab", "Tab"]) {
+      await page.keyboard.press(key);
+      expect(await picker.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+    // A focused card keeps playing when the pointer passes over it and leaves (CodeRabbit on #861).
+    await card.focus();
+    await card.hover();
+    await page.mouse.move(5, 5);
+    await expect(card.getByTestId("camerawork-card-preview")).toHaveAttribute("data-live", "1");
+    await picker.getByTestId("camerawork-none").focus();
+    await both("preset_picker_open");
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(shot.getByTestId("shot-camerawork-browse")).toBeFocused();
+    await shot.getByTestId("shot-camerawork-browse").click();
+    await card.click(); // a pick copies the template, as the menu does
+    await expect(picker).toHaveCount(0);
+    await expect(shot.getByTestId("shot-camerawork")).toHaveValue("cam/tu-to-eyes");
+    await expect(shot.getByTestId("shot-move")).toHaveValue("push_in");
+    await expect(preview).toHaveAttribute("data-move", "push_in");
+    await shot.getByTestId("shot-camerawork-browse").click();
+    await expect(picker.locator('[data-value="cam/tu-to-eyes"]')).toHaveAttribute("aria-pressed", "true");
+    await picker.getByTestId("camerawork-none").click(); // None clears it
+    await expect(shot.getByTestId("shot-camerawork")).toHaveValue("");
+
+    // Reduced motion: the preview holds still, with start → end arrows.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await shot.getByTestId("shot-move").selectOption("push_in");
+    await expect(preview).toHaveAttribute("data-live", "0");
+    await expect(preview.getByTestId("move-preview-arrow")).toHaveCount(4); // corner arrows: the frame tightens
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // A try: name tags float over the named pins in the 3D view (HTML, not WebGL pixels).
+    const slots = pills.map((pill) => pill.slot);
+    const answer = {
+      set: [{ name: "table", shape: "box", size: [1.2, 0.75, 0.8], at: [1.5, 0, -1], turn: 30 }],
+      camera: { at: [0, 1.6, 6], looks_at: [0, 1.2, 0] },
+      cast: slots.map((slot, i) => ({ slot, at: [i * 1.2 - 0.6, 0, 0] })),
+    };
+    await shot.getByTestId("scene-lab-file").setInputFiles({ name: "try.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(answer)) });
+    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1);
+    const tags = shot.locator(".scene-lab-view .scene-lab-tag");
+    const named = pills.filter((pill) => pill.name);
+    await expect(tags).toHaveCount(named.length);
+    await expect(tags.first()).toHaveText(named[0].name || "");
+    await expect(tags.first()).toBeVisible();
+    await both("pins_stage_tags");
+
+    // Use: the frame for the keyframe model is rendered with no tags; the Keyframe layout shows the legend.
+    await shot.getByTestId("scene-lab-use-try").click();
+    const ok = shot.getByRole("alertdialog").getByRole("button", { name: "Confirm" }); // "It replaces this shot's own pills."
+    await ok.click({ timeout: 3_000 }).catch(() => undefined); // asked only when the shot has its own pills or keyframes
+    await expect.poll(() => frames.length).toBeGreaterThan(0);
+    expect(frames.every((one) => (one as { tags: number }).tags === 0)).toBe(true);
+    await shot.getByTestId("shot-step-keyframe").click();
+    const layout = shot.getByTestId("shot-storyboard");
+    await expect(layout.locator("img").first()).toBeVisible();
+    await expect(layout.getByTestId("cast-legend-row")).toHaveCount(pills.length);
+    await layout.scrollIntoViewIfNeeded();
+    await both("pins_keyframe_legend");
+
+    // Bible: a character's show-wide stripe badge, and a camerawork page's live move preview.
+    await page.getByRole("button", { name: "‹ Storyboard" }).click();
+    await page.getByTestId("shows-section-bible").click();
+    const mira = page.locator('[data-testid="shows-entry"][data-entry="char/mira"]');
+    await expect(mira.getByTestId("bible-stripe")).toContainText("pin");
+    expect(await mira.getByTestId("bible-stripe-swatch").evaluate((el) => el.style.getPropertyValue("--stripe"))).toMatch(/^#[0-9a-f]{6}$/);
+    await both("bible_character_badge");
+    await page.getByTestId("shows-bible-list").getByRole("button", { name: "Slow push on an object" }).click();
+    const cam = page.getByTestId("shows-entry");
+    await expect(cam.getByTestId("camerawork-preview")).toBeVisible();
+    await expect(cam.getByTestId("camerawork-preview")).toHaveAttribute("data-live", "1");
+    await both("bible_camerawork_preview");
     expect(errors).toEqual([]);
   });
 
@@ -1321,7 +1488,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     // A two-shot sets the 180° line: the layout of sh015 crosses it, and its shot page says so.
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
     const shot = page.getByTestId("shot-page");
-    await shot.getByTestId("shot-step-stage").click();
+    await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("shot-camerawork").selectOption("anime/two-shot-axis");
     await expect(shot.getByTestId("shot-camerawork")).toHaveValue("cam/two-shot-axis");
     await shot.getByTestId("shot-step-keyframe").click();

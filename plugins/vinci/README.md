@@ -5,7 +5,7 @@ One install gives Claude Code the Vinci Studio tools and a skill on how to use t
 | Part | File | What it does |
 | --- | --- | --- |
 | MCP server `vinci` | `.mcp.json` | The hosted Studio at `https://app.tryvinci.com/mcp` (HTTP). Sign-in is OAuth on a Vinci sign-in page. There is no API key. |
-| Skill `vinci:studio` | `skills/studio/SKILL.md` | Price first, poll runs, chain start images, read refused calls, and write video prompts that move. |
+| Skill `vinci:studio` | `skills/studio/SKILL.md` | Price first, poll runs, chain start images, make Shows (bible, storyboard, 3D stage, renders, cut) with links back to the Studio, read refused calls, and write video prompts that move. |
 
 ## Install
 

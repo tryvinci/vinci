@@ -6,7 +6,8 @@ import { ANIMATED_MOVES, type OlfRoom, type OlfShotTry, type ShotMove } from "..
 import type { SceneOptions, SceneViewer } from "../lib/scenelab-gl";
 import { type Drawn, type OlfShow, durationSeconds, framingShort, takesOf } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
-import { Confirm, PinStale } from "./shows-parts";
+import { MovePreview } from "./shows-camera-preview";
+import { CastLegend, Confirm, PinStale } from "./shows-parts";
 import { CompareTries, SceneRoom, TryEditor } from "./shows-scenelab-screens";
 
 /** `GET /olf/scene` (`vinci_olf.scene_lab.overview`). For a shot: its tries and the rooms they
@@ -89,7 +90,7 @@ export function SceneView({
       live = false;
     };
     // A camera field edited in the stage's side panel redraws the view at once.
-  }, [room, staged, opts.standin, opts.pin, aspect, move.lens, move.move, move.direction, move.amount, move.ease]);
+  }, [room, staged, opts.standin, opts.pin, JSON.stringify(opts.names), aspect, move.lens, move.move, move.direction, move.amount, move.ease]);
   useEffect(() => viewer.current?.freeView(free), [free]);
   useEffect(
     () => () => {
@@ -172,7 +173,8 @@ export function SceneLab({
   const stripes = Object.fromEntries(pills.map((pill) => [pill.slot, pill.stripe || ""]));
   const names = Object.fromEntries(pills.map((pill) => [pill.slot, pill.name || pill.id || pill.slot]));
   const seconds = durationSeconds(shot.duration) || 4;
-  const view = { move, aspect, opts: { stripes, standin, pin }, free, names };
+  // `names`: the lab view's name tags over the pins (never in the frame or pin video Use sends).
+  const view = { move, aspect, opts: { stripes, standin, pin, names }, free, names };
   const target = mode === "room" ? scene : id;
   const next = (lab?.tries.reduce((n, t) => Math.max(n, t.try || 0), 0) || 0) + 1;
   const readOnly = !!show.read_only; // a host's sample: look, and Make a copy to change it
@@ -589,17 +591,12 @@ export function SceneLab({
                 </>
               ) : null}
             </span>
+            {/* Before the camera fields open, the move's live preview shows what the shot camera does. */}
+            {!readOnly && (tried || camOpen) ? null : <MovePreview move={{ ...move, lens: undefined }} testId="scene-lab-move-preview" />}
             <span>
-              <b>Cast</b> ·{" "}
-              {pills.length
-                ? pills.map((pill) => (
-                    <span key={pill.slot} className="scene-lab-pin">
-                      <i style={{ background: pill.stripe }} />
-                      {names[pill.slot]}
-                    </span>
-                  ))
-                : "no one"}
+              <b>Cast</b> · {pills.length ? `${pills.length} ${pills.length === 1 ? "pin" : "pins"}` : "no one"}
             </span>
+            <CastLegend show={show} pills={pills} />
             <span>
               <b>Room</b> · {roomText}
             </span>

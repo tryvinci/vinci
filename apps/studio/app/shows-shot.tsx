@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   ANGLES,
@@ -36,7 +36,8 @@ import {
   takesOf,
 } from "../lib/shows";
 import { olf, useOlfRoute } from "./shows-api";
-import { Confirm, Field, Panel, PillFrame, Pick, PinStale, PlayBar, RefThumb, StalePill, usePick } from "./shows-parts";
+import { MovePreview, PresetPicker } from "./shows-camera-preview";
+import { CastLegend, Confirm, Field, Panel, PillFrame, Pick, PinStale, PlayBar, RefThumb, StalePill, usePick } from "./shows-parts";
 
 // The scene lab (and its screens) loads only when a shot page shows its Stage step.
 const SceneLab = dynamic(() => import("./shows-scenelab").then((m) => m.SceneLab), { ssr: false });
@@ -251,6 +252,9 @@ export function ShotView({
   const cameraFields = (
     <div className="olf-camera" data-testid="shot-camera">
       <span className="olf-label">Shot camera</span>
+      {/* The move's live preview: the same math as the 3D stage, so it shows the move before any try
+          (a fixed 35mm medium-wide view, so every shot's preview reads the same). */}
+      <MovePreview move={{ move: cam.move, direction: cam.direction, amount: cam.amount, ease: cam.ease }} testId="shot-move-preview" />
       <div className="olf-grid2">
         <Field label="Lens">
           <Pick value={cam.lens} options={lenses} blank disabled={locked} onPick={(v) => onEdit({ lens: v })} testId="shot-lens" />
@@ -306,6 +310,8 @@ export function ShotView({
                 </optgroup>
               ))}
             </select>
+            {/* The visual picker sets the same preset as the menu (usePick's pending pulse included). */}
+            <PresetPicker menu={menu} value={camerawork.value} disabled={locked} onPick={(next) => camerawork.onChange({ target: { value: next } } as ChangeEvent<HTMLSelectElement>)} />
             {template ? (
               <span className="olf-small-text" data-testid="camerawork-intent">
                 {template.data.intent}{" "}
@@ -579,7 +585,11 @@ export function ShotView({
               <Field label="Keyframe layout">
                 <div className="olf-box olf-storyboard" data-testid="shot-storyboard">
                   {shot.storyboard ? (
-                    <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="Keyframe layout of this shot" />
+                    <>
+                      <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="Keyframe layout of this shot" />
+                      {/* Which pin is who in the layout the keyframe model follows. */}
+                      <CastLegend show={show} pills={shot.pills?.start || []} />
+                    </>
                   ) : (
                     <span className="muted">No keyframe layout yet: the keyframe model gets the staging in words only.</span>
                   )}

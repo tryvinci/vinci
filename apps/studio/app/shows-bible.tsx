@@ -10,10 +10,12 @@ import {
   findEntry,
   mediaUrl,
   sheetsOf,
+  showStripe,
   words,
 } from "../lib/shows";
 import { olf, useOlfRoute } from "./shows-api";
-import { Chips, Field, OlfOnly, Panel, RefThumb, Swatches, VoicePick, fileData } from "./shows-parts";
+import { MovePreview } from "./shows-camera-preview";
+import { Chips, Field, OlfOnly, Panel, RefThumb, StripeSwatch, Swatches, VoicePick, fileData } from "./shows-parts";
 
 export type FormFields = { name: string; description: string; palette: string[]; front?: string };
 /** One bible edit (`PATCH /olf/entry`, `POST /olf/reference`, `POST /olf/variant`) and its notice. */
@@ -104,6 +106,7 @@ export function BibleView({
   const episodes = new Set(entry.used_in.map((shot) => shot.split("/")[0])).size;
   const grid = (items: { ref: string; label: string }[]) => <RefGrid show={show} entry={entry} items={items} />;
   const voice = typeof data.voice === "string" ? findEntry(show, data.voice) : undefined;
+  const stripe = kind === "character" ? showStripe(show, entry.id) : undefined; // the pin's show-wide stripes
   const voiceId = String(((voice?.data.extensions as OlfData | undefined)?.elevenlabs as OlfData | undefined)?.voice_id || "");
   const links = [
     ...(data.voice ? [data.voice] : []),
@@ -125,7 +128,15 @@ export function BibleView({
           />
         ) : (
           <div>
-            <h1>{kind === "style" ? String(look.medium || "Style") : entryName(entry)}</h1>
+            <h1>
+              {kind === "style" ? String(look.medium || "Style") : entryName(entry)}
+              {stripe ? (
+                <span className="olf-pin-badge" data-testid="bible-stripe" title="This character's 3D pin wears these stripes in every shot of the show, unless another person of a shot already has them.">
+                  <StripeSwatch color={stripe[0]} testId="bible-stripe-swatch" />
+                  {stripe[1]} pin
+                </span>
+              ) : null}
+            </h1>
             <p className="muted">{String(data.description || data.intent || look.grade || "")}</p>
           </div>
         )}
@@ -388,6 +399,7 @@ function CameraworkPanels({ data, library }: { data: OlfData; library: readonly 
   return (
     <>
       <Panel title="Camera" aside={[data.notation, words(data.family)].filter(Boolean).join(" · ")}>
+        <MovePreview move={{ move: camera.move, direction: camera.direction, amount: camera.amount, ease: camera.ease }} testId="camerawork-preview" />
         <div className="olf-grid2" data-testid="camerawork-camera">
           <Field label="Render">{camera.render === "engine" ? "Engine move · $0" : "Model"}</Field>
           <Field label="Move">{[camera.move || "—", camera.direction].filter(Boolean).join(" ")}</Field>

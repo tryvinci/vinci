@@ -732,7 +732,11 @@ def test_reference_render_routes(client: TestClient, tmp_path: Path) -> None:
         m.setattr(vinci_core.cost, "plan_workflow", no_r2v)
         m.setattr(routes, "_choices", lambda *a, **k: [])
         empty = plan()
-    assert empty["pick"] is True and empty["choices"] == [] and "paste a Wavespeed key" in empty["error"]
+    assert (
+        empty["pick"] is True
+        and empty["choices"] == []
+        and "paste a Wavespeed key" in empty["error"]
+    )
     # A stated first frame is the look then, not kf1: no note about kf1 (CodeRabbit on #736).
     scene = Path(path) / "episodes/e02/scenes/s03.yaml"
     text = scene.read_text()
@@ -1040,14 +1044,17 @@ def test_coderabbit_741_edge_cases(client: TestClient) -> None:
     at = {"path": path, "shot": SHOT}
     client.patch(
         "/olf/shot",
-        json=at | {"fields": {"render": "reference", "move": "pan", "direction": "right", "amount": "2"}},
+        json=at
+        | {"fields": {"render": "reference", "move": "pan", "direction": "right", "amount": "2"}},
     )
     room = {"set": [{"name": "table", "shape": "box", "size": [1, 0.7, 1], "at": [0, 0, -2]}]}
     staged = {
         "camera": {"at": [0, 1.5, 5], "looks_at": [0, 1.4, 0]},
         "cast": [{"slot": "a", "at": [0, 0, 0]}],
     }
-    client.post("/olf/scene/paste", json={"path": path, "target": SHOT, "text": json.dumps(room | staged)})
+    client.post(
+        "/olf/scene/paste", json={"path": path, "target": SHOT, "text": json.dumps(room | staged)}
+    )
     issues = [i.message for i in check_try(load(path), SHOT, staged | {"room": 1})]
     assert any("outside the" in m and "at the end" in m for m in issues)
 
@@ -1233,6 +1240,37 @@ def test_bible_edit_routes(client: TestClient) -> None:
     assert lighthouse["data"]["references"]["gate"] == "gate.png"
     gone = client.post("/olf/reference", json=loc | {"ref": "gate.png", "remove": True})
     assert gone.json() == {"reference": "bible/locations/lighthouse/gate.png"}
+
+
+def test_authoring_crud_routes(client: TestClient) -> None:
+    """COREPRODUC-831: a new location and prop, a shot's cast, props and dialogue, and deletes."""
+    path = client.post("/olf/sample").json()["path"]
+    new = {"path": path, "kind": "prop", "name": "Oil Can", "description": "A dented oil can."}
+    assert client.post("/olf/entry", json=new).json() == {"entry": "prop/oil-can"}
+    again = client.post("/olf/entry", json=new)
+    assert again.status_code == 400 and "has prop/oil-can" in again.json()["detail"]
+    loc = new | {"kind": "location", "name": "Cliff Path", "description": "A narrow path."}
+    assert client.post("/olf/entry", json=loc).json() == {"entry": "loc/cliff-path"}
+    shot = {"path": path, "shot": SHOT}
+    line = {"speaker": "char/mira", "line": "Who's there?"}
+    out = client.patch(
+        "/olf/shot/direction", json=shot | {"props": ["prop/oil-can"], "dialogue": [line]}
+    )
+    assert out.json() == {
+        "props": ["prop/oil-can"],
+        "dialogue": [line],
+    }  # characters: not sent, kept
+    bad = client.patch("/olf/shot/direction", json=shot | {"props": ["prop/nothing"]})
+    assert bad.status_code == 400 and "no such prop" in bad.json()["detail"]
+    show = client.get("/olf/project", params={"path": path}).json()
+    assert show["issues"] == [] and "prop/oil-can" in {e["id"] for e in show["bible"]["prop"]}
+    assert client.post("/olf/delete", json={"path": path, "target": "e02/s09"}).status_code == 400
+    gone = client.post("/olf/delete", json={"path": path, "target": SHOT}).json()
+    assert gone["deleted"] == [SHOT] and gone["cut"] == 0
+    gone = client.post("/olf/delete", json={"path": path, "target": "e02"}).json()
+    assert "e02/s03" in gone["deleted"] and "episodes/e02" in gone["files"]
+    show = client.get("/olf/project", params={"path": path}).json()
+    assert show["issues"] == [] and show["episodes"] == [] and show["shots"] == {}
 
 
 def test_edit_yaml_routes(client: TestClient) -> None:

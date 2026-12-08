@@ -21,6 +21,7 @@ import {
   cameraPose,
   cameraUp,
   extrasOf,
+  nameTags,
   pieceTransform,
   placeAt,
   verticalFov,
@@ -39,6 +40,8 @@ export type SceneOptions = {
   lab?: boolean;
   /** The pin shape (the comparison, COREPRODUC-718); today's pin when left out. */
   pin?: PinShape;
+  /** Each slot's character name: the lab view's name tags (never in a frame or a pin video). */
+  names?: Record<string, string>;
 };
 
 /** A unit shape for a piece; `pieceTransform` scales and places it. */
@@ -81,8 +84,11 @@ function person(stripe: string, standin: "pin" | "figure", height: number, opaci
   return one;
 }
 
-/** A built scene, and `update(t)`, which moves the people (and the shot camera) to time `t`. */
-export type Built = { scene: THREE.Scene; update: (t: number, camera?: THREE.Camera) => void };
+/** A tag's anchor: the named person's pin, and how high their head is. */
+type Tag = { slot: string; name: string; height: number; pin: THREE.Object3D };
+/** A built scene, `update(t)`, which moves the people (and the shot camera) to time `t`, and the
+ * name tags of the lab view (none when `lab` is off: a frame or a pin video carries no text). */
+export type Built = { scene: THREE.Scene; update: (t: number, camera?: THREE.Camera) => void; tags: Tag[] };
 
 /** Build the scene of a room and a staged shot once; `update` plays the move without building
  * anything again (the lab plays a shot at the screen's frame rate).
@@ -118,6 +124,12 @@ export function buildScene(room: OlfRoom, staged: OlfShotTry, move: ShotMove & {
     }
     if (opts.lab) scene.add(area(group.area));
   }
+  // Name tags only in the lab (`nameTags` gives none otherwise); SceneViewer draws them as HTML over
+  // the canvas, so even the lab's tags are never pixels of a WebGL frame.
+  const tags = nameTags(staged.cast, opts.names ?? {}, !!opts.lab).flatMap((tag) => {
+    const pin = people.find(({ one }) => one.slot === tag.slot)?.pin;
+    return pin ? [{ ...tag, pin }] : [];
+  });
   const update = (t: number, camera?: THREE.Camera) => {
     const target = aimAt(staged, t); // a camera that follows someone turns with them
     const pose = cameraPose({ at: staged.camera.at, looks_at: target }, move, t, aspect); // a pan turns the aim too
@@ -133,7 +145,7 @@ export function buildScene(room: OlfRoom, staged: OlfShotTry, move: ShotMove & {
     }
   };
   update(opts.t ?? 0);
-  return { scene, update };
+  return { scene, update, tags };
 }
 
 /** Free a scene's meshes, materials and textures (the lab shows many tries). */
@@ -197,9 +209,10 @@ export function renderSceneFrame(
   height = 1080,
 ): string {
   const t = opts.t ?? 0;
-  const { scene } = buildScene(room, staged, camera, { ...opts, lab: false }, aspect);
+  const { scene, tags } = buildScene(room, staged, camera, { ...opts, lab: false }, aspect);
+  if (tags.length) throw new Error("a keyframe layout frame must carry no name tags"); // the model input stays text-free
   const lens = shotCamera(staged, camera, camera.lens, aspect, t);
-  console.info("[shows] scene frame", { shot: staged.shot, room: staged.room, t, people: staged.cast.length, pieces: room.set.length });
+  console.info("[shows] scene frame", { shot: staged.shot, room: staged.room, t, people: staged.cast.length, pieces: room.set.length, tags: 0 });
   return shoot(scene, lens, Math.round(height * aspect), height);
 }
 
@@ -236,6 +249,7 @@ export async function recordMove(
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const built = buildScene(room, staged, camera, { ...opts, lab: false }, aspect);
+  if (built.tags.length) throw new Error("a pin video must carry no name tags"); // the model input stays text-free
   const lens = shotCamera(staged, camera, camera.lens, aspect, 0);
   const draw = (t: number) => {
     built.update(t, lens);
@@ -319,11 +333,16 @@ export class SceneViewer {
   private controls: OrbitControls | null = null;
   private args: [OlfRoom, OlfShotTry, ShotMove & { lens?: string }, number, SceneOptions] | null = null;
   private frame = 0;
+  /** The name tags: HTML over the canvas (never drawn into WebGL), one per named pin. */
+  private readonly tagLayer: HTMLDivElement;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.shadowMap.enabled = true;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.tagLayer = Object.assign(document.createElement("div"), { className: "scene-lab-tags" });
+    this.tagLayer.setAttribute("aria-hidden", "true"); // the cast legend says the same in text
+    canvas.after(this.tagLayer);
   }
 
   /** Show a try (with the lab overlays) at time `opts.t`. */
@@ -333,6 +352,10 @@ export class SceneViewer {
     this.built = buildScene(room, staged, camera, { ...opts, lab: true }, aspect);
     this.shot = shotCamera(staged, camera, camera.lens, aspect, opts.t ?? 0);
     if (this.free && staged.shot) this.built.scene.add(new THREE.CameraHelper(this.shot)); // a room alone has no shot camera
+    this.tagLayer.replaceChildren(
+      ...this.built.tags.map((tag) => Object.assign(document.createElement("span"), { className: "scene-lab-tag", textContent: tag.name, title: `Slot ${tag.slot}` })),
+    );
+    this.tagLayer.querySelectorAll("span").forEach((el, i) => (el.dataset.slot = this.built?.tags[i].slot)); // for tests
     console.info("[shows] scene lab view", { shot: staged.shot, try: staged.try, room: staged.room, free: !!this.free });
     this.draw();
   }
@@ -380,12 +403,23 @@ export class SceneViewer {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.renderer.setSize(w, h, false);
     this.renderer.render(this.built.scene, camera);
+    // Each tag sits just over its pin's head, on screen; one behind the camera or far off screen hides.
+    const spot = new THREE.Vector3();
+    this.built.tags.forEach((tag, i) => {
+      const el = this.tagLayer.children[i] as HTMLElement | undefined;
+      if (!el) return;
+      spot.copy(tag.pin.position).setY(tag.pin.position.y + tag.height + 0.12).project(camera);
+      const on = spot.z > -1 && spot.z < 1 && Math.abs(spot.x) < 1.1 && Math.abs(spot.y) < 1.1;
+      el.style.visibility = on ? "" : "hidden";
+      el.style.transform = `translate(${(((spot.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - spot.y) / 2) * h).toFixed(1)}px) translate(-50%, -100%)`;
+    });
   }
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
     this.controls?.dispose();
     if (this.built) free(this.built.scene);
+    this.tagLayer.remove();
     this.renderer.dispose();
   }
 }
