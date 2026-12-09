@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import logging
 import math
 import os
 import re
 from typing import Any
 from urllib.parse import quote
 
-from vinci_core.cost import estimate_from_spec, idempotency_key, resolve_model
+from vinci_core.catalog import Catalog
+from vinci_core.cost import (
+    asked_seconds,
+    estimate_from_spec,
+    fit_duration,
+    idempotency_key,
+    resolve_model,
+)
 from vinci_protocol.enums import ErrorCode, JobState
 from vinci_protocol.models import (
     Estimate,
@@ -19,6 +27,10 @@ from vinci_protocol.models import (
     VinciError,
 )
 from vinci_provider_sdk.catalog_provider import CatalogBackedProvider
+
+from vinci_provider_wavespeed.live import LiveRows, live_rows
+
+log = logging.getLogger("vinci.provider.wavespeed")
 
 
 def _image_input(req: JobRequest) -> str | None:
@@ -51,6 +63,14 @@ _LIST_ROUTES = {"bytedance/seedream-v4.5": ("/edit", 10), "google/nano-banana-pr
 # 2048*2048 pixels in the asked shape, in steps of 16 (COREPRODUC-566).
 _SEEDREAM_SIZES = {"1:1": "2048*2048", "16:9": "2560*1440", "9:16": "1440*2560", "4:3": "2688*2016",
                    "3:4": "2016*2688", "3:2": "2688*1792", "2:3": "1792*2688"}  # fmt: skip
+
+
+def _covered(endpoints: dict[str, str]) -> set[str]:
+    """Routes the curated rows drive: their own, the image route a text route swaps to, and a
+    list route's edit route. A live row never repeats one: curated rows win (COREPRODUC-827)."""
+    routes = set(endpoints.values())
+    routes |= {route.replace("/text-to-video", "/image-to-video", 1) for route in routes}
+    return routes | {route + suffix for route, (suffix, _) in _LIST_ROUTES.items()}
 
 
 def _seedream_size(aspect: object) -> str | None:
@@ -216,6 +236,36 @@ class WavespeedProvider(CatalogBackedProvider):
         super().__init__(api_key=api_key)
         self._cas = cas
 
+    @property
+    def _catalog(self) -> Catalog:
+        """The catalog estimate, submit and the model list read: bundled plus live rows."""
+        return self.live_catalog()
+
+    @_catalog.setter
+    def _catalog(self, value: Catalog) -> None:
+        self._bundled = value  # the base class sets the bundled file here
+
+    def live_catalog(self) -> Catalog:
+        """The bundled catalog plus the live rows of Wavespeed's model list (COREPRODUC-827).
+
+        Returns:
+            The bundled catalog alone without a key, with ``VINCI_LIVE_MODELS=0``, or when the
+            list cannot be read; else a copy with the live rows and their routes added.
+        """
+        live = self._live()
+        if not live.models:
+            return self._bundled
+        bundled = self._bundled
+        return Catalog(
+            models=[*bundled.models, *live.models],
+            snapshot_id=bundled.snapshot_id,
+            endpoints={**bundled.endpoints, **live.endpoints},
+            source=bundled.source,
+        )
+
+    def _live(self) -> LiveRows:
+        return live_rows(self._base(), self._api_key, _covered(self._bundled.endpoints))
+
     def estimate(self, req: JobRequest) -> Estimate:
         spec = resolve_model(self._catalog, req)
         if spec.id != _TALK_MODEL:
@@ -276,7 +326,10 @@ class WavespeedProvider(CatalogBackedProvider):
             raise ValueError(f"no endpoint mapping for {spec.id}")
         url = f"{self._base()}/api/v3/{endpoint}"
         payload: dict[str, Any] = {}
-        if endpoint.endswith("seedvr2/image"):
+        if spec.live:
+            # Its own branch: no route swap, no size or tier rules of the curated rows.
+            payload = self._live_payload(req, spec, endpoint)
+        elif endpoint.endswith("seedvr2/image"):
             image = self._provider_image(_image_input(req))
             if not image:
                 raise ValueError("seedvr2 image upscale needs a still")
@@ -424,6 +477,45 @@ class WavespeedProvider(CatalogBackedProvider):
         if not ref:
             raise RuntimeError("wavespeed submit missing job id")
         return ProviderJobRef(provider="wavespeed", ref=ref)
+
+    def _live_payload(self, req: JobRequest, spec: ModelSpec, route: str) -> dict[str, Any]:
+        """The submit body of a live row: only inputs its schema lists, and none that sets a price.
+
+        Resolution, size, audio, count and quality are never sent, so Wavespeed makes its
+        defaults: the price the row shows (``live.py``, COREPRODUC-827).
+
+        Args:
+            req: The job request.
+            spec: The live row.
+            route: Its Wavespeed route.
+
+        Returns:
+            prompt; the start image as ``image``, or the references as ``images``; ``last_image``;
+            the fitted ``duration`` (the length the estimate priced); ``aspect_ratio``; ``seed``.
+        """
+        names = self._live().inputs.get(route, frozenset())
+        payload: dict[str, Any] = {"prompt": self.prompt_text(req)}
+        first = _image_input(req)
+        if first and "image" in names:
+            payload["image"] = self._provider_image(first)
+        elif first and "images" in names:
+            refs = _references(req, first)[: spec.constraints.max_input_images or 1]
+            payload["images"] = [self._provider_image(ref) or ref for ref in refs]
+        last = req.inputs.get("last_frame_url") or req.inputs.get("tail_image_url")
+        if isinstance(last, str) and last and "last_image" in names:
+            payload["last_image"] = self._provider_image(last) or last
+        seconds = asked_seconds(req.inputs.get("duration"))
+        if seconds and "duration" in names:
+            payload["duration"] = fit_duration(seconds, spec.constraints)
+        aspect = str(req.inputs.get("aspect_ratio") or "")
+        ratios = spec.constraints.aspect_ratios
+        if aspect and "aspect_ratio" in names and (not ratios or aspect in ratios):
+            payload["aspect_ratio"] = aspect
+        seed = _as_int(req.inputs.get("seed"))
+        if seed is not None and "seed" in names:
+            payload["seed"] = seed
+        log.info("wavespeed live submit route=%s fields=%s", route, sorted(payload))
+        return payload
 
     def _provider_image(self, value: str | None) -> str | None:
         """Turn a local asset id into a Wavespeed download URL.

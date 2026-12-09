@@ -45,6 +45,7 @@
     },
     "quality_tier": { "type": "string" },
     "status": { "enum": ["active", "deprecated", "sunset"] },
-    "secret_names": { "type": "array", "items": { "type": "string" } }
+    "secret_names": { "type": "array", "items": { "type": "string" } },
+    "live": { "type": "boolean" }
   }
 }

@@ -92,6 +92,9 @@ class ModelSpec(StrictModel):
     quality_tier: str = "fast"
     status: ModelStatus = ModelStatus.ACTIVE
     secret_names: list[str] = Field(default_factory=list)
+    # Listed live from the provider's model list, not from a curated catalog file: it runs only
+    # when a person picks it; Auto routing and the "cheapest" hint skip it (COREPRODUC-827).
+    live: bool = False
 
     @field_validator("id")
     @classmethod

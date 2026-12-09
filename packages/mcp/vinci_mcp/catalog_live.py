@@ -3,7 +3,8 @@
 The user asked for every model of both providers, by default, on every page (2026-11-16); each
 listed 3 hand-picked rows and none took a reference image. This module turns the free lists into
 connector rows and prices them with the free previews. ``refresh`` writes ``catalogs/<id>.json``,
-which ``connectors`` loads. Nothing here generates or spends.
+which ``connectors`` loads. ``live_rows`` reads the same lists with no price: a signed-in adapter
+lists the models newer than the snapshot (COREPRODUC-827). Nothing here generates or spends.
 
 The lists (read 2026-11-16):
 
@@ -229,6 +230,32 @@ def price_rows(
     return priced
 
 
+def live_rows(connector: Connector, call: Callable[[str, dict[str, Any]], Any]) -> list[Row]:
+    """Rows of the provider's free model lists, with no price: the list calls only.
+
+    ``refresh`` prices them for the snapshot. ``McpProvider.live_rows`` lists the ones the
+    snapshot lacks, unpriced (COREPRODUC-827).
+
+    Args:
+        connector: Higgsfield or Magnific.
+        call: ``call(tool, arguments)`` on a signed-in session; only the free list tools run.
+
+    Returns:
+        The rows, each with ``credits`` None.
+    """
+    if connector.id == "mcp_higgsfield":
+        lists = [
+            payload_from_tool(
+                call("models_explore", {"action": "list", "type": kind, "limit": 100})
+            ).get("items")
+            or []
+            for kind in ("image", "video")
+        ]
+        return higgsfield_rows(*lists)
+    lists = [_toon_models(call(tool, {})) for tool in ("images_models_list", "video_models_list")]
+    return magnific_rows(*lists)
+
+
 def refresh(connector: Connector, call: Callable[[str, dict[str, Any]], Any]) -> dict[str, Any]:
     """Read the provider's model lists, price every row, and write ``catalogs/<id>.json``.
 
@@ -240,21 +267,7 @@ def refresh(connector: Connector, call: Callable[[str, dict[str, Any]], Any]) ->
     Returns:
         The snapshot: ``{"provider", "listed_at", "rows": [...]}``.
     """
-    if connector.id == "mcp_higgsfield":
-        lists = [
-            payload_from_tool(
-                call("models_explore", {"action": "list", "type": kind, "limit": 100})
-            ).get("items")
-            or []
-            for kind in ("image", "video")
-        ]
-        rows = higgsfield_rows(*lists)
-    else:
-        lists = [
-            _toon_models(call(tool, {})) for tool in ("images_models_list", "video_models_list")
-        ]
-        rows = magnific_rows(*lists)
-    rows = price_rows(connector, rows, call)
+    rows = price_rows(connector, live_rows(connector, call), call)
     snapshot = {
         "provider": connector.id,
         "listed_at": datetime.now(UTC).isoformat(timespec="seconds"),
