@@ -1694,11 +1694,17 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(page.getByTestId("cut-page")).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("vinci-shows-guide-v1"))).toBe("done");
     await expect(guide).toHaveCount(0);
+    // Guide in the open-show top bar reopens the guide in place without closing the show.
+    await page.getByTestId("shows-guide-open").click();
+    await expect(guide).toHaveAttribute("data-step", "3");
+    await snap("shows_guide_13_reopen_topbar");
+    await page.getByTestId("shows-guide-close").click();
+    await expect(guide).toHaveCount(0);
     // Guide on the Shows screen opens it again, from step 1.
     await page.getByRole("button", { name: "Close show" }).click();
     await page.getByTestId("shows-guide-open").click();
     await expect(guide).toHaveAttribute("data-step", "1");
-    await snap("shows_guide_13_reopen");
+    await snap("shows_guide_14_reopen_home");
     expect(errors).toEqual([]);
   });
 
@@ -1844,6 +1850,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
 
     // Use try: notice uses "pins" (not "pills"), 3D layout watermark has dark pill scrim, and navigating away clears the notice.
     await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(page.getByTestId("shows-guide-open")).toBeVisible();
     await shot.getByTestId("scene-lab-use-try").click();
     const ok = shot.getByRole("alertdialog").getByRole("button", { name: "Confirm" });
     await ok.click({ timeout: 3_000 }).catch(() => undefined);
@@ -1866,11 +1873,8 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(page.getByTestId("shows-mobile-episode")).toBeVisible();
     await both("qa836_mobile_storyboard_390");
 
-    // Reopen First-Shot Guide on mobile: Step 3 ("Open the bible") targets the visible Bible button with a ring.
-    await page.evaluate(() => {
-      localStorage.setItem("vinci-shows-guide-v1", "show");
-      window.dispatchEvent(new Event("vinci-shows-guide"));
-    });
+    // Reopen First-Shot Guide on mobile via the top-bar Guide button: Step 3 ("Open the bible") targets the visible Bible button with a ring.
+    await page.getByTestId("shows-guide-open").click();
     const guide = page.getByTestId("shows-guide");
     await expect(guide).toHaveAttribute("data-step", "3");
     await expect(page.getByTestId("shows-guide-ring")).toBeVisible();

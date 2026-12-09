@@ -313,6 +313,7 @@ export function ShowTop({
   onRoute,
   onReload,
   onClose,
+  onGuide,
   onExport,
   exporting = false,
   onCopy,
@@ -324,6 +325,8 @@ export function ShowTop({
   onRoute: (route: Route) => void;
   onReload: () => void;
   onClose: () => void;
+  /** Reopens the Shows guide from inside an open editable show (omitted on read-only samples). */
+  onGuide?: () => void;
   /** A host packs the show in a worker job, then downloads it (COREPRODUC-699); local Export is a link. */
   onExport?: () => void;
   exporting?: boolean;
@@ -352,6 +355,17 @@ export function ShowTop({
       </button>
     </>
   ) : null;
+  const guide = onGuide ? (
+    <button
+      type="button"
+      className="ghost olf-small"
+      onClick={onGuide}
+      title="Show the step-by-step Shows guide again"
+      data-testid="shows-guide-open"
+    >
+      Guide
+    </button>
+  ) : null;
   if (route.view === "shot" && show.shots[route.shot]) {
     const id = route.shot;
     const { prev, next } = neighbors(episodeOf(show, id), id);
@@ -369,6 +383,7 @@ export function ShowTop({
         </span>
         <span className="top-actions">
           {copy}
+          {guide}
           <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && onRoute({ view: "shot", shot: prev })} aria-label="Previous shot">
             ‹
           </button>
@@ -435,6 +450,7 @@ export function ShowTop({
         <button type="button" className="olf-x" title="Reload from disk" aria-label="Reload" onClick={onReload}>
           ↻
         </button>
+        {guide}
         {/* Design "Share", named Export (COREPRODUC-699): the show as one .volf package (SPEC.md, Package). */}
         {copy ? (
           copy
