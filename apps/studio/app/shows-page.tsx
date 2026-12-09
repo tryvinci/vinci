@@ -23,10 +23,12 @@ import {
   andList,
   entryName,
   episodeGroups,
+  episodeOf,
   findEntry,
   folderName,
   issueCounts,
   matchShows,
+  neighbors,
   parseRecent,
   price,
   partRoute,
@@ -440,13 +442,19 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     setCut(null);
   }, [show?.path, cutEpisode]);
 
+  // Tracks the active show/shot and a shared request generation so late detail refreshes never apply out of order.
+  const activeShotRef = useRef({ path: "", shot: "" });
+  activeShotRef.current = { path: show?.path || "", shot: shotId || "" };
+  const detailGen = useRef(0);
+
   useEffect(() => {
     // A shot that cannot resolve has no plan; its page shows the engine's reason instead.
     if (!show || !shotId || !show.shots[shotId] || show.shots[shotId].error) return;
     let live = true;
+    const gen = ++detailGen.current;
     olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(show.path)}&shot=${encodeURIComponent(shotId)}`)
-      .then((body) => live && setDetail({ shot: shotId, body }))
-      .catch((err) => live && setNotice(message(err)));
+      .then((body) => live && gen === detailGen.current && setDetail({ shot: shotId, body }))
+      .catch((err) => live && gen === detailGen.current && setNotice(message(err)));
     return () => {
       live = false;
     };
@@ -907,6 +915,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const episode = show.episodes.find((ep) => ep.id === episodeId);
   const openShot = (id: string) => navigate({ view: "shot", shot: id });
   const openEntry = (id: string) => navigate({ view: "bible", entry: id });
+  // The open shot's episode and next shot: its Video step offers Next shot and Open Cut after an approved video.
+  const shotEpisode = shotId ? episodeOf(show, shotId) : undefined;
+  const shotNext = shotId ? neighbors(shotEpisode, shotId).next : undefined;
   // A shot that left the show (its file was edited away) falls back to its storyboard.
   const view = route.view === "shot" && !show.shots[route.shot] ? "storyboard" : route.view;
   const full = view === "shot" || view === "cut"; // the design gives these pages the full width
@@ -974,7 +985,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onBatch={(mode, yes) => void runBatch(mode, yes)}
             onOpenShot={openShot}
             onAddShot={(scene, fields) =>
-              void author<{ shot: string }>("POST", "/shot", { scene, ...fields }, (o) => `Added ${takeName(o.shot)} to ${scene}`)
+              // Straight on to the new shot's page only after the reload succeeds; a failed reload keeps its error notice.
+              void author<{ shot: string }>("POST", "/shot", { scene, ...fields }, (o) => {
+                console.info("[shows] added shot: opening it", { shot: o.shot });
+                openShot(o.shot);
+                return `Added ${takeName(o.shot)} to ${scene}`;
+              })
             }
             onAddScene={(heading) =>
               void author<{ scene: string }>("POST", "/scene", { episode: episode.id, heading }, (o) => `Added scene ${o.scene}`)
@@ -1014,6 +1030,25 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onExplain={(take) => olf<OlfStaleCause>(`/stale?path=${encodeURIComponent(show.path)}&take=${encodeURIComponent(take)}`)}
             onKeep={(take) => void author("POST", "/keep", { take }, () => `Kept ${takeName(take)}: it is fresh until an input changes again`)}
             onCopy={show.read_only ? () => void copySample() : undefined}
+            onNextShot={shotNext ? () => openShot(shotNext) : undefined}
+            onOpenCut={shotEpisode ? () => navigate({ view: "cut", episode: shotEpisode.id }) : undefined}
+            // Throws the engine's words: the shot page shows them under the field it refused.
+            // Reloads shot detail before resolving so ShotDirection stays busy until active/lines refresh.
+            onDirection={async (fields) => {
+              const reqPath = show.path;
+              const reqShot = shotId;
+              await olf("/shot/direction", send("PATCH", { path: reqPath, shot: reqShot, ...fields }));
+              await open(reqPath, true);
+              const gen = ++detailGen.current;
+              try {
+                const body = await olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(reqPath)}&shot=${encodeURIComponent(reqShot)}`);
+                if (gen === detailGen.current && activeShotRef.current.path === reqPath && activeShotRef.current.shot === reqShot) {
+                  setDetail({ shot: reqShot, body });
+                }
+              } catch (err) {
+                console.warn("[shows] detail reload after direction failed", err);
+              }
+            }}
             onStoryboard={(draw, n, pin) =>
               draw().then(
                 (drawn) => {

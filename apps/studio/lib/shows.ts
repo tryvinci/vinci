@@ -956,7 +956,7 @@ export function guideStep(show: OlfShow | null, route: ShowRoute, creating: bool
   }
   if (!takesOf(show, shot, "keyframe").length) {
     if (stage && !show.shots[shot].storyboard) {
-      return step(6, "Shot", "Stage the shot in 3D", "Click Copy prompt and paste it in your agent (Claude Code, any chat). Drop the HTML file it makes on the stage: each character becomes a colored pin in a 3D set, seen through this shot's camera. Then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-empty", "shot-step-stage"], { dim: false, tip: "Open the HTML file to see the scene before you drop it." });
+      return step(6, "Shot", "Stage the shot in 3D", "Click Auto-stage this shot (or copy the prompt to your own agent and drop its HTML file). To adjust pins, drag them, click Save as try, wait for the new try, then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-empty", "shot-step-stage"], { dim: false, tip: "Each character appears as a striped pin in a 3D set seen through this shot's camera." });
     }
     return step(6 + x, "Shot", "Draw a keyframe", `A keyframe is the still that gives the video its look${stage ? ". It follows your 3D layout" : ""}. The price is on the button.`, ["render-keyframe", "shot-step-keyframe"], { tip: "Set Keyframes per draw to 2 or more to compare takes side by side." });
   }
@@ -964,7 +964,7 @@ export function guideStep(show: OlfShow | null, route: ShowRoute, creating: bool
     return step(7 + x, "Shot", "Approve a keyframe", "Click the best take in the strip, then Approve. The video starts from it.", ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
   }
   if (!takesOf(show, shot, "video").length) {
-    return step(8 + x, "Shot", "Render the video", "Open the Video step and render. The price is on the button.", ["render-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
+    return step(8 + x, "Shot", "Render the video", "Click Continue to Video, then render. The price is on the button.", ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
   }
   return step(9 + x, "Shot", "Approve the video", "Play the take. Approve it, or render again for a new take. The Cut uses approved takes only.", ["approve-video", "strip-video", "shot-step-video"]);
 }

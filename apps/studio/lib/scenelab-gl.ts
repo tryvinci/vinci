@@ -86,9 +86,12 @@ function person(stripe: string, standin: "pin" | "figure", height: number, opaci
 
 /** A tag's anchor: the named person's pin, and how high their head is. */
 type Tag = { slot: string; name: string; height: number; pin: THREE.Object3D };
-/** A built scene, `update(t)`, which moves the people (and the shot camera) to time `t`, and the
- * name tags of the lab view (none when `lab` is off: a frame or a pin video carries no text). */
-export type Built = { scene: THREE.Scene; update: (t: number, camera?: THREE.Camera) => void; tags: Tag[] };
+/** A built scene, `update(t)`, which moves the people (and the shot camera) to time `t`, the
+ * name tags of the lab view (none when `lab` is off: a frame or a pin video carries no text), and
+ * each named person's pin by slot (the lab drags them). */
+export type Built = { scene: THREE.Scene; update: (t: number, camera?: THREE.Camera) => void; tags: Tag[]; people: { slot: string; pin: THREE.Object3D }[] };
+/** A pin dragged in the lab view: its slot, its new place on the floor, and true on release. */
+export type DragPin = (slot: string, pos: V3, done: boolean) => void;
 
 /** Build the scene of a room and a staged shot once; `update` plays the move without building
  * anything again (the lab plays a shot at the screen's frame rate).
@@ -145,7 +148,7 @@ export function buildScene(room: OlfRoom, staged: OlfShotTry, move: ShotMove & {
     }
   };
   update(opts.t ?? 0);
-  return { scene, update, tags };
+  return { scene, update, tags, people: people.map(({ one, pin }) => ({ slot: one.slot, pin })) };
 }
 
 /** Free a scene's meshes, materials and textures (the lab shows many tries). */
@@ -336,6 +339,9 @@ export class SceneViewer {
   /** The name tags: HTML over the canvas (never drawn into WebGL), one per named pin. */
   private readonly tagLayer: HTMLDivElement;
   private readonly resizeObserver: ResizeObserver | null = null;
+  /** Drag a named pin on the floor (the main stage, an editable show); null: no drag. */
+  onDragPin: DragPin | null = null;
+  private drag: { slot: string; pin: THREE.Object3D; floor: THREE.Plane; offset: THREE.Vector2; id: number } | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -350,7 +356,89 @@ export class SceneViewer {
       const tools = canvas.parentElement?.querySelector<HTMLElement>(".scene-lab-tools");
       if (tools) this.resizeObserver.observe(tools);
     }
+    // Registered before OrbitControls (free view), so a press on a pin stops here and the view
+    // does not turn; a press on the background still orbits.
+    canvas.addEventListener("pointerdown", this.onDown);
+    canvas.addEventListener("pointermove", this.onMove);
+    canvas.addEventListener("pointerup", this.onUp);
+    canvas.addEventListener("pointercancel", this.onUp);
   }
+
+  /** The pointer in normalized device coordinates (-1..1) of the canvas. */
+  private ndc(event: PointerEvent): THREE.Vector2 {
+    const rect = this.canvas.getBoundingClientRect();
+    return new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+  }
+
+  /** A ray from the view's camera through a point of the screen (NDC). */
+  private ray(at: THREE.Vector2): THREE.Raycaster | null {
+    const camera = this.free ?? this.shot;
+    if (!camera || !this.built) return null;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(at, camera);
+    return ray;
+  }
+
+  /** The named pin under the pointer. */
+  private hit(ray: THREE.Raycaster): { slot: string; pin: THREE.Object3D } | null {
+    const [first] = ray.intersectObjects(this.built?.people.map(({ pin }) => pin) ?? [], true);
+    const owns = (pin: THREE.Object3D) => {
+      for (let o: THREE.Object3D | null = first?.object ?? null; o; o = o.parent) if (o === pin) return true;
+      return false;
+    };
+    return (first && this.built?.people.find(({ pin }) => owns(pin))) || null;
+  }
+
+  private readonly onDown = (event: PointerEvent) => {
+    if (this.drag) return; // keep the active drag bound to its initiating pointer
+    const camera = this.free ?? this.shot;
+    const ray = this.onDragPin && event.button === 0 ? this.ray(this.ndc(event)) : null;
+    const person = ray && this.hit(ray);
+    if (!person || !camera || !this.built) return;
+    event.stopImmediatePropagation(); // OrbitControls never sees it: the camera stays
+    event.preventDefault();
+    if (this.controls) this.controls.enabled = false;
+    cancelAnimationFrame(this.frame); // a playing move would move the pin back
+    if (this.shot) this.built.update(0, this.shot); // a drag moves the start place
+    // The feet follow the pointer on screen, kept at the grab's offset, and land on the floor
+    // under them: a press on a head (even above the eye line) drags as well as one on the feet.
+    const feet = person.pin.position.clone().project(camera);
+    const offset = this.ndc(event).sub(new THREE.Vector2(feet.x, feet.y));
+    const floor = new THREE.Plane(new THREE.Vector3(0, 1, 0), -person.pin.position.y);
+    this.drag = { ...person, floor, offset, id: event.pointerId };
+    this.canvas.setPointerCapture?.(event.pointerId);
+    this.canvas.style.cursor = "grabbing";
+    console.info("[shows] scene lab pin drag", { slot: person.slot });
+    this.draw();
+  };
+
+  private readonly onMove = (event: PointerEvent) => {
+    if (!this.onDragPin) return;
+    if (!this.drag) {
+      const ray = this.ray(this.ndc(event));
+      this.canvas.style.cursor = ray && this.hit(ray) ? "grab" : "";
+      return;
+    }
+    if (event.pointerId !== this.drag.id) return;
+    const { pin, offset, slot, floor } = this.drag;
+    const at = this.ray(this.ndc(event).sub(offset))?.ray.intersectPlane(floor, new THREE.Vector3());
+    if (!at) return; // the feet above the horizon: the pin stays where it was
+    pin.position.set(at.x, pin.position.y, at.z);
+    this.draw();
+    this.onDragPin(slot, pin.position.toArray() as V3, false);
+  };
+
+  private readonly onUp = (event: PointerEvent) => {
+    const drag = this.drag;
+    if (!drag || event.pointerId !== drag.id) return;
+    this.drag = null;
+    if (this.controls) this.controls.enabled = true;
+    this.canvas.releasePointerCapture?.(event.pointerId);
+    this.canvas.style.cursor = "grab";
+    const pos = drag.pin.position.toArray().map((v) => Math.round(v * 100) / 100) as V3; // cm, as a hand edit
+    console.info("[shows] scene lab pin dropped", { slot: drag.slot, pos });
+    this.onDragPin?.(drag.slot, pos, true);
+  };
 
   /** Show a try (with the lab overlays) at time `opts.t`. */
   show(room: OlfRoom, staged: OlfShotTry, camera: ShotMove & { lens?: string }, aspect: number, opts: SceneOptions): void {
@@ -444,6 +532,10 @@ export class SceneViewer {
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    this.canvas.removeEventListener("pointerdown", this.onDown);
+    this.canvas.removeEventListener("pointermove", this.onMove);
+    this.canvas.removeEventListener("pointerup", this.onUp);
+    this.canvas.removeEventListener("pointercancel", this.onUp);
     this.resizeObserver?.disconnect();
     this.controls?.dispose();
     if (this.built) free(this.built.scene);

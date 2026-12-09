@@ -3,12 +3,13 @@
 import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } from "react";
 import { PIN_SHAPES, type PinShape, aspectOf } from "../lib/pillframe";
 import { ANIMATED_MOVES, type OlfRoom, type OlfShotTry, type ShotMove } from "../lib/scenelab";
-import type { SceneOptions, SceneViewer } from "../lib/scenelab-gl";
-import { type Drawn, type OlfShow, durationSeconds, framingShort, takesOf } from "../lib/shows";
+import type { DragPin, SceneOptions, SceneViewer } from "../lib/scenelab-gl";
+import { type Drawn, type OlfPlan, type OlfShow, durationSeconds, framingShort, price, takesOf } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
 import { MovePreview } from "./shows-camera-preview";
 import { CastLegend, Confirm, PinStale } from "./shows-parts";
 import { CompareTries, SceneRoom, TryEditor } from "./shows-scenelab-screens";
+import "./shows-scenelab-ux.css";
 
 /** `GET /olf/scene` (`vinci_olf.scene_lab.overview`). For a shot: its tries and the rooms they
  * stand in. For a scene: every room version, the room tries, and the room each shot stands in. */
@@ -48,7 +49,8 @@ function dataUrl(blob: Blob): Promise<string> {
 }
 
 /** One 3D view of a try (`SceneViewer`); three.js loads only here. `viewer` lets a screen play or
- * scrub the move. A new `staged` or `room` (an edit, a reload) builds the view again. */
+ * scrub the move. A new `staged` or `room` (an edit, a reload) builds the view again. With
+ * `onDragPin`, a named pin drags on the floor (the main stage of an editable show). */
 export function SceneView({
   room,
   staged,
@@ -58,6 +60,7 @@ export function SceneView({
   free,
   viewer: shared,
   label,
+  onDragPin,
 }: {
   room: OlfRoom;
   staged: OlfShotTry;
@@ -67,8 +70,11 @@ export function SceneView({
   free: boolean;
   viewer?: MutableRefObject<SceneViewer | null>;
   label: string;
+  onDragPin?: DragPin;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const dragRef = useRef(onDragPin); // the newest callback, without building the view again
+  dragRef.current = onDragPin;
   const own = useRef<SceneViewer | null>(null);
   const viewer = shared || own;
   const [error, setError] = useState("");
@@ -80,6 +86,7 @@ export function SceneView({
         const first = !viewer.current;
         viewer.current ||= new SceneViewer(canvas.current);
         viewer.current.show(room, staged, move, aspect, opts);
+        viewer.current.onDragPin = onDragPin ? (...args) => dragRef.current?.(...args) : null;
         if (first && free) viewer.current.freeView(true);
       })
       .catch((err) => {
@@ -90,7 +97,7 @@ export function SceneView({
       live = false;
     };
     // A camera field edited in the stage's side panel redraws the view at once.
-  }, [room, staged, opts.standin, opts.pin, JSON.stringify(opts.names), aspect, move.lens, move.move, move.direction, move.amount, move.ease]);
+  }, [room, staged, opts.standin, opts.pin, JSON.stringify(opts.names), aspect, move.lens, move.move, move.direction, move.amount, move.ease, !!onDragPin]);
   useEffect(() => viewer.current?.freeView(free), [free]);
   useEffect(
     () => () => {
@@ -108,14 +115,17 @@ export function SceneView({
 }
 
 /**
- * The scene lab on the shot page (prototype screen A, COREPRODUC-722, -829). No built-in model: the
- * empty stage is two steps, **Copy prompt** (one click: the prompt comes from the shot; notes are
- * optional) and **drop the HTML file** the person's own agent makes (or paste it anywhere, or choose
+ * The scene lab on the shot page (prototype screen A, COREPRODUC-722, -829). The empty stage leads
+ * with **Auto-stage this shot**: `POST /olf/scene/build` runs the text model in Vinci, price first
+ * (`dry_run`; $0 asks nothing, a price asks with Confirm). Below it, the person's own agent: **Copy
+ * prompt** (notes are optional) and **drop the HTML file** it makes (or paste it anywhere, or choose
  * it). The file shows the scene to the person; Vinci reads only the scene description inside it
  * (JSON, `vinci_olf.scene_lab.parse`) and `scenelab-gl.ts` builds it in 3D under the shot's camera.
  * Each answer is a try. With a try, the right column has one job, **Use as keyframe layout** (`POST
- * /olf/scene/use`), and the build steps wait behind **+ New try**; a try's warnings have **Copy fix
- * prompt**. The tools (Compare, the hand edits, the scene room: `shows-scenelab-screens.tsx`,
+ * /olf/scene/use`), and the build steps wait behind **+ New try**; a try's warnings have **Auto-fix
+ * issues** and **Copy fix prompt**. A named pin drags on the floor of the main view; the moves save
+ * together as one new try (**Save as try N**) or **Reset**. The tools (Compare, the hand edits, the
+ * scene room: `shows-scenelab-screens.tsx`,
  * COREPRODUC-723) and the camera fields show from the first try. A host's read-only sample shows the
  * scene and a Make a copy card, and no controls that cannot save.
  *
@@ -162,6 +172,12 @@ export function SceneLab({
   const [pin, setPin] = useState<PinShape>("pin"); // the pin shape comparison (COREPRODUC-718)
   const [using, setUsing] = useState<"ask" | "drawing" | null>(null);
   const [fromCurrent, setFromCurrent] = useState(true); // a new try on screen A starts from the picked try
+  const [staging, setStaging] = useState(""); // Auto-stage at work: what it does now
+  // A priced Auto-stage waits for Confirm: what it builds from, the notes, the plan, and where it was asked.
+  const [ask, setAsk] = useState<{ extra: Record<string, unknown>; words: string; plan: OlfPlan; from: "box" | "fix" } | null>(null);
+  const askGen = useRef(0); // invalidates an in-flight dry-run quote if the mode changes before it returns
+  // Pins dragged in the main view, not saved yet: the try with the new places, and who moved.
+  const [moved, setMoved] = useState<{ base: number; data: OlfShotTry; who: string[] } | null>(null);
   const viewer = useRef<SceneViewer | null>(null);
   const staged = lab?.tries.find((row) => row.try === pick) || null;
   const room = staged ? lab?.rooms[String(staged.room)] : undefined;
@@ -217,10 +233,13 @@ export function SceneLab({
     };
   }, [show.path, id, cam.lens, cam.move, cam.direction, cam.amount, cam.ease, cam.render, shot.duration]);
   useEffect(() => {
+    askGen.current += 1;
     if (mode === "room") loadRoom().catch((err) => setError(message(err)));
     setError("");
     setCopied(null);
+    setAsk(null);
   }, [mode]);
+  useEffect(() => setMoved(null), [pick, lab]); // another try, or a reload: the drags are gone
 
   // ⌘V anywhere while the build steps show saves the agent's answer, unless a text field has the
   // focus. Only text with a brace can be an answer (JSON, or the HTML file with its JSON).
@@ -266,12 +285,67 @@ export function SceneLab({
   /** Copy fix prompt: the picked try's warnings as the notes, starting from that try. */
   async function copyFix() {
     if (!staged?.issues?.length) return;
-    const words = `Fix these problems of try ${staged.try}, and change nothing else: ${staged.issues.join("; ")}`.slice(0, 1900);
+    const words = fixWords(staged);
     setRequest(words);
     setFromCurrent(true);
     setBuilding(true); // the drop zone waits for the fixed file
     await copyPrompt({ base: staged.try, room: staged.room }, words);
   }
+
+  /** Auto-stage (or Auto-build the room): the text model in Vinci stages it, price first. A $0 price
+   * (a host, demo mode) runs at once; a price waits for Confirm (`ask`). `confirmed`: the plan the
+   * person confirmed. A refused or cut-off answer saves nothing and says why; the agent steps stay below. */
+  async function autoStage(extra: Record<string, unknown>, words: string, from: "box" | "fix", confirmed?: OlfPlan) {
+    if (staging || saving || locked) return;
+    const gen = ++askGen.current;
+    setError("");
+    setAsk(null);
+    const body = { path: show.path, target, request: words, ...extra };
+    try {
+      if (!confirmed) {
+        setStaging("Checking the price…");
+        const plan = await olf<OlfPlan>("/scene/build", send("POST", { ...body, dry_run: true }));
+        if (gen !== askGen.current) return; // mode changed while checking the price: drop stale quote
+        console.info("[shows] scene lab auto-stage price", { target, total: plan.total, unpriced: plan.unpriced });
+        if (plan.total || plan.unpriced?.length) return setAsk({ extra, words, plan, from });
+        confirmed = plan;
+      }
+      setStaging(mode === "room" ? "Building the room in 3D…" : "Staging in 3D…");
+      const out = await olf<{ try?: number; room_try?: number; error?: string }>("/scene/build", send("POST", { ...body, yes: true, max_total: confirmed.total || 0 }));
+      if (out.error) throw new Error(`The answer could not be used: ${out.error}`);
+      console.info("[shows] scene lab auto-staged", { target, from, try: out.try, room_try: out.room_try });
+      setCopied(null);
+      setBuilding(false);
+      setRequest("");
+      await saved(out);
+    } catch (err) {
+      console.warn("[shows] scene lab auto-stage failed", { target, from, err });
+      setError(`${message(err)} You can also copy the prompt to your own agent.`);
+      if (from === "fix") setBuilding(true); // the agent steps, to fix it by hand
+    } finally {
+      setStaging("");
+    }
+  }
+
+  /** Auto-fix issues: the picked try's warnings as the notes, staged again from that try in Vinci. */
+  const fixWords = (one: OlfShotTry) => `Fix these problems of try ${one.try}, and change nothing else: ${(one.issues || []).join("; ")}`.slice(0, 1900);
+
+  /** A pin dropped in the main view: its new start place; a walk moves with it. */
+  const dragPin: DragPin = (slot, pos, done) => {
+    const from = moved?.data ?? staged;
+    if (!done || !from || staged?.try === undefined) return;
+    const data = {
+      ...from,
+      cast: from.cast.map((one) => {
+        if (one.slot !== slot) return one;
+        const d = [pos[0] - one.at[0], 0, pos[2] - one.at[2]];
+        const at = [pos[0], one.at[1], pos[2]] as typeof one.at;
+        return { ...one, at, ...(one.end ? { end: { ...one.end, at: one.end.at.map((v, k) => v + d[k]) as typeof one.at } } : {}) };
+      }),
+    };
+    const who = names[slot] || slot;
+    setMoved({ base: staged.try, data, who: [...new Set([...(moved?.who || []), who])] });
+  };
 
   /** Save the agent's answer (its HTML file, or the JSON) at once as a try in `room` (the room of the
    * try it started from; the newest when left out), or as a room try. `from` is for the log. */
@@ -294,14 +368,27 @@ export function SceneLab({
     }
   }
 
+  /** Describe a dry-run plan's cost without labeling unpriced per-token models as free. */
+  const chargeText = (plan: OlfPlan) => {
+    const unknown = plan.unpriced?.length ? plan.unpriced.join(", ") : "";
+    if (unknown && plan.total) return `for ${price(plan.total)} plus unpriced (${unknown})`;
+    if (unknown) return `at an unknown price (unpriced: ${unknown})`;
+    return `for ${price(plan.total)}`;
+  };
+
   /** Save a hand edit as a new try in its room; the screen then shows the new try. */
   async function saveEdit(data: OlfShotTry, words: string) {
+    if (saving) return;
+    setError("");
+    setSaving(true);
     try {
       const out = await olf<{ try?: number }>("/scene/paste", send("POST", { path: show.path, target: id, request: words, room: data.room, text: JSON.stringify(data) }));
       console.info("[shows] scene lab hand edit", { shot: id, try: out.try });
       await load(out.try);
     } catch (err) {
       setError(message(err));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -337,15 +424,7 @@ export function SceneLab({
     pasteRoom.current = room; // ⌘V anywhere saves into it too
     return (
       <div className="scene-lab-steps">
-        <div className="olf-field">
-          <span className="olf-label">1 · Copy the prompt</span>
-          <button type="button" className={copied ? "ghost" : "run"} disabled={locked} onClick={() => void copyPrompt(extra)} data-testid="scene-lab-build">
-            {copied ? "Copied · copy again" : "Copy prompt for your agent"}
-          </button>
-          <span className="muted olf-small-text" data-testid={copied ? "scene-lab-copied" : undefined}>
-            {copied ? "Now paste it in your agent. " : "Paste it in Claude Code, ChatGPT or any chat. "}
-            It makes one HTML file: open it to see the scene in 3D.
-          </span>
+        <div className="olf-field scene-lab-auto">
           <details className="scene-lab-notes" open={mode !== "lab" || !!request || undefined}>
             <summary className="olf-small-text">{mode === "room" ? "What should the room be?" : mode === "compare" ? "What should change?" : "Add notes"} · optional</summary>
             <textarea
@@ -364,6 +443,27 @@ export function SceneLab({
               Start from try {(copied?.base as number | undefined) ?? staged.try}
             </label>
           ) : null}
+          {ask?.from === "box" ? (
+            <Confirm text={`${mode === "room" ? "Build the room" : "Stage this shot"} with ${ask.plan.plan?.[0]?.model || "the text model"} ${chargeText(ask.plan)}?`} onYes={() => void autoStage(ask.extra, ask.words, "box", ask.plan)} onNo={() => setAsk(null)} />
+          ) : (
+            <button type="button" className="run scene-lab-auto-btn" disabled={locked || !!staging || saving} onClick={() => void autoStage(extra, request.trim(), "box")} data-testid="scene-lab-auto-build">
+              {staging || (mode === "room" ? "Auto-build this room" : "Auto-stage this shot")}
+            </button>
+          )}
+          <span className="muted olf-small-text">Vinci stages it in 3D from the shot and your notes. It checks the price first.</span>
+        </div>
+        <div className="scene-lab-or olf-small-text">
+          <span>or use your own agent</span>
+        </div>
+        <div className="olf-field">
+          <span className="olf-label">1 · Copy the prompt</span>
+          <button type="button" className="ghost" disabled={locked} onClick={() => void copyPrompt(extra)} data-testid="scene-lab-build">
+            {copied ? "Copied · copy again" : "Copy prompt for your agent"}
+          </button>
+          <span className="muted olf-small-text" data-testid={copied ? "scene-lab-copied" : undefined}>
+            {copied ? "Now paste it in your agent. " : "Paste it in Claude Code, ChatGPT or any chat. "}
+            It makes one HTML file: open it to see the scene in 3D.
+          </span>
         </div>
         <div className="olf-field">
           <span className="olf-label">2 · Drop the HTML file it makes</span>
@@ -502,8 +602,39 @@ export function SceneLab({
         <div className="olf-col">
           {staged && room ? (
             <div className="scene-lab-view" style={{ aspectRatio: String(aspect) }}>
-              <SceneView room={room} staged={staged} move={move} aspect={aspect} opts={view.opts} free={free} viewer={viewer} label={`Try ${staged.try} in 3D`} />
+              <SceneView
+                room={room}
+                staged={moved?.data ?? staged}
+                move={move}
+                aspect={aspect}
+                opts={view.opts}
+                free={free}
+                viewer={viewer}
+                label={`Try ${staged.try} in 3D`}
+                onDragPin={readOnly || locked ? undefined : dragPin}
+              />
               {toggles}
+              {readOnly || locked ? null : moved ? (
+                <div className="scene-lab-drag-bar" role="status" data-testid="scene-lab-drag-bar">
+                  <span>Moved {moved.who.join(", ")}</span>
+                  <button
+                    type="button"
+                    className="run olf-small"
+                    disabled={saving}
+                    onClick={() => void saveEdit(moved.data, `Moved ${moved.who.join(", ")} by hand from try ${moved.base}`)}
+                    data-testid="scene-lab-drag-save"
+                  >
+                    {saving ? "Saving…" : `Save as try ${next}`}
+                  </button>
+                  <button type="button" className="ghost olf-small" disabled={saving} onClick={() => setMoved(null)} data-testid="scene-lab-drag-reset">
+                    Reset
+                  </button>
+                </div>
+              ) : staged.cast.length ? (
+                <span className="scene-lab-drag-hint olf-small-text" data-testid="scene-lab-drag-hint">
+                  Drag any pin to reposition
+                </span>
+              ) : null}
               {canPlay ? (
                 <button type="button" className="olf-chip-btn scene-lab-play" onClick={() => viewer.current?.play(seconds)}>
                   Play
@@ -519,7 +650,7 @@ export function SceneLab({
             <div className="olf-box scene-lab-start" data-testid="scene-lab-empty">
               <h3>Stage this shot in 3D</h3>
               <p className="muted olf-small-text">
-                Your agent builds the scene as an HTML file you can open. Vinci reads the scene from it and shows it here under this shot&apos;s {cam.lens || "35mm"} lens, each person as a pin in their character&apos;s stripes.
+                Vinci builds the scene and shows it here under this shot&apos;s {cam.lens || "35mm"} lens, each person as a pin in their character&apos;s stripes. Or your own agent builds it as an HTML file you can open.
               </p>
               {runBox()}
             </div>
@@ -556,10 +687,23 @@ export function SceneLab({
                   ))}
                   {readOnly || locked ? null : (
                     <li className="scene-lab-fix">
+                      {ask?.from === "fix" ? (
+                        <Confirm text={`Fix with ${ask.plan.plan?.[0]?.model || "the text model"} ${chargeText(ask.plan)}?`} onYes={() => void autoStage(ask.extra, ask.words, "fix", ask.plan)} onNo={() => setAsk(null)} />
+                      ) : (
+                        <button
+                          type="button"
+                          className="run olf-small"
+                          disabled={!!staging || saving}
+                          onClick={() => void autoStage({ base: staged.try, room: staged.room }, fixWords(staged), "fix")}
+                          data-testid="scene-lab-auto-fix"
+                        >
+                          {staging || "Auto-fix issues"}
+                        </button>
+                      )}
                       <button type="button" className="ghost olf-small" onClick={() => void copyFix()} data-testid="scene-lab-fix">
                         Copy fix prompt
                       </button>
-                      <span className="muted olf-small-text">Paste it in your agent, then drop its new file.</span>
+                      <span className="muted olf-small-text">Auto-fix saves a new try; or paste the prompt in your agent, then drop its new file.</span>
                     </li>
                   )}
                 </ul>

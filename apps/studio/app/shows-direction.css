@@ -1,0 +1,19 @@
+/* A shot's own cast, props and dialogue, edited on the shot page (shows-shot-direction.tsx). */
+.olf-dir-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 6px; }
+.olf-dir-head .olf-link { font-size: 12px; }
+.olf-dir-head .olf-link:disabled { color: var(--mute); cursor: default; }
+.olf-chip-btn:disabled { opacity: 0.55; cursor: default; }
+.olf-chips[aria-busy="true"] .olf-chip-btn { cursor: progress; }
+.olf-chips + .olf-cast,
+.olf-chips + .olf-error { margin-top: 8px; }
+.olf-dir-lines { display: grid; gap: 8px; min-width: 0; }
+.olf-dir-line { display: grid; gap: 6px; min-width: 0; }
+/* Speaker and delivery share a row with Remove; under 420px they wrap. */
+.olf-dir-line-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.olf-dir-line .olf-input { padding: 6px 10px; }
+.olf-dir-text { min-height: 54px; resize: vertical; }
+.olf-dir-actions { flex-wrap: wrap; }
+@media (max-width: 420px) {
+  .olf-dir-line-top { grid-template-columns: minmax(0, 1fr) auto; }
+  .olf-dir-line-top input { grid-column: 1 / -1; grid-row: 2; }
+}

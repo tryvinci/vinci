@@ -22,11 +22,11 @@ import {
   choiceLabel,
   chosenKeyframe,
   costText,
+  durationSeconds,
   isOwnChoice,
   entryName,
   fileUrl,
   findEntry,
-  frames,
   framingShort,
   levelLabel,
   shortHash,
@@ -37,7 +37,8 @@ import {
 } from "../lib/shows";
 import { olf, useOlfRoute } from "./shows-api";
 import { MovePreview, PresetPicker } from "./shows-camera-preview";
-import { CastLegend, Confirm, Field, Panel, PillFrame, Pick, PinStale, PlayBar, RefThumb, StalePill, usePick } from "./shows-parts";
+import { CastLegend, Confirm, Field, PillFrame, Pick, PinStale, PlayBar, RefThumb, StalePill, StatusPill, usePick } from "./shows-parts";
+import { type DirectionFields, ShotDirection, useSyncAudioVideo } from "./shows-shot-direction";
 
 // The scene lab (and its screens) loads only when a shot page shows its Stage step.
 const SceneLab = dynamic(() => import("./shows-scenelab").then((m) => m.SceneLab), { ssr: false });
@@ -51,6 +52,36 @@ type Used = { try: number; framing?: string; angle?: string };
 /** The ways a move can go (`camera.direction`); a move not listed has no direction. */
 const DIRECTIONS: Record<string, string[]> = { pan: ["left", "right"], truck: ["left", "right"], orbit: ["left", "right"], tilt: ["up", "down"], crane: ["up", "down"], dolly: ["in", "out"] };
 const say = (word: string | undefined) => (word || "—").replace(/_/g, " ");
+/** Plain-English names of the `camera.render` values; the file keeps the OLF value. */
+const RENDER_LABELS: Record<string, string> = {
+  "": "Auto (AI video)",
+  model: "AI video (model)",
+  reference: "Follow 3D Stage camera (reference)",
+  engine: "2D pan/zoom ($0, local only)",
+};
+/** A shot length in plain seconds for the Length field: `4` and `4+00` -> `4.0s`, `3+12` -> `3.5s`. */
+const secondsText = (value: number | string | undefined) => {
+  if (value === undefined || value === null || value === "") return "";
+  const s = durationSeconds(value);
+  return `${Number.isInteger(s * 10) ? s.toFixed(1) : +s.toFixed(3)}s`;
+};
+/** The text fields that save on blur; Render flushes them first (no blur/click race). */
+type Typed = "description" | "duration" | "amount";
+
+/** The Render select with plain-English labels (`RENDER_LABELS`); the value written is the OLF one. */
+function RenderPick({ value, disabled, label, onPick }: { value?: string; disabled: boolean; label: string; onPick: (v: string | null) => unknown }) {
+  const list = value && !RENDERS.includes(value) ? [value, ...RENDERS] : RENDERS;
+  return (
+    <select className="olf-input" disabled={disabled} aria-label={label} data-testid="shot-render" {...usePick(value, onPick)}>
+      <option value="">{RENDER_LABELS[""]}</option>
+      {list.map((option) => (
+        <option key={option} value={option}>
+          {RENDER_LABELS[option] || option}
+        </option>
+      ))}
+    </select>
+  );
+}
 
 /** Takes in render order for the strip: keyframes, then videos, then dialogue, oldest first. */
 function stripOrder(show: OlfShow, id: string): OlfTake[] {
@@ -83,6 +114,9 @@ export function ShotView({
   onKeep,
   onStoryboard,
   onCopy,
+  onNextShot,
+  onOpenCut,
+  onDirection,
 }: {
   show: OlfShow;
   id: string;
@@ -109,6 +143,12 @@ export function ShotView({
   onStoryboard: (draw: () => Promise<Drawn>, n?: number, pin?: string) => Promise<unknown>;
   /** Make a copy of a host's read-only sample: the Stage's sample card offers it too. */
   onCopy?: () => void;
+  /** Open the episode's next shot: the Video step offers it after an approved video. */
+  onNextShot?: () => void;
+  /** Open the episode's Cut: the Video step offers it after an approved video. */
+  onOpenCut?: () => void;
+  /** Set the shot's own cast, props or dialogue (`PATCH /olf/shot/direction`); throws the engine's words. */
+  onDirection: (fields: DirectionFields) => Promise<unknown>;
 }) {
   const shot = show.shots[id];
   const labRoute = useOlfRoute("/olf/scene"); // an older host has no scene lab: no Stage step
@@ -154,6 +194,8 @@ export function ShotView({
   const [videoModel, setVideoModel] = useState(""); // "" is Auto (routing)
   const [voiceModel, setVoiceModel] = useState(""); // the dialogue model; "" is Auto (COREPRODUC-789)
   const [media, setMedia] = useState<HTMLMediaElement | null>(null); // what the play bar drives
+  const [compare, setCompare] = useState(false); // Compare: the keyframes side by side in the preview
+  const [camPick, setCamOpen] = useState<boolean | null>(null); // the Camera & move section, once toggled
   const chosen = chosenKeyframe(show, id);
   const videos = takesOf(show, id, "video");
   const pickedVideo = videos.find((take) => takeName(take.id) === shot.select?.video);
@@ -170,6 +212,12 @@ export function ShotView({
   // An audio take plays over the shot's picture: the chosen video, else the keyframe it shows.
   const audioTake = take?.kind === "audio" ? take : null;
   const picture = audioTake ? pickedVideo || videos[0] || chosen || shownKeyframe(show, id) : take;
+  const comparing = compare && step === "keyframe" && strip.length > 1; // the Keyframe step's strip is its keyframes
+  const approvedVideo = videos.some((row) => row.status === "approved"); // Next shot and Open Cut wait for one
+  const layoutShown = !comparing && !picture?.file && Boolean(shot.storyboard); // the preview shows the 3D layout
+  const camOpen = camPick ?? !labRoute; // open by default only on a host with no Stage
+  const [pictureVideo, setPictureVideo] = useState<HTMLVideoElement | null>(null); // the muted video under a dialogue take
+  useSyncAudioVideo(audioTake ? media : null, pictureVideo);
   const staleTakes = stripOrder(show, id).filter((row) => row.stale);
   // The banner explains the take on screen when it is stale, else the first stale take.
   const banner = take?.stale ? take : staleTakes[0];
@@ -204,7 +252,6 @@ export function ShotView({
   const plans = detail?.plans;
   const next: RenderKind = step === "video" ? "video" : "keyframe"; // this step's render
   const videoModelRouted = plans?.video.plan?.find((row) => row.node === "video")?.model;
-  const lines = (resolved.dialogue || []) as OlfData[];
   const spoken = takesOf(show, id, "audio");
   const choice = plans?.video.choices?.find((row) => row.id === videoModel);
   const voiceChoice = plans?.audio?.choices?.find((row) => row.id === voiceModel);
@@ -246,10 +293,99 @@ export function ShotView({
   const go = (kind: RenderKind, yes: boolean) =>
     onRender(kind, yes, kind === "keyframe" ? draws : 1, (kind === "video" ? choice : kind === "audio" ? voiceChoice : undefined)?.id, total(kind));
 
+  // Blur-saved fields: explicit user drafts stay in `dirty` (separate from show reloads) so an in-flight
+  // reload never overwrites a newer queued edit, while an explicit restore to the saved text still saves.
+  const typed = useRef<Partial<Record<Typed, HTMLInputElement | HTMLTextAreaElement | null>>>({});
+  const dirty = useRef<Partial<Record<Typed, string>>>({});
+  const sent = useRef<Partial<Record<Typed, string>>>({}); // a save in flight: blur, then Render, writes once
+  const saving = useRef<Promise<unknown>[]>([]);
+  const savedTyped = (name: Typed) => (name === "description" ? shot.description || "" : name === "duration" ? secondsText(shot.duration) : String(cam.amount ?? ""));
+  useEffect(() => {
+    for (const name of ["description", "duration", "amount"] as Typed[]) {
+      const el = typed.current[name];
+      if (el && !(name in dirty.current) && !(name in sent.current)) el.value = savedTyped(name);
+    }
+  }, [shot.description, shot.duration, cam.amount]);
+  /**
+   * Save one typed field if the user changed it (the blur handler calls this).
+   *
+   * Args:
+   *   name: The field: description, duration (Length) or amount (the camera's).
+   *
+   * Returns:
+   *   The save, or undefined when there is nothing new to write.
+   */
+  function saveTyped(name: Typed): Promise<unknown> | undefined {
+    if (!(name in dirty.current)) return undefined;
+    const text = dirty.current[name]!;
+    delete dirty.current[name];
+    const was = savedTyped(name);
+    const pending = name in sent.current;
+    if ((!pending && text === was) || (pending && text === sent.current[name]) || (!text && name !== "amount")) return undefined;
+    sent.current[name] = text;
+    console.info("[shows] save typed field", { shot: id, field: name, text });
+    const prev = saving.current.slice();
+    const save = Promise.all(prev)
+      .then(() => onEdit({ [name]: name === "amount" ? text || null : text }))
+      .then((out) => {
+        if (sent.current[name] === text) delete sent.current[name];
+        if (out === null && typed.current[name] && !(name in dirty.current) && !(name in sent.current)) {
+          typed.current[name]!.value = savedTyped(name);
+        }
+        return out;
+      })
+      .finally(() => {
+        if (sent.current[name] === text) delete sent.current[name];
+        saving.current = saving.current.filter((one) => one !== save);
+      });
+    saving.current.push(save);
+    return save;
+  }
+  /** Claim any unsaved user drafts, wait for pending blur saves, then write remaining changes in one serialized edit. */
+  async function flushTyped(): Promise<boolean> {
+    const drafts: Partial<Record<Typed, string>> = {};
+    for (const name of ["description", "duration", "amount"] as Typed[]) {
+      if (!(name in dirty.current)) continue;
+      const text = dirty.current[name]!;
+      delete dirty.current[name];
+      const was = savedTyped(name);
+      const pending = name in sent.current;
+      if ((!pending && text === was) || (pending && text === sent.current[name]) || (!text && name !== "amount")) continue;
+      drafts[name] = text;
+    }
+    if (saving.current.length) {
+      const outs = await Promise.all(saving.current.slice());
+      if (!outs.every((out) => out !== null)) return false;
+    }
+    const names = Object.keys(drafts) as Typed[];
+    if (!names.length) return true;
+    const batch: Record<string, string | null> = {};
+    for (const name of names) {
+      const text = drafts[name]!;
+      sent.current[name] = text;
+      batch[name] = name === "amount" ? text || null : text;
+    }
+    console.info("[shows] flush typed fields before render", { shot: id, fields: names });
+    const save = onEdit(batch).finally(() => {
+      names.forEach((name) => {
+        if (sent.current[name] === drafts[name]) delete sent.current[name];
+      });
+      saving.current = saving.current.filter((one) => one !== save);
+    });
+    saving.current.push(save);
+    return (await save) !== null;
+  }
+
   const directions = DIRECTIONS[cam.move || ""];
-  /** The shot camera's lens, move and render: in the stage's side column (the lab plays and records them),
-   * or in the right column on a host with no scene lab. Camerawork templates are presets of the move. */
-  const cameraFields = (
+  /**
+   * The shot camera's lens, move and presets. In the Stage's side column (the lab plays and records them)
+   * with Render; in the Keyframe and Video side column as the collapsed "Camera & move" section, without
+   * Render (the Video step's render box has it), so a person who skips the optional Stage can still set them.
+   *
+   * Args:
+   *   stage: The Stage step's copy: it has the Render field (no Step 1 <-> 3 trap for a reference render).
+   */
+  const cameraFields = (stage: boolean) => (
     <div className="olf-camera" data-testid="shot-camera">
       <span className="olf-label">Shot camera</span>
       {/* The move's live preview: the same math as the 3D stage, so it shows the move before any try
@@ -263,23 +399,21 @@ export function ShotView({
           <Pick value={cam.move} options={MOVES} blank disabled={locked} onPick={(v) => onEdit({ move: v })} label={`Move${from("move")}`} testId="shot-move" />
         </Field>
         <Field label={`Amount${from("amount")}`}>
-              <input
-                key={`amount-${cam.amount}`}
-                className="olf-input"
-                type="number"
-                min={0.01}
-                max={5}
-                step={0.05}
-                defaultValue={cam.amount ?? ""}
-                disabled={locked}
-                onBlur={(event) => {
-                  const text = event.currentTarget.value.trim();
-                  if (text !== String(cam.amount ?? "")) onEdit({ amount: text || null });
-                }}
-                title="Push and pull: the part of the frame the move removes. Pan and tilt: travel in frame widths. Shake: its size."
-                aria-label={`Amount${from("amount")}`}
-                data-testid="shot-amount"
-              />
+          <input
+            ref={(el) => void (typed.current.amount = el)}
+            className="olf-input"
+            type="number"
+            min={0.01}
+            max={5}
+            step={0.05}
+            defaultValue={cam.amount ?? ""}
+            disabled={locked}
+            onChange={(event) => void (dirty.current.amount = event.currentTarget.value.trim())}
+            onBlur={() => void saveTyped("amount")}
+            title="Push and pull: the part of the frame the move removes. Pan and tilt: travel in frame widths. Shake: its size."
+            aria-label={`Amount${from("amount")}`}
+            data-testid="shot-amount"
+          />
         </Field>
         <Field label={`Ease${from("ease")}`}>
           <Pick value={cam.ease} options={EASES} blank disabled={locked} onPick={(v) => onEdit({ ease: v })} label={`Ease${from("ease")}`} testId="shot-ease" />
@@ -289,38 +423,37 @@ export function ShotView({
             <Pick value={cam.direction} options={directions} blank disabled={locked} onPick={(v) => onEdit({ direction: v })} label={`Direction${from("direction")}`} testId="shot-direction" />
           </Field>
         ) : null}
-        {/* Also in the Video step: a reference render needs the stage's pin video (no Step 1 ↔ 3 trap).
-            With no scene lab these fields sit beside the Video step's own Render. */}
-        {labRoute ? (
+        {/* Also in the Video step: a reference render needs the stage's pin video (no Step 1 <-> 3 trap). */}
+        {stage ? (
           <Field label={`Render${from("render")}`}>
-            <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} testId="shot-render" />
+            <RenderPick value={cam.render} disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} />
           </Field>
         ) : null}
       </div>
-          <Field label="Move preset">
-            <select className="olf-input" disabled={locked} aria-label="Move preset" data-testid="shot-camerawork" {...camerawork}>
-              <option value="">—</option>
-              {menu.map((group) => (
-                <optgroup key={group.label} label={group.label}>
-                  {group.rows.map((row) => (
-                    <option key={row.value} value={row.value}>
-                      {row.label}
-                    </option>
-                  ))}
-                </optgroup>
+      <Field label="Move preset">
+        <select className="olf-input" disabled={locked} aria-label="Move preset" data-testid="shot-camerawork" {...camerawork}>
+          <option value="">—</option>
+          {menu.map((group) => (
+            <optgroup key={group.label} label={group.label}>
+              {group.rows.map((row) => (
+                <option key={row.value} value={row.value}>
+                  {row.label}
+                </option>
               ))}
-            </select>
-            {/* The visual picker sets the same preset as the menu (usePick's pending pulse included). */}
-            <PresetPicker menu={menu} value={camerawork.value} disabled={locked} onPick={(next) => camerawork.onChange({ target: { value: next } } as ChangeEvent<HTMLSelectElement>)} />
-            {template ? (
-              <span className="olf-small-text" data-testid="camerawork-intent">
-                {template.data.intent}{" "}
-                <button type="button" className="olf-link" onClick={() => onOpenEntry(template.id)}>
-                  {template.id}
-                </button>
-              </span>
-            ) : null}
-          </Field>
+            </optgroup>
+          ))}
+        </select>
+        {/* The visual picker sets the same preset as the menu (usePick's pending pulse included). */}
+        <PresetPicker menu={menu} value={camerawork.value} disabled={locked} onPick={(next) => camerawork.onChange({ target: { value: next } } as ChangeEvent<HTMLSelectElement>)} />
+        {template ? (
+          <span className="olf-small-text" data-testid="camerawork-intent">
+            {template.data.intent}{" "}
+            <button type="button" className="olf-link" onClick={() => onOpenEntry(template.id)}>
+              {template.id}
+            </button>
+          </span>
+        ) : null}
+      </Field>
     </div>
   );
   const shown_ = pickedVideo || videos[0];
@@ -339,12 +472,31 @@ export function ShotView({
         type="button"
         className={primary ? "run olf-grow" : "ghost olf-grow"}
         disabled={blocked}
-        onClick={() => (total(kind) || unpriced(kind)?.length || own(kind).length ? setConfirm(kind) : go(kind, false))}
+        onClick={async () => {
+          if (!(await flushTyped())) return; // a typed edit did not save: render nothing on the old text
+          if (total(kind) || unpriced(kind)?.length || own(kind).length) setConfirm(kind);
+          else go(kind, false);
+        }}
         data-testid={`render-${kind}`}
       >
         {busy === kind ? "Rendering…" : label}
       </button>
     );
+  }
+
+  /**
+   * Use a scene lab try as the keyframe layout, then go on to the Keyframe step: a saved layout is
+   * what the next keyframe follows. A reference render goes to the step the shot needs next instead
+   * (it stays on the Stage until the pin video is saved).
+   */
+  function useLayout(n: number, draw: () => Promise<Drawn>, pin?: string) {
+    return onStoryboard(draw, n, pin).then((out) => {
+      if (!out) return out; // the save failed: its notice shows, and the person stays on the Stage
+      const next = cam.render === "reference" ? null : "keyframe";
+      console.info("[shows] used try as keyframe layout", { shot: id, try: n, step: next || "auto" });
+      setStep(next);
+      return out;
+    });
   }
 
   function ask(kind: RenderKind) {
@@ -416,15 +568,35 @@ export function ShotView({
         </nav>
       ) : null}
       {step === "stage" ? (
-        <SceneLab show={show} id={id} locked={locked} onUse={(n, draw, pin) => onStoryboard(draw, n, pin)} camera={cameraFields} onCopy={onCopy} />
+        <SceneLab show={show} id={id} locked={locked} onUse={useLayout} camera={cameraFields(true)} onCopy={onCopy} />
       ) : (
         <div className="olf-shot-grid">
           <div className="olf-shot-main">
-            <div className="olf-preview" data-testid="shot-preview">
+            {comparing ? (
+              // Compare (2+ keyframes): every keyframe side by side, each with its own Approve.
+              <div className="olf-compare" data-testid="keyframe-compare-grid">
+                {strip.map((row) => (
+                  <figure key={row.id} className={`olf-compare-item${take?.id === row.id ? " on" : ""}${shot.select?.keyframe === takeName(row.id) ? " chosen" : ""}`}>
+                    <button type="button" className="olf-compare-media" onClick={() => setCurrent(row.id)} aria-label={`Show ${takeName(row.id)}`}>
+                      {row.file ? <img src={fileUrl(show.path, row.file)} alt="" /> : null}
+                    </button>
+                    <figcaption>
+                      <code>{takeName(row.id)}</code>
+                      <StatusPill status={row.status} />
+                      {row.stale ? <StalePill /> : null}
+                      <button type="button" className="olf-chip-btn" aria-pressed={row.status === "approved"} onClick={() => onApprove(row)} data-testid="compare-approve">
+                        {row.status === "approved" ? "Approved" : "Approve"}
+                      </button>
+                    </figcaption>
+                  </figure>
+                ))}
+              </div>
+            ) : (
+              <div className="olf-preview" data-testid="shot-preview">
               {picture?.file && picture.kind === "video" ? (
                 <video
                   key={picture.id}
-                  ref={audioTake ? undefined : setMedia}
+                  ref={audioTake ? setPictureVideo : setMedia}
                   src={fileUrl(show.path, picture.file)}
                   muted={Boolean(audioTake)}
                   loop
@@ -453,10 +625,26 @@ export function ShotView({
                 <audio key={audioTake.id} ref={setMedia} src={fileUrl(show.path, audioTake.file)} data-testid="take-audio" />
               ) : null}
               {media && (audioTake || picture?.kind === "video") ? <PlayBar media={media} /> : null}
-            </div>
+              </div>
+            )}
+            {take ? (
+              <TakeBar
+                take={take}
+                onApprove={() => onApprove(take)}
+                onReject={() => onReject(take)}
+                onNextVideo={step === "keyframe" && chosen ? () => setStep("video") : undefined}
+                onNextShot={step === "video" && approvedVideo ? onNextShot : undefined}
+                onOpenCut={step === "video" && approvedVideo ? onOpenCut : undefined}
+              />
+            ) : null}
             <div className="olf-strip-head">
               <h3>{step === "video" ? "Video takes" : "Keyframes"}</h3>
               <span className="muted">{step === "video" ? "Video from the chosen keyframe, and the dialogue" : "Approve a keyframe to choose it: it gives the video its look"}</span>
+              {step === "keyframe" && strip.length > 1 ? (
+                <button type="button" className="olf-chip-btn olf-compare-toggle" aria-pressed={compare} onClick={() => setCompare(!compare)} data-testid="keyframe-compare">
+                  Compare
+                </button>
+              ) : null}
             </div>
             <div className="olf-strip" data-testid="take-strip">
               {strip.length ? (
@@ -491,7 +679,7 @@ export function ShotView({
                 <p className="muted olf-small-text">No takes yet.</p>
               )}
             </div>
-            {take ? <TakeDetails take={take} onApprove={() => onApprove(take)} onReject={() => onReject(take)} /> : null}
+            {take ? <TakeDetails take={take} /> : null}
             {detail ? (
               <details className="olf-details" data-testid="engine-details">
                 <summary>What the engine sends next</summary>
@@ -516,197 +704,7 @@ export function ShotView({
           </div>
 
           <aside className="olf-shot-side">
-            {/* Edits write one line of the file that holds the shot (vinci_olf.author.set_shot). */}
-            <Field label="Description">
-              <textarea
-                key={`description-${shot.description}`}
-                className="olf-input olf-textarea"
-                defaultValue={shot.description}
-                disabled={locked}
-                onBlur={(event) => {
-                  const text = event.currentTarget.value.trim();
-                  if (text && text !== shot.description) onEdit({ description: text });
-                }}
-                aria-label="Description"
-                data-testid="shot-description"
-              />
-            </Field>
-            {used?.framing ? (
-              // The stage decides these: Use writes what the try's camera shows (COREPRODUC-739).
-              <Field label="Framing · angle">
-                <span className="olf-small-text" data-testid="shot-measured">
-                  <b>
-                    {say(cam.framing)} · {say(cam.angle)}
-                  </b>{" "}
-                  · measured from try {used.try}.{" "}
-                  <button type="button" className="olf-link" onClick={() => setStep("stage")}>
-                    Change in the stage
-                  </button>
-                </span>
-              </Field>
-            ) : null}
-            <div className="olf-grid2">
-              {used?.framing ? null : (
-                <>
-                  <Field label="Framing">
-                    <Pick value={cam.framing} options={FRAMINGS} disabled={locked} onPick={(v) => v && onEdit({ framing: v })} label="Framing" testId="shot-framing" />
-                  </Field>
-                  <Field label="Angle">
-                    <Pick value={cam.angle} options={ANGLES} blank disabled={locked} onPick={(v) => onEdit({ angle: v })} label="Angle" testId="shot-angle" />
-                  </Field>
-                </>
-              )}
-              <Field label="Length">
-                <input
-                  key={`length-${shot.duration}`}
-                  className="olf-input"
-                  defaultValue={frames(shot.duration)}
-                  disabled={locked}
-                  onBlur={(event) => {
-                    const text = event.currentTarget.value.trim();
-                    if (text && text !== frames(shot.duration)) onEdit({ duration: text });
-                  }}
-                  title="Seconds+frames at 24 frames a second (3+12 is 3.5 s), or seconds (3.5s)"
-                  aria-label="Length"
-                  data-testid="shot-length"
-                />
-              </Field>
-              <Field label={`Canvas${from("canvas")}`}>
-                <Pick value={cam.canvas} options={CANVASES} blank disabled={locked} onPick={(v) => onEdit({ canvas: v })} label={`Canvas${from("canvas")}`} testId="shot-canvas" />
-              </Field>
-            </div>
-            {labRoute ? null : cameraFields}
-            {shot.pills?.crosses ? (
-              <p className="olf-error" data-testid="shot-crosses">
-                Crosses the 180° line: {shot.pills.crosses}
-              </p>
-            ) : null}
-            {shot.storyboard || labRoute ? (
-              <Field label="Keyframe layout">
-                <div className="olf-box olf-storyboard" data-testid="shot-storyboard">
-                  {shot.storyboard ? (
-                    <>
-                      <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="Keyframe layout of this shot" />
-                      {/* Which pin is who in the layout the keyframe model follows. */}
-                      <CastLegend show={show} pills={shot.pills?.start || []} />
-                    </>
-                  ) : (
-                    <span className="muted">No keyframe layout yet: the keyframe model gets the staging in words only.</span>
-                  )}
-                    {shot.reference_video ? (
-                      // The pin video a `render: reference` video follows (COREPRODUC-732).
-                      <video
-                        src={`${fileUrl(show.path, shot.reference_video)}&v=${String(shot.control?.reference_video || "").slice(6, 18)}`}
-                        muted
-                        loop
-                        autoPlay
-                        playsInline
-                        aria-label="Pin video of this shot"
-                        title="The pin video: a reference render follows its camera path and timing"
-                        data-testid="shot-reference-video"
-                      />
-                    ) : null}
-                    {shot.reference_video ? <span className="muted olf-small-text">Pin video · a reference render follows its camera and timing</span> : null}
-                  {pinStale.length ? <PinStale fields={pinStale} /> : null}
-                  {labRoute ? (
-                    <button type="button" className="ghost olf-small" onClick={() => setStep("stage")} data-testid="open-stage">
-                      {shot.storyboard ? "Open in the stage" : "Stage the shot in 3D"}
-                    </button>
-                  ) : null}
-                </div>
-              </Field>
-            ) : null}
-            {((resolved.characters || []) as OlfData[]).length ? (
-              <Field label="Characters">
-                {((resolved.characters || []) as OlfData[]).map((char) => (
-                  <div key={char.id} className="olf-box olf-cast" data-testid="shot-cast">
-                    <div className="olf-cast-line">
-                      <button type="button" className="olf-link" onClick={() => onOpenEntry(char.id)}>
-                        {char.name || char.id}
-                      </button>
-                      <code>{char.id}</code>
-                    </div>
-                    <div className="olf-chips">
-                      {char.form ? (
-                        <span className="chip">
-                          form: <b>{char.form.name}</b> · {levelLabel(origins?.forms?.[char.id])}
-                        </span>
-                      ) : null}
-                      {char.outfit ? (
-                        <span className="chip">
-                          outfit: <b>{char.outfit.name}</b> · {levelLabel(origins?.outfits?.[char.id])}
-                        </span>
-                      ) : null}
-                    </div>
-                    {!used && resolved.blocking?.[char.id] ? <p className="olf-small-text">{resolved.blocking[char.id]}</p> : null}
-                  </div>
-                ))}
-              </Field>
-            ) : null}
-            {step === "video" ? (
-              <>
-                {lines.length ? (
-                  <Field label="Dialogue">
-                    {lines.map((line, index) => (
-                      <div key={index} className="olf-box olf-line">
-                        <span className="olf-label">
-                          {entryName(findEntry(show, line.speaker), line.speaker).toUpperCase()}
-                          {line.delivery ? ` · ${line.delivery}` : ""}
-                        </span>
-                        “{line.line}”
-                      </div>
-                    ))}
-                    {/* Each line in its speaker's voice (extensions.<provider> of the voice), as one audio take. */}
-                    {plans?.audio?.choices?.length ? (
-                      <Field label="Dialogue model">
-                        <select
-                          className="olf-input"
-                          value={voiceModel}
-                          disabled={locked}
-                          onChange={(event) => setVoiceModel(event.target.value)}
-                          aria-label="Dialogue model"
-                          data-testid="dialogue-model"
-                        >
-                          <option value="">{autoLabel(voiceRouted, plans.audio.choices)}</option>
-                          {plans.audio.choices.map((row) => (
-                            <option key={row.id} value={row.id}>
-                              {choiceLabel(row)}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                    ) : null}
-                    {confirm === "audio" ? (
-                      ask("audio")
-                    ) : (
-                      <div className="olf-row">{renderButton("audio", spoken.length ? "Re-render dialogue" : "Render dialogue", false)}</div>
-                    )}
-                    {/* The model's name and its price on the person's key, not the raw id (COREPRODUC-789). */}
-                    {plans?.audio?.plan?.length ? (
-                      <span className="muted olf-small-text" data-testid="dialogue-plan">
-                        {(voiceChoice || plans.audio.choices?.find((row) => row.id === voiceRouted))?.name || voiceRouted} · {costText(total("audio"), own("audio"))}
-                      </span>
-                    ) : null}
-                    {/* Why Render dialogue is off, e.g. no ElevenLabs key (COREPRODUC-789). */}
-                    {plans?.audio?.error ? (
-                      <span className="muted olf-small-text" data-testid="dialogue-error">
-                        {plans.audio.error}
-                      </span>
-                    ) : null}
-                  </Field>
-                ) : null}
-              </>
-            ) : null}
-            {detail ? (
-              <Field label={`Inherited from scene ${shot.scene}`}>
-                <span className="olf-small-text">
-                  {[location ? location.name || location.id : null, location?.variant, resolved.mood ? `mood: ${resolved.mood}` : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </Field>
-            ) : null}
-
+            {/* The step's render first, so New keyframe / Render video and the price stay above the fold. */}
             <section className="olf-panel olf-render" data-testid="render-box">
               {!detail ? (
                 <p className={shot.error ? "olf-error" : "muted olf-small-text"}>{shot.error || "Checking the price…"}</p>
@@ -714,7 +712,7 @@ export function ShotView({
               {step === "video" ? (
                 <>
                   <Field label={`Render${from("render")}`}>
-                    <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} testId="shot-render" />
+                    <RenderPick value={cam.render} disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} />
                   </Field>
                   {engineMove ? (
                     <Field label="Video">
@@ -802,6 +800,164 @@ export function ShotView({
                 </div>
               )}
             </section>
+            {/* Edits write one line of the file that holds the shot (vinci_olf.author.set_shot). */}
+            <Field label="Description">
+              <textarea
+                ref={(el) => void (typed.current.description = el)}
+                className="olf-input olf-textarea"
+                defaultValue={shot.description}
+                disabled={locked}
+                onChange={(event) => void (dirty.current.description = event.currentTarget.value.trim())}
+                onBlur={() => void saveTyped("description")}
+                aria-label="Description"
+                data-testid="shot-description"
+              />
+            </Field>
+            {used?.framing ? (
+              // The stage decides these: Use writes what the try's camera shows (COREPRODUC-739).
+              <Field label="Framing · angle">
+                <span className="olf-small-text" data-testid="shot-measured">
+                  <b>
+                    {say(cam.framing)} · {say(cam.angle)}
+                  </b>{" "}
+                  · measured from try {used.try}.{" "}
+                  <button type="button" className="olf-link" onClick={() => setStep("stage")}>
+                    Change in the stage
+                  </button>
+                </span>
+              </Field>
+            ) : null}
+            <div className="olf-grid2">
+              {used?.framing ? null : (
+                <>
+                  <Field label="Framing">
+                    <Pick value={cam.framing} options={FRAMINGS} disabled={locked} onPick={(v) => v && onEdit({ framing: v })} label="Framing" testId="shot-framing" />
+                  </Field>
+                  <Field label="Angle">
+                    <Pick value={cam.angle} options={ANGLES} blank disabled={locked} onPick={(v) => onEdit({ angle: v })} label="Angle" testId="shot-angle" />
+                  </Field>
+                </>
+              )}
+              <Field label="Length">
+                <input
+                  ref={(el) => void (typed.current.duration = el)}
+                  className="olf-input"
+                  defaultValue={secondsText(shot.duration)}
+                  disabled={locked}
+                  onChange={(event) => void (dirty.current.duration = event.currentTarget.value.trim())}
+                  onBlur={() => void saveTyped("duration")}
+                  title="Seconds (3.5s), or seconds+frames at 24 frames a second (3+12 is 3.5 s)"
+                  aria-label="Length"
+                  data-testid="shot-length"
+                />
+              </Field>
+            </div>
+            {/* Lens, move, presets and canvas, also off the optional Stage; closed, so they never crowd the creative fields. */}
+            <details className="olf-details olf-camera-details" open={camOpen} onToggle={(event) => event.currentTarget.open !== camOpen && setCamOpen(event.currentTarget.open)} data-testid="shot-camera-details">
+              <summary>Camera &amp; move · {[cam.lens, cam.move ? say(cam.move) : null, cam.template ? "preset" : null].filter(Boolean).join(" · ") || "not set"}</summary>
+              {camOpen ? cameraFields(false) : null}
+              <Field label={`Canvas${from("canvas")}`}>
+                <Pick value={cam.canvas} options={CANVASES} blank disabled={locked} onPick={(v) => onEdit({ canvas: v })} label={`Canvas${from("canvas")}`} testId="shot-canvas" />
+              </Field>
+            </details>
+            {shot.pills?.crosses ? (
+              <p className="olf-error" data-testid="shot-crosses">
+                Crosses the 180° line: {shot.pills.crosses}
+              </p>
+            ) : null}
+            {shot.storyboard || labRoute ? (
+              <Field label="Keyframe layout">
+                <div className="olf-box olf-storyboard" data-testid="shot-storyboard">
+                  {shot.storyboard && !layoutShown ? (
+                    <img src={`${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}`} alt="Keyframe layout of this shot" />
+                  ) : null}
+                  {/* The preview already shows the layout (no keyframe yet): no second copy of it here. */}
+                  {layoutShown ? <span className="muted olf-small-text">In the preview: the next keyframe follows it.</span> : null}
+                  {/* Which pin is who in the layout the keyframe model follows. */}
+                  {shot.storyboard ? <CastLegend show={show} pills={shot.pills?.start || []} /> : <span className="muted">No keyframe layout yet: the keyframe model gets the staging in words only.</span>}
+                  {shot.reference_video ? (
+                    // The pin video a `render: reference` video follows (COREPRODUC-732).
+                    <video
+                      src={`${fileUrl(show.path, shot.reference_video)}&v=${String(shot.control?.reference_video || "").slice(6, 18)}`}
+                      muted
+                      loop
+                      autoPlay
+                      playsInline
+                      aria-label="Pin video of this shot"
+                      title="The pin video: a reference render follows its camera path and timing"
+                      data-testid="shot-reference-video"
+                    />
+                  ) : null}
+                  {shot.reference_video ? <span className="muted olf-small-text">Pin video · a reference render follows its camera and timing</span> : null}
+                  {pinStale.length ? <PinStale fields={pinStale} /> : null}
+                  {labRoute ? (
+                    <button type="button" className="ghost olf-small" onClick={() => setStep("stage")} data-testid="open-stage">
+                      {shot.storyboard ? "Open in the stage" : "Stage the shot in 3D"}
+                    </button>
+                  ) : null}
+                </div>
+              </Field>
+            ) : null}
+            {/* The shot's own cast, props and dialogue, edited in place on both steps (COREPRODUC-831). */}
+            <ShotDirection
+              show={show}
+              id={id}
+              detail={detail}
+              locked={locked}
+              hideBlocking={Boolean(used)}
+              onOpenEntry={onOpenEntry}
+              onDirection={onDirection}
+              render={
+                <>
+                  {/* Each line in its speaker's voice (extensions.<provider> of the voice), as one audio take. */}
+                  {plans?.audio?.choices?.length ? (
+                    <Field label="Dialogue model">
+                      <select
+                        className="olf-input"
+                        value={voiceModel}
+                        disabled={locked}
+                        onChange={(event) => setVoiceModel(event.target.value)}
+                        aria-label="Dialogue model"
+                        data-testid="dialogue-model"
+                      >
+                        <option value="">{autoLabel(voiceRouted, plans.audio.choices)}</option>
+                        {plans.audio.choices.map((row) => (
+                          <option key={row.id} value={row.id}>
+                            {choiceLabel(row)}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                  ) : null}
+                  {confirm === "audio" ? (
+                    ask("audio")
+                  ) : (
+                    <div className="olf-row">{renderButton("audio", spoken.length ? "Re-render dialogue" : "Render dialogue", false)}</div>
+                  )}
+                  {/* The model's name and its price on the person's key, not the raw id (COREPRODUC-789). */}
+                  {plans?.audio?.plan?.length ? (
+                    <span className="muted olf-small-text" data-testid="dialogue-plan">
+                      {(voiceChoice || plans.audio.choices?.find((row) => row.id === voiceRouted))?.name || voiceRouted} · {costText(total("audio"), own("audio"))}
+                    </span>
+                  ) : null}
+                  {/* Why Render dialogue is off, e.g. no ElevenLabs key (COREPRODUC-789). */}
+                  {plans?.audio?.error ? (
+                    <span className="muted olf-small-text" data-testid="dialogue-error">
+                      {plans.audio.error}
+                    </span>
+                  ) : null}
+                </>
+              }
+            />
+            {detail ? (
+              <Field label={`Inherited from scene ${shot.scene}`}>
+                <span className="olf-small-text">
+                  {[location ? location.name || location.id : null, location?.variant, resolved.mood ? `mood: ${resolved.mood}` : null]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </Field>
+            ) : null}
           </aside>
         </div>
       )}
@@ -815,7 +971,70 @@ function shown(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-function TakeDetails({ take, onApprove, onReject }: { take: OlfTake; onApprove: () => void; onReject: () => void }) {
+/**
+ * The take on screen and what to do with it, right under the preview: its name and status, Approve and
+ * Reject (approving also chooses it), and the next step of the shot, so a decision never ends in a dead end.
+ *
+ * Args:
+ *   take: The take on screen.
+ *   onNextVideo: Go to the Video step (a keyframe is chosen).
+ *   onNextShot: Open the episode's next shot (an approved video, and a next shot).
+ *   onOpenCut: Open the episode's Cut (an approved video).
+ */
+function TakeBar({
+  take,
+  onApprove,
+  onReject,
+  onNextVideo,
+  onNextShot,
+  onOpenCut,
+}: {
+  take: OlfTake;
+  onApprove: () => void;
+  onReject: () => void;
+  onNextVideo?: () => void;
+  onNextShot?: () => void;
+  onOpenCut?: () => void;
+}) {
+  const approved = take.status === "approved";
+  const rejected = take.status === "rejected";
+  return (
+    <div className="olf-take-bar" data-testid="take-actions">
+      <span className="olf-take-bar-name">
+        <code>{takeName(take.id)}</code>
+        <span className="muted olf-small-text">{take.kind === "audio" ? "dialogue" : take.kind}</span>
+        <StatusPill status={take.status} />
+        {take.stale ? <StalePill /> : null}
+      </span>
+      <span className="olf-take-bar-actions">
+        <button type="button" className="olf-chip-btn" aria-pressed={approved} onClick={onApprove} data-testid="take-approve" data-guide={`approve-${take.kind}`}>
+          {approved ? "Approved" : "Approve"}
+        </button>
+        <button type="button" className="olf-chip-btn" aria-pressed={rejected} onClick={onReject} data-testid="take-reject">
+          {rejected ? "Rejected" : "Reject"}
+        </button>
+        {onNextVideo ? (
+          <button type="button" className="run olf-small" onClick={onNextVideo} data-testid="shot-next-video">
+            Continue to Video →
+          </button>
+        ) : null}
+        {onNextShot ? (
+          <button type="button" className="run olf-small" onClick={onNextShot} data-testid="shot-next-shot">
+            Next shot →
+          </button>
+        ) : null}
+        {onOpenCut ? (
+          <button type="button" className={onNextShot ? "ghost olf-small" : "run olf-small"} onClick={onOpenCut} data-testid="shot-open-cut">
+            Open Cut →
+          </button>
+        ) : null}
+      </span>
+    </div>
+  );
+}
+
+/** A take's technical details (provider, model, seed, QA, the prompt sent), closed under the take strip. */
+function TakeDetails({ take }: { take: OlfTake }) {
   const prov = take.provenance || {};
   const from = take.inputs?.first_frame ? takeName(String(take.inputs.first_frame)) : null;
   const rows: [string, unknown][] = [
@@ -834,24 +1053,9 @@ function TakeDetails({ take, onApprove, onReject }: { take: OlfTake; onApprove: 
       [row.score?.toFixed(2), row.pass === undefined ? null : row.pass ? "pass" : "fail"].filter(Boolean).join(" "),
     ]),
   ];
-  const approved = take.status === "approved";
-  const rejected = take.status === "rejected";
   return (
-    <Panel
-      title={`Provenance · ${takeName(take.id)}`}
-      aside={
-        <>
-          {take.stale ? <StalePill /> : null}
-          <button type="button" className="olf-chip-btn" aria-pressed={approved} onClick={onApprove} data-testid="take-approve" data-guide={`approve-${take.kind}`}>
-            {approved ? "Approved" : "Approve"}
-          </button>
-          <button type="button" className="olf-chip-btn" aria-pressed={rejected} onClick={onReject}>
-            {rejected ? "Rejected" : "Reject"}
-          </button>
-        </>
-      }
-      testId="take-details"
-    >
+    <details className="olf-details olf-take-details" data-testid="take-details">
+      <summary>Technical details · {takeName(take.id)}</summary>
       <dl className="olf-prov">
         {rows
           .filter(([, value]) => value !== undefined && value !== null && value !== "")
@@ -868,6 +1072,6 @@ function TakeDetails({ take, onApprove, onReject }: { take: OlfTake; onApprove: 
           <pre>{prov.prompt}</pre>
         </details>
       ) : null}
-    </Panel>
+    </details>
   );
 }
