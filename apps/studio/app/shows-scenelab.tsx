@@ -429,7 +429,7 @@ export function SceneLab({
         className="olf-chip-btn"
         value={pin}
         onChange={(e) => setPin(e.target.value as PinShape)}
-        title="Pin shape: the comparison of COREPRODUC-718. Use saves the frame with this shape, and the keyframe prompt describes it."
+        title="Pin shape in 3D. Use saves the frame with this shape, and the keyframe prompt describes it."
         aria-label="Pin shape"
         data-testid="scene-lab-pin-shape"
       >

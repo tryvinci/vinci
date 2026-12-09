@@ -19,7 +19,7 @@
 }
 
 /* Show header in the Studio top bar (the .top-shows slot in studio-client.tsx), as in the design */
-.top-lead:has(> .top-shows) { flex: 1; }
+.top-lead:has(> .top-shows) { flex: 1; min-width: 0; }
 .top-shows { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-left: 4px; }
 /* The open screen: the project switcher, then "Shows", side by side as on the other pages (COREPRODUC-702). */
 .top-open { display: flex; align-items: center; gap: 4px; min-width: 0; }
@@ -78,6 +78,9 @@
 .shows-list .eyebrow { margin: 14px 12px 4px; }
 /* The Bible column (COREPRODUC-817): a muted note on an open entry of another episode. */
 .shows-list button .muted { color: var(--mute); }
+/* Mobile-only episode / bible entry picker inside .shows-nav (shown at <= 760px). */
+.shows-mobile-pick { display: none; gap: 6px; align-items: center; }
+.shows-mobile-pick select { flex: 1; min-width: 0; }
 
 /* Main stage */
 .shows-main { min-width: 0; overflow: auto; padding: 28px 32px 72px; }
@@ -236,6 +239,16 @@
 .olf-pill-eye { fill: #fff; stroke: rgb(8 10 12 / 0.7); stroke-width: 0.3; }
 .olf-pill-name { fill: var(--ink); font-family: var(--font-mono); }
 .olf-pills-tag { position: absolute; right: 10px; bottom: 10px; font: 11px var(--font-mono); color: var(--mute); }
+/* Over imagery/3D layout: dark translucent pill scrim for contrast in both Paper and Graphite themes. */
+img + .olf-pills-tag {
+  padding: 2px 8px;
+  border-radius: var(--pill);
+  color: rgb(255 255 255 / 0.92);
+  background: rgb(8 10 12 / 0.68);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
 .olf-previs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 18px; }
 .olf-busy {
   position: absolute;
@@ -302,7 +315,7 @@
   border: 1px solid var(--glass-line);
   background: var(--glass-fallback);
 }
-.olf-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.olf-panel > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .olf-panel h3,
 .olf-strip-head h3 {
   margin: 0;
@@ -311,8 +324,8 @@
   letter-spacing: 0;
   color: var(--mute);
 }
-.olf-panel-aside { display: inline-flex; gap: 6px; font-size: 12px; color: var(--mute); }
-.olf-field { display: grid; gap: 5px; }
+.olf-panel-aside { display: inline-flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--mute); }
+.olf-field { display: grid; gap: 5px; min-width: 0; }
 .olf-label { font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--mute); }
 .olf-value { min-width: 0; font-size: 13px; line-height: 1.5; color: var(--ink); }
 .olf-box {
@@ -572,7 +585,7 @@
   text-align: center;
 }
 .olf-cut-tall .olf-cue { font-size: 11px; }
-.olf-cut-transport { display: flex; align-items: center; gap: 12px; margin: 14px 0; }
+.olf-cut-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; }
 .olf-cut-transport code { font: 14px var(--font-mono); color: var(--ink); }
 .olf-play { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--teal); color: var(--btn-ink); font-size: 14px; }
 .olf-timeline {
@@ -731,24 +744,6 @@
 .show-card-delete.olf-danger,
 .show-card-delete.olf-danger:hover { color: var(--danger); border-color: rgb(240 113 103 / 0.4); }
 
-@media (max-width: 1180px) {
-  .olf-shot-grid,
-  .scene-lab-grid,
-  .olf-two,
-  .olf-cut { grid-template-columns: minmax(0, 1fr); }
-  .olf-cut-side { padding-left: 0; border-left: 0; }
-  .olf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 760px) {
-  .shows-page { grid-template-columns: minmax(0, 1fr); }
-  .shows-nav { display: none; }
-  .shows-main { padding: 20px 16px 56px; }
-  .shows-path input { min-width: 0; }
-  .shows-page.shows-home { padding: 20px 16px 56px; }
-  .shows-path { flex: 1 1 100%; }
-  .shows-path input { flex: 1; }
-}
-
 /* Authoring (COREPRODUC-543): the design's dashed "+ Add shot" card and "+ Form" row */
 .olf-add {
   display: grid;
@@ -854,7 +849,7 @@
 .setup-form { display: grid; gap: 14px; max-width: 520px; }
 .setup-sheet { max-width: 100%; max-height: 220px; border-radius: var(--radius-md); border: 1px solid var(--line); }
 .setup-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 1fr); gap: 18px; align-items: start; }
-.setup-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.setup-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .script-text { min-height: 360px; resize: vertical; font: 13px/1.55 var(--font-mono); white-space: pre-wrap; }
 .script-foot { justify-content: space-between; }
 .script-label { align-items: center; justify-content: space-between; gap: 12px; white-space: nowrap; }
@@ -887,9 +882,6 @@
   line-height: 1.45;
 }
 .script-import { margin-bottom: 22px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-@media (max-width: 1100px) {
-  .setup-two { grid-template-columns: minmax(0, 1fr); }
-}
 
 /* Add music cue (COREPRODUC-551): the form under the transport */
 .olf-add-cue { margin: 12px 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--media); }
@@ -904,7 +896,7 @@
 .scene-lab-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 22px; align-items: start; }
 .scene-lab-view { position: relative; overflow: hidden; border-radius: var(--radius-lg); border: 1px solid var(--glass-line); background: var(--media); }
 .scene-lab-view canvas { display: block; width: 100%; height: 100%; }
-.scene-lab-tools { position: absolute; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.scene-lab-tools { position: absolute; left: 10px; top: 10px; width: fit-content; max-width: calc(100% - 20px); display: flex; flex-wrap: wrap; gap: 6px; }
 /* Chips over the 3D view: light text on a dark glass in both themes (the light theme's dim text was unreadable there). */
 .scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]),
 .scene-lab-play { background: rgb(8 10 12 / 0.55); color: rgb(255 255 255 / 0.88); border-color: rgb(255 255 255 / 0.16); }
@@ -955,7 +947,7 @@
 /* The visual move preset picker: a dialog of cards, grouped as the menu. */
 .preset-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.4); }
 .preset-picker { width: min(920px, 100%); max-height: min(86vh, 900px); overflow: auto; display: grid; gap: 14px; padding: 18px; background: var(--panel); }
-.preset-picker header { display: flex; align-items: baseline; gap: 12px; }
+.preset-picker header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .preset-picker header h3 { margin: 0; }
 .preset-picker header button { margin-left: auto; }
 .preset-picker h4 { margin: 0 0 8px; }
@@ -969,6 +961,9 @@
 .preset-none { grid-template-columns: auto 1fr; align-items: baseline; gap: 10px; }
 .preset-badge { justify-self: start; font-size: 11px; padding: 1px 8px; color: var(--dim); }
 .preset-badge.is-engine { color: var(--teal-text); border-color: var(--teal); }
+.preset-hint { display: none; }
+.preset-card:is(:hover, :focus-visible, :focus) .preset-hint { display: block; }
+@media (hover: none) { .preset-hint { display: block; } }
 .scene-lab-use { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 /* The build steps (COREPRODUC-829): copy the prompt, drop the HTML file. The empty stage shows them in a card. */
 .scene-lab-steps { display: grid; gap: 14px; }
@@ -997,7 +992,6 @@
 .scene-lab-changes { margin: 0; padding-left: 18px; color: var(--dim); }
 .scene-room-shots { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .scene-room-shots li { align-items: center; }
-@media (max-width: 1180px) { .scene-lab-pair { grid-template-columns: minmax(0, 1fr); } }
 .scene-lab-pair .olf-row select { width: auto; }
 .scene-lab-tools select { width: auto; }
 /* The floor plan from above (TryEditor): drag a person's start or end, the camera, its aim. */
@@ -1043,3 +1037,103 @@
 .shows-guide-ring.is-dim { box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55); }
 @keyframes shows-guide-pulse { 50% { border-color: color-mix(in srgb, var(--teal) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .shows-guide, .shows-guide-ring { animation: none; } .shows-guide-bar i { transition: none; } }
+
+/* Responsive layout (consolidated after component rules so breakpoints always win; COREPRODUC-836). */
+@media (max-width: 1180px) {
+  .top-file { display: none; }
+  .olf-shot-grid,
+  .scene-lab-grid,
+  .scene-lab-pair,
+  .olf-two,
+  .olf-cut { grid-template-columns: minmax(0, 1fr); }
+  .olf-cut-side { padding-left: 0; border-left: 0; }
+  .olf-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .setup-two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 960px) {
+  /* Give the open show its own full-width row under the Studio chrome once the rail collapses. */
+  .top:has(.top-shows) { height: auto; min-height: 52px; flex-wrap: wrap; gap: 6px 8px; padding: 6px 12px 8px; }
+  .top:has(.top-shows) > span:empty { display: none; }
+  .top:has(.top-shows > .top-crumb) .top-lead { display: contents; }
+  .top:has(.top-shows > .top-crumb) .top-meta { margin-left: auto; }
+  .top:has(.top-shows > .top-crumb) .top-shows {
+    order: 2;
+    flex: 1 0 100%;
+    max-width: 100%;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--line);
+    gap: 6px 8px;
+  }
+}
+@media (max-width: 760px) {
+  .top-lead:has(> .top-shows) { overflow: hidden; }
+  .top-shows { flex-wrap: wrap; }
+  .top-shows .shows-health.ok { display: none; }
+  .top-shows .top-actions { gap: 4px; }
+  .top-shows .top-actions .olf-small { padding: 4px 8px; }
+  .top-shows .top-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    margin-right: 0;
+    overflow-x: auto;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+  .top-shows .top-tabs button { flex: none; padding: 5px 10px; font-size: 13px; }
+  .top-crumb { flex: 1 1 0; gap: 6px; font-size: 13px; }
+  .top-crumb b { flex: 0 0 auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
+  .top-crumb .olf-back { flex: none; white-space: nowrap; font-size: 13px; }
+  .top-crumb code { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  .shows-page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .shows-page.is-full,
+  .shows-page.shows-solo { grid-template-rows: minmax(0, 1fr); }
+  /* Compact mobile navigation strip so Bible/Storyboard/Shots/Cut and episode/entry switch stay reachable. */
+  .shows-nav {
+    overflow: visible;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    gap: 8px;
+  }
+  .shows-sections {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 0;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+  .shows-sections button { flex: none; padding: 6px 10px; font-size: 13px; }
+  .shows-list { display: none; }
+  .shows-mobile-pick { display: flex; }
+  .shows-main { padding: 18px 16px 56px; }
+  .shows-path input { min-width: 0; }
+  .shows-page.shows-home { padding: 20px 16px 56px; }
+  .shows-path { flex: 1 1 100%; }
+  .shows-path input { flex: 1; }
+  /* New show wizard: stack the steps into a compact strip over the full-width form. */
+  .shows-page.setup { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); }
+  .setup-head { padding: 12px 16px; gap: 8px; flex-wrap: wrap; }
+  .setup-steps {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    padding: 8px 12px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .setup-steps > p,
+  .setup-step small { display: none; }
+  .setup-step { flex: none; align-items: center; padding: 6px 8px; gap: 6px; font-size: 13px; }
+  .setup-main { padding: 20px 16px 40px; }
+  .setup-main h1 { font-size: 22px; }
+  .setup-form { max-width: none; }
+  .script-label { flex-wrap: wrap; white-space: normal; }
+  .olf-timeline { grid-template-columns: 64px minmax(0, 1fr); padding: 10px 12px; }
+  .olf-playhead-lane { left: calc(12px + 64px); right: 12px; }
+  .issue-list li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .preset-backdrop { padding: 12px; }
+}

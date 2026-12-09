@@ -1702,4 +1702,243 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     expect(errors).toEqual([]);
   });
 
+  test("UX QA regressions: mobile/narrow layout, HUD tag avoidance, contrast, a11y, presets, notices (COREPRODUC-836)", async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors: string[] = [];
+    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(msg.text());
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400 && res.url().includes("/vinci-api/")) errors.push(`${res.status()} ${res.url()}`);
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
+      localStorage.removeItem("vinci-shows-recent-v1");
+    });
+
+    const both = async (name: string) => {
+      for (const theme of ["paper", "graphite"]) {
+        await page.evaluate((t) => (t === "graphite" ? (document.documentElement.dataset.theme = t) : delete document.documentElement.dataset.theme), theme);
+        await page.waitForTimeout(180); // let theme/rail transitions settle for crisp screenshots
+        await page.screenshot({ path: path.join(shots, `${name}_${theme === "graphite" ? "dark" : "light"}.png`), animations: "disabled" });
+      }
+      await page.evaluate(() => delete document.documentElement.dataset.theme);
+    };
+
+    /** Assert zero document horizontal overflow and no collision between .top-shows and .top-meta. */
+    const checkTopAndOverflow = async (label: string) => {
+      const box = await page.evaluate(() => {
+        const overflow = document.documentElement.scrollWidth - window.innerWidth;
+        const shows = document.querySelector(".top-shows")?.getBoundingClientRect();
+        const meta = document.querySelector(".top-meta")?.getBoundingClientRect();
+        const overlap =
+          shows && meta
+            ? !(shows.right <= meta.left + 1 || meta.right <= shows.left + 1 || shows.bottom <= meta.top + 1 || meta.bottom <= shows.top + 1)
+            : false;
+        return { overflow, overlap };
+      });
+      expect(box.overflow, `${label}: horizontal overflow`).toBeLessThanOrEqual(0);
+      expect(box.overlap, `${label}: .top-shows overlaps .top-meta`).toBe(false);
+    };
+
+    /** Assert .scene-lab-tag does not overlap .scene-lab-tools. */
+    const checkTagClearOfHud = async (label: string) => {
+      await expect
+        .poll(async () =>
+          page.evaluate(() => {
+            const tools = document.querySelector(".scene-lab-view .scene-lab-tools")?.getBoundingClientRect();
+            const tags = [...document.querySelectorAll<HTMLElement>(".scene-lab-view .scene-lab-tag")].filter(
+              (el) => getComputedStyle(el).visibility !== "hidden" && el.getBoundingClientRect().width > 0,
+            );
+            if (!tools || !tags.length) {
+              return `missing(tools=${!!tools},all=${document.querySelectorAll(".scene-lab-view .scene-lab-tag").length},err=${document.querySelector(".scene-lab-view .olf-error")?.textContent || ""})`;
+            }
+            const hits = tags.some((el) => {
+              const r = el.getBoundingClientRect();
+              return !(r.right <= tools.left || tools.right <= r.left || r.bottom <= tools.top || tools.bottom <= r.top);
+            });
+            return hits ? "overlap" : "clear";
+          }),
+        )
+        .toBe("clear");
+      expect(label).toBeTruthy();
+    };
+
+    await page.goto("/");
+    const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
+    rmSync(sample, { recursive: true, force: true });
+    cpSync(SAMPLE, sample, { recursive: true });
+    const project = await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(sample)}`)).json();
+    const slot = String(project.shots["e02/s03/sh014"].pills.start[0].slot);
+
+    // 1. Desktop (1440x900): a11y labels, no COREPRODUC- in visible tooltips, HUD tag avoidance, push-in arrows, pins notice + clear on nav.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('nav button[aria-label="Shows"]').click();
+    await page.getByTestId("shows-open-sample").click();
+    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    const shot = page.getByTestId("shot-page");
+
+    // Keyframe step selects have accessible names.
+    for (const id of ["shot-framing", "shot-angle", "shot-canvas"]) {
+      const name = await shot.getByTestId(id).getAttribute("aria-label");
+      expect(name && name.trim().length, `${id} aria-label`).toBeGreaterThan(0);
+    }
+    // Video step selects have accessible names.
+    await shot.getByTestId("shot-step-video").click();
+    for (const id of ["shot-render", "video-model"]) {
+      const name = await shot.getByTestId(id).getAttribute("aria-label");
+      expect(name && name.trim().length, `${id} aria-label`).toBeGreaterThan(0);
+    }
+
+    // Stage step: open camera fields, check select labels (including template source), no leaked Plane IDs, and corner arrows clear of floor-plan inset.
+    await openStageCamera(shot);
+    await shot.getByTestId("shot-camerawork").selectOption("anime/tu-to-eyes");
+    await expect(shot.getByTestId("shot-amount")).toHaveAttribute("aria-label", "Amount · template");
+    await expect(shot.getByTestId("shot-render")).toHaveAttribute("aria-label", "Render · template");
+    await shot.getByTestId("shot-camerawork").selectOption("");
+    await expect(shot.getByTestId("shot-render")).toHaveAttribute("aria-label", "Render");
+    await shot.getByTestId("shot-move").selectOption("pan");
+    for (const id of ["shot-lens", "shot-move", "shot-ease", "shot-direction", "shot-render"]) {
+      const name = await shot.getByTestId(id).getAttribute("aria-label");
+      expect(name && name.trim().length, `${id} aria-label`).toBeGreaterThan(0);
+    }
+    await shot.getByTestId("shot-move").selectOption("push_in");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(shot.getByTestId("shot-move-preview").getByTestId("move-preview-arrow")).toHaveCount(4);
+    const arrowHitsPlan = await shot.getByTestId("shot-move-preview").evaluate((el) => {
+      const plan = el.querySelector(".move-preview-plan rect")?.getBoundingClientRect();
+      const arrows = [...el.querySelectorAll('[data-testid="move-preview-arrow"]')].map((a) => a.getBoundingClientRect());
+      if (!plan || arrows.length !== 4) return true;
+      return arrows.some((r) => !(r.right <= plan.left || plan.right <= r.left || r.bottom <= plan.top || plan.bottom <= r.top));
+    });
+    expect(arrowHitsPlan, "push_in corner arrow overlaps floor-plan inset").toBe(false);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+
+    // Upload a tight CU/MCU 3D try where pin head projects near the top HUD pills; tag must stay clear of .scene-lab-tools.
+    const cuAnswer = {
+      set: [{ name: "table", shape: "box", size: [1.2, 0.75, 0.8], at: [1.5, 0, -1], turn: 30 }],
+      camera: { at: [0, 1.55, 2.0], looks_at: [-0.15, 1.45, 0] },
+      cast: [{ slot, at: [-0.25, 0, 0] }],
+    };
+    await shot.getByTestId("scene-lab-file").setInputFiles({ name: "cu.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(cuAnswer)) });
+    await expect(shot.getByTestId("scene-lab-try")).toHaveCount(1);
+    const leakedTitles = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>("[title]")].map((el) => el.title).filter((t) => /COREPRODUC-\d+/.test(t)),
+    );
+    expect(leakedTitles, "internal Plane IDs in visible title attributes").toEqual([]);
+    await checkTagClearOfHud("desktop 1440");
+    await both("qa836_stage_hud_1440");
+
+    // Narrow (960x720): Stage 2-column grid stacks cleanly and name tag stays clear of HUD pills.
+    await page.setViewportSize({ width: 960, height: 720 });
+    await checkTopAndOverflow("narrow 960 stage");
+    const stacked960 = await shot.locator(".scene-lab-grid > .olf-col").evaluateAll((cols) => {
+      const [a, b] = cols.map((el) => el.getBoundingClientRect());
+      return Boolean(a && b && b.top >= a.bottom - 1);
+    });
+    expect(stacked960, "scene-lab-grid stacked at 960px").toBe(true);
+    await checkTagClearOfHud("narrow 960");
+    await both("qa836_stage_narrow_960");
+
+    // Use try: notice uses "pins" (not "pills"), 3D layout watermark has dark pill scrim, and navigating away clears the notice.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await shot.getByTestId("scene-lab-use-try").click();
+    const ok = shot.getByRole("alertdialog").getByRole("button", { name: "Confirm" });
+    await ok.click({ timeout: 3_000 }).catch(() => undefined);
+    await expect(page.getByTestId("shows-notice")).toContainText("its frame and pins are this shot's keyframe layout");
+    await shot.getByTestId("shot-step-keyframe").click();
+    await expect(shot.getByTestId("shot-preview-layout")).toBeVisible();
+    await expect.poll(() => shot.getByTestId("shot-preview-layout").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    const tagBg = await shot.locator(".olf-preview img + .olf-pills-tag").evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(tagBg).not.toBe("rgba(0, 0, 0, 0)");
+    await both("qa836_keyframe_watermark_1440");
+    await page.getByTestId("shot-back").click();
+    await expect(page.getByTestId("shows-notice")).toHaveCount(0); // transient shot notice cleared on navigation
+
+    // 2. Mobile (390x844): zero overflow, no top-bar collision, working mobile nav & Guide Step 3, stacked Stage & New Show wizard.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(200); // let studio rail collapse settle
+    await checkTopAndOverflow("mobile storyboard");
+    await expect(page.getByTestId("shows-nav")).toBeVisible();
+    await expect(page.getByTestId("shows-section-bible")).toBeVisible();
+    await expect(page.getByTestId("shows-mobile-episode")).toBeVisible();
+    await both("qa836_mobile_storyboard_390");
+
+    // Reopen First-Shot Guide on mobile: Step 3 ("Open the bible") targets the visible Bible button with a ring.
+    await page.evaluate(() => {
+      localStorage.setItem("vinci-shows-guide-v1", "show");
+      window.dispatchEvent(new Event("vinci-shows-guide"));
+    });
+    const guide = page.getByTestId("shows-guide");
+    await expect(guide).toHaveAttribute("data-step", "3");
+    await expect(page.getByTestId("shows-guide-ring")).toBeVisible();
+    const bibleRect = await page.getByTestId("shows-section-bible").boundingBox();
+    const ringRect = await page.getByTestId("shows-guide-ring").boundingBox();
+    expect(bibleRect && bibleRect.width > 0).toBe(true);
+    expect(ringRect && bibleRect && Math.abs(ringRect.x - (bibleRect.x - 4)) <= 2 && Math.abs(ringRect.y - (bibleRect.y - 4)) <= 2).toBe(true);
+    await page.screenshot({ path: path.join(shots, "qa836_mobile_guide_step3_390.png"), animations: "disabled" });
+    await page.getByTestId("shows-guide-close").click();
+
+    // Mobile nav reaches Bible (including All entries on a single-episode show), Shots, and Cut cleanly with zero overflow.
+    await page.getByTestId("shows-section-bible").click();
+    await expect(page.getByTestId("shows-entry")).toBeVisible();
+    await expect(page.getByTestId("shows-mobile-entry")).toBeVisible();
+    await expect(page.getByTestId("shows-mobile-scope")).toBeVisible();
+    await expect(page.locator('[data-testid="shows-mobile-entry"] option[value="prop/bell"]')).toHaveCount(0);
+    await page.getByTestId("shows-mobile-scope").selectOption("*");
+    await expect(page.locator('[data-testid="shows-mobile-entry"] option[value="prop/bell"]')).toHaveCount(1);
+    await page.getByTestId("shows-mobile-entry").selectOption("prop/bell");
+    await expect(page.getByTestId("shows-entry")).toContainText(/Bell/i);
+    await checkTopAndOverflow("mobile bible");
+    await both("qa836_mobile_bible_390");
+
+    await page.getByTestId("shows-section-cut").click();
+    await expect(page.getByTestId("shows-tab-cut")).toBeVisible();
+    await checkTopAndOverflow("mobile cut");
+    await both("qa836_mobile_cut_390");
+
+    // Back to Storyboard via Cut tab, open Shot page on mobile: crumb + shot ID legible, Stage stacked.
+    await page.getByTestId("shows-tab-storyboard").click();
+    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await checkTopAndOverflow("mobile shot keyframe");
+    const backAndIdOk = await page.evaluate(() => {
+      const back = document.querySelector<HTMLElement>('[data-testid="shot-back"]');
+      const code = document.querySelector<HTMLElement>(".top-crumb code");
+      if (!back || !code) return false;
+      const br = back.getBoundingClientRect();
+      const cr = code.getBoundingClientRect();
+      return br.width >= 60 && back.scrollWidth <= back.clientWidth + 1 && cr.width >= 40;
+    });
+    expect(backAndIdOk, "mobile shot back button and shot ID legible").toBe(true);
+    await shot.getByTestId("shot-step-stage").click();
+    await expect(shot.getByTestId("scene-lab-canvas")).toBeVisible();
+    await checkTopAndOverflow("mobile shot stage");
+    await checkTagClearOfHud("mobile 390");
+    const stacked390 = await shot.locator(".scene-lab-grid > .olf-col").evaluateAll((cols) => {
+      const [a, b] = cols.map((el) => el.getBoundingClientRect());
+      return Boolean(a && b && b.top >= a.bottom - 1);
+    });
+    expect(stacked390, "scene-lab-grid stacked at 390px").toBe(true);
+    await both("qa836_mobile_stage_390");
+
+    // Open screen + New Show wizard on mobile: stacked 1-column form with full-width inputs.
+    await page.getByTestId("shot-back").click();
+    await page.getByRole("button", { name: "Close show" }).click();
+    await checkTopAndOverflow("mobile shows home");
+    await page.getByTestId("shows-new").click();
+    await expect(page.getByTestId("shows-setup")).toBeVisible();
+    await checkTopAndOverflow("mobile new show wizard");
+    const wizardStacked = await page.evaluate(() => {
+      const steps = document.querySelector(".setup-steps")?.getBoundingClientRect();
+      const main = document.querySelector(".setup-main")?.getBoundingClientRect();
+      const input = document.querySelector('[data-testid="setup-title"]')?.getBoundingClientRect();
+      return Boolean(steps && main && input && main.top >= steps.bottom - 1 && input.width >= 260);
+    });
+    expect(wizardStacked, "New Show wizard stacked with full-width Title input on mobile").toBe(true);
+    await both("qa836_mobile_wizard_390");
+    expect(errors).toEqual([]);
+  });
+
 });

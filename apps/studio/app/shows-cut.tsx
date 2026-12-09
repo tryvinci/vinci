@@ -356,7 +356,7 @@ export function CutView({
             </div>
           </Field>
           <Field label="Audio">
-            <select className="olf-input" disabled={Boolean(busy)} data-testid="cut-audio" {...audio}>
+            <select className="olf-input" disabled={Boolean(busy)} aria-label="Audio" data-testid="cut-audio" {...audio}>
               <option value="own">The take's own sound</option>
               <option value="separate" disabled={!speech && sel.audio !== "separate"}>
                 Separate dialogue take{speech ? ` (${takeName(speech.take)})` : " (none chosen)"}

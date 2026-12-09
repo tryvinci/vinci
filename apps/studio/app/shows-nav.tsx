@@ -126,6 +126,8 @@ export function ShowNav({
   const listed = bible
     .map((group) => ({ ...group, rows: group.rows.filter((row) => !picked || picked.has(row.id) || row.id === open) }))
     .filter((group) => group.rows.length);
+  const allEpisodes = groups.flatMap((group) => group.episodes);
+  const styleLabel = `${String(show.style?.data.look?.medium || "Style")} · ${String(show.style?.data.id || "main").replace("style/", "")}`;
   return (
     <aside className="shows-nav" data-testid="shows-nav">
       <nav className="shows-sections" aria-label="Show sections">
@@ -142,6 +144,77 @@ export function ShowNav({
           </button>
         ))}
       </nav>
+      {/* Compact mobile picker (<= 760px) while the full sidebar list stays hidden. */}
+      {inBible ? (
+        <div className="shows-mobile-pick">
+          <select
+            className="olf-input olf-small"
+            value={open}
+            onChange={(event) => onRoute({ view: "bible", entry: event.target.value })}
+            aria-label="Bible entry"
+            data-testid="shows-mobile-entry"
+          >
+            <option value="style">Style · {styleLabel}</option>
+            {listed.map((group) => (
+              <optgroup key={group.label} label={group.label}>
+                {group.rows.map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {entryName(row)}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          {allEpisodes.length ? (
+            <select
+              className="olf-input olf-small"
+              value={picked ? episode : "*"}
+              onChange={(event) => {
+                const all = event.target.value === "*";
+                console.info("[shows] bible scope", all ? "all" : event.target.value);
+                onScope(all ? { episode, all } : { episode: event.target.value, all });
+              }}
+              aria-label="Filter bible entries by episode"
+              data-testid="shows-mobile-scope"
+            >
+              {allEpisodes.map((ep) => (
+                <option key={ep.id} value={ep.id}>
+                  {ep.id.toUpperCase()}
+                </option>
+              ))}
+              <option value="*">All ({total})</option>
+            </select>
+          ) : null}
+        </div>
+      ) : allEpisodes.length ? (
+        <div className="shows-mobile-pick">
+          <select
+            className="olf-input olf-small"
+            value={episode}
+            onChange={(event) => onRoute({ view: route.view === "shots" ? "shots" : "storyboard", episode: event.target.value })}
+            aria-label="Episode"
+            data-testid="shows-mobile-episode"
+          >
+            {groups.map((group) =>
+              group.season ? (
+                <optgroup key={group.season.id} label={seasonLabel(group.season)}>
+                  {group.episodes.map((ep) => (
+                    <option key={ep.id} value={ep.id}>
+                      {ep.id.toUpperCase()} · {ep.title || "Episode"}
+                    </option>
+                  ))}
+                </optgroup>
+              ) : (
+                group.episodes.map((ep) => (
+                  <option key={ep.id} value={ep.id}>
+                    {ep.id.toUpperCase()} · {ep.title || "Episode"}
+                  </option>
+                ))
+              ),
+            )}
+          </select>
+        </div>
+      ) : null}
       {inBible ? (
         <div className="shows-list" data-testid="shows-bible-list">
           {groups.length ? (

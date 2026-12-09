@@ -937,12 +937,12 @@ export function guideStep(show: OlfShow | null, route: ShowRoute, creating: bool
       : step(1, "Show", "Start a show", "A show turns a script into shots. Click New show to start.", ["shows-new"], { tip: "To look around first, open the sample show." });
   }
   if (issueCounts(show.issues).errors) {
-    return step(3, "Show", "Fix the issues first", "Render stays off while the show has errors. A new character often needs a sheet: open it in the Bible and add one.", ["shows-banner", "shows-section-bible"]);
+    return step(3, "Show", "Fix the issues first", "Render stays off while the show has errors. A new character often needs a sheet: open it in the Bible and add one.", ["shows-banner", "shows-section-bible", "shows-tab-bible"]);
   }
   if (!marks.includes("bible")) {
     return route.view === "bible"
       ? step(4, "Bible", "The character sheet", "The sheet is the face that each keyframe copies. Add a form or an outfit here when the look changes.", ["sheet-view", "shows-entry"], { mark: "bible", tip: "When you change an entry, only the takes that used it go stale. Re-render them from the storyboard." })
-      : step(3, "Bible", "Open the bible", "The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.", ["shows-section-bible"]);
+      : step(3, "Bible", "Open the bible", "The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.", ["shows-section-bible", "shows-tab-bible"]);
   }
   if (Object.values(show.takes).some((take) => take.kind === "video" && take.status === "approved")) {
     return route.view === "cut" ? "done" : step(10 + x, "Cut", "Open the Cut", "Go back to the storyboard and click Cut. The Cut plays your approved shots in order, with dialogue and sound.", ["shows-section-cut", "shot-back"]);

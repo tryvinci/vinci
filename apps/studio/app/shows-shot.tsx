@@ -257,10 +257,10 @@ export function ShotView({
       <MovePreview move={{ move: cam.move, direction: cam.direction, amount: cam.amount, ease: cam.ease }} testId="shot-move-preview" />
       <div className="olf-grid2">
         <Field label="Lens">
-          <Pick value={cam.lens} options={lenses} blank disabled={locked} onPick={(v) => onEdit({ lens: v })} testId="shot-lens" />
+          <Pick value={cam.lens} options={lenses} blank disabled={locked} onPick={(v) => onEdit({ lens: v })} label="Lens" testId="shot-lens" />
         </Field>
         <Field label={`Move${from("move")}`}>
-          <Pick value={cam.move} options={MOVES} blank disabled={locked} onPick={(v) => onEdit({ move: v })} testId="shot-move" />
+          <Pick value={cam.move} options={MOVES} blank disabled={locked} onPick={(v) => onEdit({ move: v })} label={`Move${from("move")}`} testId="shot-move" />
         </Field>
         <Field label={`Amount${from("amount")}`}>
               <input
@@ -277,23 +277,23 @@ export function ShotView({
                   if (text !== String(cam.amount ?? "")) onEdit({ amount: text || null });
                 }}
                 title="Push and pull: the part of the frame the move removes. Pan and tilt: travel in frame widths. Shake: its size."
-                aria-label="Amount"
+                aria-label={`Amount${from("amount")}`}
                 data-testid="shot-amount"
               />
         </Field>
         <Field label={`Ease${from("ease")}`}>
-          <Pick value={cam.ease} options={EASES} blank disabled={locked} onPick={(v) => onEdit({ ease: v })} testId="shot-ease" />
+          <Pick value={cam.ease} options={EASES} blank disabled={locked} onPick={(v) => onEdit({ ease: v })} label={`Ease${from("ease")}`} testId="shot-ease" />
         </Field>
         {directions ? (
           <Field label={`Direction${from("direction")}`}>
-            <Pick value={cam.direction} options={directions} blank disabled={locked} onPick={(v) => onEdit({ direction: v })} testId="shot-direction" />
+            <Pick value={cam.direction} options={directions} blank disabled={locked} onPick={(v) => onEdit({ direction: v })} label={`Direction${from("direction")}`} testId="shot-direction" />
           </Field>
         ) : null}
         {/* Also in the Video step: a reference render needs the stage's pin video (no Step 1 ↔ 3 trap).
             With no scene lab these fields sit beside the Video step's own Render. */}
         {labRoute ? (
           <Field label={`Render${from("render")}`}>
-            <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} testId="shot-render" />
+            <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} testId="shot-render" />
           </Field>
         ) : null}
       </div>
@@ -549,10 +549,10 @@ export function ShotView({
               {used?.framing ? null : (
                 <>
                   <Field label="Framing">
-                    <Pick value={cam.framing} options={FRAMINGS} disabled={locked} onPick={(v) => v && onEdit({ framing: v })} testId="shot-framing" />
+                    <Pick value={cam.framing} options={FRAMINGS} disabled={locked} onPick={(v) => v && onEdit({ framing: v })} label="Framing" testId="shot-framing" />
                   </Field>
                   <Field label="Angle">
-                    <Pick value={cam.angle} options={ANGLES} blank disabled={locked} onPick={(v) => onEdit({ angle: v })} testId="shot-angle" />
+                    <Pick value={cam.angle} options={ANGLES} blank disabled={locked} onPick={(v) => onEdit({ angle: v })} label="Angle" testId="shot-angle" />
                   </Field>
                 </>
               )}
@@ -572,7 +572,7 @@ export function ShotView({
                 />
               </Field>
               <Field label={`Canvas${from("canvas")}`}>
-                <Pick value={cam.canvas} options={CANVASES} blank disabled={locked} onPick={(v) => onEdit({ canvas: v })} testId="shot-canvas" />
+                <Pick value={cam.canvas} options={CANVASES} blank disabled={locked} onPick={(v) => onEdit({ canvas: v })} label={`Canvas${from("canvas")}`} testId="shot-canvas" />
               </Field>
             </div>
             {labRoute ? null : cameraFields}
@@ -714,7 +714,7 @@ export function ShotView({
               {step === "video" ? (
                 <>
                   <Field label={`Render${from("render")}`}>
-                    <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} testId="shot-render" />
+                    <Pick value={cam.render} options={RENDERS} blank disabled={locked} onPick={(v) => onEdit({ render: v })} label={`Render${from("render")}`} testId="shot-render" />
                   </Field>
                   {engineMove ? (
                     <Field label="Video">
@@ -729,6 +729,7 @@ export function ShotView({
                         value={videoModel}
                         disabled={locked || !plans?.video.choices?.length}
                         onChange={(event) => setVideoModel(event.target.value)}
+                        aria-label="Video model"
                         data-testid="video-model"
                       >
                         <option value="">{autoLabel(videoModelRouted, plans?.video.choices)}</option>
