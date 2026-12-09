@@ -1,0 +1,50 @@
+{
+  "camera": {
+    "at": [
+      0,
+      1.45,
+      3.6
+    ],
+    "looks_at": [
+      0,
+      1.15,
+      0
+    ]
+  },
+  "cast": [
+    {
+      "slot": "a",
+      "at": [
+        -1.2,
+        0,
+        -0.3
+      ],
+      "faces": "b",
+      "end": {
+        "at": [
+          -0.6,
+          0,
+          0.8
+        ],
+        "faces": "b",
+        "start_t": 0.2,
+        "end_t": 0.6
+      }
+    },
+    {
+      "slot": "b",
+      "at": [
+        0.84,
+        0,
+        0.15
+      ],
+      "faces": "a"
+    }
+  ],
+  "groups": [],
+  "props": [],
+  "room": 1,
+  "request": "Mira walks two clear steps (~1.25 m) to the front of the great lamp at natural pace while Tomas watches.",
+  "shot": "e01/s03/sh010",
+  "made_at": "2026-12-09T15:00:00+00:00"
+}
