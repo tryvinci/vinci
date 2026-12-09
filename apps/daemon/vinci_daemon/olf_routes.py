@@ -256,7 +256,9 @@ class ScriptBody(BaseModel):
     yes: bool = False
     max_total: float | None = None  # the price the Studio confirmed; a higher plan stops
     dry_run: bool = False
-    copy: bool = False  # answer with the prompt for the person's own agent; no model runs
+    # Answer with the prompt for the person's own agent; no model runs. Wire name `copy`: a field
+    # named `copy` shadows BaseModel.copy and warned at every start (COREPRODUC-834).
+    copy_prompt: bool = Field(False, alias="copy")
 
 
 class CueBody(BaseModel):
@@ -558,10 +560,10 @@ def models(capability: str, request: Request) -> dict[str, Any]:
 def script_model(body: ScriptBody, request: Request) -> dict[str, Any]:
     """Split a script into shots with a text model, price first; the reply comes back parsed."""
     eng = request.app.state.engine
-    _no_journal(eng, body.dry_run or body.copy)
+    _no_journal(eng, body.dry_run or body.copy_prompt)
     names = _names(body)
     opts = {"yes": body.yes, "max_total": body.max_total, "dry_run": body.dry_run, "engine": eng}
-    opts |= {"model": body.model, "copy": body.copy}
+    opts |= {"model": body.model, "copy": body.copy_prompt}
     out = _olf(lambda: split_with_model(body.script, lenses=names.get("lenses"), **opts))
     if out["text"] is not None:
         out["preview"] = _olf(lambda: preview(out["text"], **names))
@@ -572,10 +574,10 @@ def script_model(body: ScriptBody, request: Request) -> dict[str, Any]:
 def draft_script(body: ScriptBody, request: Request) -> dict[str, Any]:
     """Draft a first episode script from an idea with a text model (design: Draft from idea)."""
     eng = request.app.state.engine
-    _no_journal(eng, body.dry_run or body.copy)
+    _no_journal(eng, body.dry_run or body.copy_prompt)
     cast = list(_names(body)["characters"].values())
     opts = {"yes": body.yes, "max_total": body.max_total, "dry_run": body.dry_run, "engine": eng}
-    opts |= {"model": body.model, "copy": body.copy}
+    opts |= {"model": body.model, "copy": body.copy_prompt}
     log.info(
         "olf: draft from an idea (%d characters), model=%s, dry_run=%s",
         len(cast),

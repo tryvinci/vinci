@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { type Sketch, SKETCH_CAMERA, SKETCH_PINS, moveWords, sketchFrame, sketchPath } from "../lib/camera-sketch";
 import { type ShotMove, cameraPose } from "../lib/scenelab";
 import type { OlfData, cameraworkMenu } from "../lib/shows";
+import { useOlfRoute } from "./shows-api";
 
 const [W, H] = [160, 90]; // the viewfinder in viewBox units (16:9)
 const LOOP = 2.8; // seconds a loop takes: hold 0.4 s, move 1.8 s, hold 0.6 s
@@ -148,18 +149,22 @@ function PlanCamera({ move, t }: { move: ShotMove & { lens?: string }; t: number
 type Menu = ReturnType<typeof cameraworkMenu>;
 
 /** A preset's card: its move playing on hover or focus, its name and notation, its intent, and
- * whether the engine moves it at $0 or a model renders it. */
+ * whether the engine moves it at $0 or a model renders it. A host (no `/olf/previs`) refuses engine
+ * moves, so there the badge says "Local only" instead of "$0 engine" (COREPRODUC-834). */
 function PresetCard({ value, data, selected, onPick }: { value: string; data: OlfData; selected: boolean; onPick: () => void }) {
   // Hover and focus apart: the move plays while either holds (CodeRabbit on #861).
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
   const cam = (data.camera || {}) as OlfData;
   const engine = cam.render === "engine";
+  const local = useOlfRoute("/olf/previs"); // the local engine; a host serves no previs
+  const localOnlyHint = engine && !local ? "An engine move renders at $0 in the local Studio. Here, set camera.render to model to render it." : undefined;
   return (
     <button
       type="button"
       className="preset-card"
       aria-pressed={selected}
+      aria-description={localOnlyHint}
       onClick={onPick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -174,9 +179,18 @@ function PresetCard({ value, data, selected, onPick }: { value: string; data: Ol
         {data.notation ? <span className="muted"> · {String(data.notation)}</span> : null}
       </span>
       <span className="muted olf-small-text">{String(data.intent || "")}</span>
-      <span className={`chip preset-badge${engine ? " is-engine" : ""}`} data-testid="camerawork-card-badge">
-        {engine ? "$0 engine" : "Model"}
+      <span
+        className={`chip preset-badge${engine && local ? " is-engine" : ""}`}
+        data-testid="camerawork-card-badge"
+        title={localOnlyHint}
+      >
+        {engine ? (local ? "$0 engine" : "Local only") : "Model"}
       </span>
+      {localOnlyHint && focus ? (
+        <span className="muted olf-small-text" role="note" data-testid="camerawork-card-hint">
+          {localOnlyHint}
+        </span>
+      ) : null}
     </button>
   );
 }
