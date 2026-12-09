@@ -4,7 +4,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { type OlfShow, type ShowRoute, guideStep } from "../lib/shows";
 
 const GUIDE_KEY = "vinci-shows-guide-v1";
-/** A window event that opens the guide again (the Guide button on the Shows screen): the bible lesson and Finish are cleared. */
+/** A window event that opens the guide again (the Guide button on the Shows screen or top bar): the bible lesson and Finish are cleared. */
 export const GUIDE_EVENT = "vinci-shows-guide";
 const CARD_W = 300;
 
@@ -39,9 +39,9 @@ function findTarget(ids: string[]): HTMLElement | null {
  * screen through the bible, one shot (stage, keyframe, video) and the Cut. A step with `dim` darkens
  * the page around the ring (the ring's own shadow): the card and its target stay in focus, and clicks
  * still reach the page. Reaching the done card saves it as done; Skip closes it for good
- * (`vinci-shows-guide-v1`). The Guide button on the Shows screen opens it again (`GUIDE_EVENT`): step 1
- * there, the bible lesson again, then the step an open show is at. A host's read-only sample neither
- * shows the guide nor changes what it saved.
+ * (`vinci-shows-guide-v1`). The Guide button on the Shows screen or in an open show's top bar opens
+ * it again (`GUIDE_EVENT`): step 1 on the Shows screen, the bible lesson again, then the step an
+ * open show is at. A host's read-only sample neither shows the guide nor changes what it saved.
  *
  * Args:
  *   show: The open show, or null.
@@ -174,7 +174,7 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
         </p>
         {done || step.tip ? (
           <p className="shows-guide-tip">
-            {done ? "Next: approve a keyframe on each storyboard card, then Animate approved renders all the videos in one batch." : step.tip}
+            {done ? "Next: approve a keyframe on each storyboard card, then Animate approved renders all the videos in one batch. Click Guide in the top bar anytime to revisit." : step.tip}
           </p>
         ) : null}
         <div className="shows-guide-actions">
@@ -195,7 +195,7 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
             type="button"
             className={done ? "run olf-small" : "ghost olf-small"}
             onClick={close}
-            title={done ? undefined : "To see it again, click Guide on the Shows screen."}
+            title="Click Guide in the top bar or Shows screen to open this again."
             data-testid="shows-guide-close"
           >
             {done ? "Finish" : "Skip guide"}

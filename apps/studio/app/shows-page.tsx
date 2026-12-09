@@ -846,6 +846,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               onRoute={navigate}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
+              onGuide={show && !show.read_only ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
               exporting={packing}
               onCopy={show?.read_only ? () => void copySample() : undefined}
