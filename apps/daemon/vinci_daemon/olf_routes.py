@@ -11,6 +11,7 @@ import logging
 import math
 import shutil
 import tempfile
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,6 +68,19 @@ router = APIRouter(prefix="/olf", tags=["olf"])
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".wav", ".mp3", ".m4a"}
 MEDIA |= {".pdf"}  # the e-conte sheet (previs)
 T = TypeVar("T")
+_LOCKS_GUARD = threading.Lock()
+_PROJECT_LOCKS: dict[Path, threading.Lock] = {}
+
+
+def _project_lock(path: str) -> threading.Lock:
+    """Return a per-show lock so concurrent daemon write threads cannot overwrite each other."""
+    key = Path(path).expanduser().resolve()
+    with _LOCKS_GUARD:
+        lock = _PROJECT_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _PROJECT_LOCKS[key] = lock
+        return lock
 
 
 class RenderBody(BaseModel):
@@ -798,22 +812,25 @@ def keep(body: KeepBody) -> dict[str, Any]:
 
 @router.patch("/take")
 def review_take(body: TakeBody) -> dict[str, Any]:
-    p = _project(body.path)
-    return _olf(lambda: set_take(p, body.take, status=body.status, notes=body.notes))
+    with _project_lock(body.path):
+        p = _project(body.path)
+        return _olf(lambda: set_take(p, body.take, status=body.status, notes=body.notes))
 
 
 @router.patch("/select")
 def select_takes(body: SelectBody) -> dict[str, Any]:
-    p = _project(body.path)
-    return {"select": _olf(lambda: set_select(p, body.shot, **body.choices))}
+    with _project_lock(body.path):
+        p = _project(body.path)
+        return {"select": _olf(lambda: set_select(p, body.shot, **body.choices))}
 
 
 @router.patch("/shot")
 def edit_shot(body: ShotFields) -> dict[str, Any]:
     """Change shot fields in the file that holds the shot (one line each)."""
-    p = _project(body.path)
-    log.info("olf: shot %s fields %s in %s", body.shot, body.fields, p.root)
-    return _olf(lambda: set_shot(p, body.shot, **body.fields))
+    with _project_lock(body.path):
+        p = _project(body.path)
+        log.info("olf: shot %s fields %s in %s", body.shot, body.fields, p.root)
+        return _olf(lambda: set_shot(p, body.shot, **body.fields))
 
 
 @router.get("/camerawork")
@@ -827,59 +844,65 @@ def camerawork_library() -> dict[str, Any]:
 def set_camerawork(body: CameraworkBody) -> dict[str, Any]:
     """Put a template on a shot: its camera, its default length and, for a BG-only template,
     an empty cast. A library template is copied into the show's bible first."""
-    p = _project(body.path)
-    log.info("olf: shot %s camerawork %s in %s", body.shot, body.template, p.root)
-    return _olf(lambda: apply_template(p, body.shot, body.template))
+    with _project_lock(body.path):
+        p = _project(body.path)
+        log.info("olf: shot %s camerawork %s in %s", body.shot, body.template, p.root)
+        return _olf(lambda: apply_template(p, body.shot, body.template))
 
 
 @router.post("/shot")
 def new_shot(body: NewShot) -> dict[str, str]:
-    p = _project(body.path)
-    shot = _olf(
-        lambda: add_shot(
-            p, body.scene, body.description, duration=body.duration, framing=body.framing
+    with _project_lock(body.path):
+        p = _project(body.path)
+        shot = _olf(
+            lambda: add_shot(
+                p, body.scene, body.description, duration=body.duration, framing=body.framing
+            )
         )
-    )
-    log.info("olf: added shot %s in %s", shot, p.root)
-    return {"shot": shot}
+        log.info("olf: added shot %s in %s", shot, p.root)
+        return {"shot": shot}
 
 
 @router.post("/scene")
 def new_scene(body: NewScene) -> dict[str, str]:
-    p = _project(body.path)
-    scene = _olf(lambda: add_scene(p, body.episode, body.heading, location=body.location))
-    log.info("olf: added scene %s in %s", scene, p.root)
-    return {"scene": scene}
+    with _project_lock(body.path):
+        p = _project(body.path)
+        scene = _olf(lambda: add_scene(p, body.episode, body.heading, location=body.location))
+        log.info("olf: added scene %s in %s", scene, p.root)
+        return {"scene": scene}
 
 
 @router.patch("/scene")
 def edit_scene(body: SceneCast) -> dict[str, list[str]]:
     """Set who is in a scene: its shots take this cast (COREPRODUC-770)."""
-    p = _project(body.path)
-    log.info("olf: scene %s cast %s in %s", body.scene, body.characters, p.root)
-    return {"characters": _olf(lambda: set_scene_cast(p, body.scene, body.characters))}
+    with _project_lock(body.path):
+        p = _project(body.path)
+        log.info("olf: scene %s cast %s in %s", body.scene, body.characters, p.root)
+        return {"characters": _olf(lambda: set_scene_cast(p, body.scene, body.characters))}
 
 
 @router.patch("/shot/direction")
 def edit_direction(body: DirectionBody) -> dict[str, Any]:
     """Set a shot's own cast, props and dialogue lines (only the fields the body names)."""
-    p = _project(body.path)
-    fields = {
-        k: getattr(body, k)
-        for k in ("characters", "props", "dialogue")
-        if k in body.model_fields_set
-    }
-    log.info("olf: shot %s direction %s in %s", body.shot, sorted(fields), p.root)
-    return _olf(lambda: set_shot_direction(p, body.shot, **fields))
+    with _project_lock(body.path):
+        p = _project(body.path)
+        fields = {
+            k: getattr(body, k)
+            for k in ("characters", "props", "dialogue")
+            if k in body.model_fields_set
+        }
+        log.info("olf: shot %s direction %s in %s", body.shot, sorted(fields), p.root)
+        return _olf(lambda: set_shot_direction(p, body.shot, **fields))
 
 
 @router.post("/delete")
 def delete(body: DeleteBody) -> dict[str, Any]:
     """Delete an episode, scene or shot with its takes, plans and storyboards; its clips leave
     the cut. Something else that uses it is a 400, and then nothing changes."""
-    p = _project(body.path)
-    log.info("olf: delete %s in %s", body.target, p.root)
-    return _olf(lambda: delete_item(p, body.target))
+    with _project_lock(body.path):
+        p = _project(body.path)
+        log.info("olf: delete %s in %s", body.target, p.root)
+        return _olf(lambda: delete_item(p, body.target))
 
 
 @router.post("/episode")

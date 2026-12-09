@@ -466,6 +466,33 @@ img + .olf-pills-tag {
 .olf-storyboard img,
 .olf-storyboard video { display: block; width: 100%; border-radius: 6px; }
 .olf-render { margin-top: 6px; }
+/* Take Action Bar: the take on screen, Approve / Reject and the shot's next step, right under the preview. */
+.olf-take-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
+  padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--glass-fallback);
+}
+.olf-take-bar-name,
+.olf-take-bar-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.olf-take-bar-name code { font: 13px var(--font-mono); color: var(--ink); }
+/* Developer metadata stays closed under the strip (Technical details, What the engine sends next). */
+.olf-take-details,
+.olf-camera-details { padding: 10px 14px; border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--glass-fallback); }
+.olf-take-details[open] > summary,
+.olf-camera-details[open] > summary { margin-bottom: 10px; }
+.olf-camera-details > .olf-field { margin-top: 10px; }
+/* Compare: the keyframes 2-up in the preview area, each with its own Approve. */
+.olf-compare-toggle { margin-left: auto; }
+.olf-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.olf-compare-item { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.olf-compare-media {
+  display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; overflow: hidden;
+  border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--media);
+}
+.olf-compare-media img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.olf-compare-item.chosen .olf-compare-media { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
+.olf-compare-item.on .olf-compare-media { outline: 2px solid rgb(var(--on) / 0.55); outline-offset: 2px; }
+.olf-compare-item figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.olf-compare-item figcaption .olf-chip-btn { margin-left: auto; }
 .olf-cost { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--dim); }
 .olf-cost b { font-weight: 500; color: var(--ink); }
 .olf-cast-line { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -1051,6 +1078,9 @@ img + .olf-pills-tag {
 }
 @media (max-width: 1100px) {
   .setup-two { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .olf-compare { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 960px) {
   /* Give the open show its own full-width row under the Studio chrome once the rail collapses. */

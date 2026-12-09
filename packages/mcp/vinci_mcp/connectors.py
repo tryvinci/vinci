@@ -10,7 +10,10 @@ The tool names and argument shapes come from a live, signed-in ``tools/list`` on
 Every other model of each provider comes from ``catalogs/<provider>.json``: a snapshot of the
 provider's free model list, priced with its free preview (COREPRODUC-669, made by
 ``vinci_mcp.catalog_live``). Before, each provider listed only the 3 rows below, and none took a
-reference image.
+reference image. Since 2026-12-08 (COREPRODUC-827), a signed-in adapter also reads the free model
+lists live (``McpProvider.live_rows``, cached 1 h per sign-in) and adds the models the snapshot
+lacks, with no price (the Studio shows "price varies") and marked ``live``: Auto never picks one.
+Before, a model the provider added after the last snapshot never showed up.
 
 Resolution and quality options (COREPRODUC-743; bug fixed 2026-11-21, first report, 1 user):
 the snapshot kept only lengths, so a Higgsfield run sent no ``resolution`` or ``quality`` and got
@@ -461,10 +464,19 @@ def connector_for(provider_id: str) -> Connector | None:
     return CONNECTORS.get(provider_id)
 
 
-def models_for(connector: Connector, tool_names: set[str] | None) -> list[ModelSpec]:
-    """Studio rows of a connector: the rows whose generate tool the server lists (all when None)."""
+def models_for(
+    connector: Connector, tool_names: set[str] | None, live: tuple[Row, ...] = ()
+) -> list[ModelSpec]:
+    """Studio rows of a connector: the rows whose generate tool the server lists (all when None).
+
+    Args:
+        connector: Higgsfield or Magnific.
+        tool_names: The server's ``tools/list`` names, or None for no filter.
+        live: Rows read live and not in the snapshot (COREPRODUC-827). They follow the snapshot
+            rows, marked ``live``: Auto never picks one.
+    """
     specs: list[ModelSpec] = []
-    for row in connector.rows:
+    for row in connector.rows + live:
         tool = connector.tools.get(row.capability)
         if tool_names is not None and tool not in tool_names:
             continue
@@ -503,6 +515,7 @@ def models_for(connector: Connector, tool_names: set[str] | None) -> list[ModelS
                 ),
                 quality_tier="fast",
                 secret_names=[],
+                live=row in live,
             )
         )
     return specs

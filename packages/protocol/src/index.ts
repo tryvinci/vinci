@@ -99,6 +99,8 @@ export interface ModelSpec {
   quality_tier?: string;
   status?: ModelStatus;
   secret_names?: string[];
+  /** Listed live from the provider's model list: runs only when a person picks it, never by Auto. */
+  live?: boolean;
 }
 
 export interface VinciError {

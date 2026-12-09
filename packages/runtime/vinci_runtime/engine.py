@@ -548,6 +548,20 @@ class Engine:
     def routing_providers(self) -> set[str]:
         return {name for name in self.enabled_provider_ids() if self.provider_available(name)}
 
+    def _bundled_catalog(self, name: str) -> Catalog:
+        """A provider's catalog file, plus the live rows its provider lists (Wavespeed with a key,
+        cached an hour; COREPRODUC-827). A live row runs only when a person picks it.
+
+        Args:
+            name: A bundled provider id.
+
+        Returns:
+            The provider's ``live_catalog()`` when it has one, else its bundled catalog.
+        """
+        live = getattr(self.providers.get(name), "live_catalog", None)
+        catalog: Catalog = live() if live is not None else load_bundled_catalog(name)
+        return catalog
+
     def catalog(self) -> Catalog:
         names = self.enabled_provider_ids()
         if not names:
@@ -559,11 +573,11 @@ class Engine:
                 if extra:
                     catalogs.append(extra)
                 continue
-            catalogs.append(load_bundled_catalog(name))
+            catalogs.append(self._bundled_catalog(name))
         return merge_catalogs(catalogs)
 
     def full_catalog(self) -> Catalog:
-        catalogs = [load_bundled_catalog(name) for name in BUNDLED_PROVIDER_IDS]
+        catalogs = [self._bundled_catalog(name) for name in BUNDLED_PROVIDER_IDS]
         catalogs.extend(self._mcp_catalogs())
         return merge_catalogs(catalogs)
 
@@ -796,6 +810,10 @@ class Engine:
 
     def catalog_refresh(self) -> dict[str, Any]:
         catalog = self.full_catalog()
+        # The lockfile pins curated rows only: live rows follow the provider (COREPRODUC-827).
+        live = {spec.id for spec in catalog.models if spec.live}
+        catalog.models = [spec for spec in catalog.models if spec.id not in live]
+        catalog.endpoints = {k: v for k, v in catalog.endpoints.items() if k not in live}
         for spec in catalog.models:
             reject_sunset_defaults(spec.id)
         doc = catalog_to_document(catalog)

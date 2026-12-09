@@ -77,6 +77,7 @@ export function StoryboardView({
   locked: boolean;
   onBatch: (mode: Mode, yes: boolean) => void;
   onOpenShot: (id: string) => void;
+  /** Add a shot at the end of a scene; the page then opens the new shot (no dead end on the storyboard). */
   onAddShot: (scene: string, fields: ShotFields) => void;
   onAddScene: (heading: string) => void;
   /** Set who is in a scene (bible character IDs, slot order): its shots take this cast. */

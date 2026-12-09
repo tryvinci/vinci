@@ -119,7 +119,13 @@ def estimate_from_spec(
 
 
 def active_candidates(catalog: Catalog, capability: str) -> list[ModelSpec]:
-    return [model for model in catalog.by_capability(capability) if model.status.value == "active"]
+    """The models Auto may route to: active, and from a curated catalog (a live row runs only
+    when a person picks it, COREPRODUC-827)."""
+    return [
+        model
+        for model in catalog.by_capability(capability)
+        if model.status.value == "active" and not model.live
+    ]
 
 
 def resolve_model(

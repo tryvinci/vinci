@@ -97,14 +97,21 @@ test.describe("Shows (OLF movie engine)", () => {
     await shot.getByTestId("render-keyframe").click();
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId("shows-notice")).toContainText("Rendered kf1 for e02/s03/sh014");
+    // Technical details stay closed under the strip; Approve sits in the Take Action Bar under the preview.
     const details = shot.getByTestId("take-details");
-    await expect(details).toContainText("Provenance · kf1");
+    const actions = shot.getByTestId("take-actions");
+    await expect(details).toContainText("Technical details · kf1");
     await expect(details).toContainText("QA palette"); // does the render keep the forms' colors?
-    await details.getByRole("button", { name: "Approve" }).click(); // approving also chooses it
+    await expect(details).not.toHaveAttribute("open");
+    await expect(actions).toContainText("kf1");
+    await expect(shot.getByTestId("shot-next-video")).toHaveCount(0); // no chosen keyframe yet
+    await actions.getByRole("button", { name: "Approve" }).click(); // approving also chooses it
     await expect(shot.locator('[data-take="e02/s03/sh014/kf1"]')).toHaveClass(/chosen/);
     await expect(shot.getByTestId("shot-step-keyframe")).toContainText("kf1 chosen");
     await page.screenshot({ path: path.join(shots, "shows_shot_keyframe.png") });
-    await shot.getByTestId("shot-step-video").click();
+    // No dead end: the bar's next step goes to Video.
+    await shot.getByTestId("shot-next-video").click();
+    await expect(shot.getByTestId("shot-step-video")).toHaveAttribute("aria-current", "step");
     await expect(shot.getByTestId("render-hint")).toHaveText("Video animates from the chosen keyframe kf1.");
     await expect(shot.getByTestId("render-video")).toHaveText("Render video");
     await expect(shot.getByTestId("video-model")).toContainText("Mock MP4 · $0"); // design: the model menu
@@ -113,12 +120,16 @@ test.describe("Shows (OLF movie engine)", () => {
     await shot.getByTestId("render-video").click();
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId("shows-notice")).toContainText("Rendered v1 for e02/s03/sh014");
-    await expect(details).toContainText("Provenance · v1");
+    await expect(details).toContainText("Technical details · v1");
     await expect(details).toContainText("From keyframe");
     await expect(shot.getByTestId("play-bar")).toBeVisible(); // the design's play bar, not native controls
-    await details.getByRole("button", { name: "Approve" }).click();
-    await expect(details.getByRole("button", { name: "Approved" })).toHaveAttribute("aria-pressed", "true");
+    await expect(shot.getByTestId("shot-open-cut")).toHaveCount(0); // no approved video yet
+    await actions.getByRole("button", { name: "Approve" }).click();
+    await expect(actions.getByRole("button", { name: "Approved" })).toHaveAttribute("aria-pressed", "true");
     await expect(shot.getByTestId("render-video")).toHaveText("Re-render video");
+    // An approved video: the bar offers the next shot and the Cut.
+    await expect(shot.getByTestId("shot-next-shot")).toBeVisible();
+    await expect(shot.getByTestId("shot-open-cut")).toBeVisible();
     await page.screenshot({ path: path.join(shots, "shows_shot_video.png") });
     await shot.getByTestId("engine-details").locator("summary").click();
     await expect(shot.locator('[data-testid="engine-details"] .ref-row .ref-thumb')).toHaveCount(4);
@@ -281,11 +292,19 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(shot.getByTestId("strip-take")).toHaveCount(2, { timeout: 60_000 });
     await expect(page.getByTestId("shows-notice")).toContainText("Rendered kf1 and kf2 for e02/s03/sh014");
     await page.screenshot({ path: path.join(shots, "shows_shot_variations.png") });
-    await shot.locator('[data-take="e02/s03/sh014/kf1"]').click();
-    const details = shot.getByTestId("take-details");
-    await expect(details).toContainText("Provenance · kf1");
-    await details.getByRole("button", { name: "Approve" }).click();
+    // Compare: both keyframes 2-up in the preview area, each with its own Approve.
+    await shot.getByTestId("keyframe-compare").click();
+    const grid = shot.getByTestId("keyframe-compare-grid");
+    await expect(grid.locator("figure")).toHaveCount(2);
+    await expect(shot.getByTestId("shot-preview")).toHaveCount(0);
+    await page.screenshot({ path: path.join(shots, "shows_shot_compare.png") });
+    await grid.locator("figure", { hasText: "kf1" }).getByTestId("compare-approve").click();
     await expect(shot.locator('[data-take="e02/s03/sh014/kf1"]')).toHaveClass(/chosen/);
+    await expect(grid.locator("figure", { hasText: "kf1" })).toHaveClass(/chosen/);
+    await shot.getByTestId("keyframe-compare").click(); // back to the one big preview
+    await expect(shot.getByTestId("shot-preview")).toBeVisible();
+    const details = shot.getByTestId("take-details");
+    const actions = shot.getByTestId("take-actions");
 
     // Dialogue (the Video step): each line in its speaker's voice, as one audio take over the picture.
     await shot.getByTestId("shot-step-video").click();
@@ -294,10 +313,10 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId("shows-notice")).toContainText("Rendered a1 for e02/s03/sh014");
     await shot.locator('[data-take="e02/s03/sh014/a1"]').click();
-    await expect(details).toContainText("Provenance · a1");
+    await expect(details).toContainText("Technical details · a1");
     await expect(details).toContainText("mock:wav:v1");
     await expect(shot.getByTestId("take-audio")).toHaveAttribute("src", /a1\.wav/);
-    await details.getByRole("button", { name: "Approve" }).click(); // chooses it: select.audio
+    await actions.getByRole("button", { name: "Approve" }).click(); // chooses it: select.audio
     await expect(shot.locator('[data-take="e02/s03/sh014/a1"]')).toHaveClass(/chosen/);
     await expect(shot.getByTestId("render-audio")).toHaveText("Re-render dialogue");
     await page.screenshot({ path: path.join(shots, "shows_shot_dialogue.png") });
@@ -411,11 +430,22 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.screenshot({ path: path.join(shots, "shows_add_shot.png") });
     await form.getByRole("button", { name: "Add shot" }).click();
     await expect(page.getByTestId("shows-notice")).toContainText("Added sh020 to e02/s03");
+    // No dead end: the new shot's page opens, with its length in plain seconds.
+    const shot = page.getByTestId("shot-page");
+    await expect(shot).toHaveAttribute("data-shot", "e02/s03/sh020");
+    await expect(shot.getByTestId("shot-length")).toHaveValue("2.5s");
+    // Render right after typing, with no blur (a click that does not move focus): the typed text saves first.
+    await expect(shot.getByTestId("render-keyframe")).toBeEnabled(); // the price is in
+    await shot.getByTestId("shot-description").fill("The door swings shut, slowly.");
+    await shot.getByTestId("render-keyframe").dispatchEvent("click");
+    await expect(page.getByTestId("shows-notice")).toContainText("Rendered kf1 for e02/s03/sh020", { timeout: 60_000 });
+    expect(readFileSync(path.join(sample, "episodes/e02/scenes/s03.yaml"), "utf8")).toContain('description: "The door swings shut, slowly."');
+    await expect(shot.getByTestId("take-details")).toContainText("The door swings shut, slowly.");
+    await page.getByRole("button", { name: "‹ Storyboard" }).click();
     await expect(page.getByTestId("shot-card")).toHaveCount(4);
 
     // Shot fields: a select or the description writes one line of the scene file.
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
-    const shot = page.getByTestId("shot-page");
     // A pick shows at once, busy until its save and the show reload end (first report 2026-11-19):
     // hold the save until the test has seen the pick.
     let release = () => {};
@@ -455,6 +485,8 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.getByTestId("add-shot").click();
     await page.getByTestId("add-shot-form").getByLabel("Shot description").fill("Mira climbs toward the lighthouse.");
     await page.getByTestId("add-shot-form").getByRole("button", { name: "Add shot" }).click();
+    await expect(shot).toHaveAttribute("data-shot", /^e03\//); // the new shot opens
+    await page.getByRole("button", { name: "‹ Storyboard" }).click();
     await expect(page.getByTestId("shot-card")).toHaveCount(1);
     await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
     await page.screenshot({ path: path.join(shots, "shows_new_episode.png") });
@@ -851,7 +883,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("render-keyframe").click();
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
-    await shot.getByTestId("take-details").getByRole("button", { name: "Approve" }).click();
+    await shot.getByTestId("take-approve").click();
     await expect(shot.locator('[data-take="e02/s03/sh014/kf1"]')).toHaveClass(/chosen/); // approving also chooses it
     await shot.getByTestId("shot-step-video").click();
     await expect(shot.getByTestId("video-model")).toContainText("Mock MP4 · $0"); // a model shot so far
@@ -875,7 +907,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(shot.getByTestId("shot-camera").getByTestId("shot-render")).toHaveValue("engine");
     await expect(shot.getByTestId("shot-direction")).toHaveCount(0);
     await shot.getByTestId("shot-step-video").click();
-    await expect(shot.getByTestId("shot-length")).toHaveValue("3+00");
+    await expect(shot.getByTestId("shot-length")).toHaveValue("3.0s"); // plain seconds (3+00)
     await expect(shot.getByTestId("shot-render")).toHaveValue("engine");
     await expect(shot.getByTestId("engine-move")).toContainText("Engine move · $0. The frame moves over the chosen keyframe. No video model runs.");
     await expect(shot.getByTestId("video-model")).toHaveCount(0);
@@ -887,7 +919,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await shot.getByTestId("render-video").click();
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
     const details = shot.getByTestId("take-details");
-    await expect(details).toContainText("Provenance · v1");
+    await expect(details).toContainText("Technical details · v1");
     await expect(details).toContainText("local:ffmpeg:v1");
     await expect(details).toContainText("3.000s");
     await expect(shot.getByTestId("play-time")).toContainText("3.0s"); // the player has the take: 3+00
@@ -935,7 +967,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await shot.getByTestId("shot-camerawork").selectOption("anime/reaction-cu");
     await expect(shot.getByTestId("shot-camerawork")).toHaveValue("cam/reaction-cu");
     await shot.getByTestId("shot-step-video").click();
-    await expect(shot.getByTestId("shot-length")).toHaveValue("1+12");
+    await expect(shot.getByTestId("shot-length")).toHaveValue("1.5s"); // plain seconds (1+12)
     await expect(shot.getByTestId("video-model")).toContainText("Mock MP4 · $0");
     await page.screenshot({ path: path.join(shots, "shows_camerawork_model.png") });
 
@@ -1209,7 +1241,8 @@ test.describe("Shows (OLF movie engine)", () => {
     expect(frames.every((one) => (one as { tags: number }).tags === 0)).toBe(true);
     await shot.getByTestId("shot-step-keyframe").click();
     const layout = shot.getByTestId("shot-storyboard");
-    await expect(layout.locator("img").first()).toBeVisible();
+    await expect(shot.getByTestId("shot-preview-layout")).toBeVisible(); // the preview shows the layout ...
+    await expect(layout.getByAltText("Keyframe layout of this shot")).toHaveCount(0); // ... so the side box does not repeat it
     await expect(layout.getByTestId("cast-legend-row")).toHaveCount(pills.length);
     await layout.scrollIntoViewIfNeeded();
     await both("pins_keyframe_legend");
@@ -1532,7 +1565,8 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(shot.getByTestId("shot-crosses")).toHaveText(
       "Crosses the 180° line: e02/s03/sh014 has Mira Sol at the left of Tomas Hale",
     );
-    // Canvas: the shape of a drawing larger than the frame, for a pan or a tilt across it.
+    // Canvas: the shape of a drawing larger than the frame, for a pan or a tilt across it (in Camera & move).
+    await shot.getByTestId("shot-camera-details").locator("summary").click();
     await shot.getByTestId("shot-canvas").selectOption("21:9");
     await expect(shot.getByTestId("shot-canvas")).toHaveValue("21:9");
     await expect.poll(() => readFileSync(scene, "utf8")).toContain('canvas: "21:9"'); // the pick shows before the save ends
@@ -1786,13 +1820,27 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
     const shot = page.getByTestId("shot-page");
 
+    // The render box leads the side column: New keyframe and its price are above the fold at 1440x900.
+    await expect.poll(async () => (await shot.getByTestId("render-keyframe").boundingBox())!.y + 40 < 900).toBe(true);
+    // Camera & move is closed on the Keyframe step, and opens with the lens, the move and the presets (no Stage needed).
+    const camera = shot.getByTestId("shot-camera-details");
+    await expect(camera).toContainText("Camera & move · 50mm · push in");
+    await expect(shot.getByTestId("shot-lens")).toHaveCount(0);
+    await camera.locator("summary").click();
+    await expect(camera.getByTestId("shot-lens")).toBeVisible();
+    await expect(camera.getByTestId("shot-camerawork")).toBeVisible();
+    await expect(camera.getByTestId("shot-render")).toHaveCount(0); // Render lives in the Video step's render box
+    await both("qa_shot_keyframe_camera_1440");
+    await camera.locator("summary").click();
     // Keyframe step selects have accessible names.
     for (const id of ["shot-framing", "shot-angle", "shot-canvas"]) {
       const name = await shot.getByTestId(id).getAttribute("aria-label");
       expect(name && name.trim().length, `${id} aria-label`).toBeGreaterThan(0);
     }
-    // Video step selects have accessible names.
+    // Video step selects have accessible names; Render options are plain English, the values stay OLF.
     await shot.getByTestId("shot-step-video").click();
+    await expect(shot.getByTestId("shot-render").locator("option")).toHaveText(["Auto (AI video)", "AI video (model)", "2D pan/zoom ($0, local only)", "Follow 3D Stage camera (reference)"]);
+    await expect(shot.getByTestId("shot-render").locator('option[value="engine"]')).toHaveCount(1);
     for (const id of ["shot-render", "video-model"]) {
       const name = await shot.getByTestId(id).getAttribute("aria-label");
       expect(name && name.trim().length, `${id} aria-label`).toBeGreaterThan(0);
@@ -1855,7 +1903,9 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     const ok = shot.getByRole("alertdialog").getByRole("button", { name: "Confirm" });
     await ok.click({ timeout: 3_000 }).catch(() => undefined);
     await expect(page.getByTestId("shows-notice")).toContainText("its frame and pins are this shot's keyframe layout");
-    await shot.getByTestId("shot-step-keyframe").click();
+    // Use lands on the Keyframe step, ready for New keyframe.
+    await expect(shot.getByTestId("shot-step-keyframe")).toHaveAttribute("aria-current", "step");
+    await expect(shot.getByTestId("render-keyframe")).toBeVisible();
     await expect(shot.getByTestId("shot-preview-layout")).toBeVisible();
     await expect.poll(() => shot.getByTestId("shot-preview-layout").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
     const tagBg = await shot.locator(".olf-preview img + .olf-pills-tag").evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -1907,6 +1957,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.getByTestId("shows-tab-storyboard").click();
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
     await checkTopAndOverflow("mobile shot keyframe");
+    await both("qa_mobile_shot_keyframe_390"); // render box, preview and Camera & move stack in one column
     const backAndIdOk = await page.evaluate(() => {
       const back = document.querySelector<HTMLElement>('[data-testid="shot-back"]');
       const code = document.querySelector<HTMLElement>(".top-crumb code");

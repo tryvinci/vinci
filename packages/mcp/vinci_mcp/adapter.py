@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -21,6 +23,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import wait as wait_futures
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, nullcontext
+from dataclasses import replace
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
@@ -43,8 +46,10 @@ from vinci_provider_sdk.base import Provider
 from vinci_provider_sdk.catalog_provider import LiveSpendDisabled
 from vinci_provider_sdk.local_image import sniff_media_mime
 
+from vinci_mcp import catalog_live
 from vinci_mcp.connectors import (
     SNAPSHOT,
+    Row,
     connector_for,
     decode_b64,
     models_for,
@@ -77,6 +82,22 @@ _SUBMIT_CAPS = _IMAGE_CAPS | _VIDEO_CAPS
 # How long an adapter reuses its tools/list answer: an estimate and its submit share it, and a
 # long-lived daemon adapter sees a removed or added tool within a minute (COREPRODUC-800).
 _TOOLS_TTL_S = 60.0
+# How long the provider's live model lists are reused per sign-in (COREPRODUC-827): a model it adds
+# shows within the hour. A failed read keeps the snapshot only, and is asked again after 5 minutes.
+# Module-level: the hosted backend builds a new adapter per request.
+_LIVE_TTL_S = 3600.0
+_LIVE_FAIL_TTL_S = 300.0
+_LIVE: dict[tuple[str, str], tuple[float, float, tuple[Row, ...]]] = {}  # key: (time, ttl, rows)
+_LIVE_LOCK = threading.Lock()  # requests write the cache from several threads
+
+
+def _remember_live(key: tuple[str, str], ttl: float, rows: tuple[Row, ...]) -> None:
+    """Cache one sign-in's live rows; drop expired entries so old sign-ins do not pile up."""
+    with _LIVE_LOCK:
+        now = time.monotonic()
+        for old in [k for k, (at, life, _) in _LIVE.items() if now - at >= life]:
+            _LIVE.pop(old, None)
+        _LIVE[key] = (now, ttl, rows)
 
 
 class McpTransport(Protocol):
@@ -364,7 +385,7 @@ class McpProvider(Provider):
 
     def catalog(self) -> list[ModelSpec]:
         if self._connector is not None:
-            return models_for(self._connector, self._tool_names())
+            return models_for(self._connector, self._tool_names(), self.live_rows())
         if self._models:
             return list(self._models)
         result = self._transport.call(
@@ -373,6 +394,49 @@ class McpProvider(Provider):
         rows = _models_from_result(result)
         self._models = rows
         return list(rows)
+
+    def live_rows(self) -> tuple[Row, ...]:
+        """The models the provider lists live and its snapshot lacks, unpriced (COREPRODUC-827).
+
+        Reads the free model lists (``catalog_live.live_rows``: no price preview, no generate) on a
+        signed-in adapter. The answer is kept per provider and sign-in (a short hash of the token)
+        for ``_LIVE_TTL_S``; a failure keeps the snapshot only for ``_LIVE_FAIL_TTL_S``. Off when
+        ``VINCI_LIVE_MODELS`` is "0". A listed model with the key or the name of a snapshot row
+        stays out: the snapshot row is priced and hand-tuned.
+
+        Returns:
+            The new rows; none when off, signed out, or the read failed.
+        """
+        connector, token = self._connector, self._secret()
+        if connector is None or not token or os.environ.get("VINCI_LIVE_MODELS", "").strip() == "0":
+            return ()
+        key = (connector.id, hashlib.sha256(token.encode()).hexdigest()[:16])
+        cached = _LIVE.get(key)
+        if cached is not None and time.monotonic() - cached[0] < cached[1]:
+            return cached[2]
+        try:
+            with self.session():  # the list calls share one MCP session
+                listed = catalog_live.live_rows(connector, self._call)
+        except Exception as exc:  # noqa: BLE001 — the snapshot still lists every known model
+            log.warning(
+                "mcp live models failed provider=%s type=%s", connector.id, type(exc).__name__
+            )
+            _remember_live(key, _LIVE_FAIL_TTL_S, ())
+            return ()
+        keys = {row.key for row in connector.rows}
+        names = {row.label.lower() for row in connector.rows}
+        rows = tuple(r for r in listed if r.key not in keys and r.label.lower() not in names)
+        _remember_live(key, _LIVE_TTL_S, rows)
+        log.info(
+            "mcp live models provider=%s listed=%d added=%d", connector.id, len(listed), len(rows)
+        )
+        return rows
+
+    def _row(self, model_id: str) -> Row:
+        """The connector row of a Studio model id: a snapshot row, else a live one."""
+        if self._connector is None:
+            raise RuntimeError("mcp connector is not configured")
+        return replace(self._connector, rows=self._connector.rows + self.live_rows()).row(model_id)
 
     def _tool_names(self) -> set[str] | None:
         """The provider's tool names, reused for ``_TOOLS_TTL_S`` (COREPRODUC-800).
@@ -423,7 +487,7 @@ class McpProvider(Provider):
         if self._connector is not None:
             # A sign-in row: the price of the picked length and options, the same one
             # `_submit_connector` checks, so the estimate and the receipt match it (COREPRODUC-743).
-            row = self._connector.row(spec.id)
+            row = self._row(spec.id)
             price = row.price(row.length(req.inputs.get("duration")), req.inputs)
             if price is not None:
                 estimate = estimate.model_copy(update={"amount": price})
@@ -485,7 +549,7 @@ class McpProvider(Provider):
         connector = self._connector
         if connector is None or self._cas is None:
             raise RuntimeError("mcp connector is not configured")
-        row = connector.row(spec.id)
+        row = self._row(spec.id)
         tool = connector.tools[row.capability]
         inputs = req.inputs
         start = end = None
@@ -710,7 +774,8 @@ def _pick_model(models: list[ModelSpec], req: JobRequest) -> ModelSpec:
                 return model
         raise KeyError(req.model_id)
     cap = req.capability.value
-    hits = [m for m in models if cap in [c.value for c in m.capabilities]]
+    # A live row runs only when a person picks it (COREPRODUC-827).
+    hits = [m for m in models if cap in [c.value for c in m.capabilities] and not m.live]
     if not hits:
         raise KeyError(f"no model for {cap}")
     return min(hits, key=lambda m: m.pricing.amount)

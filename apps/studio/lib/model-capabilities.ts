@@ -73,6 +73,8 @@ export type CatalogRow = {
     max_input_images?: number | null;
   };
   available?: boolean;
+  /** Listed live from the provider's model list: a person's pick only, never a default. */
+  live?: boolean;
 };
 
 export type ClassifiedModel = {
@@ -94,6 +96,8 @@ export type ClassifiedModel = {
   price: number;
   /** The row's own `pricing.currency`, when it has one (a model on the user's own key on a host). */
   currency?: string;
+  /** Listed live from the provider's model list (COREPRODUC-827). */
+  live?: boolean;
 };
 
 export type ModelsForOptions = {
@@ -463,6 +467,7 @@ export function classifyModel(model: CatalogRow): ClassifiedModel {
     status: model.status || "active",
     price,
     currency: (model.pricing as { currency?: string } | undefined)?.currency,
+    live: Boolean(model.live),
   };
 }
 
@@ -485,9 +490,10 @@ function rankOf(info: ClassifiedModel, surface: string): [number, number, number
   // On a host, a model on the user's own key is priced in another unit (USD next to credits); a
   // sign-in connector prices in the provider's credits. Two units do not compare, so such a row ranks
   // after the Studio's own and never becomes the default by a lower number (COREPRODUC-613, 614).
-  // Mock stays last.
+  // A live row (a provider's model list) ranks after every curated row, in either unit: a person picks
+  // it, it is never the default while a curated row fits (COREPRODUC-827). Mock stays last.
   const unit = unitOf(info.currency);
-  const mock = info.provider.toLowerCase() === "mock" ? 2 : unit !== priceUnit ? 1 : 0;
+  const mock = info.provider.toLowerCase() === "mock" ? 4 : (info.live ? 2 : 0) + (unit !== priceUnit ? 1 : 0);
   let role = 0;
   if (surface === "upscale") role = info.functions.includes("image_upscale") ? 0 : 1;
   else if (surface === "video" || surface === "video_t2v") {

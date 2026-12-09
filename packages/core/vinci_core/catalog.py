@@ -72,7 +72,9 @@ class Catalog:
         candidates = [
             m
             for m in self.by_capability(capability)
-            if m.status.value == "active" and m.pricing.currency.upper() == self.currency.upper()
+            if m.status.value == "active"
+            and not m.live
+            and m.pricing.currency.upper() == self.currency.upper()
         ]
         if not candidates:
             return None

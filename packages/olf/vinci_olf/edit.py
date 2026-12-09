@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shutil
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -98,7 +101,19 @@ def _save(path: Path, lines: list[str], ok: Callable[[Any], bool]) -> None:
         ) from exc
     if not ok(data):
         raise OlfError(f"{path.name}: could not edit this file safely; nothing was saved")
-    path.write_text(text, encoding="utf-8")
+    # Resolve symlinks so atomic replacement updates the backing file instead of replacing the link.
+    target = path.resolve() if path.is_symlink() else path
+    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        if target.exists():
+            shutil.copymode(target, tmp)
+        os.replace(tmp, target)
+    except Exception:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
 
 
 def set_take(
