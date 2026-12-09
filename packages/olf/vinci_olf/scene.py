@@ -752,11 +752,30 @@ def _say(word: Any) -> str:
     return ("an " if text[:1] in "aeiou" else "a ") + text if text else "no"
 
 
+def _active_try(p: Project, shot: str, folder: Path) -> int | None:
+    """The try whose staging warnings ``validate`` reports: the shot's used try, else its latest."""
+    try:
+        mark = used(p, shot)
+    except OlfError:
+        mark = None
+    picked = mark.get("try") if mark is not None else None
+    if isinstance(picked, int) and not isinstance(picked, bool):
+        return picked
+    nums = _numbers(folder, "try-")
+    return nums[-1] if nums else None
+
+
 def scene_issues(p: Project) -> list[Issue]:
     """Check every plan under ``scenes/`` (``validate`` calls it). A file that does not read is
-    an error; a broken plan never stops the show from opening."""
+    an error; a broken plan never stops the show from opening.
+
+    For a shot's tries, errors are reported on every file, while staging warnings are reported
+    only for the shot's active try (its used try, or its latest try when none is used yet), so
+    superseded historical tries do not leave permanent warnings (COREPRODUC-837).
+    """
     issues: list[Issue] = []
     top = p.root / "scenes"
+    active: dict[str, int | None] = {}
     for path in sorted(top.rglob("*.json")) if top.is_dir() else []:
         rel = p.rel(path)
         try:
@@ -777,6 +796,12 @@ def scene_issues(p: Project) -> list[Issue]:
                 )
                 continue
             found = check_try(p, shot, data)
+            match = re.fullmatch(r"try-(\d+)\.json", parts[-1])
+            if match:
+                if shot not in active:
+                    active[shot] = _active_try(p, shot, path.parent)
+                if int(match.group(1)) != active[shot]:
+                    found = [i for i in found if i.level == "error"]
         issues += [Issue(i.level, rel, i.message) for i in found]
     return issues
 

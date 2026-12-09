@@ -2126,6 +2126,66 @@ def _grey_frame() -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
+def test_validate_ignores_warnings_on_superseded_tries(show: Path) -> None:
+    """COREPRODUC-837: validate reports stage warnings only for a shot's active try (used, or
+    latest when none is used), while still reporting errors on every historical try file."""
+    import json
+
+    from vinci_olf.scene import check_try, save_room, save_try
+    from vinci_olf.scene_lab import use
+
+    scene, shot = "e02/s03", "e02/s03/sh014"  # close_up, eye_level, 50mm: Mira only
+    lamp = {"name": "lamp", "shape": "cylinder", "size": [1.3, 1.3, 1.3], "at": [0.4, 0.5, -2.4]}
+    assert save_room(load(show), scene, {"set": [lamp]}) == 1
+    bad_try = {
+        "room": 1,
+        "camera": {"at": [0, 1.55, 2.0], "looks_at": [0, 1.5, 0]},
+        "cast": [{"slot": "a", "at": [-1.9, 0, 0.4], "faces": "camera"}],  # outside frame warning
+    }
+    good_try = {
+        "room": 1,
+        "camera": {"at": [0, 1.55, 2.0], "looks_at": [0, 1.55, 0]},
+        "cast": [{"slot": "a", "at": [0, 0, 0.4], "faces": "camera"}],  # clean close-up, 1.6 m away
+    }
+    assert check_try(load(show), shot, good_try) == []
+
+    # Try 1 is the only (latest) try, so validate reports its warning.
+    assert save_try(load(show), shot, bad_try) == 1
+    scene_warns = lambda: [i for i in validate(load(show)) if i.where.startswith("scenes/")]  # noqa: E731
+    assert [(i.level, i.where) for i in scene_warns()] == [
+        ("warning", "scenes/e02/s03/sh014/try-1.json")
+    ]
+
+    # Saving a clean try 2 supersedes try 1: validate drops to 0 warnings.
+    assert save_try(load(show), shot, good_try) == 2
+    assert scene_warns() == []
+
+    # Using try 2 makes it active; a later unused draft try 3 with warnings does not warn.
+    use(load(show), shot, 2, _grey_frame())
+    assert save_try(load(show), shot, bad_try) == 3
+    assert scene_warns() == []
+
+    # Using try 3 makes it active, so its warning surfaces (try 1 stays suppressed).
+    use(load(show), shot, 3, _grey_frame())
+    assert [(i.level, i.where) for i in scene_warns()] == [
+        ("warning", "scenes/e02/s03/sh014/try-3.json")
+    ]
+
+    # Errors on a superseded try file are still reported.
+    try1_path = show / "scenes/e02/s03/sh014/try-1.json"
+    broken = json.loads(try1_path.read_text(encoding="utf-8"))
+    broken["cast"][0]["slot"] = "b"  # invalid slot error on historical try 1
+    try1_path.write_text(json.dumps(broken), encoding="utf-8")
+    errors = [(i.level, i.where) for i in scene_warns() if i.level == "error"]
+    assert errors == [("error", "scenes/e02/s03/sh014/try-1.json")]
+
+    # Corrupt used.json reports an error without crashing validate.
+    (show / "scenes/e02/s03/sh014/used.json").write_text("{bad json", encoding="utf-8")
+    assert any(
+        i.level == "error" and i.where == "scenes/e02/s03/sh014/used.json" for i in scene_warns()
+    )
+
+
 def test_try_checks_follow_and_jump(show: Path) -> None:
     """COREPRODUC-728: the checks of a try after the measured pass of the blockout editor
     (github.com/cbunseng/seedance-blockout-editor-private): the safe area, a piece that hides a
