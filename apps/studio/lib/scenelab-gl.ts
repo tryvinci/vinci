@@ -335,6 +335,7 @@ export class SceneViewer {
   private frame = 0;
   /** The name tags: HTML over the canvas (never drawn into WebGL), one per named pin. */
   private readonly tagLayer: HTMLDivElement;
+  private readonly resizeObserver: ResizeObserver | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -343,6 +344,12 @@ export class SceneViewer {
     this.tagLayer = Object.assign(document.createElement("div"), { className: "scene-lab-tags" });
     this.tagLayer.setAttribute("aria-hidden", "true"); // the cast legend says the same in text
     canvas.after(this.tagLayer);
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => this.draw());
+      this.resizeObserver.observe(canvas);
+      const tools = canvas.parentElement?.querySelector<HTMLElement>(".scene-lab-tools");
+      if (tools) this.resizeObserver.observe(tools);
+    }
   }
 
   /** Show a try (with the lab overlays) at time `opts.t`. */
@@ -403,20 +410,41 @@ export class SceneViewer {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.renderer.setSize(w, h, false);
     this.renderer.render(this.built.scene, camera);
-    // Each tag sits just over its pin's head, on screen; one behind the camera or far off screen hides.
+    // Each tag sits just over its pin's head, on screen, clamped inside the view and below the
+    // top-left HUD pills (.scene-lab-tools) when their x ranges overlap (COREPRODUC-836).
+    const parent = this.canvas.parentElement;
+    const tools = parent?.querySelector<HTMLElement>(".scene-lab-tools");
+    const viewRect = parent?.getBoundingClientRect();
+    const toolsRect = tools?.getBoundingClientRect();
+    const hudRight = viewRect && toolsRect && toolsRect.width > 0 ? toolsRect.right - viewRect.left + 6 : 0;
+    const hudBottom = viewRect && toolsRect && toolsRect.height > 0 ? toolsRect.bottom - viewRect.top + 6 : 8;
+    const pad = 8;
     const spot = new THREE.Vector3();
+    const eye = new THREE.Vector3();
     this.built.tags.forEach((tag, i) => {
       const el = this.tagLayer.children[i] as HTMLElement | undefined;
       if (!el) return;
       spot.copy(tag.pin.position).setY(tag.pin.position.y + tag.height + 0.12).project(camera);
-      const on = spot.z > -1 && spot.z < 1 && Math.abs(spot.x) < 1.1 && Math.abs(spot.y) < 1.1;
+      eye.copy(tag.pin.position).setY(tag.pin.position.y + tag.height * 0.82).project(camera);
+      // Visible when either the tag anchor above the head or the character's eye level is inside the frame.
+      const headOn = spot.z > -1 && spot.z < 1 && Math.abs(spot.x) < 1.1 && Math.abs(spot.y) < 1.1;
+      const eyeOn = eye.z > -1 && eye.z < 1 && Math.abs(eye.x) < 1.05 && Math.abs(eye.y) < 1.05;
+      const on = headOn || eyeOn;
       el.style.visibility = on ? "" : "hidden";
-      el.style.transform = `translate(${(((spot.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - spot.y) / 2) * h).toFixed(1)}px) translate(-50%, -100%)`;
+      const tw = el.offsetWidth || 60;
+      const th = el.offsetHeight || 22;
+      const rawX = (((headOn ? spot.x : eye.x) + 1) / 2) * w;
+      const rawY = ((1 - spot.y) / 2) * h;
+      const x = Math.min(Math.max(rawX, tw / 2 + pad), Math.max(tw / 2 + pad, w - tw / 2 - pad));
+      const minTop = x - tw / 2 < hudRight ? hudBottom : pad;
+      const y = Math.min(Math.max(rawY, minTop + th), Math.max(minTop + th, h - pad));
+      el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -100%)`;
     });
   }
 
   dispose(): void {
     cancelAnimationFrame(this.frame);
+    this.resizeObserver?.disconnect();
     this.controls?.dispose();
     if (this.built) free(this.built.scene);
     this.tagLayer.remove();

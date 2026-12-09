@@ -104,9 +104,10 @@ export function MovePreview({ move, active = true, testId = "move-preview" }: { 
         ) : null}
         {!live && scaled
           ? // Corner arrows: out for a push (the frame tightens), in for a pull.
+            // Top-right sits left of the floor-plan inset (.move-preview-plan) so they never overlap.
             [
               [14, 10, -1, -1],
-              [W - 14, 10, 1, -1],
+              [W - PLAN.size - 16, 10, 1, -1],
               [14, H - 10, -1, 1],
               [W - 14, H - 10, 1, 1],
             ].map(([x, y, dx, dy], i) => {
@@ -186,8 +187,8 @@ function PresetCard({ value, data, selected, onPick }: { value: string; data: Ol
       >
         {engine ? (local ? "$0 engine" : "Local only") : "Model"}
       </span>
-      {localOnlyHint && focus ? (
-        <span className="muted olf-small-text" role="note" data-testid="camerawork-card-hint">
+      {localOnlyHint ? (
+        <span className="muted olf-small-text preset-hint" role="note" data-testid="camerawork-card-hint">
           {localOnlyHint}
         </span>
       ) : null}

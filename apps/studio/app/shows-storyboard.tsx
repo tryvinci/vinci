@@ -329,7 +329,7 @@ function AddShot({ locked, onAdd }: { locked: boolean; onAdd: (fields: ShotField
       <textarea className="olf-input olf-textarea" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What happens in the shot" aria-label="Shot description" autoFocus />
       <div className="olf-row">
         <input className="olf-input" type="number" min={0.5} step={0.5} value={seconds} onChange={(e) => setSeconds(e.target.value)} aria-label="Length in seconds" />
-        <Pick value={framing} options={FRAMINGS} onPick={(v) => v && setFraming(v)} />
+        <Pick value={framing} options={FRAMINGS} onPick={(v) => v && setFraming(v)} label="Framing" />
       </div>
       <div className="olf-row">
         <button type="submit" className="run olf-small olf-grow" disabled={!description.trim() || !(Number(seconds) > 0)}>

@@ -419,11 +419,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       if (now && slug && showKey(now.path) === slugKey(slug)) {
         const known = knownRoute(now, partRoute(part));
         if (part && !known) setNotice("That place is not in this show. It opens at its start.");
+        else setNotice("");
         restoring.current = true;
         return setRoute(known || firstRoute(now));
       }
       openRun.current += 1; // a pending lookup or load is stale now
       linking.current = 0;
+      setNotice("");
       if (!slug) return setShow(null);
       restoring.current = true;
       void openSlug(slug, part, parseRecent(window.localStorage.getItem(projectKey(RECENT_KEY))));
@@ -821,11 +823,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     restoring.current = false; // a cancelled Back lookup must not make the next open replace `#shows`
     opening.current = false;
     setLoading(false);
+    setNotice("");
     markClosed(true);
     console.info("[shows] closed: the next visit opens no show", { path: show?.path });
     setShow(null);
   }
 
+  // Clear transient action notices when the user navigates between show views (COREPRODUC-836).
+  const navigate = (next: Route) => {
+    setNotice("");
+    setRoute(next);
+  };
   // The show's header goes into the Studio top bar (as Canvas puts its view switch there).
   const has = (path: string) => !routes || routes.has(path);
   const top = (node: ReactNode) => (
@@ -835,7 +843,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             <ShowTop
               show={show}
               route={route}
-              onRoute={setRoute}
+              onRoute={navigate}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
@@ -896,8 +904,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const { errors } = issueCounts(show.issues);
   const episodeId = routeEpisode(show, route);
   const episode = show.episodes.find((ep) => ep.id === episodeId);
-  const openShot = (id: string) => setRoute({ view: "shot", shot: id });
-  const openEntry = (id: string) => setRoute({ view: "bible", entry: id });
+  const openShot = (id: string) => navigate({ view: "shot", shot: id });
+  const openEntry = (id: string) => navigate({ view: "bible", entry: id });
   // A shot that left the show (its file was edited away) falls back to its storyboard.
   const view = route.view === "shot" && !show.shots[route.shot] ? "storyboard" : route.view;
   const full = view === "shot" || view === "cut"; // the design gives these pages the full width
@@ -909,7 +917,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           show={show}
           route={route}
           scope={bibleScope}
-          onRoute={setRoute}
+          onRoute={navigate}
           onScope={setBibleScope}
           onNewEpisode={async (title, season) => {
             const out = await author<{ episode: string }>("POST", "/episode", { title, season }, (o) => `Added episode ${o.episode.toUpperCase()} · ${title}`);
@@ -931,7 +939,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             <span>
               This show has {errors} {errors === 1 ? "error" : "errors"}. Render stays off until you fix the files.
             </span>
-            <button type="button" className="ghost" onClick={() => setRoute({ view: "issues" })}>
+            <button type="button" className="ghost" onClick={() => navigate({ view: "issues" })}>
               Show issues
             </button>
           </div>
@@ -1014,7 +1022,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
                   }
                   const video = clip ? { video: clip.video, video_raw: clip.raw } : {}; // a reference render's pin video
                   return author("POST", "/scene/use", { shot: shotId, n, frame: data, pin, ...video }, () =>
-                    clip ? `Used try ${n}: its frame, pills and pin video are this shot's layout and reference` : `Used try ${n}: its frame and pills are this shot's keyframe layout`,
+                    clip ? `Used try ${n}: its frame, pins and pin video are this shot's layout and reference` : `Used try ${n}: its frame and pins are this shot's keyframe layout`,
                   );
                 },
                 (err) => {

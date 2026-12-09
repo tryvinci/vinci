@@ -56,6 +56,7 @@ export function VoicePick({ value, onPick, testId, children }: { value: string; 
           const row = voices?.find((voice) => voice.id === event.target.value);
           if (row) onPick(row.id, row.name);
         }}
+        aria-label="Voice"
         data-testid={testId}
       >
         <option value="" disabled>
@@ -215,6 +216,7 @@ export function Pick({
   blank = false,
   disabled = false,
   onPick,
+  label,
   testId,
 }: {
   value?: string;
@@ -222,11 +224,12 @@ export function Pick({
   blank?: boolean;
   disabled?: boolean;
   onPick: (value: string | null) => unknown;
+  label?: string;
   testId?: string;
 }) {
   const list = value && !options.includes(value) ? [value, ...options] : options;
   return (
-    <select className="olf-input" disabled={disabled} data-testid={testId} {...usePick(value, onPick)}>
+    <select className="olf-input" disabled={disabled} aria-label={label} data-testid={testId} {...usePick(value, onPick)}>
       {blank || !value ? <option value="">—</option> : null}
       {list.map((option) => (
         <option key={option} value={option}>
