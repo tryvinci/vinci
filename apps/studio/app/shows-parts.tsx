@@ -233,11 +233,23 @@ export function Pick({
       {blank || !value ? <option value="">—</option> : null}
       {list.map((option) => (
         <option key={option} value={option}>
-          {option}
+          {humanize(option)}
         </option>
       ))}
     </select>
   );
+}
+
+/**
+ * A menu label for an OLF token: plain snake_case reads as words (`close_up` -> "Close up",
+ * `eye_level` -> "Eye level"); anything else (`35mm`, `16:9`, `anime/tu-to-eyes`) stays as written.
+ * Only the label changes: the option value, and so every save, keeps the raw token.
+ *
+ * @param token The raw option value.
+ * @returns The label to show.
+ */
+export function humanize(token: string): string {
+  return /^[a-z]+(_[a-z]+)*$/.test(token) ? token[0].toUpperCase() + token.slice(1).replace(/_/g, " ") : token;
 }
 
 /**
@@ -383,7 +395,9 @@ export function CastLegend({ show, pills }: { show: OlfShow; pills: OlfPill[] })
               )}
               <StripeSwatch color={pill.stripe} title={`Pin stripes of ${name}`} />
               <b>{name}</b>
-              <code title="Slot">{pill.slot}</code>
+              <span className="olf-cast-slot" title={`Stage pin slot ${pill.slot.toUpperCase()}`}>
+                pin <code>{pill.slot}</code>
+              </span>
             </li>
           );
         })}

@@ -377,7 +377,11 @@ export function ShowTop({
             ‹ Storyboard
           </button>
           <span className="muted">/</span>
-          <code>{id}</code>
+          {/* The shot name reads first; its episode/scene path is muted and ellipsizes on a phone. */}
+          <code className="top-shot" title={id}>
+            <span>{id.slice(0, id.lastIndexOf("/") + 1)}</span>
+            <b>{id.slice(id.lastIndexOf("/") + 1)}</b>
+          </code>
           {shown ? <StatusPill status={shown.status} /> : null}
           {takesOf(show, id).some((take) => take.stale) ? <StalePill /> : null}
         </span>

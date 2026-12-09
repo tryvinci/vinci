@@ -43,6 +43,13 @@ async function reload(page: Page, id: string): Promise<void> {
   await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", id);
 }
 
+/** Open the closed Cast & props drawer (a no-op when it is open already). */
+async function openCast(page: Page): Promise<void> {
+  const details = page.getByTestId("shot-cast-details");
+  if (!(await details.evaluate((el: HTMLDetailsElement) => el.open))) await details.locator("summary").click();
+  await expect(details).toHaveAttribute("open", "");
+}
+
 test.describe("Shot direction: cast, props and dialogue on the shot page (COREPRODUC-831)", () => {
   test("cast and props: custom for one shot, BG-only, reset to the scene's; kept over a reload", async ({ page }) => {
     const errors: string[] = [];
@@ -51,6 +58,12 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     const shot = page.getByTestId("shot-page");
     const mira = shot.locator('[data-testid="shot-cast-toggle"][data-entry="char/mira"]');
     const origin = shot.getByTestId("shot-cast-origin");
+
+    // Cast & props waits in a closed drawer; its summary names what is in and says the shot has its own lists.
+    const summary = shot.getByTestId("shot-cast-summary");
+    await expect(shot.getByTestId("shot-cast-details")).not.toHaveAttribute("open");
+    await expect(summary).toHaveText("Cast & props · Brass key · custom");
+    await openCast(page);
 
     // sh016 removes Mira from the scene's cast ($remove): an insert with no one in it.
     await expect(origin).toHaveText("Custom: no cast in this shot");
@@ -62,8 +75,11 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     await expect(origin).toHaveText("Custom for this shot");
     await expect(mira).toHaveAttribute("aria-pressed", "true");
     await expect(shot.getByTestId("shot-cast")).toContainText("Mira Sol");
+    await expect(summary).toHaveText("Cast & props · Mira Sol, Brass key · custom");
+    await expect(shot.getByTestId("shot-cast-details")).toHaveAttribute("open", ""); // the save's reload keeps it open
     expect(file()).toContain("characters: [char/mira]");
     await reload(page, "e02/s03/sh016");
+    await openCast(page);
     await expect(origin).toHaveText("Custom for this shot");
     await expect(mira).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ path: path.join(shots, "shot_direction_cast_custom.png") });
@@ -80,6 +96,7 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     await expect(origin).toHaveText("Custom: no cast in this shot");
     expect(file()).toContain("characters: []");
     await reload(page, "e02/s03/sh016");
+    await openCast(page);
     await expect(origin).toHaveText("Custom: no cast in this shot");
     await expect(mira).toHaveAttribute("aria-pressed", "false");
 
@@ -97,6 +114,8 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     await page.getByRole("button", { name: "‹ Storyboard" }).click();
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
     const before = readFileSync(path.join(sample, S03), "utf8");
+    await expect(shot.getByTestId("shot-cast-details")).not.toHaveAttribute("open"); // a new shot opens it closed
+    await openCast(page);
     await shot.locator('[data-testid="shot-cast-toggle"][data-entry="char/mira"]').click();
     await expect(shot.getByTestId("shot-direction-error")).toContainText("char/mira speaks or has blocking in e02/s03/sh014 but is not in its cast");
     await expect(shot.locator('[data-testid="shot-cast-toggle"][data-entry="char/mira"]')).toHaveAttribute("aria-pressed", "true");
@@ -178,6 +197,7 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
       await page.setViewportSize({ width, height });
       const shot = page.getByTestId("shot-page");
       await expect(shot.getByTestId("shot-cast-origin")).toHaveText("From the scene's cast");
+      await expect(shot.getByTestId("shot-cast-details")).not.toHaveAttribute("open"); // Dialogue sits right under it
       await shot.getByTestId("shot-dialogue-add").click();
       await shot.getByTestId("shot-dialogue-line").nth(1).getByTestId("shot-dialogue-text").fill("Who else knows?");
       await shot.getByTestId("shot-dialogue").scrollIntoViewIfNeeded();

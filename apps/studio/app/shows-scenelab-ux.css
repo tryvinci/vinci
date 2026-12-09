@@ -1,8 +1,9 @@
-/* Stage UX (Phase 3): Auto-stage first, the own-agent steps below; pin drag HUD in the 3D view. */
+/* Stage UX (Phase 3): Auto-stage first, the own-agent steps folded below; pin drag HUD in the 3D view. */
 .scene-lab-auto-btn { width: 100%; }
-.scene-lab-or { display: flex; align-items: center; gap: 10px; color: var(--mute); }
-.scene-lab-or::before,
-.scene-lab-or::after { content: ""; flex: 1; height: 1px; background: var(--glass-line); }
+/* "Or use your own agent": closed, one quiet line under Auto-stage (--dim is AA on both themes). */
+.scene-lab-agent { border-top: 1px solid var(--glass-line); padding-top: 12px; }
+.scene-lab-agent > summary { min-height: 24px; }
+.scene-lab-agent > .olf-field { margin-top: 14px; }
 .scene-lab-fix .olf-confirm { flex-basis: 100%; }
 
 /* Over the view, bottom right (Play sits bottom left). */
@@ -21,6 +22,8 @@
 .scene-lab-drag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; font-size: 12px; }
 .scene-lab-drag-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .scene-lab-drag-bar .ghost { color: rgb(255 255 255 / 0.88); }
+/* No pins in the shot frame: the drag bar's place and shape, a darker glass so the text stays AA on the light clay. */
+.scene-lab-off-frame { background: rgb(8 10 12 / 0.8); color: #fff; }
 @media (max-width: 520px) {
   .scene-lab-drag-hint { display: none; }
   .scene-lab-drag-bar { border-radius: var(--radius-lg); }
