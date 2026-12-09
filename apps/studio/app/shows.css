@@ -27,6 +27,9 @@
 .top-crumb { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; white-space: nowrap; font-size: 14px; }
 .top-crumb b { font-weight: 600; }
 .top-crumb code { font: 13px var(--font-mono); color: var(--ink); }
+.top-crumb .top-shot { display: inline-flex; min-width: 0; }
+.top-shot > span { overflow: hidden; text-overflow: ellipsis; color: var(--mute); }
+.top-crumb .top-shot > b { flex: none; max-width: none; font-weight: 600; } /* the shot name never truncates */
 .top-context { overflow: hidden; text-overflow: ellipsis; }
 .top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .top-file { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11.5px var(--font-mono); color: var(--mute); }
@@ -145,7 +148,9 @@
 .tone-ok { color: var(--status-approved); }
 .tone-stale { color: var(--stale); }
 
-/* Status and stale pills */
+/* Status and stale pills. On a surface (take bar, header, compare, tables): theme chip colours, status
+   tinted toward --ink so every state stays >= 4.5:1 in Paper and Graphite. Over a picture (card thumbs):
+   fixed light text on a dark backdrop in both themes. */
 .olf-pill {
   display: inline-flex;
   align-items: center;
@@ -155,17 +160,24 @@
   font-weight: 600;
   letter-spacing: 0;
   color: var(--dim);
-  background: rgb(12 14 18 / 0.76);
-  border: 1px solid rgb(var(--on) / 0.12);
+  background: var(--chip);
+  border: 1px solid var(--line-2);
+}
+.olf-pill.status-approved { color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); border-color: color-mix(in srgb, var(--status-approved) 45%, transparent); }
+.olf-pill.status-candidate { color: color-mix(in srgb, var(--status-candidate) 70%, var(--ink)); border-color: color-mix(in srgb, var(--status-candidate) 45%, transparent); }
+.olf-pill.status-rejected { color: color-mix(in srgb, var(--status-rejected) 70%, var(--ink)); border-color: color-mix(in srgb, var(--status-rejected) 45%, transparent); }
+.olf-pill.is-stale { color: color-mix(in srgb, var(--stale) 70%, var(--ink)); border-color: var(--stale-line); background: var(--stale-soft); }
+.olf-card-thumb .olf-pill {
+  --ink: #f4f5f7; --dim: #f4f5f7;
+  --status-approved: #6fbf98; --status-candidate: #8fa9d9; --status-rejected: #e07a6f; --stale: #d8a45c;
+  background: rgb(12 14 18 / 0.84);
+  border-color: rgb(255 255 255 / 0.16);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
 }
-.olf-pill.status-approved { color: var(--status-approved); border-color: rgb(61 202 160 / 0.45); }
-.olf-pill.status-candidate { color: var(--status-candidate); border-color: rgb(138 180 255 / 0.45); }
-.olf-pill.status-rejected { color: var(--status-rejected); border-color: rgb(240 113 103 / 0.45); }
-.olf-pill.is-stale { color: var(--stale); border-color: var(--stale-line); background: rgb(36 24 10 / 0.82); }
+.olf-card-thumb .olf-pill.is-stale { background: rgb(36 24 10 / 0.86); }
 .status-text { text-transform: capitalize; color: var(--mute); }
-.status-text.status-approved { color: var(--status-approved); }
+.status-text.status-approved { color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); }
 .status-text.status-candidate { color: var(--status-candidate); }
 .status-text.status-rejected { color: var(--status-rejected); }
 
@@ -450,8 +462,8 @@ img + .olf-pills-tag {
   padding: 1px 6px;
   border-radius: var(--pill);
   font: 10.5px var(--font-mono);
-  color: var(--ink);
-  background: rgb(12 14 18 / 0.8);
+  color: #f4f5f7; /* over the picture: light on dark in both themes */
+  background: rgb(12 14 18 / 0.84);
 }
 .olf-strip-item.chosen { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 .olf-strip-item.is-stale { border-color: var(--stale-line); }
@@ -952,7 +964,8 @@ img + .olf-pills-tag {
 .olf-cast-legend li { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); }
 .olf-cast-legend li img, .olf-cast-nosheet { flex: none; width: 34px; height: 34px; object-fit: cover; border-radius: 6px; background: var(--media); border: 1px solid var(--line); }
 .olf-cast-legend li b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.olf-cast-legend li code { margin-left: auto; color: var(--dim); }
+.olf-cast-slot { flex: none; margin-left: auto; font-size: 12px; color: var(--mute); white-space: nowrap; }
+.olf-cast-slot code { text-transform: uppercase; color: var(--dim); }
 .olf-cast-legend p { margin: 0; }
 .olf-pin-badge { display: inline-flex; align-items: center; gap: 6px; margin-left: 12px; vertical-align: 5px; padding: 3px 9px; border-radius: var(--pill); border: 1px solid var(--line-2); font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--dim); }
 /* The live camera move preview (Shot camera, the preset cards, a camerawork bible page). */
@@ -1081,6 +1094,11 @@ img + .olf-pills-tag {
 }
 @media (max-width: 600px) {
   .olf-compare { grid-template-columns: minmax(0, 1fr); }
+  /* The shot steps stay one row of three at phone width (no 2+1 orphan): compact cells, truncated state line. */
+  .olf-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .olf-step { gap: 6px; min-width: 0; padding: 8px; font-size: 13px; }
+  .olf-step-n { width: 20px; height: 20px; font-size: 11px; }
+  .olf-step > span:last-child > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 @media (max-width: 960px) {
   /* Give the open show its own full-width row under the Studio chrome once the rail collapses. */

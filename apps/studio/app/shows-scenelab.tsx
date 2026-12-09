@@ -3,7 +3,7 @@
 import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } from "react";
 import { PIN_SHAPES, type PinShape, aspectOf } from "../lib/pillframe";
 import { ANIMATED_MOVES, type OlfRoom, type OlfShotTry, type ShotMove } from "../lib/scenelab";
-import type { DragPin, SceneOptions, SceneViewer } from "../lib/scenelab-gl";
+import type { DragPin, FrameInfo, SceneOptions, SceneViewer } from "../lib/scenelab-gl";
 import { type Drawn, type OlfPlan, type OlfShow, durationSeconds, framingShort, price, takesOf } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
 import { MovePreview } from "./shows-camera-preview";
@@ -50,7 +50,8 @@ function dataUrl(blob: Blob): Promise<string> {
 
 /** One 3D view of a try (`SceneViewer`); three.js loads only here. `viewer` lets a screen play or
  * scrub the move. A new `staged` or `room` (an edit, a reload) builds the view again. With
- * `onDragPin`, a named pin drags on the floor (the main stage of an editable show). */
+ * `onDragPin`, a named pin drags on the floor (the main stage of an editable show). `onFrameInfo`
+ * hears how many named pins the shot camera sees, when that changes (a stable callback). */
 export function SceneView({
   room,
   staged,
@@ -61,6 +62,7 @@ export function SceneView({
   viewer: shared,
   label,
   onDragPin,
+  onFrameInfo,
 }: {
   room: OlfRoom;
   staged: OlfShotTry;
@@ -71,6 +73,7 @@ export function SceneView({
   viewer?: MutableRefObject<SceneViewer | null>;
   label: string;
   onDragPin?: DragPin;
+  onFrameInfo?: (info: FrameInfo) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const dragRef = useRef(onDragPin); // the newest callback, without building the view again
@@ -85,6 +88,7 @@ export function SceneView({
         if (!live || !canvas.current) return;
         const first = !viewer.current;
         viewer.current ||= new SceneViewer(canvas.current);
+        viewer.current.onFrameInfo = onFrameInfo ?? null; // before show(): its first draw counts
         viewer.current.show(room, staged, move, aspect, opts);
         viewer.current.onDragPin = onDragPin ? (...args) => dragRef.current?.(...args) : null;
         if (first && free) viewer.current.freeView(true);
@@ -117,17 +121,19 @@ export function SceneView({
 /**
  * The scene lab on the shot page (prototype screen A, COREPRODUC-722, -829). The empty stage leads
  * with **Auto-stage this shot**: `POST /olf/scene/build` runs the text model in Vinci, price first
- * (`dry_run`; $0 asks nothing, a price asks with Confirm). Below it, the person's own agent: **Copy
- * prompt** (notes are optional) and **drop the HTML file** it makes (or paste it anywhere, or choose
- * it). The file shows the scene to the person; Vinci reads only the scene description inside it
- * (JSON, `vinci_olf.scene_lab.parse`) and `scenelab-gl.ts` builds it in 3D under the shot's camera.
+ * (`dry_run`; $0 asks nothing, a price asks with Confirm). Folded below it (**Or use your own agent**,
+ * open on a copy, a failure or a dragged file), the person's own agent: **Copy prompt** (notes are
+ * optional) and **drop the HTML file** it makes (or paste it anywhere, even folded, or choose it).
+ * The file shows the scene to the person; Vinci reads only the scene description inside it (JSON,
+ * `vinci_olf.scene_lab.parse`) and `scenelab-gl.ts` builds it in 3D under the shot's camera.
  * Each answer is a try. With a try, the right column has one job, **Use as keyframe layout** (`POST
  * /olf/scene/use`), and the build steps wait behind **+ New try**; a try's warnings have **Auto-fix
  * issues** and **Copy fix prompt**. A named pin drags on the floor of the main view; the moves save
- * together as one new try (**Save as try N**) or **Reset**. The tools (Compare, the hand edits, the
- * scene room: `shows-scenelab-screens.tsx`,
- * COREPRODUC-723) and the camera fields show from the first try. A host's read-only sample shows the
- * scene and a Make a copy card, and no controls that cannot save.
+ * together as one new try (**Save as try N**) or **Reset**. When the shot camera sees no named pin,
+ * the view says **No pins in frame** with **Switch to Free view**. The tools (Compare, the hand
+ * edits, the scene room: `shows-scenelab-screens.tsx`, COREPRODUC-723) and the camera fields show
+ * from the first try. A host's read-only sample shows the scene and a Make a copy card, and no
+ * controls that cannot save.
  *
  * @param onUse Renders the frame (`draw`) and saves try `n` with it and its pin shape; the page
  *   reloads the show.
@@ -165,6 +171,10 @@ export function SceneLab({
   const [camOpen, setCamOpen] = useState(false); // Edit camera, before the first try
   const [over, setOver] = useState(false); // a file is dragged over the drop zone
   const [saving, setSaving] = useState(false); // a dropped answer is being saved
+  // The own-agent steps (Copy prompt, drop the HTML file) fold away behind Auto-stage; they open on a
+  // copy, a failed Auto-stage or answer, or a file dragged over the build card.
+  const [agentOpen, setAgentOpen] = useState(false);
+  const [frameInfo, setFrameInfo] = useState<FrameInfo | null>(null); // named pins in the shot camera's frame
   const pasteRoom = useRef<unknown>(undefined); // the room a paste anywhere saves into (the open build steps')
   const fileRef = useRef<HTMLInputElement>(null); // the drop zone's file input, for the keyboard button
   const [standin, setStandin] = useState<"pin" | "figure">("pin");
@@ -237,6 +247,7 @@ export function SceneLab({
     if (mode === "room") loadRoom().catch((err) => setError(message(err)));
     setError("");
     setCopied(null);
+    setAgentOpen(false);
     setAsk(null);
   }, [mode]);
   useEffect(() => setMoved(null), [pick, lab]); // another try, or a reload: the drags are gone
@@ -276,6 +287,7 @@ export function SceneLab({
       await navigator.clipboard.writeText(out.prompt || "");
       console.info("[shows] scene lab prompt copied", { target, chars: out.prompt?.length, notes: words.length, extra });
       setCopied(extra);
+      setAgentOpen(true); // the drop zone for the agent's file
     } catch (err) {
       console.warn("[shows] scene lab copy failed", { target, err });
       setError(message(err));
@@ -289,6 +301,7 @@ export function SceneLab({
     setRequest(words);
     setFromCurrent(true);
     setBuilding(true); // the drop zone waits for the fixed file
+    setAgentOpen(true);
     await copyPrompt({ base: staged.try, room: staged.room }, words);
   }
 
@@ -315,12 +328,14 @@ export function SceneLab({
       if (out.error) throw new Error(`The answer could not be used: ${out.error}`);
       console.info("[shows] scene lab auto-staged", { target, from, try: out.try, room_try: out.room_try });
       setCopied(null);
+      setAgentOpen(false);
       setBuilding(false);
       setRequest("");
       await saved(out);
     } catch (err) {
       console.warn("[shows] scene lab auto-stage failed", { target, from, err });
       setError(`${message(err)} You can also copy the prompt to your own agent.`);
+      setAgentOpen(true); // the own-agent fallback, ready
       if (from === "fix") setBuilding(true); // the agent steps, to fix it by hand
     } finally {
       setStaging("");
@@ -357,12 +372,14 @@ export function SceneLab({
       const out = await olf<{ try?: number; room_try?: number }>("/scene/paste", send("POST", { path: show.path, target, request: request.trim(), room, text }));
       console.info("[shows] scene lab answer saved", { target, from, try: out.try, room_try: out.room_try, chars: text.length });
       setCopied(null);
+      setAgentOpen(false);
       setBuilding(false);
       setRequest("");
       await saved(out);
     } catch (err) {
       console.warn("[shows] scene lab answer refused", { target, from, err });
       setError(message(err));
+      setAgentOpen(true); // the steps to try again
     } finally {
       setSaving(false);
     }
@@ -416,14 +433,20 @@ export function SceneLab({
     }
   }
 
-  /** The build steps: 1 · Copy prompt (notes optional), 2 · drop, paste or choose the HTML file the
-   * agent makes; it saves at once. `extra`: what it builds from (a try and its room); once copied, what the
-   * copied prompt builds from. */
+  /** The build steps: Auto-stage (notes optional) leads; the own agent's 1 · Copy prompt and 2 · drop,
+   * paste or choose the HTML file it makes fold behind "Or use your own agent" (⌘V still saves while
+   * they are closed). The answer saves at once. `extra`: what it builds from (a try and its room); once
+   * copied, what the copied prompt builds from. */
   const runBox = (extra: Record<string, unknown> = {}) => {
     const room = (copied ?? extra).room; // the room the answer saves into
     pasteRoom.current = room; // ⌘V anywhere saves into it too
     return (
-      <div className="scene-lab-steps">
+      <div
+        className="scene-lab-steps"
+        onDragEnter={(event) => {
+          if (event.dataTransfer.types.includes("Files")) setAgentOpen(true); // show the drop zone
+        }}
+      >
         <div className="olf-field scene-lab-auto">
           <details className="scene-lab-notes" open={mode !== "lab" || !!request || undefined}>
             <summary className="olf-small-text">{mode === "room" ? "What should the room be?" : mode === "compare" ? "What should change?" : "Add notes"} · optional</summary>
@@ -452,58 +475,58 @@ export function SceneLab({
           )}
           <span className="muted olf-small-text">Vinci stages it in 3D from the shot and your notes. It checks the price first.</span>
         </div>
-        <div className="scene-lab-or olf-small-text">
-          <span>or use your own agent</span>
-        </div>
-        <div className="olf-field">
-          <span className="olf-label">1 · Copy the prompt</span>
-          <button type="button" className="ghost" disabled={locked} onClick={() => void copyPrompt(extra)} data-testid="scene-lab-build">
-            {copied ? "Copied · copy again" : "Copy prompt for your agent"}
-          </button>
-          <span className="muted olf-small-text" data-testid={copied ? "scene-lab-copied" : undefined}>
-            {copied ? "Now paste it in your agent. " : "Paste it in Claude Code, ChatGPT or any chat. "}
-            It makes one HTML file: open it to see the scene in 3D.
-          </span>
-        </div>
-        <div className="olf-field">
-          <span className="olf-label">2 · Drop the HTML file it makes</span>
-          <label
-            className={`scene-lab-drop${over ? " is-over" : ""}`}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setOver(true);
-            }}
-            onDragLeave={() => setOver(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setOver(false);
-              const file = event.dataTransfer.files[0];
-              if (file) void file.text().then((text) => take(text, room, `drop ${file.name}`));
-              else void take(event.dataTransfer.getData("text/plain"), room, "drop text");
-            }}
-            data-testid="scene-lab-drop"
-          >
-            <b>{saving ? "Reading the file…" : "Drop the HTML file here"}</b>
-            <span className="muted olf-small-text">
-              or paste it anywhere (⌘V), or{" "}
-              <button type="button" className="olf-link" onClick={() => fileRef.current?.click()} data-testid="scene-lab-choose">
-                choose the file
-              </button>
+        <details className="olf-details scene-lab-agent" open={agentOpen} onToggle={(event) => setAgentOpen(event.currentTarget.open)} data-testid="scene-lab-agent">
+          <summary>Or use your own agent (Copy prompt / Drop HTML)</summary>
+          <div className="olf-field">
+            <span className="olf-label">1 · Copy the prompt</span>
+            <button type="button" className="ghost" disabled={locked} onClick={() => void copyPrompt(extra)} data-testid="scene-lab-build">
+              {copied ? "Copied · copy again" : "Copy prompt for your agent"}
+            </button>
+            <span className="muted olf-small-text" data-testid={copied ? "scene-lab-copied" : undefined}>
+              {copied ? "Now paste it in your agent. " : "Paste it in Claude Code, ChatGPT or any chat. "}
+              It makes one HTML file: open it to see the scene in 3D.
             </span>
-            <input
-              ref={fileRef}
-              type="file"
-              accept=".html,.htm,.json,text/html,application/json"
-              hidden
-              onChange={async (event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = ""; // the same file can be chosen again
-                if (file) await take(await file.text(), room, `file ${file.name}`);
+          </div>
+          <div className="olf-field">
+            <span className="olf-label">2 · Drop the HTML file it makes</span>
+            <label
+              className={`scene-lab-drop${over ? " is-over" : ""}`}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setOver(true);
               }}
-              data-testid="scene-lab-file"
-            />
-          </label>
-        </div>
+              onDragLeave={() => setOver(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setOver(false);
+                const file = event.dataTransfer.files[0];
+                if (file) void file.text().then((text) => take(text, room, `drop ${file.name}`));
+                else void take(event.dataTransfer.getData("text/plain"), room, "drop text");
+              }}
+              data-testid="scene-lab-drop"
+            >
+              <b>{saving ? "Reading the file…" : "Drop the HTML file here"}</b>
+              <span className="muted olf-small-text">
+                or paste it anywhere (⌘V), or{" "}
+                <button type="button" className="olf-link" onClick={() => fileRef.current?.click()} data-testid="scene-lab-choose">
+                  choose the file
+                </button>
+              </span>
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".html,.htm,.json,text/html,application/json"
+                hidden
+                onChange={async (event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = ""; // the same file can be chosen again
+                  if (file) await take(await file.text(), room, `file ${file.name}`);
+                }}
+                data-testid="scene-lab-file"
+              />
+            </label>
+          </div>
+        </details>
         {error ? (
           <p className="olf-error olf-small-text" data-testid="scene-lab-error">
             {error}
@@ -595,6 +618,8 @@ export function SceneLab({
     ["background", "Background people"],
     ["room", "Scene room"],
   ];
+  // Every named pin is outside the shot camera's frame: say so, with Free view one click away.
+  const offFrame = !free && !!staged?.cast.length && frameInfo?.inFrame === 0;
   const canPlay = !!staged && ((ANIMATED_MOVES as readonly string[]).includes(move.move || "") || typeof staged.camera.looks_at === "string" || staged.cast.some((person) => person.end));
   return (
     <section className="olf-panel scene-lab" data-testid="scene-lab">
@@ -612,9 +637,10 @@ export function SceneLab({
                 viewer={viewer}
                 label={`Try ${staged.try} in 3D`}
                 onDragPin={readOnly || locked ? undefined : dragPin}
+                onFrameInfo={setFrameInfo}
               />
               {toggles}
-              {readOnly || locked ? null : moved ? (
+              {moved && !readOnly && !locked ? (
                 <div className="scene-lab-drag-bar" role="status" data-testid="scene-lab-drag-bar">
                   <span>Moved {moved.who.join(", ")}</span>
                   <button
@@ -630,7 +656,14 @@ export function SceneLab({
                     Reset
                   </button>
                 </div>
-              ) : staged.cast.length ? (
+              ) : offFrame ? (
+                <div className="scene-lab-drag-bar scene-lab-off-frame" role="status" data-testid="scene-lab-off-frame">
+                  <span>No pins in frame</span>
+                  <button type="button" className="run olf-small" onClick={() => setFree(true)} data-testid="scene-lab-off-frame-free">
+                    Switch to Free view
+                  </button>
+                </div>
+              ) : staged.cast.length && !readOnly && !locked ? (
                 <span className="scene-lab-drag-hint olf-small-text" data-testid="scene-lab-drag-hint">
                   Drag any pin to reposition
                 </span>

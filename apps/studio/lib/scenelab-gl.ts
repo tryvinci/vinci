@@ -92,6 +92,8 @@ type Tag = { slot: string; name: string; height: number; pin: THREE.Object3D };
 export type Built = { scene: THREE.Scene; update: (t: number, camera?: THREE.Camera) => void; tags: Tag[]; people: { slot: string; pin: THREE.Object3D }[] };
 /** A pin dragged in the lab view: its slot, its new place on the floor, and true on release. */
 export type DragPin = (slot: string, pos: V3, done: boolean) => void;
+/** How many named pins the shot camera sees (any part inside its frustum), of all of them. */
+export type FrameInfo = { inFrame: number; total: number };
 
 /** Build the scene of a room and a staged shot once; `update` plays the move without building
  * anything again (the lab plays a shot at the screen's frame rate).
@@ -342,6 +344,10 @@ export class SceneViewer {
   /** Drag a named pin on the floor (the main stage, an editable show); null: no drag. */
   onDragPin: DragPin | null = null;
   private drag: { slot: string; pin: THREE.Object3D; floor: THREE.Plane; offset: THREE.Vector2; id: number } | null = null;
+  /** Told when the named pins in the shot camera's frame change (not each frame): the lab says why
+   * an empty shot camera looks blank. Null: nobody listens. */
+  onFrameInfo: ((info: FrameInfo) => void) | null = null;
+  private frameInfo = "";
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -492,12 +498,31 @@ export class SceneViewer {
     if (this.args) this.show(...this.args);
   }
 
+  /**
+   * Count the named pins with any part inside the shot camera's frustum (its world bounding box,
+   * at the shown time), whatever view is on screen, and tell `onFrameInfo` when the count changes.
+   */
+  private countInFrame(): void {
+    if (!this.onFrameInfo || !this.shot || !this.built) return;
+    this.shot.updateMatrixWorld(); // also sets matrixWorldInverse (a free view never renders it)
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.shot.projectionMatrix, this.shot.matrixWorldInverse));
+    const box = new THREE.Box3();
+    const total = this.built.people.length;
+    const inFrame = this.built.people.filter(({ pin }) => frustum.intersectsBox(box.setFromObject(pin))).length;
+    const key = `${inFrame}/${total}`;
+    if (key === this.frameInfo) return;
+    this.frameInfo = key;
+    console.info("[shows] scene lab pins in frame", { inFrame, total });
+    this.onFrameInfo({ inFrame, total });
+  }
+
   private draw(): void {
     const camera = this.free ?? this.shot;
     if (!camera || !this.built) return;
     const { clientWidth: w, clientHeight: h } = this.canvas;
     this.renderer.setSize(w, h, false);
     this.renderer.render(this.built.scene, camera);
+    this.countInFrame();
     // Each tag sits just over its pin's head, on screen, clamped inside the view and below the
     // top-left HUD pills (.scene-lab-tools) when their x ranges overlap (COREPRODUC-836).
     const parent = this.canvas.parentElement;

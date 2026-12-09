@@ -18,6 +18,47 @@ async function openStageCamera(shot: Locator): Promise<void> {
 }
 
 /**
+ * WCAG contrast ratio of an element's text against what is painted under it: its own background
+ * composited over its ancestors' (white at the root). A canvas parses every CSS colour form,
+ * including the `color(srgb …)` that `color-mix()` computes to.
+ */
+async function contrast(el: Locator): Promise<number> {
+  return el.evaluate((node) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (color: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const layers: number[][] = [];
+    for (let at: Element | null = node; at; at = at.parentElement) {
+      const bg = rgba(getComputedStyle(at).backgroundColor);
+      if (bg[3] > 0) layers.push(bg);
+      if (bg[3] >= 1) break;
+    }
+    const under = layers.reverse().reduce((base, [r, g, b, a]) => [r * a + base[0] * (1 - a), g * a + base[1] * (1 - a), b * a + base[2] * (1 - a)], [255, 255, 255]);
+    const fg = rgba(getComputedStyle(node).color);
+    const text = fg.slice(0, 3).map((v, i) => v * fg[3] + under[i] * (1 - fg[3]));
+    const lum = (c: number[]) =>
+      c.map((v) => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const [hi, lo] = [lum(text), lum(under)].sort((a, b) => b - a);
+    return (hi + 0.05) / (lo + 0.05);
+  });
+}
+
+/** Contrast of `el` in Paper (light) and Graphite (dark); the page is back on Paper after. */
+async function contrastBoth(el: Locator): Promise<{ light: number; dark: number }> {
+  const page = el.page();
+  const light = await contrast(el);
+  await page.evaluate(() => (document.documentElement.dataset.theme = "graphite"));
+  const dark = await contrast(el);
+  await page.evaluate(() => delete document.documentElement.dataset.theme);
+  return { light, dark };
+}
+
+/**
  * Shows (OLF movie engine), laid out as the Claude Design editor and keyframes first: open the
  * sample show, open a shot from the storyboard, draw and approve a keyframe at $0 in demo mode,
  * render video from it, check the bible page, then see takes go stale after a bible edit on disk.
@@ -92,6 +133,12 @@ test.describe("Shows (OLF movie engine)", () => {
     await shot.getByTestId("shot-step-keyframe").click();
     await expect(shot.getByTestId("shot-cast")).toContainText("form: winter · from episode");
     await expect(shot.getByTestId("shot-cast")).toContainText("outfit: night · from scene");
+    // Menus read as words (close_up -> "Close up"); the option values, and so the saves, stay OLF tokens.
+    await expect(shot.getByTestId("shot-framing").locator('option[value="close_up"]')).toHaveText("Close up");
+    await expect(shot.getByTestId("shot-angle").locator('option[value="eye_level"]')).toHaveText("Eye level");
+    // The crumb leads with the shot name; the full ID stays in its text and title.
+    await expect(page.locator(".top-crumb .top-shot")).toHaveText("e02/s03/sh014");
+    await expect(page.locator(".top-crumb .top-shot b")).toHaveText("sh014");
     await page.screenshot({ path: path.join(shots, "shows_shot_empty.png") });
 
     await shot.getByTestId("render-keyframe").click();
@@ -104,10 +151,18 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(details).toContainText("QA palette"); // does the render keep the forms' colors?
     await expect(details).not.toHaveAttribute("open");
     await expect(actions).toContainText("kf1");
+    // Status pills on a surface stay readable in both themes (bug fixed 2026-12-10: draft was dark on dark in Paper).
+    const draft = actions.locator(".olf-pill.status-draft");
+    await expect(draft).toHaveText("draft");
+    const draftContrast = await contrastBoth(draft);
+    expect(draftContrast.light, "draft pill contrast in light mode").toBeGreaterThanOrEqual(4.5);
+    expect(draftContrast.dark, "draft pill contrast in dark mode").toBeGreaterThanOrEqual(4.5);
     await expect(shot.getByTestId("shot-next-video")).toHaveCount(0); // no chosen keyframe yet
     await actions.getByRole("button", { name: "Approve" }).click(); // approving also chooses it
     await expect(shot.locator('[data-take="e02/s03/sh014/kf1"]')).toHaveClass(/chosen/);
     await expect(shot.getByTestId("shot-step-keyframe")).toContainText("kf1 chosen");
+    const approvedContrast = await contrastBoth(actions.locator(".olf-pill.status-approved"));
+    expect(Math.min(approvedContrast.light, approvedContrast.dark), "approved pill contrast").toBeGreaterThanOrEqual(4.5);
     await page.screenshot({ path: path.join(shots, "shows_shot_keyframe.png") });
     // No dead end: the bar's next step goes to Video.
     await shot.getByTestId("shot-next-video").click();
@@ -719,6 +774,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.getByTestId("shows-episode-list").getByRole("button", { name: "E03 · The Harbor" }).click();
     await page.locator('[data-testid="shot-card"][data-shot="e03/s01/sh010"]').click();
     await page.getByTestId("shot-step-keyframe").click();
+    await page.getByTestId("shot-cast-summary").click(); // Cast & props opens from its closed drawer
     await page.getByTestId("shot-cast").getByRole("button", { name: "Oren" }).click();
     await expect(entry).toHaveAttribute("data-entry", "char/oren");
     await expect(scope).toHaveValue("e03");
@@ -1016,7 +1072,8 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(shot.getByTestId("shot-camera")).toHaveCount(0);
     await shot.getByTestId("scene-lab-edit-camera").click(); // the camera fields on request
     await expect(shot.getByTestId("shot-camera")).toBeVisible();
-    // 1 · Copy prompt works in one click: no notes, the shot's own words say what to stage ($0).
+    // 1 · Copy prompt works in one click after opening the external-agent fold: no notes, the shot's own words say what to stage ($0).
+    await start.locator('[data-testid="scene-lab-agent"] > summary').click();
     await start.getByTestId("scene-lab-build").click();
     await expect(start.getByTestId("scene-lab-copied")).toBeVisible();
     const prompt = await page.evaluate(() => navigator.clipboard.readText());
@@ -1656,8 +1713,9 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     // The empty stage is the build card: the ring goes around it, and the guide card sits beside it.
     await ringOn(shot.getByTestId("scene-lab-empty"));
     await snap("shows_guide_06_stage");
-    // Copy the prompt to the agent (one click), then choose the HTML file it made: Vinci reads only its vinci-scene JSON.
+    // Copy the prompt to the agent (one click after opening the external-agent fold), then choose the HTML file it made: Vinci reads only its vinci-scene JSON.
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await shot.locator('[data-testid="scene-lab-agent"] > summary').click();
     await shot.getByTestId("scene-lab-build").click();
     await expect(shot.getByTestId("scene-lab-copied")).toBeVisible();
     const project = await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(sample)}`)).json();
@@ -1832,6 +1890,12 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(camera.getByTestId("shot-render")).toHaveCount(0); // Render lives in the Video step's render box
     await both("qa_shot_keyframe_camera_1440");
     await camera.locator("summary").click();
+    // Cast & props is a closed drawer that names who is in, so Dialogue sits higher (right under the description).
+    const castDetails = shot.getByTestId("shot-cast-details");
+    await expect(castDetails).not.toHaveAttribute("open");
+    await expect(castDetails.locator("summary")).toContainText("Cast & props · Mira Sol");
+    await expect(shot.getByTestId("shot-dialogue")).toBeVisible();
+    await both("qa_shot_keyframe_cast_closed_1440");
     // Keyframe step selects have accessible names.
     for (const id of ["shot-framing", "shot-angle", "shot-canvas"]) {
       const name = await shot.getByTestId(id).getAttribute("aria-label");
@@ -1957,6 +2021,13 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.getByTestId("shows-tab-storyboard").click();
     await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
     await checkTopAndOverflow("mobile shot keyframe");
+    // The three steps stay one row at 390px (no 2+1 orphan) and none of them overflows its cell.
+    const stepsRow = await shot.getByTestId("shot-steps").evaluate((nav) => {
+      const cells = [...nav.children] as HTMLElement[];
+      const tops = new Set(cells.map((el) => Math.round(el.getBoundingClientRect().top)));
+      return { count: cells.length, rows: tops.size, clipped: cells.some((el) => el.scrollWidth > el.clientWidth + 1) };
+    });
+    expect(stepsRow, "mobile shot steps on one row").toEqual({ count: 3, rows: 1, clipped: false });
     await both("qa_mobile_shot_keyframe_390"); // render box, preview and Camera & move stack in one column
     const backAndIdOk = await page.evaluate(() => {
       const back = document.querySelector<HTMLElement>('[data-testid="shot-back"]');

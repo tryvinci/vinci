@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
-import { type OlfData, type OlfEntry, type OlfShotDetail, type OlfShow, entryName, levelLabel } from "../lib/shows";
+import { type OlfData, type OlfEntry, type OlfShotDetail, type OlfShow, entryName, findEntry, levelLabel } from "../lib/shows";
 import { message, useOlfRoute } from "./shows-api";
 import { Field } from "./shows-parts";
 import "./shows-direction.css";
@@ -19,7 +19,8 @@ export type DialogueLine = { speaker: string; line: string; delivery?: string };
  * A shot's own direction, edited in place (COREPRODUC-831): its cast, its props and its dialogue
  * lines. Each edit is one `PATCH /olf/shot/direction` that names only the field it changes, so the
  * rest stay as they are. The engine refuses a cast that drops a speaker or a blocked person; its
- * words show under the field, and nothing is saved.
+ * words show under the field, and nothing is saved. Cast and props sit in a closed "Cast & props"
+ * drawer whose summary names who is in, so Dialogue stays near the top; a refused edit opens it.
  *
  * Args:
  *   show: The loaded show (the bible's characters and props).
@@ -54,11 +55,26 @@ export function ShotDirection({
   const resolved = (detail?.resolved || {}) as OlfData;
   const origins = detail?.origins;
   const cast = (resolved.characters || []) as OlfData[];
+  const props = ((resolved.props || []) as OlfData[]).map((prop) => String(prop.id));
   const lines = ((resolved.dialogue || []) as DialogueLine[]).map(({ speaker, line, delivery }) => ({ speaker, line, delivery: delivery || "" }));
   // One save at a time: a second edit before the reload would build on the old values.
   const [saving, setSaving] = useState<keyof DirectionFields | null>(null);
   const [error, setError] = useState<{ field: keyof DirectionFields; text: string } | null>(null);
-  useEffect(() => setError(null), [id]);
+  // Cast & props sit in a drawer so Dialogue stays near the top. Each shot opens with it closed; the state is
+  // ours, so a chip toggle or the reload after a save never shuts it, and a refused cast or props edit opens it.
+  const [castOpen, setCastOpen] = useState(false);
+  useEffect(() => {
+    setError(null);
+    setCastOpen(false);
+  }, [id]);
+  const castError = error?.field === "characters" || error?.field === "props";
+  useEffect(() => {
+    if (castError) setCastOpen(true);
+  }, [castError]);
+  const castNames = [...cast.map((char) => String(char.id)), ...props].map((entry) => entryName(findEntry(show, entry), entry));
+  const custom = origins?.characters === "shot" || origins?.props === "shot";
+  const castSummary = `Cast & props · ${castNames.join(", ") || "None"}${custom ? " · custom" : ""}`;
+  const hasCast = Boolean(show.bible.character?.length || cast.length || show.bible.prop?.length || props.length);
 
   async function save(fields: DirectionFields) {
     const field = Object.keys(fields)[0] as keyof DirectionFields;
@@ -85,56 +101,63 @@ export function ShotDirection({
 
   return (
     <>
-      <ListToggle
-        label="Characters"
-        noun="cast"
-        entries={show.bible.character || []}
-        active={cast.map((char) => String(char.id))}
-        custom={origins?.characters === "shot"}
-        disabled={!editable || Boolean(saving)}
-        busy={saving === "characters"}
-        testId="shot-cast"
-        onSet={(ids) => void save({ characters: ids })}
-      >
-        {/* Each character in the shot: its bible entry, the form and outfit it resolves to, its blocking. */}
-        {cast.map((char) => (
-          <div key={char.id} className="olf-box olf-cast" data-testid="shot-cast">
-            <div className="olf-cast-line">
-              <button type="button" className="olf-link" onClick={() => onOpenEntry(char.id)}>
-                {char.name || char.id}
-              </button>
-              <code>{char.id}</code>
-            </div>
-            <div className="olf-chips">
-              {char.form ? (
-                <span className="chip">
-                  form: <b>{char.form.name}</b> · {levelLabel(origins?.forms?.[char.id])}
-                </span>
-              ) : null}
-              {char.outfit ? (
-                <span className="chip">
-                  outfit: <b>{char.outfit.name}</b> · {levelLabel(origins?.outfits?.[char.id])}
-                </span>
-              ) : null}
-            </div>
-            {!hideBlocking && resolved.blocking?.[char.id] ? <p className="olf-small-text">{resolved.blocking[char.id]}</p> : null}
-          </div>
-        ))}
-        {errorFor("characters")}
-      </ListToggle>
-      <ListToggle
-        label="Props"
-        noun="props"
-        entries={show.bible.prop || []}
-        active={((resolved.props || []) as OlfData[]).map((prop) => String(prop.id))}
-        custom={origins?.props === "shot"}
-        disabled={!editable || Boolean(saving)}
-        busy={saving === "props"}
-        testId="shot-props"
-        onSet={(ids) => void save({ props: ids })}
-      >
-        {errorFor("props")}
-      </ListToggle>
+      {hasCast ? (
+        <details className="olf-details olf-dir-details" open={castOpen} onToggle={(event) => setCastOpen(event.currentTarget.open)} data-testid="shot-cast-details">
+          <summary title={castSummary} data-testid="shot-cast-summary">
+            {castSummary}
+          </summary>
+          <ListToggle
+            label="Characters"
+            noun="cast"
+            entries={show.bible.character || []}
+            active={cast.map((char) => String(char.id))}
+            custom={origins?.characters === "shot"}
+            disabled={!editable || Boolean(saving)}
+            busy={saving === "characters"}
+            testId="shot-cast"
+            onSet={(ids) => void save({ characters: ids })}
+          >
+            {/* Each character in the shot: its bible entry, the form and outfit it resolves to, its blocking. */}
+            {cast.map((char) => (
+              <div key={char.id} className="olf-box olf-cast" data-testid="shot-cast">
+                <div className="olf-cast-line">
+                  <button type="button" className="olf-link" onClick={() => onOpenEntry(char.id)}>
+                    {char.name || char.id}
+                  </button>
+                  <code>{char.id}</code>
+                </div>
+                <div className="olf-chips">
+                  {char.form ? (
+                    <span className="chip">
+                      form: <b>{char.form.name}</b> · {levelLabel(origins?.forms?.[char.id])}
+                    </span>
+                  ) : null}
+                  {char.outfit ? (
+                    <span className="chip">
+                      outfit: <b>{char.outfit.name}</b> · {levelLabel(origins?.outfits?.[char.id])}
+                    </span>
+                  ) : null}
+                </div>
+                {!hideBlocking && resolved.blocking?.[char.id] ? <p className="olf-small-text">{resolved.blocking[char.id]}</p> : null}
+              </div>
+            ))}
+            {errorFor("characters")}
+          </ListToggle>
+          <ListToggle
+            label="Props"
+            noun="props"
+            entries={show.bible.prop || []}
+            active={props}
+            custom={origins?.props === "shot"}
+            disabled={!editable || Boolean(saving)}
+            busy={saving === "props"}
+            testId="shot-props"
+            onSet={(ids) => void save({ props: ids })}
+          >
+            {errorFor("props")}
+          </ListToggle>
+        </details>
+      ) : null}
       <DialogueEditor
         show={show}
         lines={lines}
