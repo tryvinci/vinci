@@ -1512,3 +1512,23 @@ def test_a_retry_reuses_the_ids_a_moved_record_chose(
     assert client.get("/olf/project", params={"path": path}).json()["takes"]  # the next retry
     assert _takes(path) == ["kf1.yaml", "kf2.yaml"]
     assert engine.store.get_run(waiting)["olf"]["takes"] == [f"{SHOT}/kf2"]
+
+
+def test_script_body_keeps_copy_on_the_wire_without_a_shadow_warning(client: TestClient) -> None:
+    """COREPRODUC-834: a ``copy`` field shadowed ``BaseModel.copy`` and warned at every daemon start.
+    The field is ``copy_prompt`` now, still ``copy`` in JSON and in /openapi.json."""
+    import subprocess
+    import sys
+
+    from vinci_daemon.olf_routes import ScriptBody
+
+    started = subprocess.run(
+        [sys.executable, "-W", "error::UserWarning", "-c", "import vinci_daemon.olf_routes"],
+        capture_output=True,
+        text=True,
+    )
+    assert started.returncode == 0, started.stderr
+    assert ScriptBody.model_validate({"copy": True}).copy_prompt is True
+    assert ScriptBody().model_dump(by_alias=True)["copy"] is False
+    schema = client.get("/openapi.json").json()["components"]["schemas"]["ScriptBody"]
+    assert "copy" in schema["properties"] and "copy_prompt" not in schema["properties"]

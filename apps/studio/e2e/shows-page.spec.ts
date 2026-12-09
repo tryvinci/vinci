@@ -1229,6 +1229,40 @@ test.describe("Shows (OLF movie engine)", () => {
     expect(errors).toEqual([]);
   });
 
+  test("hosted preset badge: an engine move says Local only on a host (COREPRODUC-834)", async ({ page }) => {
+    // A host serves no /olf/previs and refuses engine moves, so "$0 engine" would mislead there.
+    await page.route("**/vinci-api/openapi.json", async (route) => {
+      const body = (await (await route.fetch()).json()) as { paths: Record<string, unknown> };
+      delete body.paths["/olf/previs"];
+      return route.fulfill({ json: body });
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
+      localStorage.removeItem("vinci-shows-recent-v1");
+    });
+    await page.goto("/");
+    const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
+    rmSync(sample, { recursive: true, force: true });
+    cpSync(SAMPLE, sample, { recursive: true });
+    await page.locator('nav button[aria-label="Shows"]').click();
+    await page.getByTestId("shows-open-sample").click();
+    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    const shot = page.getByTestId("shot-page");
+    await openStageCamera(shot);
+    await shot.getByTestId("shot-camerawork-browse").click();
+    const picker = page.getByTestId("camerawork-picker");
+    const badge = picker.locator('[data-value="anime/tu-to-eyes"]').getByTestId("camerawork-card-badge");
+    await expect(badge).toHaveText("Local only");
+    await expect(badge).not.toHaveClass(/is-engine/); // muted, not the teal $0 badge
+    await expect(badge).toHaveAttribute("title", /local Studio/);
+    await expect(picker.locator('[data-value="anime/reaction-cu"]').getByTestId("camerawork-card-badge")).toHaveText("Model");
+    for (const theme of ["paper", "graphite"]) {
+      await page.evaluate((t) => (t === "graphite" ? (document.documentElement.dataset.theme = t) : delete document.documentElement.dataset.theme), theme);
+      await picker.screenshot({ path: path.join(shots, `preset_badge_hosted_${theme === "graphite" ? "dark" : "light"}.png`) });
+    }
+  });
+
   test("export a show as .volf, then import it as a new show (COREPRODUC-699)", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");

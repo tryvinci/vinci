@@ -1,9 +1,13 @@
 import { defineConfig } from "@playwright/test";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const here = __dirname;
 const oss = path.resolve(here, "../..");
-const artifacts = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
+// Cursor Cloud keeps artifacts in /opt/cursor; elsewhere (a Mac) that mkdir fails with EACCES, so
+// use test-results here. Set in the env so the specs' screenshot paths follow (COREPRODUC-834).
+process.env.PLAYWRIGHT_ARTIFACTS ||= existsSync("/opt/cursor") ? "/opt/cursor/artifacts/playwright" : path.join(here, "test-results");
+const artifacts = process.env.PLAYWRIGHT_ARTIFACTS;
 
 export default defineConfig({
   testDir: "./e2e",

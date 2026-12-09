@@ -25,6 +25,7 @@ coverage/
 next.config.js
 apps/studio/.next/
 apps/studio/out/
+apps/studio/test-results/
 deploy/cloudflare/.deploy-state.json
 deploy/cloudflare/.deploy-state.json.fixture
 apps/cli/dist/
