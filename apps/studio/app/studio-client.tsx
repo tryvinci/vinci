@@ -1374,6 +1374,21 @@ export function StudioClient() {
         setTemplates(tplBody.templates || []);
         setAdaptPresets(presetBody.presets || []);
       };
+      const askedProject = projectFromSearch(topWindow().location.search);
+      let lastProject = "";
+      try {
+        lastProject = localStorage.getItem(LAST_PROJECT_KEY) || "";
+      } catch {
+        /* no storage: the default project */
+      }
+      const wantedProject = askedProject || lastProject;
+      // On a non-loopback hosted origin already known to serve /bootstrap, start /bootstrap in
+      // parallel with /routes at t=0 so repeat hosted loads pay 1 HTTP hop instead of 2-3.
+      const isLoopback = typeof window !== "undefined" && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname);
+      const eagerBootstrapAsk =
+        hostedBefore && !isLoopback
+          ? watch401(api<BootBundle>(`/bootstrap${wantedProject ? `?project=${encodeURIComponent(wantedProject)}` : ""}`))
+          : null;
       /**
        * Boot from one `GET /bootstrap` (COREPRODUC-842) when the backend lists it: the doctor, the
        * catalog, the projects, the picked project's board and its feeds in one round trip. A 404 (a
@@ -1381,29 +1396,28 @@ export function StudioClient() {
        * parallel calls below. The local daemon lists it only with VINCI_STUDIO_BOOTSTRAP=1, so the
        * e2e specs, which intercept /doctor, /models and /runs, keep the parallel path.
        *
+       * Args:
+       *   skipInit: True on hosted origins (no /library route), where /init is a no-op.
+       *
        * Returns:
        *   True when the Studio booted from it, or when the session ended (401).
        */
-      const bootFromBundle = async (): Promise<boolean> => {
-        const asked = projectFromSearch(topWindow().location.search);
-        let last = "";
-        try {
-          last = localStorage.getItem(LAST_PROJECT_KEY) || "";
-        } catch {
-          /* no storage: the default project */
-        }
-        const wanted = asked || last;
+      const bootFromBundle = async (skipInit: boolean, useEager = false): Promise<boolean> => {
         let data: BootBundle;
         try {
-          if (!hostedBefore) await askInit(); // /doctor must show the mode a local /init sets
-          data = await watch401(api<BootBundle>(`/bootstrap${wanted ? `?project=${encodeURIComponent(wanted)}` : ""}`));
+          if (useEager && eagerBootstrapAsk) {
+            data = await eagerBootstrapAsk;
+          } else {
+            if (!hostedBefore && !skipInit) await askInit(); // /doctor must show the mode a local /init sets
+            data = await watch401(api<BootBundle>(`/bootstrap${wantedProject ? `?project=${encodeURIComponent(wantedProject)}` : ""}`));
+          }
         } catch (err) {
           if (authEnded) return true; // watch401 already showed the sign-in prompt
           console.warn("[studio] /bootstrap failed; parallel boot", { detail: plainError(err) });
           return false;
         }
         // The Studio's own pick (URL, then last opened, then default) must be the project the server loaded.
-        const picked = pickProject(data.projects || [], asked, last);
+        const picked = pickProject(data.projects || [], askedProject, lastProject);
         if ((picked?.id ?? null) !== (data.picked_project ?? null)) {
           console.info("[studio] /bootstrap loaded another project; parallel boot", { picked: picked?.id, loaded: data.picked_project });
           return false;
@@ -1428,9 +1442,33 @@ export function StudioClient() {
           assets: [...(data.assets || [])].reverse(),
         });
         console.info("[studio] booted from /bootstrap", { project: data.picked_project, runs: data.runs?.length, assets: data.assets?.length });
+        // Cold /bootstrap skips waiting on Clerk REST and live provider model lists; silently
+        // pull them in the background once the Studio is already painted.
+        if (doc.host && !doc.host.user) {
+          void api<Doctor>("/doctor")
+            .then((fresh) => {
+              if (fresh.host?.user) setDoctor(fresh);
+            })
+            .catch(() => {});
+        }
+        const hasOwnLive = Object.entries(doc.providers || {}).some(
+          ([k, p]) => p.available && (k === "wavespeed" || k === "mcp_magnific" || k === "mcp_higgsfield"),
+        );
+        if (doc.host && hasOwnLive) {
+          void api<{ models: Model[] }>("/models")
+            .then((body) => {
+              if (body.models?.length) setModels(body.models);
+            })
+            .catch(() => {});
+        }
         return true;
       };
-      if ((await pathsAsk).has("/bootstrap") && (await bootFromBundle())) return;
+      if (eagerBootstrapAsk) {
+        if (await bootFromBundle(true, true)) return;
+      } else {
+        const paths = await pathsAsk;
+        if (paths.has("/bootstrap") && (await bootFromBundle(!paths.has("/library")))) return;
+      }
       // /init and the catalog requests start together (before 2026-12-15 each one waited a round trip
       // for /init). /doctor waits for /init, so the demo or live mode /init sets is in its answer.
       const initAsk = askInit();
