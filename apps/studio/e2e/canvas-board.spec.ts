@@ -38,7 +38,8 @@ async function openCanvas(page: Page) {
   const booted = page.waitForResponse((res) => res.url().split("?")[0].endsWith("/vinci-api/runs") && res.request().method() === "GET");
   await page.goto("/");
   await expect(page.locator("nav")).toBeVisible();
-  await page.getByRole("button", { name: "Canvas" }).click();
+  // The rail button by its exact name: Home template cards that open the canvas also say "Canvas".
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
   await expect(page.locator(".graph")).toBeVisible();
   await expect(page.getByTestId("edge-tools")).toBeVisible();
   await expect(page.getByTestId("canvas-pages")).toBeVisible();

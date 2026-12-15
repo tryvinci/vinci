@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ImageFeedItem } from "../lib/image-page";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 /** A feed card as the viewer reads it. Video cards also carry a length. */
 export type ViewerItem = ImageFeedItem & { duration?: string };
@@ -56,6 +57,7 @@ export function MediaViewer({
   onClose: () => void;
 }) {
   const video = item.mediaKind === "video";
+  const src = assetMediaSrc(item.assetId); // the host's direct file when it gave one; `url` stays for Download
   const [size, setSize] = useState("");
   const [wide, setWide] = useState(false); // the panel is hidden
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -122,11 +124,11 @@ export function MediaViewer({
   return createPortal(
     <div ref={rootRef} className={"media-viewer" + (wide ? " wide" : "")} role="dialog" aria-modal="true" aria-label={video ? "Video" : "Image"} data-testid="media-viewer">
       <div className="media-viewer-stage">
-        {video ? null : <div className="media-viewer-glow" style={{ backgroundImage: `url("${url}")` }} aria-hidden="true" />}
+        {video ? null : <div className="media-viewer-glow" style={{ backgroundImage: `url("${src}")` }} aria-hidden="true" />}
         {video ? (
           <video
-            key={url}
-            src={url}
+            key={src}
+            src={src}
             poster={poster}
             controls
             autoPlay
@@ -136,8 +138,8 @@ export function MediaViewer({
           />
         ) : (
           <img
-            key={url}
-            src={url}
+            key={src}
+            src={src}
             alt={item.prompt || "Generated image"}
             onLoad={(ev) => setSize(`${ev.currentTarget.naturalWidth}×${ev.currentTarget.naturalHeight}`)}
           />

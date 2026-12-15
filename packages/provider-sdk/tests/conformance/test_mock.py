@@ -210,3 +210,17 @@ def test_secrets_never_hit_jobs_receipts_or_logs(tmp_path: Path, caplog) -> None
         extra_values=[SECRET],
     )
     assert SECRET not in str(mcp_payload)
+
+
+def test_mock_png_swatch_is_drawn_on_first_use() -> None:
+    """Importing the SDK draws no picture (it cost ~290 ms of every daemon start, 2026-12-15)."""
+    import subprocess
+    import sys
+
+    code = (
+        "import vinci_provider_sdk, vinci_provider_sdk.mock as m;"
+        "assert m._png_swatch.cache_info().currsize == 0, 'drawn at import';"
+        "assert m.PNG_SWATCH is m.PNG_1X1 == m.png_scene('mock');"
+        "assert m._png_swatch.cache_info().currsize == 1"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

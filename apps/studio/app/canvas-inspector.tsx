@@ -20,6 +20,7 @@ import {
 import type { GraphNode } from "../lib/canvas-graph";
 import type { LibraryItem } from "../lib/library";
 import { PromptMention } from "./prompt-mention";
+import { assetMediaSrc } from "../lib/asset-urls";
 import { RefThumb } from "./ui/ref-thumb";
 
 type Asset = { id: string; mime?: string };
@@ -141,7 +142,7 @@ export function CanvasInspector({
                   {slot ? (
                     <RefThumb
                       className="insp-ref-thumb"
-                      src={`${apiBase}/assets/${slot.assetId}/file`}
+                      src={assetMediaSrc(slot.assetId, apiBase)}
                       video={Boolean(asset?.mime?.startsWith("video/"))}
                       onRemove={() => onRemoveRef(slot.assetId)}
                     />

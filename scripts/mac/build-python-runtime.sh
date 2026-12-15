@@ -40,5 +40,9 @@ while IFS= read -r rel; do
   rm -rf "$ROOT/$rel/build"
   "$PY" -m pip install --no-compile --no-deps --no-build-isolation "$ROOT/$rel"
 done < <(grep -E '^-e ' "$ROOT/scripts/mac/python-bundle-requirements.in" | sed 's/^-e //')
+# Precompile bytecode once here: the app runs with PYTHONDONTWRITEBYTECODE=1 (it must never write
+# into the signed bundle), so without .pyc files every daemon start compiled every module again.
+# unchecked-hash: Python never re-checks or rewrites them. -s keeps the build path out of them.
+"$PY" -m compileall -q -j 0 -x '/tests?/' -s "$PREFIX" --invalidation-mode unchecked-hash "$PREFIX/lib"
 "$PY" -c "import vinci_daemon.app, vinci_media.ops"
 echo "python runtime staged at $PREFIX"

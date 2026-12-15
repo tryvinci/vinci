@@ -1544,7 +1544,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.screenshot({ path: path.join(shots, "shows_issues.png") });
 
     // A daemon without vinci-olf lists no /olf routes: the page says so instead of failing.
-    await page.route("**/vinci-api/openapi.json", (route) => route.fulfill({ json: { paths: {} } }));
+    await page.route(/\/vinci-api\/(routes|openapi\.json)$/, (route) => route.fulfill({ json: { paths: {} } }));
     await page.reload();
     await page.locator('nav button[aria-label="Shows"]').click();
     await expect(page.getByTestId("shows-off")).toBeVisible();

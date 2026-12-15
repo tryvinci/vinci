@@ -23,7 +23,7 @@ EDITABLE := \
 	-e packages/harness \
 	-e apps/daemon
 
-.PHONY: install test conformance lint proprietary-scan secret-scan skills-validate demo clone-smoke github studio require-python selfhost-dry-run free-gate
+.PHONY: install build-studio test conformance lint proprietary-scan secret-scan skills-validate demo clone-smoke github studio require-python selfhost-dry-run free-gate
 
 free-gate:
 	chmod +x scripts/run-free-gate.sh && ./scripts/run-free-gate.sh
@@ -54,6 +54,15 @@ install: require-python
 	npm install
 	npm run typecheck --workspaces --if-present
 	npm run build --workspace @tryvinci/cli --if-present
+	@if [ "$(SKIP_STUDIO_BUILD)" = 1 ] || [ "$(CI)" = true ]; then \
+		echo "make install: Studio build skipped (CI or SKIP_STUDIO_BUILD=1); vinci studio runs next dev"; \
+	else $(MAKE) build-studio; fi
+
+# `next build` (~20 s) writes apps/studio/.next/BUILD_ID: `vinci studio` then runs `next start`
+# (first page ~0.6 s) instead of `next dev` (3.5-10 s). Rerun after Studio edits; a build older
+# than the Studio sources falls back to `next dev`. CI skips it: no CI test uses a built Studio.
+build-studio:
+	npm run build --workspace @tryvinci/studio
 
 test:
 	$(PYTEST) -q packages tests

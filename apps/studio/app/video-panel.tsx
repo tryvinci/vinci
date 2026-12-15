@@ -18,11 +18,10 @@ import {
   type VideoModel,
   type VideoRefMode,
 } from "../lib/video-page";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 type Menu = "mention" | null;
 type VideoTab = (typeof VIDEO_TABS)[number];
-
-const FILE = "/vinci-api/assets";
 
 /** A file on its way up: the slot it fills and a local preview URL. */
 export type PendingRef = { label: string; kind: "image" | "video" | "audio"; url: string };
@@ -501,7 +500,7 @@ function RefChip({
   label: string;
   onRemove: () => void;
 }) {
-  const src = `${FILE}/${encodeURIComponent(id)}/file`;
+  const src = assetMediaSrc(id);
   return (
     <div className="video-ref" data-testid={`video-ref-${label.toLowerCase()}`} onClick={(ev) => ev.stopPropagation()}>
       {kind === "video" ? <video src={src} muted /> : kind === "image" ? <img src={src} alt="" /> : <span>♪</span>}

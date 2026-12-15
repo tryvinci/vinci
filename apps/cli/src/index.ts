@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, networkInterfaces } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,7 +32,7 @@ Usage:
   vinci find <query>
   vinci sheets sync
   vinci mcp print-config
-  vinci studio [--lan] [--host HOST] [--port PORT] [--html] [--no-open]
+  vinci studio [--lan] [--host HOST] [--port PORT] [--html] [--no-open] [--dev]
   vinci stop [--force]   (stop the daemon and Studio that vinci started; --force also kills a busy daemon)
   vinci olf validate|resolve <shot>|status|render <shot>|review <take>|select <shot> [-C PROJECT]   (OLF movie engine)
 `);
@@ -268,7 +268,10 @@ async function main(): Promise<void> {
  * deprecated daemon HTML page at /studio (with a warning naming the fix).
  *
  * Args (argv flags): --lan binds 0.0.0.0 and prints LAN URLs; --no-open skips the browser;
- * --html forces the HTML page; --port / --host override the daemon address.
+ * --html forces the HTML page; --port / --host override the daemon address; --dev (or
+ * VINCI_STUDIO_DEV=1) runs `next dev` even when a built Studio exists.
+ *
+ * The daemon and the Studio start at the same time: the Studio only needs the daemon URL.
  */
 async function runStudio(argv: string[]): Promise<void> {
   const lan = argv.includes("--lan");
@@ -278,14 +281,32 @@ async function runStudio(argv: string[]): Promise<void> {
   const host = lan ? "0.0.0.0" : flag(argv, "--host") || "127.0.0.1";
   const openHost = host === "0.0.0.0" ? "127.0.0.1" : host;
   const base = process.env.VINCI_DAEMON_URL || `http://${openHost}:${port}`;
-  await ensureDaemon({ host, port, url: base });
+  let spawnedStudioPid: number | undefined;
+  const studioAsk = htmlOnly
+    ? Promise.resolve(false)
+    : ensureStudioTs(base, STUDIO_PORT, argv.includes("--dev"), host, (pid) => {
+        spawnedStudioPid = pid;
+      });
+  const [daemonResult, studioResult] = await Promise.allSettled([
+    ensureDaemon({ host, port, url: base }),
+    studioAsk,
+  ]);
+  if (daemonResult.status === "rejected") {
+    // Clean up a Studio process we just spawned if the daemon failed to start.
+    if (spawnedStudioPid) {
+      signal(spawnedStudioPid, "SIGTERM");
+      try {
+        rmSync(join(RUN_DIR, "studio.json"), { force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    throw daemonResult.reason;
+  }
+  const tsUp = studioResult.status === "fulfilled" ? studioResult.value : false;
   const htmlUrl = `${base.replace(/\/$/, "")}/studio`;
   const tsUrl = `http://${openHost}:${STUDIO_PORT}`;
-  let studioUrl = htmlUrl;
-  if (!htmlOnly) {
-    const tsUp = await ensureStudioTs(base, STUDIO_PORT);
-    if (tsUp) studioUrl = tsUrl;
-  }
+  const studioUrl = tsUp ? tsUrl : htmlUrl;
   console.log(`Vinci Studio → ${studioUrl}`);
   console.log(`Vinci Studio (HTML, deprecated) → ${htmlUrl}`);
   if (studioUrl === htmlUrl) {
@@ -309,14 +330,55 @@ async function runStudio(argv: string[]): Promise<void> {
   openBrowser(studioUrl);
 }
 
-async function ensureStudioTs(daemonUrl: string, port: string): Promise<boolean> {
-  const tsUrl = `http://127.0.0.1:${port}`;
+/**
+ * Start the TypeScript Studio on `port` unless it already answers.
+ *
+ * A built Studio starts in well under a second; `next dev` compiles the first page (many
+ * seconds). So this runs, first match wins: the standalone bundle (`dist/studio-bundle/server.js`,
+ * from scripts/mac/prepare-studio-bundle.sh), then `next start` (apps/studio/.next/BUILD_ID from
+ * `next build`, e.g. `make build-studio`), then `next dev --turbopack` (VINCI_STUDIO_NO_TURBOPACK=1:
+ * webpack). A build is used only when it is newer than every Studio source
+ * file, so a pull or an edit never serves an old Studio. Each proxies /vinci-api to `daemonUrl`.
+ *
+ * Args:
+ *   daemonUrl: the daemon base URL the Studio proxies to.
+ *   port: the Studio port.
+ *   dev: run `next dev` even when a built Studio exists (also VINCI_STUDIO_DEV=1).
+ *
+ * Returns: whether the Studio answers within ~8 s.
+ */
+async function ensureStudioTs(
+  daemonUrl: string,
+  port: string,
+  dev: boolean,
+  bindHost = "127.0.0.1",
+  onSpawn?: (pid: number | undefined) => void,
+): Promise<boolean> {
+  const probeHost = bindHost === "0.0.0.0" ? "127.0.0.1" : bindHost;
+  const tsUrl = `http://${probeHost}:${port}`;
   if (await pageUp(tsUrl)) return true;
   const here = dirname(fileURLToPath(import.meta.url));
   const studioDir = resolve(here, "../../studio");
-  if (!existsSync(resolve(studioDir, "package.json"))) return false;
-  const child = spawn("npx", ["next", "dev", "-p", port], {
-    cwd: studioDir,
+  const bundleJs = resolve(here, "../../../dist/studio-bundle/server.js");
+  const useDev = dev || process.env.VINCI_STUDIO_DEV === "1";
+  const source = useDev ? 0 : newestMtime(studioDir);
+  const fresh = (built: string) => !useDev && existsSync(built) && statSync(built).mtimeMs > source;
+  let launch: [cmd: string, args: string[], cwd: string, mode: string] | undefined;
+  if (fresh(bundleJs)) {
+    launch = [process.execPath, [bundleJs], dirname(bundleJs), "bundle"];
+  } else if (existsSync(resolve(studioDir, "package.json"))) {
+    const mode = fresh(resolve(studioDir, ".next/BUILD_ID")) ? "start" : "dev";
+    // Turbopack dev (COREPRODUC-848, measured 2026-12-15, Next 15.5.24, M-series Mac): spawn to
+    // first GET / 200 in 3.5-3.7 s vs 4.8-10.6 s for webpack; clean compile, all /_next chunks 200,
+    // /vinci-api rewrite works. VINCI_STUDIO_NO_TURBOPACK=1 falls back to webpack.
+    const turbo = mode === "dev" && process.env.VINCI_STUDIO_NO_TURBOPACK !== "1" ? ["--turbopack"] : [];
+    launch = ["npx", ["next", mode, ...turbo, "-p", port, "-H", bindHost], studioDir, `next ${mode}${turbo.length ? " --turbopack" : ""}`];
+  }
+  if (!launch) return false;
+  const [cmd, args, cwd, mode] = launch;
+  console.log(`vinci: starting the Studio (${mode}${mode.startsWith("next dev") ? "; make build-studio starts it in under a second" : "; --dev for next dev"})`);
+  const child = spawn(cmd, args, {
+    cwd,
     detached: true,
     stdio: "ignore",
     env: {
@@ -324,15 +386,42 @@ async function ensureStudioTs(daemonUrl: string, port: string): Promise<boolean>
       VINCI_DAEMON_URL: daemonUrl,
       VINCI_STUDIO_USE_REWRITE: "1",
       PORT: port,
+      // Bind loopback by default; 0.0.0.0 only with --lan / --host 0.0.0.0 so the /vinci-api
+      // proxy never exposes the local daemon to the LAN unexpectedly.
+      HOSTNAME: bindHost,
     },
   });
   child.unref();
+  onSpawn?.(child.pid);
   remember("studio", child.pid, tsUrl);
-  for (let i = 0; i < 40; i++) {
-    await delay(200);
+  for (let i = 0; i < 320; i++) {
+    await delay(25);
     if (await pageUp(tsUrl)) return true;
   }
   return false;
+}
+
+/**
+ * The newest modification time (ms) under `dir`, skipping build output and dependencies.
+ *
+ * Returns: 0 when `dir` is missing; Infinity on a read error (then no build counts as fresh).
+ */
+function newestMtime(dir: string, includeSelf = false): number {
+  // Build output, dependencies, and files Next.js or tsc rewrite on their own.
+  const skip = new Set(["node_modules", ".next", "out", "e2e", "test-results", "next-env.d.ts", "tsconfig.tsbuildinfo"]);
+  try {
+    // Include source subdirectory mtimes (app/, lib/, public/) so deleting a source file
+    // invalidates an older build, while top-level .next/tsbuildinfo creation does not.
+    let newest = includeSelf ? statSync(dir).mtimeMs : 0;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (skip.has(entry.name) || entry.name.startsWith(".")) continue;
+      const path = join(dir, entry.name);
+      newest = Math.max(newest, entry.isDirectory() ? newestMtime(path, true) : statSync(path).mtimeMs);
+    }
+    return newest;
+  } catch {
+    return existsSync(dir) ? Infinity : 0;
+  }
 }
 
 /** Record a server this CLI started, so `vinci stop` can find it. A failure only warns. */
@@ -473,20 +562,36 @@ function print(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, 2) + "\n");
 }
 
+/**
+ * Reuse a running daemon (one ~1 ms `/healthz` call) or start one and wait for it.
+ *
+ * A started daemon gets this process's environment, so `VINCI_IDLE_EXIT_SECONDS` makes it a
+ * resident daemon that exits by itself once idle with no job running (COREPRODUC-843).
+ * Logs go to stderr and only with `VINCI_DEBUG=1`, so command output stays clean.
+ *
+ * Args:
+ *   opts: Daemon host, port and base URL; default `127.0.0.1`, `VINCI_DAEMON_PORT`, `VINCI_DAEMON_URL`.
+ */
 async function ensureDaemon(opts?: { host?: string; port?: string; url?: string }): Promise<void> {
   const url = opts?.url || DAEMON;
-  if (await healthy(url)) return;
+  const debug = process.env.VINCI_DEBUG === "1";
+  if (await healthy(url)) {
+    if (debug) console.error(`[vinci] reusing the warm daemon at ${url}`);
+    return;
+  }
   const host = opts?.host || "127.0.0.1";
   const port = opts?.port || PORT;
+  const idle = process.env.VINCI_IDLE_EXIT_SECONDS || "";
+  if (debug) console.error(`[vinci] starting a daemon at ${url}${idle ? ` (idle exit after ${idle}s)` : ""}`);
   const child = spawn("python3", ["-m", "vinci_daemon", "--host", host, "--port", port], {
     detached: true,
     stdio: "ignore",
-    env: process.env,
+    env: process.env, // passes VINCI_IDLE_EXIT_SECONDS through when set
   });
   child.unref();
   remember("daemon", child.pid, url);
-  for (let i = 0; i < 40; i++) {
-    await delay(150);
+  for (let i = 0; i < 240; i++) {
+    await delay(25); // 240 x 25 ms: the same ~6 s limit, but no 150 ms wait after the daemon is up
     if (await healthy(url)) return;
   }
   throw new Error(`daemon did not start at ${url}`);

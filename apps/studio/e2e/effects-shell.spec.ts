@@ -11,7 +11,8 @@ async function skipOnboard(page: Page) {
 
 async function openFlyoutFeature(page: Page, railLabel: string, featureName: string) {
   await page.locator(`nav button[aria-label="${railLabel}"]`).hover();
-  await page.getByRole("button", { name: featureName }).click();
+  // In the rail flyout: a Home template card can have the same name.
+  await page.getByTestId("studio-sidebar").getByRole("button", { name: featureName }).click();
   await page.locator(".main").hover();
 }
 

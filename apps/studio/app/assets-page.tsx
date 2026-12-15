@@ -14,6 +14,7 @@ import {
 import { plainError } from "./ui/plain-text";
 import { currentProject } from "../lib/projects";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 export type { LibraryItem, LibraryResponse, LibraryStatus } from "./library-types";
 
@@ -303,7 +304,7 @@ export function AssetsPage({
               <div className="assets-masonry">
                 {elements.map((row) => (
                   <article key={row.assetId + row.name} className="assets-card">
-                    <img src={`${LIBRARY_API}/assets/${row.assetId}/file`} alt="" />
+                    <img src={assetMediaSrc(row.assetId, LIBRARY_API)} alt="" />
                     <strong>{row.name}</strong>
                     <span className="muted">{row.kind || "Item"}</span>
                   </article>

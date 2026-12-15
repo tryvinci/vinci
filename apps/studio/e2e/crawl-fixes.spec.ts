@@ -149,7 +149,7 @@ test.describe("Production crawl fixes", () => {
       const shown = (row: { id?: string; run_id?: string; prompt?: string; inputs?: { prompt?: string } }) =>
         (row.prompt ?? row.inputs?.prompt) === prompt && ended.has(row.run_id || row.id || "");
       if (!library) {
-        await page.route("**/vinci-api/openapi.json", async (route) => {
+        await page.route(/\/vinci-api\/(routes|openapi\.json)$/, async (route) => { // the route-list probe (COREPRODUC-847)
           const body = (await (await route.fetch()).json()) as { paths: Record<string, unknown> };
           delete body.paths["/library"];
           return route.fulfill({ json: body });

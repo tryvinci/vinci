@@ -110,24 +110,53 @@ def install_skill_dir(src: Path, dest_root: Path) -> Skill:
     return _load_one(dest)
 
 
+def _mtime_ns(path: Path) -> int | None:
+    """``path``'s modification time in ns, or None when it is missing."""
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return None
+
+
 class SkillLoader:
     def __init__(self, roots: list[Path] | None = None) -> None:
         bundled = default_bundled_skills_root()
         self.roots = roots or [bundled]
+        self._cache: tuple[tuple[tuple[object, ...], ...], list[Skill]] = ((), [])
 
     def list_skills(self) -> list[Skill]:
+        """Every skill under ``self.roots``; a later root wins on the same id.
+
+        Parsed skills are cached and reused while no skill file changed: the key is each skill
+        dir with the mtimes of its vinci.yaml, SKILL.md and workflow.yaml, so an added, edited
+        or removed skill re-parses. Bug fixed (2026-12-15, first report): ``GET /skills`` parsed
+        every skill's YAML once per skill (21x22 parses, ~850 ms per call).
+
+        Returns:
+            The skills, in root then directory order.
+        """
+        dirs = [
+            child
+            for root in self.roots
+            if root.is_dir()
+            for child in sorted(root.iterdir())
+            if child.is_dir() and not child.name.startswith(".")
+        ]
+        key: tuple[tuple[object, ...], ...] = tuple(
+            (str(d), *(_mtime_ns(d / n) for n in ("vinci.yaml", "SKILL.md", "workflow.yaml")))
+            for d in dirs
+        )
+        if key == self._cache[0]:
+            return list(self._cache[1])
         found: dict[str, Skill] = {}
-        for root in self.roots:
-            if not root.is_dir():
+        for child, (_, manifest_mtime, _, _) in zip(dirs, key, strict=True):
+            if manifest_mtime is None:  # no vinci.yaml: not a skill
                 continue
-            for child in sorted(root.iterdir()):
-                if not child.is_dir() or child.name.startswith("."):
-                    continue
-                if not (child / "vinci.yaml").is_file():
-                    continue
-                skill = _load_one(child)
-                found[skill.id] = skill
-        return list(found.values())
+            skill = _load_one(child)
+            found[skill.id] = skill
+        skills = list(found.values())
+        self._cache = (key, skills)
+        return list(skills)
 
     def get(self, ref: str) -> Skill:
         skill_id, version = _split_ref(ref)
@@ -157,7 +186,17 @@ class SkillLoader:
         return hits
 
     def inspect(self, ref: str) -> dict[str, Any]:
-        skill = self.get(ref)
+        return self.inspect_skill(self.get(ref))
+
+    def inspect_skill(self, skill: Skill) -> dict[str, Any]:
+        """The public view of a loaded skill (manifest fields, SKILL.md, workflow).
+
+        Args:
+            skill: A skill from ``list_skills``/``search``; no second lookup by id.
+
+        Returns:
+            A JSON-ready dict.
+        """
         return {
             "id": skill.id,
             "version": skill.version,

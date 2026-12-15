@@ -6,7 +6,8 @@ if [[ -d "$ROOT/.venv/bin" ]]; then
   export PATH="$ROOT/.venv/bin:$PATH"
 fi
 CLI="$ROOT/apps/cli/dist/index.js"
-if [[ ! -f "$CLI" ]]; then
+# Rebuild when missing or older than its source, so a pull or an edit never runs a stale CLI.
+if [[ ! -f "$CLI" || "$ROOT/apps/cli/src/index.ts" -nt "$CLI" ]]; then
   (cd "$ROOT" && npm run build --workspace @tryvinci/cli)
 fi
 exec node "$CLI" "$@"

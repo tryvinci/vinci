@@ -80,6 +80,7 @@ def test_clone_tree_has_north_star_files() -> None:
     assert "iframe" not in studio_page
     assert "StudioClient" in studio_page
     studio_client = (ROOT / "apps/studio/app/studio-client.tsx").read_text(encoding="utf-8")
+    studio_client += (ROOT / "apps/studio/app/canvas-workspace.tsx").read_text(encoding="utf-8")  # lazy Canvas, COREPRODUC-846
     assert "/vinci-api" in studio_client
     assert "Play timeline" in studio_client
     assert "Choose your first node" in (ROOT / "apps/studio/app/canvas-empty.tsx").read_text(encoding="utf-8")

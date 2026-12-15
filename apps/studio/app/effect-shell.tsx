@@ -35,6 +35,7 @@ import { AdvancedDisclosure } from "./ui/advanced";
 import { GenProgress } from "./ui/gen-progress";
 import { averageSeconds, type RunClock, type TimedRun } from "../lib/progress";
 import { plainError } from "./ui/plain-text";
+import { assetMediaSrc } from "../lib/asset-urls";
 import { awaitingLine } from "./approvals";
 
 const API = "/vinci-api";
@@ -129,7 +130,7 @@ function HistoryFeed({
       {outputIds.map((id) => {
         const row = assets.find((a) => a.id === id);
         const mime = row?.mime || "";
-        const src = `${API}/assets/${id}/file`;
+        const src = assetMediaSrc(id, API);
         return (
           <figure key={id} className="effects-history-item">
             {mime.startsWith("video/") || outputKind === "video" ? (
@@ -325,7 +326,7 @@ export function EffectShell(props: EffectShellProps) {
         ) : field.type === "media" ? (
           <div className={"apps-drop" + (values[field.id] ? " has-file" : "")}>
             {values[field.id] ? (
-              <img alt="" src={`${API}/assets/${values[field.id]}/file`} />
+              <img alt="" src={assetMediaSrc(String(values[field.id]), API)} />
             ) : (
               <span>Drop a file, or click to choose one</span>
             )}

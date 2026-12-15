@@ -685,6 +685,19 @@ export function defaultModelFor<T extends CatalogRow>(
   return modelsFor(surface, connectedProviders, models, options)[0];
 }
 
+const PROVIDER_NAMES: Record<string, string> = {
+  vinci: "Vinci",
+  wavespeed: "Wavespeed",
+  elevenlabs: "ElevenLabs",
+  mcp_higgsfield: "Higgsfield",
+  mcp_magnific: "Magnific",
+};
+
+/** A provider's name for menus ("mcp_higgsfield" → "Higgsfield"); other ids stay as they are. */
+export function providerName(id = ""): string {
+  return PROVIDER_NAMES[id] || id;
+}
+
 /**
  * Provider ids whose models may appear in a picker.
  *

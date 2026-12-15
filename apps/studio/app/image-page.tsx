@@ -9,6 +9,7 @@ import {
   defaultImageModelId,
   feedFromLibrary,
   feedFromRuns,
+  finishedRunsKey,
   generateCost,
   imageModels,
   imageBlock,
@@ -81,6 +82,7 @@ export function ImagePage({
   onProblemAction,
   pendingCount,
   runs,
+  mediaReady = true,
   assets,
   ready,
   onGenerate,
@@ -131,6 +133,8 @@ export function ImagePage({
   onProblemAction?: (action: RunAction) => void;
   pendingCount: number;
   runs: ImageRun[];
+  /** False until the first GET /runs answered: /library waits for it, so a start asks it once. */
+  mediaReady?: boolean;
   assets: ImageAsset[];
   ready: (model: ImageModel) => boolean;
   onGenerate: () => void;
@@ -149,7 +153,12 @@ export function ImagePage({
     setFavs(readFavs());
   }, []);
 
+  // Ask /library once the first feeds are in, then again only when a run adds outputs. Bug fixed
+  // (first occurrence 2026-12-15, startup trace): [runs, busy] asked twice on each start (mount, then
+  // the first GET /runs) and again when a run began.
+  const doneKey = useMemo(() => finishedRunsKey(runs), [runs]);
   useEffect(() => {
+    if (!mediaReady) return;
     let cancelled = false;
     (async () => {
       try {
@@ -183,7 +192,7 @@ export function ImagePage({
     return () => {
       cancelled = true;
     };
-  }, [runs, busy]);
+  }, [doneKey, mediaReady]);
 
   useEffect(() => {
     // Keep a model a person picked. Bug fixed (first occurrence 2026-11-12, reported in production, COREPRODUC-622):

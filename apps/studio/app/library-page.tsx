@@ -12,6 +12,7 @@ import {
   type LibraryKind,
   type LibraryTab,
 } from "../lib/library";
+import { assetMediaSrc } from "../lib/asset-urls";
 import { usePasteFile } from "./ui/focus";
 import { RefThumb } from "./ui/ref-thumb";
 
@@ -110,7 +111,7 @@ export function LibraryPage({
               {rows.map((row) => (
                 <article key={row.id} className="library-card" data-library-item={row.id}>
                   {row.refs[0] ? (
-                    <img src={`/vinci-api/assets/${encodeURIComponent(row.refs[0])}/file`} alt="" />
+                    <img src={assetMediaSrc(row.refs[0])} alt="" />
                   ) : null}
                   <strong>{row.name}</strong>
                   <span className="muted">
@@ -200,7 +201,7 @@ function CreateForm({
           <RefThumb
             key={id}
             className="library-ref"
-            src={`/vinci-api/assets/${encodeURIComponent(id)}/file`}
+            src={assetMediaSrc(id)}
             removeLabel="Remove image"
             onRemove={() => setRefs((rows) => rows.filter((row) => row !== id))}
           />

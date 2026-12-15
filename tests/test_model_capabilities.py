@@ -400,6 +400,7 @@ if (defaultModelFor("image", ["wavespeed", "mcp_higgsfield"], [signIn, local]).i
 def test_studio_pickers_call_the_registry() -> None:
     """The TypeScript Studio delegates picker membership to modelsFor."""
     text = STUDIO.read_text(encoding="utf-8")
+    text += (STUDIO.parent / "canvas-workspace.tsx").read_text(encoding="utf-8")  # lazy Canvas, COREPRODUC-846
     assert 'from "../lib/model-capabilities"' in text
     assert "modelsFor(" in text
     assert "connectedProviderIds(" in text

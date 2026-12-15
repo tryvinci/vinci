@@ -73,6 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   var studioSession = ""
   var launchNonce = ""
   var daemonPort = 0
+  /// True when this launch uses a resident daemon that outlives the app (COREPRODUC-843).
+  var residentDaemon = false
+  var residentStateSaved = false
   var studioPort = 0
   var dataHome = ""
   var instanceLock: FileHandle?
@@ -266,25 +269,163 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/Library/Logs/Vinci"))
   }
 
+  /// Starts the daemon and the Studio server, then loads the Studio when it is ready.
+  ///
+  /// The daemon port is picked here, so the Studio server (which only needs the daemon URL)
+  /// starts at the same time as the daemon. The work runs off the main thread: before, the
+  /// daemon READY wait blocked the main thread and the "Starting Vinci…" page did not draw.
+  /// UI updates go back to the main queue.
   private func startServices() {
     stopServices()
-    do {
-      try startDaemon()
-      try startStudioServer()
-      waitForStudio()
-    } catch {
-      let msg = error.localizedDescription
-      if smokeMode {
-        smokeFatal(msg)
-      } else {
-        showError(msg)
+    DispatchQueue.global(qos: .userInitiated).async {
+      do {
+        let reused = self.prepareResidentDaemon()  // sets daemonPort
+        try self.startStudioServer()
+        if !reused { try self.startDaemon() }
+        self.waitForStudio()
+      } catch {
+        let msg = error.localizedDescription
+        DispatchQueue.main.async {
+          if self.smokeMode {
+            self.smokeFatal(msg)
+          } else {
+            self.showError(msg)
+          }
+        }
       }
     }
   }
 
+  // MARK: Resident daemon (COREPRODUC-843)
+
+  /// What the next launch needs to find and prove a warm daemon. Saved 0600 in VINCI_HOME.
+  struct ResidentState: Codable {
+    var port: Int
+    var pid: Int32
+    var token: String
+    var nonce: String
+    var fingerprint: String
+  }
+
+  private var residentStatePath: String { dataHome + "/.resident-daemon.json" }
+
+  /// Build id of this app; an update changes the version or the executable mtime.
+  private func residentFingerprint() -> String {
+    let info = Bundle.main.infoDictionary ?? [:]
+    let exe = Bundle.main.executablePath ?? ""
+    let attrs = (try? FileManager.default.attributesOfItem(atPath: exe)) ?? [:]
+    let mtime = Int((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+    let short = info["CFBundleShortVersionString"] as? String ?? "0"
+    let build = info["CFBundleVersion"] as? String ?? "0"
+    return "mac-\(short)+\(build)-\(mtime)"
+  }
+
+  /// Reads the saved state only when this user owns it and nobody else can read it.
+  private func loadResidentState() -> ResidentState? {
+    guard let attrs = try? FileManager.default.attributesOfItem(atPath: residentStatePath),
+          (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+          ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0o777) & 0o077 == 0,
+          let data = FileManager.default.contents(atPath: residentStatePath)
+    else { return nil }
+    return try? JSONDecoder().decode(ResidentState.self, from: data)
+  }
+
+  private func saveResidentState(_ state: ResidentState) {
+    guard let data = try? JSONEncoder().encode(state) else { return }
+    let fd = open(residentStatePath, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW, 0o600)
+    guard fd >= 0 else {
+      NSLog("vinci resident: cannot write state (errno \(errno))")
+      return
+    }
+    fchmod(fd, 0o600)
+    _ = data.withUnsafeBytes { write(fd, $0.baseAddress, data.count) }
+    close(fd)
+  }
+
+  /// Synchronous loopback GET to the daemon; returns (status, JSON object).
+  private func daemonJSON(_ path: String, token: String? = nil) -> (Int, [String: Any]?) {
+    var req = URLRequest(url: URL(string: "http://127.0.0.1:\(daemonPort)\(path)")!, timeoutInterval: 0.5)
+    if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+    let done = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable { var code = 0; var json: [String: Any]? }
+    let box = Box()
+    URLSession.shared.dataTask(with: req) { data, resp, _ in
+      box.code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+      box.json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+      done.signal()
+    }.resume()
+    done.wait()
+    return (box.code, box.json)
+  }
+
+  /// Proves the saved daemon is ours, then checks its build.
+  ///
+  /// /healthz must echo the saved nonce and pid, and the saved bridge token must open
+  /// /handshake (desktop mode keeps it behind the token). Returns "ready", "busy" (old build,
+  /// job in flight), "stale" (old build, idle) or "down" (gone or not ours).
+  private func probeResident(_ state: ResidentState) -> String {
+    daemonPort = state.port
+    let (code, health) = daemonJSON("/healthz")
+    guard code == 200, let health, health["desktop"] as? String == "1",
+          health["launch_nonce"] as? String == state.nonce,
+          health["pid"] as? String == String(state.pid),
+          daemonJSON("/handshake", token: state.token).0 == 200
+    else { return "down" }
+    // Check busy before ready so even VINCI_RESIDENT_DAEMON=0 never kills an in-flight job.
+    if health["busy"] as? String == "1" { return "busy" }
+    let current = residentFingerprint()
+    if state.fingerprint == current, (health["fingerprint"] as? String ?? current) == current {
+      return "ready"
+    }
+    return "stale"
+  }
+
+  /// Picks the daemon for this launch and sets `daemonPort`. Returns true when a live
+  /// resident daemon is reused (no spawn).
+  ///
+  /// A saved, proven daemon of this build is reused unless VINCI_RESIDENT_DAEMON=0. An old
+  /// build is stopped (it holds the VINCI_HOME lock), unless a job runs on it: then it is used
+  /// once more and exits when idle. With VINCI_RESIDENT_DAEMON=1 a new daemon is resident too;
+  /// else this launch keeps the default per-launch daemon (--parent-pid).
+  private func prepareResidentDaemon() -> Bool {
+    let setting = ProcessInfo.processInfo.environment["VINCI_RESIDENT_DAEMON"] ?? ""
+    residentDaemon = false
+    residentStateSaved = false
+    if let state = loadResidentState() {
+      let status = probeResident(state)
+      NSLog("vinci resident: saved daemon pid \(state.pid) port \(state.port) is \(status)")
+      if status == "busy" || (status == "ready" && setting != "0") {
+        bridgeToken = state.token
+        launchNonce = state.nonce
+        residentDaemon = true
+        residentStateSaved = true
+        return true
+      }
+      if status != "down" {
+        stopResident(pid: state.pid)
+        try? FileManager.default.removeItem(atPath: residentStatePath)
+      } else if kill(state.pid, 0) != 0 && errno == ESRCH {
+        // Remove stale state only once the recorded PID is gone, not on a transient probe error.
+        try? FileManager.default.removeItem(atPath: residentStatePath)
+      }
+    }
+    residentDaemon = setting == "1"
+    daemonPort = pickFreePort()
+    return false
+  }
+
+  /// SIGTERM, then SIGKILL after 8 s, for a resident daemon proven to be ours.
+  private func stopResident(pid: Int32) {
+    NSLog("vinci resident: stopping daemon pid \(pid)")
+    kill(pid, SIGTERM)
+    let deadline = Date().addingTimeInterval(8)
+    while kill(pid, 0) == 0 && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
+  }
+
   private func startDaemon() throws {
     let python = bundleResource("runtime/bin/python3")
-    let env = filteredChildEnv(extra: [
+    var extra = [
       "VINCI_HOME": dataHome,
       "VINCI_ALLOW_LIVE_SPEND": "0",
       "VINCI_BRIDGE_TOKEN": bridgeToken,
@@ -294,23 +435,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       "VINCI_SKILLS_ROOT": bundleResource("skills"),
       "PATH": bundleResource("bin"),
       "PYTHONDONTWRITEBYTECODE": "1",
-    ])
+    ]
+    var args = [
+      "-m", "vinci_daemon.app",
+      "--host", "127.0.0.1",
+      "--port", String(daemonPort),
+      "--desktop",
+      "--launch-nonce", launchNonce,
+    ]
+    if residentDaemon {
+      // No --parent-pid: the daemon outlives the app and exits after 30 idle minutes.
+      extra["VINCI_IDLE_EXIT_SECONDS"] = "1800"
+      extra["VINCI_DAEMON_FINGERPRINT"] = residentFingerprint()
+    } else {
+      args += ["--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
+    }
     let logPath = NSHomeDirectory() + "/Library/Logs/Vinci/daemon.log"
     let proc = ChildProcess(
       executable: python,
-      args: [
-        "-m", "vinci_daemon.app",
-        "--host", "127.0.0.1",
-        "--port", "0",
-        "--desktop",
-        "--launch-nonce", launchNonce,
-        "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
-      ],
-      env: env,
-      logPath: logPath
+      args: args,
+      env: filteredChildEnv(extra: extra),
+      logPath: logPath,
+      detached: residentDaemon
     )
     try proc.start()
     daemon = proc
+    if residentDaemon {
+      // Its stdout goes to the log, so readiness is the /healthz nonce + pid check (25 s).
+      guard verifyDaemonHealth(retries: 1250) else {
+        throw NSError(domain: "Vinci", code: 4, userInfo: [NSLocalizedDescriptionKey: "Resident daemon health failed"])
+      }
+      saveResidentState(ResidentState(
+        port: daemonPort, pid: proc.pid, token: bridgeToken, nonce: launchNonce,
+        fingerprint: residentFingerprint()))
+      residentStateSaved = true
+      NSLog("vinci resident: started daemon pid \(proc.pid) port \(daemonPort)")
+      return
+    }
     guard let ready = proc.readReadyLine(timeout: 25) else {
       throw NSError(domain: "Vinci", code: 1, userInfo: [NSLocalizedDescriptionKey: "Daemon READY timeout"])
     }
@@ -318,12 +479,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     guard parts.count >= 3, parts[0] == "READY" else {
       throw NSError(domain: "Vinci", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid READY line"])
     }
-    daemonPort = Int(parts[1]) ?? 0
+    guard Int(parts[1]) == daemonPort else {
+      throw NSError(domain: "Vinci", code: 2, userInfo: [NSLocalizedDescriptionKey: "Daemon READY on another port"])
+    }
     let nonce = String(parts[2])
     guard nonce == launchNonce else {
       throw NSError(domain: "Vinci", code: 3, userInfo: [NSLocalizedDescriptionKey: "Foreign daemon nonce"])
     }
-    guard verifyDaemonHealth(retries: 40) else {
+    guard verifyDaemonHealth(retries: 100) else {
       throw NSError(domain: "Vinci", code: 4, userInfo: [NSLocalizedDescriptionKey: "Daemon health failed"])
     }
   }
@@ -334,7 +497,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       guard let data = try? Data(contentsOf: url),
             let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
       else {
-        Thread.sleep(forTimeInterval: 0.05)
+        if daemon?.isRunning == false { return false }  // it exited (for example the home lock)
+        Thread.sleep(forTimeInterval: 0.02)  // 100 x 20 ms: the same ~2 s limit, found sooner
         continue
       }
       guard json["desktop"] as? String == "1" else { return false }
@@ -351,7 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let node = bundleResource("studio/node")
     let launcher = bundleResource("studio/studio-launcher.cjs")
     let script = FileManager.default.fileExists(atPath: launcher) ? launcher : bundleResource("studio/server.js")
-    studioPort = pickFreePort()
+    repeat { studioPort = pickFreePort() } while studioPort == daemonPort
     let origin = "http://127.0.0.1:\(studioPort)"
     let env = filteredChildEnv(extra: [
       "PORT": String(studioPort),
@@ -377,7 +541,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   }
 
   private func verifyStudioReadiness(attempt: Int, completion: @escaping (Bool) -> Void) {
-    if attempt >= 80 {
+    if attempt >= 640 {  // 640 x 25 ms: the same ~16 s limit as 80 x 200 ms, found sooner
       completion(false)
       return
     }
@@ -406,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         completion(true)
         return
       }
-      DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+      DispatchQueue.global().asyncAfter(deadline: .now() + 0.025) {
         self.verifyStudioReadiness(attempt: attempt + 1, completion: completion)
       }
     }.resume()
@@ -459,7 +623,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   func stopServices() {
     studio?.terminateAndWait()
-    daemon?.terminateAndWait()
+    // Keep a resident daemon alive only after its state file is saved; otherwise quitting mid-boot
+    // would leave an undiscoverable detached daemon holding the VINCI_HOME lock.
+    if !(residentDaemon && residentStateSaved) { daemon?.terminateAndWait() }
     studio = nil
     daemon = nil
   }
@@ -574,6 +740,9 @@ final class ChildProcess {
   let env: [String: String]
   let logPath: String
   let cwd: String?
+  /// Outlives the app: logs straight to `logPath` (a closed pipe would SIGPIPE it) and is never
+  /// read for READY.
+  let detached: Bool
   private var process: Process?
   private var stdoutPipe: Pipe?
   private var stderrPipe: Pipe?
@@ -589,8 +758,10 @@ final class ChildProcess {
     args: [String],
     env: [String: String],
     logPath: String,
-    cwd: String? = nil
+    cwd: String? = nil,
+    detached: Bool = false
   ) {
+    self.detached = detached
     self.executable = executable
     self.args = args
     self.env = env
@@ -608,16 +779,25 @@ final class ChildProcess {
     // Python keeps the guarantee if it does not, then execs the child (COREPRODUC-520).
     let python = Bundle.main.resourcePath!.appending("/runtime/bin/python3")
     let newSession = "import os, sys\ntry:\n    os.setsid()\nexcept PermissionError:\n    pass\nos.execv(sys.argv[1], sys.argv[1:])"
-    proc.arguments = ["-c", "\(cdPrefix)exec \(shellQuote(python)) -I -S -B -c \(shellQuote(newSession)) \(cmd)"]
+    let redirect = detached ? " >> \(shellQuote(logPath)) 2>&1 < /dev/null" : ""
+    proc.arguments = ["-c", "\(cdPrefix)exec \(shellQuote(python)) -I -S -B -c \(shellQuote(newSession)) \(cmd)\(redirect)"]
     proc.environment = env
-    let outPipe = Pipe()
-    let errPipe = Pipe()
-    proc.standardOutput = outPipe
-    proc.standardError = errPipe
     if FileManager.default.fileExists(atPath: logPath) {
       try? FileManager.default.removeItem(atPath: logPath)
     }
     FileManager.default.createFile(atPath: logPath, contents: nil)
+    if detached {
+      proc.standardInput = FileHandle.nullDevice
+      proc.standardOutput = FileHandle.nullDevice
+      proc.standardError = FileHandle.nullDevice
+      try proc.run()
+      process = proc
+      return
+    }
+    let outPipe = Pipe()
+    let errPipe = Pipe()
+    proc.standardOutput = outPipe
+    proc.standardError = errPipe
     logHandle = FileHandle(forWritingAtPath: logPath)
     try proc.run()
     process = proc

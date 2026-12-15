@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { filterMentions, type LibraryItem } from "../lib/library";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 /**
  * Shared Higgsfield/Magnific @ list. Image, Video, and canvas nodes render this.
@@ -67,7 +68,7 @@ export function MentionPopover({
             className={i === active ? "on" : ""}
             onClick={() => onPick(row)}
           >
-            {row.refs[0] ? <img src={`/vinci-api/assets/${encodeURIComponent(row.refs[0])}/file`} alt="" /> : null}
+            {row.refs[0] ? <img src={assetMediaSrc(row.refs[0])} alt="" /> : null}
             <strong>{row.name}</strong>
             <span>{row.kind}</span>
           </button>

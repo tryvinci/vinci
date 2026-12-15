@@ -5,6 +5,7 @@ import type { RunClock } from "../lib/progress";
 import type { RunAction, RunProblem } from "./ui/plain-text";
 import { clipPrice } from "../lib/canvas-node";
 import { daemonHasPath } from "../lib/daemon-routes";
+import { finishedRunsKey } from "../lib/image-page";
 import { withProject } from "../lib/projects";
 import { money } from "../lib/model-capabilities";
 import { ImageFeed, useFeedTrash } from "./image-feed";
@@ -50,6 +51,7 @@ function readFavs(): string[] {
   }
 }
 
+/** Same-origin file URL (not a host's direct `media_url`): lastFrameFile draws it on a canvas. */
 function fileUrl(assetId: string): string {
   return `${API}/assets/${encodeURIComponent(assetId)}/file`;
 }
@@ -187,6 +189,7 @@ export function VideoPage({
   problems,
   onProblemAction,
   runs,
+  mediaReady = true,
   assets,
   ready,
   onGenerate,
@@ -263,6 +266,8 @@ export function VideoPage({
   problems?: RunProblem[];
   onProblemAction?: (action: RunAction) => void;
   runs: VideoRun[];
+  /** False until the first GET /runs answered: /library waits for it, so a start asks it once. */
+  mediaReady?: boolean;
   assets: VideoAsset[];
   ready: (model: VideoModel) => boolean;
   onGenerate: () => void;
@@ -282,7 +287,12 @@ export function VideoPage({
     setFavs(readFavs());
   }, []);
 
+  // Ask /library once the first feeds are in, then again only when a run adds outputs. Bug fixed
+  // (first occurrence 2026-12-15, startup trace): [runs, busy] asked twice on each start (mount, then
+  // the first GET /runs) and again when a run began.
+  const doneKey = useMemo(() => finishedRunsKey(runs), [runs]);
   useEffect(() => {
+    if (!mediaReady) return;
     let cancelled = false;
     (async () => {
       try {
@@ -316,7 +326,7 @@ export function VideoPage({
     return () => {
       cancelled = true;
     };
-  }, [runs, busy]);
+  }, [doneKey, mediaReady]);
 
   useEffect(() => {
     if (didDefault.current || !videoRows.length) return;

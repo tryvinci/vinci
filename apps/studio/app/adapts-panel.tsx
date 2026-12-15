@@ -1,20 +1,9 @@
 "use client";
 
 import type { RefObject } from "react";
-import type { AdaptPresetRow, AdaptTarget, BatchStatus } from "./adapt-ui-shared";
+import type { AdaptPresetRow, AdaptTarget, BatchStatus, PresetDraft } from "./adapt-ui-shared";
 import { byteCapLabel, engineLabel, formatBytes, groupPresets, groupTitle, sourceLabel, sourceOf } from "./adapt-ui-shared";
-
-type PresetDraft = {
-  label: string;
-  platform: string;
-  width: string;
-  height: string;
-  kb: string;
-  left: string;
-  right: string;
-  top: string;
-  bottom: string;
-};
+import { assetMediaSrc } from "../lib/asset-urls";
 
 type Props = {
   apiBase: string;
@@ -81,7 +70,7 @@ export function AdaptsPanel(props: Props) {
           <h3>Source</h3>
           <div className="adapt-source-frame">
             {props.adaptSourceId ? (
-              <img alt="Source still" src={`${props.apiBase}/assets/${props.adaptSourceId}/file`} />
+              <img alt="Source still" src={assetMediaSrc(props.adaptSourceId, props.apiBase)} />
             ) : (
               <div className="adapt-source-empty">
                 <button className="run" type="button" onClick={() => props.fileInputRef.current?.click()}>
@@ -366,7 +355,7 @@ export function AdaptsPanel(props: Props) {
                             alt=""
                             width={check.width}
                             height={check.height}
-                            src={`${props.apiBase}/assets/${check.asset_id}/file`}
+                            src={assetMediaSrc(check.asset_id, props.apiBase)}
                           />
                           {props.showSafe && margins ? (
                             <span
@@ -392,17 +381,3 @@ export function AdaptsPanel(props: Props) {
     </div>
   );
 }
-
-export const EMPTY_PRESET_DRAFT: PresetDraft = {
-  label: "",
-  platform: "",
-  width: "",
-  height: "",
-  kb: "",
-  left: "",
-  right: "",
-  top: "",
-  bottom: "",
-};
-
-export type { PresetDraft };

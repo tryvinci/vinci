@@ -1532,3 +1532,18 @@ def test_script_body_keeps_copy_on_the_wire_without_a_shadow_warning(client: Tes
     assert ScriptBody().model_dump(by_alias=True)["copy"] is False
     schema = client.get("/openapi.json").json()["components"]["schemas"]["ScriptBody"]
     assert "copy" in schema["properties"] and "copy_prompt" not in schema["properties"]
+
+
+def test_create_app_defers_vinci_olf(tmp_path: Path) -> None:
+    """The /olf routes are listed, but vinci_olf loads on the first /olf call (~35 ms of start)."""
+    import os
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; from vinci_daemon.app import create_app; app = create_app();"
+        "assert any(p.startswith('/olf/') for p in app.openapi()['paths']);"
+        "assert 'vinci_olf' not in sys.modules and 'jsonschema' not in sys.modules"
+    )
+    env = {**os.environ, "VINCI_HOME": str(tmp_path)}
+    subprocess.run([sys.executable, "-W", "ignore", "-c", code], check=True, env=env)
