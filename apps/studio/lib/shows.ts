@@ -7,9 +7,12 @@
  * Flow: the bible locks the look, the storyboard approves keyframes (cheap stills), and the
  * shot page renders video from the chosen keyframe.
  *
- * Pure functions. No React, DOM, or imports: tests load this file on its own
- * (tests/test_shows_lib.py). The page is app/shows-page.tsx.
+ * Pure functions. No React or DOM, and only relative imports: tests load this file on its own
+ * (tests/test_shows_lib.py inlines ./shows-credits, which also gives it `setShowsCredits`).
+ * The page is app/shows-page.tsx.
  */
+
+import { showsInCredits } from "./shows-credits";
 
 export const OLF_API = "/vinci-api/olf";
 export const RECENT_KEY = "vinci-shows-recent-v1";
@@ -550,7 +553,7 @@ export function spendText(total: number | undefined, unpriced: readonly string[]
 /** True for a price in another unit than the page's own (a person's own account on a host). */
 function ownUnit(currency: string | undefined): currency is string {
   const c = (currency || "").toLowerCase();
-  return Boolean(c) && c !== "plan" && c !== "credits" && (inCredits || c.endsWith("credits"));
+  return Boolean(c) && c !== "plan" && c !== "credits" && (showsInCredits() || c.endsWith("credits"));
 }
 
 /** A price in its own unit: `$0.040` (USD) or `4 Higgsfield credits`. */
@@ -610,17 +613,9 @@ export function busyText(kind: string | undefined): string {
   return kind === "video" ? "Rendering video…" : kind === "audio" ? "Speaking dialogue…" : "Drawing keyframe…";
 }
 
-/** True on a host that bills in credits (Vinci Platform): every Shows price is in credits. */
-let inCredits = false;
-
-/** Set from `host.currency` in `GET /doctor`, as `setPriceUnit` does for the other pages. */
-export function setShowsCredits(on: boolean): void {
-  inCredits = on;
-}
-
 export function price(amount: number | undefined): string {
   const value = Number(amount || 0);
-  if (inCredits) return `${Number(value.toFixed(2))} ${value === 1 ? "credit" : "credits"}`;
+  if (showsInCredits()) return `${Number(value.toFixed(2))} ${value === 1 ? "credit" : "credits"}`;
   if (value === 0) return "$0";
   // A short spoken line costs less than a cent (priced by its characters, COREPRODUC-603).
   return value < 0.01 ? "$" + value.toFixed(5).replace(/0+$/, "") : `$${value.toFixed(2)}`;

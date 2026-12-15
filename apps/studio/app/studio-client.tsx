@@ -2,15 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import dynamic from "next/dynamic";
-import { HostKeys, providerName as knownName, type HostNote } from "./host-keys";
+import type { HostNote } from "./host-keys";
 import { AgentConnect } from "./agent-connect";
-import { HostAccount } from "./host-account";
-import { AdaptFlowCanvas } from "./adapt-flow-canvas";
-import { AdaptsPanel, EMPTY_PRESET_DRAFT, type PresetDraft } from "./adapts-panel";
-import { EffectShell } from "./effect-shell";
 import { OutputSettingsPanel } from "./output-settings-panel";
 import { defaultAppIdForPage, getApp } from "../lib/apps-catalog";
-import { AssetsPage, type LibraryItem as AssetItem } from "./assets-page";
+import type { LibraryItem as AssetItem } from "./assets-page";
 import { daemonPaths, daemonPathsStrict } from "../lib/daemon-routes";
 import {
   LAST_PROJECT_KEY,
@@ -24,20 +20,16 @@ import {
   type Project,
 } from "../lib/projects";
 import { ProjectSwitcher } from "./project-switcher";
-import type { AdaptPresetRow, AdaptTarget, BatchStatus } from "./adapt-ui-shared";
-import { CanvasAddMenu } from "./canvas-add-menu";
-import { CanvasEmpty } from "./canvas-empty";
-import { CanvasInspector } from "./canvas-inspector";
-import { CanvasNodeCard } from "./canvas-node-card";
+import { EMPTY_PRESET_DRAFT, type AdaptPresetRow, type AdaptTarget, type BatchStatus, type PresetDraft } from "./adapt-ui-shared";
+import type { CanvasCtx } from "./canvas-workspace";
 import { averageSeconds, modelKind, type RunClock } from "../lib/progress";
 import { ImagePage } from "./image-page";
-import { LibraryPage } from "./library-page";
-import { setShowsCredits } from "../lib/shows";
+import { setShowsCredits } from "../lib/shows-credits";
+import { assetMediaSrc, registerAssetMediaUrls } from "../lib/asset-urls";
+import { bootUserKey, clearBootCache, isCacheForUser, readBootCache, writeBootCache } from "../lib/boot-cache";
 import { HOST_REQUEST_BYTES, type UploadLimits, setUploadLimits, uploadFile } from "../lib/upload";
-import { VideoPage } from "./video-page";
-import { imageBlock, namesBrand, qualityOptions } from "../lib/image-page";
+import { imageBlock, qualityOptions } from "../lib/image-page";
 import { nodeDurations, videoBlock, type VideoRefMode } from "../lib/video-page";
-import { type ComboModel } from "./model-combo";
 import { VinciLogo } from "./ui/logo";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
 import { plainError, runProblem, type RunAction, type RunProblem } from "./ui/plain-text";
@@ -48,10 +40,9 @@ import {
   connectedProviderIds,
   isUnpriced,
   modelsFor,
-  modelsForNodeTypes,
   money,
   optionDefault,
-  PRICE_VARIES,
+  providerName as knownName,
   setPriceUnit,
   unitOf,
   surfaceForPage,
@@ -62,18 +53,13 @@ import {
 import {
   addRef,
   clipPrice,
-  countPatch,
   countValue,
   fitToModel,
   MOTIONS,
-  nextRefRole,
   OPTICAL_NEUTRAL,
   pickListed,
   promptValue,
-  typedPrompt,
-  REF_LIMIT,
   refsOf,
-  removeRef,
   type RefRole,
 } from "../lib/canvas-node";
 import {
@@ -85,22 +71,15 @@ import {
   HOME_VIEW,
   NODE_H,
   NODE_W,
-  SHORTCUTS,
   NODE_CATALOG,
   addNode as addGraphNode,
   blockedReason,
   commit,
-  connect,
-  curve,
-  defaultsFor,
   disconnect,
-  commonEdgeStyle,
   duplicateNode,
   edgesForStyle,
   estimateRun,
   fitView,
-  GROUP_COLORS,
-  groupBounds,
   groupNodes,
   groupOf,
   instanceNodes,
@@ -115,7 +94,6 @@ import {
   redo,
   removeNodes,
   runSet,
-  RUN_SCOPES,
   runtimeGraph,
   expandCounts,
   inlineText,
@@ -128,11 +106,6 @@ import {
   startParams,
   undo,
   ungroupNodes,
-  updateGroup,
-  updateNode,
-  wheelZoomFactor,
-  wirePath,
-  withKeys,
   zoomAt,
   type AddChipId,
   type AddPick,
@@ -145,19 +118,13 @@ import {
   type ShortcutId,
   type Viewport,
 } from "../lib/canvas-graph";
-import { EdgeTools, HistoryPanel, MinimapZoom, PageBar, SelectionBar } from "./canvas-chrome";
 import {
   PROJECT_STORAGE_KEY,
   activePage,
   addBoardPage,
   emptyProject,
-  MINIMAP_H,
-  MINIMAP_W,
-  minimapWorld,
   readProjectFile,
   removeBoardPage,
-  renameBoardPage,
-  viewportFromMinimap,
   writeActive,
   type BoardComment,
   type ProjectFile,
@@ -208,10 +175,29 @@ import { ThemeToggle } from "./ui/theme-toggle";
 import { usePasteFile } from "./ui/focus";
 import { templateTile } from "../lib/tiles";
 
-// Shows (and its scene lab) loads only when the Shows page opens.
-const ShowsPage = dynamic(() => import("./shows-page").then((m) => m.ShowsPage), { ssr: false });
+// Shows (and its scene lab) loads only when the Shows page opens; boot starts it early for a #shows link.
+const loadShowsPage = () => import("./shows-page");
+const ShowsPage = dynamic(() => loadShowsPage().then((m) => m.ShowsPage), { ssr: false });
+// Pages and panels the first screen does not show load on first use, so the start chunk stays small.
+const AdaptFlowCanvas = dynamic(() => import("./adapt-flow-canvas").then((m) => m.AdaptFlowCanvas), { ssr: false });
+const AdaptsPanel = dynamic(() => import("./adapts-panel").then((m) => m.AdaptsPanel), { ssr: false });
+const AssetsPage = dynamic(() => import("./assets-page").then((m) => m.AssetsPage), { ssr: false });
+const EffectShell = dynamic(() => import("./effect-shell").then((m) => m.EffectShell), { ssr: false }); // with effects-shell.css
+const HostAccount = dynamic(() => import("./host-account").then((m) => m.HostAccount), { ssr: false });
+const HostKeys = dynamic(() => import("./host-keys").then((m) => m.HostKeys), { ssr: false });
+const LibraryPage = dynamic(() => import("./library-page").then((m) => m.LibraryPage), { ssr: false });
+const VideoPage = dynamic(() => import("./video-page").then((m) => m.VideoPage), { ssr: false });
+// The Canvas board, its chrome and inspector (COREPRODUC-846); boot starts it early for a #canvas link.
+const loadCanvas = () => import("./canvas-workspace");
+const CanvasWorkspace = dynamic(() => loadCanvas().then((m) => m.CanvasWorkspace), {
+  ssr: false,
+  loading: () => <div className="stage" />, // keeps the page's layout while the chunk loads
+});
+const CanvasInspectorPanel = dynamic(() => loadCanvas().then((m) => m.CanvasInspectorPanel), { ssr: false });
 
 const API = "/vinci-api";
+/** "1" once GET /doctor named a host at this origin: boot then asks /models beside /init (a host's /init is a no-op). */
+const HOSTED_KEY = "vinci-studio-hosted";
 
 /** Visible label for a command row kind. The raw `hit.kind` stays for routing and scoring. */
 function kindWord(kind: CommandHit["kind"]): string {
@@ -351,7 +337,7 @@ function openConnectorPicker() {
   }
 }
 
-type Model = {
+export type Model = {
   id: string;
   display_name: string;
   provider: string;
@@ -371,7 +357,7 @@ type Model = {
   own_key?: string;
 };
 type Skill = { id: string; tags?: string[]; workflow?: { nodes?: GraphNode[]; edges?: GraphEdge[] } };
-type Run = {
+export type Run = {
   id: string;
   state?: string;
   skill?: string;
@@ -394,9 +380,8 @@ type Run = {
   started_at?: string;
   awaiting_reason?: string;
 };
-type Asset = { id: string; mime?: string; kind?: string; uri?: string; width?: number; height?: number; poster_id?: string };
-/** A video's stored first frame on the hosted Studio (COREPRODUC-801); the local daemon has none. */
-const posterUrl = (asset?: Asset) => (asset?.poster_id ? `${API}/assets/${asset.poster_id}/file` : undefined);
+/** `poster_id`: a video's stored first frame on the hosted Studio (COREPRODUC-801); the local daemon has none. */
+export type Asset = { id: string; mime?: string; kind?: string; uri?: string; width?: number; height?: number; poster_id?: string };
 type PlanStep = { id: string; title: string; skill: string; blurb?: string; note?: string };
 type CastRow = { id?: string; name: string; assetId: string; kind?: string; refs?: string[]; soulId?: string };
 type ProviderRow = {
@@ -429,7 +414,33 @@ type StudioHost = {
   /** Where the Credits page sends a person who needs more credits (a `mailto:` or a page), COREPRODUC-747. */
   credits_contact?: string;
 };
-type Doctor = {
+/** The output destination block of `GET /settings`. */
+type OutputDestination = {
+  kind: string;
+  local_dir?: string;
+  photos_album?: string;
+  r2_prefix?: string;
+  r2_configured?: boolean;
+};
+
+/** `GET /bootstrap` (COREPRODUC-842): every boot call's answer in one body; the board is the picked project's. */
+type BootBundle = {
+  doctor: Doctor;
+  models: Model[];
+  skills: Skill[];
+  templates: Template[];
+  presets: AdaptPresetRow[];
+  settings: { output_destination?: OutputDestination };
+  routes?: Record<string, unknown>;
+  projects: Project[];
+  picked_project: string | null;
+  board: unknown;
+  board_rev: number;
+  runs: Run[];
+  assets: Asset[];
+};
+
+export type Doctor = {
   live_spend?: boolean;
   preference?: string;
   providers?: Record<string, ProviderRow>;
@@ -450,7 +461,7 @@ type AdaptRunBody = {
   outputs?: { validation?: Record<string, unknown> }[];
 };
 
-type Template = {
+export type Template = {
   id: string;
   title: string;
   blurb: string;
@@ -514,29 +525,6 @@ async function waitRun(first: Run): Promise<Run> {
   }
   return run.state === "awaiting_approval" ? { ...run, error: awaitingLine(run) } : run;
 }
-
-/**
- * Build the rows of a model combobox. A row shows its provider's name and its price, or "price varies"
- * for an unpriced model.
- *
- * Args:
- *   rows: Catalog rows for the node's capability.
- *   suffix: Status text added at the end of each label.
- *   name: Provider id to the name people see ("mcp_higgsfield" to "Higgsfield").
- * Returns:
- *   One combobox row per model.
- */
-function comboModels(rows: Model[], suffix: (row: Model) => string, name: (provider: string) => string): ComboModel[] {
-  return rows.map((row) => {
-    const price = ` · ${isUnpriced(row) ? PRICE_VARIES : money(row.pricing?.amount, row.pricing?.currency)}`;
-    // A host row on the person's own key names that provider ("Wavespeed"), not the host; a name that
-    // already says its source ("Vinci Video", "Higgsfield Soul") gets no second one (COREPRODUC-749).
-    const source = name(row.own_key || row.provider);
-    const label = `${row.display_name}${namesBrand(row.display_name, source) ? "" : ` · ${source}`}${price}${suffix(row)}`;
-    return { id: row.id, display_name: row.display_name, provider: row.provider, label };
-  });
-}
-
 
 function opticalValue(value: unknown, fallback: string): string {
   if (value == null || value === "" || String(value).includes("{{")) return fallback;
@@ -751,8 +739,12 @@ export function StudioClient() {
   const [category, setCategory] = useState("all");
   const [models, setModels] = useState<Model[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
+  // GET /skills loads beside boot, not in its way: a click that needs skills before it answers awaits this.
+  const skillsAskRef = useRef<Promise<Skill[]>>(Promise.resolve([]));
   const [templates, setTemplates] = useState<Template[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
+  // True once the first GET /runs + /assets answered: Image and Video then ask /library once, not twice.
+  const [mediaReady, setMediaReady] = useState(false);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [doctor, setDoctor] = useState<Doctor>({});
   // False until /doctor answers (or boot fails): the shell does not yet know which pages it serves.
@@ -865,6 +857,8 @@ export function StudioClient() {
   const boardRev = useRef(0);
   const boardSaved = useRef("");
   const boardStale = useRef(false);
+  /** True while a project with no saved board shows the empty board it opened with: nothing to save yet. */
+  const boardFresh = useRef(false);
   const boardSaving = useRef<Promise<void>>(Promise.resolve());
   /** The board on screen, as text. A save or a closing page sends it when it differs from `boardSaved`. */
   const boardLatest = useRef("");
@@ -1111,13 +1105,18 @@ export function StudioClient() {
   };
   const mode = panelFor(selected, page);
 
-  const loadMedia = useCallback(async () => {
+  const loadMedia = useCallback(async (): Promise<{ runs: Run[]; assets: Asset[] }> => {
     const [runBody, assetBody] = await Promise.all([
       api<{ runs: Run[] }>(withProject("/runs")),
       api<{ assets: Asset[] }>(withProject("/assets")),
     ]);
-    setRuns(runBody.runs || []);
-    setAssets(assetBody.assets || []);
+    const nextRuns = runBody.runs || [];
+    const nextAssets = assetBody.assets || [];
+    setRuns(nextRuns);
+    registerAssetMediaUrls(nextAssets); // before the tiles render with them
+    setAssets(nextAssets);
+    setMediaReady(true);
+    return { runs: nextRuns, assets: nextAssets };
   }, []);
 
   const adaptPresetChoices = useMemo(() => {
@@ -1265,16 +1264,56 @@ export function StudioClient() {
       // demo=null lets the daemon go live when live spend is on and a live model is ready.
       // Forcing demo here re-enabled mock, so "cheapest" templates rendered mock output with live keys.
       // "Use local models" pins demo for this session.
-      // The route list (/openapi.json, no sign-in) loads while /init runs, so openProject() need not wait for it.
-      void daemonPaths(API);
-      await api("/init", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ demo: localOnlyRef.current ? true : null }),
-      });
-      // The shell (rail, title, page) follows /doctor alone: it does not wait for the other five requests.
-      const doctorAsk = api<Doctor>("/doctor").then((doc) => {
+      // The route list (/routes, no sign-in; cached 5 min) comes first: it says whether one GET /bootstrap can boot it all.
+      const pathsAsk = daemonPaths(API);
+      // Stale-while-revalidate boot cache (COREPRODUC-845): paint last-known state before the
+      // network settles on repeat visits. Fresh Playwright runs have empty storage, so nothing paints early.
+      const cachedBoot = readBootCache();
+      let authEnded = false;
+      const watch401 = <T,>(req: Promise<T>): Promise<T> =>
+        req.catch((err) => {
+          // Surface 401 from any boot request immediately without waiting for openProject() or other calls.
+          if ((err as { status?: number }).status === 401) {
+            authEnded = true;
+            clearBootCache();
+            console.warn("[studio] start refused: the session ended", { detail: plainError(err) });
+            setSessionEnded(plainError(err));
+          }
+          throw err;
+        });
+      const askInit = () =>
+        watch401(
+          api("/init", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ demo: localOnlyRef.current ? true : null }),
+          }),
+        );
+      // The local daemon's /init turns on providers (and mock), which changes model rows; a host's
+      // /init does nothing. So /models waits for /init unless this browser saw a host here before.
+      let hostedBefore = false;
+      try {
+        hostedBefore = localStorage.getItem(HOSTED_KEY) === "1";
+      } catch {
+        /* no storage: wait for /init */
+      }
+      /** The shell (rail, title, page, limits) from /doctor alone. */
+      const applyDoctor = (doc: Doctor, isLive = true): Doctor => {
+        if (isLive && cachedBoot && !isCacheForUser(cachedBoot, doc)) {
+          clearBootCache();
+          setRuns([]);
+          setAssets([]);
+          setProjects([]);
+          setModels([]);
+        }
         setDoctor(doc);
+        if (isLive) {
+          try {
+            localStorage.setItem(HOSTED_KEY, doc.host ? "1" : "0");
+          } catch {
+            /* ignore */
+          }
+        }
         // The server's file limits (COREPRODUC-710); a host that states none yet takes ~30 MB per request.
         setUploadLimits(doc.limits ?? (doc.host ? { upload_bytes: HOST_REQUEST_BYTES, import_bytes: HOST_REQUEST_BYTES } : null));
         const host = doc.host;
@@ -1293,72 +1332,174 @@ export function StudioClient() {
         urlReady.current = true;
         setBooted(true);
         return doc;
-      });
-      let authEnded = false;
-      const watch401 = <T,>(req: Promise<T>): Promise<T> =>
-        req.catch((err) => {
-          // Surface 401 from any boot request immediately without waiting for openProject() or other calls.
-          if ((err as { status?: number }).status === 401) {
-            authEnded = true;
-            console.warn("[studio] start refused: the session ended", { detail: plainError(err) });
-            setSessionEnded(plainError(err));
+      };
+      if (cachedBoot?.doctor) {
+        const cachedDoc = cachedBoot.doctor as Doctor;
+        if (cachedDoc.host) {
+          // On a hosted origin, never show private user identity, projects, runs or assets before
+          // live auth confirms the same account (prevents cross-account flash on shared browsers).
+          const { user: _omitUser, ...publicHost } = cachedDoc.host;
+          applyDoctor({ ...cachedDoc, host: publicHost }, false);
+          if (Array.isArray(cachedBoot.models)) setModels(cachedBoot.models as Model[]);
+          if (Array.isArray(cachedBoot.templates)) setTemplates(cachedBoot.templates as Template[]);
+        } else {
+          applyDoctor(cachedDoc, false);
+          if (Array.isArray(cachedBoot.models)) setModels(cachedBoot.models as Model[]);
+          if (Array.isArray(cachedBoot.templates)) setTemplates(cachedBoot.templates as Template[]);
+          if (Array.isArray(cachedBoot.projects)) setProjects(cachedBoot.projects as Project[]);
+          if (Array.isArray(cachedBoot.runs)) setRuns([...(cachedBoot.runs as Run[])].reverse());
+          if (Array.isArray(cachedBoot.assets)) {
+            const cachedAssets = [...(cachedBoot.assets as Asset[])].reverse();
+            registerAssetMediaUrls(cachedAssets);
+            setAssets(cachedAssets);
           }
-          throw err;
-        });
-      const settled = Promise.all([
-        watch401(doctorAsk),
-        watch401(api<{ models: Model[] }>("/models")),
-        watch401(api<{ skills: Skill[] }>("/skills")),
-        watch401(api<{ templates: Template[] }>("/templates")),
-        watch401(api<{ presets: AdaptPresetRow[] }>("/presets")),
-        watch401(
-          api<{
-            output_destination: {
-              kind: string;
-              local_dir?: string;
-              photos_album?: string;
-              r2_prefix?: string;
-              r2_configured?: boolean;
-            };
-          }>("/settings"),
-        ),
-      ]).then(([doc, modelBody, skillBody, tplBody, presetBody, settingsBody]) => {
+        }
+      }
+      /** Spend settings, output destination and the model, template and preset lists. */
+      const applyCatalog = (
+        doc: Doctor,
+        modelBody: { models?: Model[] },
+        tplBody: { templates?: Template[] },
+        presetBody: { presets?: AdaptPresetRow[] },
+        od: OutputDestination = { kind: "none" },
+      ) => {
         setPref(doc.preference || "cheapest");
         setMonthlyCap(doc.budget?.monthly_cap_usd != null ? String(doc.budget.monthly_cap_usd) : "");
-        const od = settingsBody.output_destination || { kind: "none" };
         setOutputDestKind(od.kind || "none");
         setOutputLocalDir(od.local_dir || "");
         setOutputPhotosAlbum(od.photos_album || "Vinci");
         setOutputR2Prefix(od.r2_prefix || "vinci/outputs/");
         setOutputR2Configured(Boolean(od.r2_configured));
         setModels(modelBody.models || []);
-        setSkills(skillBody.skills || []);
         setTemplates(tplBody.templates || []);
         setAdaptPresets(presetBody.presets || []);
+      };
+      /**
+       * Boot from one `GET /bootstrap` (COREPRODUC-842) when the backend lists it: the doctor, the
+       * catalog, the projects, the picked project's board and its feeds in one round trip. A 404 (a
+       * host older than the frontend, during a deploy) or any other error but 401 falls back to the
+       * parallel calls below. The local daemon lists it only with VINCI_STUDIO_BOOTSTRAP=1, so the
+       * e2e specs, which intercept /doctor, /models and /runs, keep the parallel path.
+       *
+       * Returns:
+       *   True when the Studio booted from it, or when the session ended (401).
+       */
+      const bootFromBundle = async (): Promise<boolean> => {
+        const asked = projectFromSearch(topWindow().location.search);
+        let last = "";
+        try {
+          last = localStorage.getItem(LAST_PROJECT_KEY) || "";
+        } catch {
+          /* no storage: the default project */
+        }
+        const wanted = asked || last;
+        let data: BootBundle;
+        try {
+          if (!hostedBefore) await askInit(); // /doctor must show the mode a local /init sets
+          data = await watch401(api<BootBundle>(`/bootstrap${wanted ? `?project=${encodeURIComponent(wanted)}` : ""}`));
+        } catch (err) {
+          if (authEnded) return true; // watch401 already showed the sign-in prompt
+          console.warn("[studio] /bootstrap failed; parallel boot", { detail: plainError(err) });
+          return false;
+        }
+        // The Studio's own pick (URL, then last opened, then default) must be the project the server loaded.
+        const picked = pickProject(data.projects || [], asked, last);
+        if ((picked?.id ?? null) !== (data.picked_project ?? null)) {
+          console.info("[studio] /bootstrap loaded another project; parallel boot", { picked: picked?.id, loaded: data.picked_project });
+          return false;
+        }
+        const doc = applyDoctor(data.doctor);
+        applyCatalog(doc, data, data, data, data.settings?.output_destination);
+        setSkills(data.skills || []);
+        skillsAskRef.current = Promise.resolve(data.skills || []);
+        await openProject(data); // the board comes from the bundle: no /projects or /board call
+        setRuns(data.runs || []);
+        registerAssetMediaUrls(data.assets || []); // before the tiles render with them
+        setAssets(data.assets || []);
+        setMediaReady(true);
+        writeBootCache({
+          userKey: bootUserKey(doc),
+          doctor: doc,
+          models: data.models || [],
+          templates: data.templates || [],
+          projects: data.projects || [],
+          pickedProjectId: data.picked_project ?? null,
+          runs: [...(data.runs || [])].reverse(),
+          assets: [...(data.assets || [])].reverse(),
+        });
+        console.info("[studio] booted from /bootstrap", { project: data.picked_project, runs: data.runs?.length, assets: data.assets?.length });
+        return true;
+      };
+      if ((await pathsAsk).has("/bootstrap") && (await bootFromBundle())) return;
+      // /init and the catalog requests start together (before 2026-12-15 each one waited a round trip
+      // for /init). /doctor waits for /init, so the demo or live mode /init sets is in its answer.
+      const initAsk = askInit();
+      const askModels = () => watch401(api<{ models: Model[] }>("/models"));
+      const modelsAsk = hostedBefore ? askModels() : initAsk.then(askModels);
+      console.info("[studio] boot", { modelsAfterInit: !hostedBefore });
+      // Skills are off the start path: openTemplate, generate and the planner await this; the Skills
+      // page fills when it answers.
+      skillsAskRef.current = watch401(api<{ skills: Skill[] }>("/skills"))
+        .then((body) => {
+          const rows = body.skills || [];
+          setSkills(rows);
+          return rows;
+        })
+        .catch((err) => {
+          console.warn("[studio] /skills did not load", { detail: plainError(err) });
+          return [] as Skill[];
+        });
+      // The shell (rail, title, page) follows /doctor alone: it does not wait for the other requests.
+      const doctorAsk = initAsk.then(() => watch401(api<Doctor>("/doctor"))).then((doc) => applyDoctor(doc, true));
+      let freshBoot: { doc: Doctor; models: Model[]; templates: Template[] } | null = null;
+      const settled = Promise.all([
+        doctorAsk,
+        modelsAsk,
+        watch401(api<{ templates: Template[] }>("/templates")),
+        watch401(api<{ presets: AdaptPresetRow[] }>("/presets")),
+        watch401(api<{ output_destination: OutputDestination }>("/settings")),
+      ]).then(([doc, modelBody, tplBody, presetBody, settingsBody]) => {
+        applyCatalog(doc, modelBody, tplBody, presetBody, settingsBody.output_destination);
+        freshBoot = { doc, models: modelBody.models || [], templates: tplBody.templates || [] };
       });
-      // The project and its board load beside the five requests above, not after /models (~1-3 s).
+      // The project and its board load beside the requests above (and beside /init), not after them.
       // Both settle before the catch below, so its fallback board never races the project's board.
       const done = await Promise.allSettled([settled, openProject()]);
-      if (authEnded) return; // a 401 on any catalog request already showed the sign-in prompt
+      if (authEnded) return; // a 401 on any boot request already showed the sign-in prompt
       for (const row of done) if (row.status === "rejected") throw row.reason;
       // The feeds stay last: an answered GET /runs means models and board are in (e2e specs wait on it).
-      await loadMedia();
+      const media = await loadMedia();
+      if (freshBoot) {
+        const fb: { doc: Doctor; models: Model[]; templates: Template[] } = freshBoot;
+        writeBootCache({
+          userKey: bootUserKey(fb.doc),
+          doctor: fb.doc,
+          models: fb.models,
+          templates: fb.templates,
+          runs: [...media.runs].reverse(),
+          assets: [...media.assets].reverse(),
+        });
+      }
     } catch (err) {
       setActiveProject((now) => (now === undefined ? null : now)); // the board still loads (from this browser)
       // A host answers 401 when the session ended. Bug fixed (first occurrence 2026-11-12, live UI
       // check): the Studio then showed the local Studio (all local pages, "Local", its first-run overlay).
       if ((err as { status?: number }).status === 401) {
+        clearBootCache();
         console.warn("[studio] start refused: the session ended", { detail: plainError(err) });
         setSessionEnded(plainError(err));
         return;
       }
       setBooted(true); // a daemon that is down still gets the full local rail
+      setMediaReady(true); // no feeds came: Image and Video still ask /library
       openOnboardOnce();
       setLog(plainError(err));
     }
   }, [loadMedia]);
 
   useEffect(() => {
+    if (urlPage() === "shows") void loadShowsPage(); // a #shows link: fetch the Shows chunk while boot runs
+    if (urlPage() === "canvas") void loadCanvas(); // a #canvas link: same for the Canvas chunk
     void boot();
   }, [boot]);
 
@@ -1367,16 +1508,19 @@ export function StudioClient() {
    * (COREPRODUC-702): the URL's `?project=`, else the one this browser opened last, else the default.
    * The pick goes into the URL in place, so a reload and a copied link keep it.
    */
-  async function openProject() {
+  async function openProject(bundle?: Pick<BootBundle, "projects" | "board" | "board_rev">) {
     if (projectOpened.current) return;
-    // Retry once if the early pre-/init probe failed; a second failure throws so projects are not disabled.
-    const paths = await daemonPathsStrict(API).catch(() => daemonPathsStrict(API));
-    if (!paths.has("/projects") && !paths.has("/projects/")) {
-      console.info("[projects] off: the backend has no /projects");
-      setActiveProject(null);
-      return;
+    if (!bundle) {
+      // Retry once if the early pre-/init probe failed; a second failure throws so projects are not disabled.
+      const paths = await daemonPathsStrict(API).catch(() => daemonPathsStrict(API));
+      if (!paths.has("/projects") && !paths.has("/projects/")) {
+        console.info("[projects] off: the backend has no /projects");
+        setActiveProject(null);
+        return;
+      }
     }
-    const list = (await api<{ projects: Project[] }>("/projects")).projects || [];
+    // From GET /bootstrap the list and the picked project's board are in hand (COREPRODUC-842).
+    const list = bundle ? bundle.projects || [] : (await api<{ projects: Project[] }>("/projects")).projects || [];
     let last = "";
     try {
       last = localStorage.getItem(LAST_PROJECT_KEY) || "";
@@ -1391,7 +1535,7 @@ export function StudioClient() {
       // 2026-11-18, crawl-fixes e2e of COREPRODUC-702 PR 2, before release): loaded later, it replaced
       // a node added in the meantime.
       try {
-        const saved = await api<{ board: unknown; board_rev: number }>(`/projects/${encodeURIComponent(picked.id)}/board`);
+        const saved = bundle ?? (await api<{ board: unknown; board_rev: number }>(`/projects/${encodeURIComponent(picked.id)}/board`));
         boardRev.current = saved.board_rev;
         boardLoaded.current = saved.board ? readProjectFile(JSON.stringify(saved.board)) : null;
         if (boardLoaded.current) boardSaved.current = JSON.stringify(boardLoaded.current);
@@ -2193,7 +2337,9 @@ export function StudioClient() {
       return;
     }
     const inputs = runInputs(model);
-    const skillNodes = (skills.find((s) => s.id === skill)?.workflow?.nodes || []).filter((n) => n.type === "generate");
+    // GET /skills loads beside boot: a run with a skill before it answers waits for it.
+    const skillRows = skill && !skills.some((s) => s.id === skill) ? await skillsAskRef.current : skills;
+    const skillNodes = (skillRows.find((s) => s.id === skill)?.workflow?.nodes || []).filter((n) => n.type === "generate");
     // Skills like still-to-upscale generate their own media first; only a bare upscale needs a page image.
     const makesMedia = skillNodes.some((n) => n.capability === "t2i" || n.capability === "t2v");
     if (animating) {
@@ -2620,8 +2766,22 @@ export function StudioClient() {
     void generate({ nodeIds: ids, solo });
   }
 
-  function openTemplate(t: Template) {
-    const skill = skills.find((s) => s.id === t.skill);
+  /**
+   * Open a template on its page with its skill's graph and shot defaults.
+   *
+   * Args:
+   *   t: The template.
+   *   rows: The skills to look in (the loaded ones by default).
+   *   waited: True once GET /skills answered for this call.
+   */
+  function openTemplate(t: Template, rows: Skill[] = skills, waited = false) {
+    const skill = rows.find((s) => s.id === t.skill);
+    if (t.skill && !skill && !waited) {
+      // GET /skills loads beside boot: a template opened before it answers waits for it.
+      console.info("[studio] template waits for /skills", { id: t.id, skill: t.skill });
+      void skillsAskRef.current.then((list) => openTemplate(t, list, true));
+      return;
+    }
     const defaults = t.defaults || {};
     const nextPrompt = prompt.trim() || String(defaults.prompt || "");
     const nextCamera = String(defaults.camera || OPTICAL_NEUTRAL.camera);
@@ -2845,7 +3005,7 @@ export function StudioClient() {
       const video = Boolean(
         asset?.mime?.startsWith("video/") || n.capability === "t2v" || n.capability === "i2v",
       );
-      setTlMedia({ src: `${API}/assets/${digest}/file`, video });
+      setTlMedia({ src: assetMediaSrc(digest, API), video });
       await new Promise((r) => setTimeout(r, video ? 5200 : 1400));
     }
     setTlStatus("Done");
@@ -3043,9 +3203,10 @@ export function StudioClient() {
     if (!plan.length || busy) return;
     setBusy(true);
     try {
+      const skillRows = await skillsAskRef.current; // GET /skills loads beside boot
       for (const step of plan) {
         const inputs = shotInputs({ prompt: brief.trim() || step.blurb || step.title });
-        const planned = (skills.find((s) => s.id === step.skill)?.workflow?.nodes || []).filter(
+        const planned = (skillRows.find((s) => s.id === step.skill)?.workflow?.nodes || []).filter(
           (n) => n.type === "generate",
         );
         const only = planned.length === 1 ? planned[0] : undefined;
@@ -3399,6 +3560,25 @@ export function StudioClient() {
     if (hit.page) openPage(hit.page);
   }
 
+  // Everything the lazy Canvas workspace reads; built each render, used only on the Canvas page.
+  const canvasCtx: CanvasCtx = {
+    view, showGrid, setShowGrid, setDockMenu, dockMenu, models, templates, assets, doctor, setGraphHistory,
+    graphHistory, graph, setGraph, setSelectedEdge, selectedEdge, viewport, setViewport, canvasTool,
+    setCanvasTool, runScope, setRunScope, project, setProject, setComments, comments, setEditingComment,
+    editingComment, historyOpen, setHistoryOpen, setMenuEpoch, menuEpoch, panning, setPanning, sheetOpen,
+    setSheetOpen, addMenu, addChip, setAddChip, addQuery, setAddQuery, addIndex, setAddIndex, promptBaseRef,
+    settleOnUnmount, boardRef, spaceRef, panRef, gesturePointerRef, setSelection, selection, selectedNode,
+    setSelectedNode, marquee, marqueeRef, setCtxMenu, ctxMenu, renamingGroup, setRenamingGroup, nodeRuns,
+    inspectorOpen, setInspectorOpen, nodeRefInput, nodeRefRole, nodeRefTarget, graphEpochRef, setLog, busy, tlStatus,
+    tlMedia, mentionItems, linkFrom, setLinkFrom, linkFromRef, connected, statusSuffix, nodeClock,
+    projectRuns, nodeState, applyLibraryMention, stepHistory, boardSize, zoomBy, runShortcut,
+    groupSelection, ungroupSelection, showPage, createPage, deletePage, scopeCost, scopeBlocker, runScoped,
+    applyEdgeStyle, instanceSelection, selectionAnchor, gestureTaken, startDrag, openCtxMenu,
+    deleteSelection, ingest, fillMedia, nodeDigest, framePills, nodeModelId, runCost, runLabel, runNodes, buildNode,
+    pageInputFlags, runBlocker, applyAddPick, addNode, openAddMenu, closeAddMenu, playTimeline, nodeModels,
+    providerName, canAdd, settlePrompt, rankSurface,
+  };
+
   let main: ReactNode = null;
   if (page === "home" || page === "explore") {
     const items = templates.filter((t) => category === "all" || t.category === category);
@@ -3465,6 +3645,7 @@ export function StudioClient() {
         onProblemAction={onProblemAction}
         pendingCount={cardClocks ? cardsOn("image").length : runBusy ? (batchCount === 4 ? 4 : 1) : 0}
         runs={runs}
+        mediaReady={mediaReady}
         assets={assets}
         ready={(row) => usable({ ...row, capabilities: row.capabilities || [] })}
         onGenerate={() => void generate()}
@@ -3554,6 +3735,7 @@ export function StudioClient() {
         problems={failedOn("video")}
         onProblemAction={onProblemAction}
         runs={runs}
+        mediaReady={mediaReady}
         assets={assets}
         ready={(row) => usable({ ...row, capabilities: row.capabilities || [] })}
         onGenerate={() => void generate()}
@@ -3660,724 +3842,7 @@ export function StudioClient() {
         />
       );
   } else if (page === "canvas") {
-    const pageHas = pageInputFlags();
-    main = (
-      <div className="stage">
-        <main
-          className={"board" + (showGrid ? "" : " no-grid")}
-          style={
-            view === "canvas"
-              ? {
-                  backgroundPosition: `${viewport.x}px ${viewport.y}px`,
-                  backgroundSize: `${20 * viewport.zoom}px ${20 * viewport.zoom}px`,
-                }
-              : undefined
-          }
-        >
-          {graph.nodes.length === 0 && view === "canvas" ? (
-            <CanvasEmpty
-              onPick={(cap) => addNode(cap)}
-              canAdd={canAdd}
-            />
-          ) : null}
-          {view === "canvas" ? (
-            <div
-              ref={boardRef}
-              className={"graph" + (canvasTool === "pan" ? " pan" : "") + (panning ? " panning" : "") + (canvasTool === "note" || canvasTool === "comment" ? " place" : "")}
-              onPointerDown={(ev) => {
-                if (canvasTool === "pan" || spaceRef.current || ev.button === 1) {
-                  ev.preventDefault();
-                  if (gestureTaken(ev.pointerId)) return;
-                  gesturePointerRef.current = ev.pointerId;
-                  panRef.current = { x: ev.clientX, y: ev.clientY, vx: viewport.x, vy: viewport.y };
-                  setPanning(true);
-                  return;
-                }
-                setCtxMenu(null);
-                setDockMenu(null);
-                setMenuEpoch((n) => n + 1);
-                if ((canvasTool === "comment" || canvasTool === "note") && ev.target === ev.currentTarget && ev.button === 0) {
-                  const rect = ev.currentTarget.getBoundingClientRect();
-                  const gx = (ev.clientX - rect.left - viewport.x) / viewport.zoom;
-                  const gy = (ev.clientY - rect.top - viewport.y) / viewport.zoom;
-                  if (canvasTool === "comment") {
-                    const id = "c-" + Math.random().toString(16).slice(2, 6);
-                    setComments((list) => [...list, { id, x: gx, y: gy, text: "" }]);
-                    setEditingComment(id);
-                  } else {
-                    const at = freeSpot(graph, gx, gy);
-                    const note = buildNode("note", at.x, at.y);
-                    setGraph((g) => addGraphNode(g, note));
-                    setSelectedNode(note.id);
-                  }
-                  return;
-                }
-                if (ev.target !== ev.currentTarget || ev.button !== 0) return;
-                if (gestureTaken(ev.pointerId)) return;
-                const r = ev.currentTarget.getBoundingClientRect();
-                gesturePointerRef.current = ev.pointerId;
-                marqueeRef.current = { x: ev.clientX - r.left, y: ev.clientY - r.top, add: ev.shiftKey };
-                if (!ev.shiftKey) setSelection([]);
-                setSelectedEdge(null);
-                if (addMenu) closeAddMenu();
-              }}
-              onContextMenu={(ev) => {
-                if (ev.target === ev.currentTarget) openCtxMenu(ev);
-              }}
-            >
-              <div
-                className="graph-layer"
-                style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}
-              >
-                {(graph.groups || []).map((grp) => {
-                  const b = groupBounds(graph, grp);
-                  if (!b) return null;
-                  const active = groupOf(graph, selection)?.id === grp.id;
-                  return (
-                    <div
-                      key={grp.id}
-                      className={"group-frame c-" + grp.color + (active ? " on" : "")}
-                      data-group={grp.id}
-                      style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
-                      onPointerDown={(ev) => {
-                        if (canvasTool === "pan" || spaceRef.current || ev.button !== 0) return;
-                        if (gestureTaken(ev.pointerId)) return;
-                        ev.stopPropagation();
-                        setCtxMenu(null);
-                        setSelection(grp.nodeIds);
-                        setSelectedEdge(null);
-                        startDrag(ev, grp.nodeIds, grp.nodeIds);
-                      }}
-                      onContextMenu={(ev) => {
-                        setSelection(grp.nodeIds);
-                        setSelectedEdge(null);
-                        openCtxMenu(ev);
-                      }}
-                    >
-                      <div className="group-head">
-                        {renamingGroup === grp.id ? (
-                          <input
-                            autoFocus
-                            aria-label="Group name"
-                            defaultValue={grp.name}
-                            onPointerDown={(ev) => ev.stopPropagation()}
-                            onKeyDown={(ev) => {
-                              if (ev.key === "Enter") (ev.target as HTMLInputElement).blur();
-                              if (ev.key === "Escape") setRenamingGroup(null);
-                            }}
-                            onBlur={(ev) => {
-                              const name = ev.target.value.trim();
-                              if (renamingGroup === grp.id && name && name !== grp.name) {
-                                setGraph((g) => updateGroup(g, grp.id, { name }));
-                              }
-                              setRenamingGroup(null);
-                            }}
-                          />
-                        ) : (
-                          <button
-                            type="button"
-                            className="group-name"
-                            title="Double-click or press Enter to rename"
-                            onFocus={() => {
-                              // Tabbing to a frame selects it, which also shows its colour and Ungroup tools.
-                              setSelection(grp.nodeIds);
-                              setSelectedEdge(null);
-                            }}
-                            onDoubleClick={() => setRenamingGroup(grp.id)}
-                            onKeyDown={(ev) => {
-                              if (ev.key !== "Enter" && ev.key !== " ") return;
-                              ev.preventDefault();
-                              setRenamingGroup(grp.id);
-                            }}
-                          >
-                            {grp.name}
-                          </button>
-                        )}
-                        {active ? (
-                          <span className="group-tools" onPointerDown={(ev) => ev.stopPropagation()}>
-                            {GROUP_COLORS.map((c) => (
-                              <button
-                                key={c}
-                                type="button"
-                                className={"swatch c-" + c + (grp.color === c ? " on" : "")}
-                                aria-label={`Colour ${c}`}
-                                onClick={() => setGraph((g) => updateGroup(g, grp.id, { color: c }))}
-                              />
-                            ))}
-                            <span className="group-cost">{runCost(grp.nodeIds).text}</span>
-                            <button type="button" className="ghost" title={runLabel(grp.nodeIds)} onClick={() => runNodes(grp.nodeIds)}>
-                              Run
-                            </button>
-                            <button type="button" className="ghost" title={withKeys("ungroup")} onClick={ungroupSelection}>
-                              Ungroup
-                            </button>
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-                <svg className="wires" aria-hidden="true">
-                  {graph.edges.map((e) => {
-                    const a = graph.nodes.find((n) => n.id === e.src);
-                    const b = graph.nodes.find((n) => n.id === e.dst);
-                    if (!a || !b) return null;
-                    const d = wirePath(a, b, e.input_key, e.style);
-                    const on = selectedEdge?.src === e.src && selectedEdge?.dst === e.dst;
-                    return (
-                      <g key={e.src + "->" + e.dst}>
-                        <path className={"wire" + (on ? " on" : "")} d={d} />
-                        <path
-                          className="wire-hit"
-                          d={d}
-                          data-edge={e.src + "->" + e.dst}
-                          onPointerDown={(ev) => {
-                            if (canvasTool === "pan" || spaceRef.current || ev.button === 1) return;
-                            ev.stopPropagation();
-                            setSelectedEdge(e);
-                            setSelectedNode(null);
-                          }}
-                        />
-                      </g>
-                    );
-                  })}
-                  {addMenu?.from
-                    ? (() => {
-                        const src = graph.nodes.find((n) => n.id === addMenu.from);
-                        if (!src) return null;
-                        const x1 = (src.x || 0) + NODE_W;
-                        const y1 = (src.y || 0) + portY(0);
-                        const g = (sx: number, sy: number) => [(sx - viewport.x) / viewport.zoom, (sy - viewport.y) / viewport.zoom];
-                        const [tx, ty] = g(addMenu.x, addMenu.y + 22);
-                        if (tx > x1) return <path className="wire ghost" d={curve(x1, y1, tx, ty)} />;
-                        // Menu opened under the node: leave the port rightwards, drop into the menu's top edge.
-                        const [bx, by] = g(addMenu.x + 290, addMenu.y);
-                        return <path className="wire ghost" d={curve(x1, y1, bx, by)} />;
-                      })()
-                    : null}
-                </svg>
-                {graph.nodes.map((n) => {
-                  const digest = nodeDigest(n.id);
-                  const cap = n.capability || n.type;
-                  const asset = assets.find((a) => a.id === digest);
-                  const label = NODE_CATALOG.find((row) => row.capability === n.capability)?.label || cap;
-                  const needs = n.type === "generate" ? blockedReason(n, pageHas) : null;
-                  return (
-                    <div
-                      key={n.id}
-                      data-id={n.id}
-                      className={"node" + (selection.includes(n.id) ? " on" : "") + (nodeRuns[n.id] ? " run-" + nodeRuns[n.id].state : "") + (n.instanceOf ? " is-instance" : "")}
-                      style={{ left: n.x ?? 0, top: n.y ?? 0 }}
-                      onPointerDown={(ev) => {
-                        if ((ev.target as HTMLElement).closest(".port, .node-ui")) return;
-                        if (canvasTool === "pan" || spaceRef.current || ev.button !== 0) return;
-                        ev.stopPropagation();
-                        setCtxMenu(null);
-                        if (ev.shiftKey) {
-                          setSelection((sel) => (sel.includes(n.id) ? sel.filter((id) => id !== n.id) : [...sel, n.id]));
-                          setSelectedEdge(null);
-                          return;
-                        }
-                        if (gestureTaken(ev.pointerId)) return;
-                        const ids = selection.includes(n.id) && selection.length > 1 ? selection : [n.id];
-                        startDrag(ev, ids, [n.id]);
-                      }}
-                      onContextMenu={(ev) => {
-                        ev.stopPropagation();
-                        if (!selection.includes(n.id)) setSelectedNode(n.id);
-                        setSelectedEdge(null);
-                        openCtxMenu(ev);
-                      }}
-                    >
-                      {n.instanceOf ? <span className="node-instance">Instance</span> : null}
-                      {portsFor(n).inputs.map((port, i) => (
-                        <button
-                          type="button"
-                          key={port.key}
-                          className={"port in kind-" + port.kind}
-                          data-port="in"
-                          data-id={n.id}
-                          data-key={port.key}
-                          data-kind={port.kind}
-                          style={{ top: portY(i) - 5 }}
-                          title={`${port.kind} in`}
-                          aria-label={`${port.kind} input`}
-                          onPointerDown={(ev) => ev.stopPropagation()}
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            const from = linkFromRef.current;
-                            if (!from) return;
-                            closeAddMenu();
-                            const wired = connect(graph, from, n.id, port.key, project.edgeStyle);
-                            if (!wired.ok) {
-                              setLog(wired.error);
-                              return;
-                            }
-                            setGraph(wired.graph);
-                            setLog("Connected.");
-                          }}
-                        />
-                      ))}
-                      {portsFor(n).output ? (
-                        <button
-                          type="button"
-                          className={"port out kind-" + portsFor(n).output + (linkFrom === n.id ? " on" : "")}
-                          data-port="out"
-                          data-id={n.id}
-                          data-kind={portsFor(n).output || ""}
-                          style={{ top: portY(0) - 5 }}
-                          title={`${portsFor(n).output} out. Click to add the next step.`}
-                          aria-label={`${portsFor(n).output} output`}
-                          onPointerDown={(ev) => ev.stopPropagation()}
-                          onClick={(ev) => {
-                            ev.stopPropagation();
-                            linkFromRef.current = n.id;
-                            setLinkFrom(n.id);
-                            openAddMenu(n.id);
-                            setLog(`Pick a step that takes ${portsFor(n).output}, or click an input.`);
-                          }}
-                        />
-                      ) : null}
-                      {(() => {
-                        const modelRows = comboModels(nodeModels(n.capability || "t2i"), statusSuffix, providerName);
-                        const runText = runCost([n.id]).text;
-                        const runBlock = n.type === "generate" ? runBlocker([n.id]) : null;
-                        return (
-                          <CanvasNodeCard
-                            node={n}
-                            label={label}
-                            subtitle={NODE_CATALOG.find((row) => row.capability === n.capability)?.blurb}
-                            placeholder={defaultsFor(n.capability).placeholder}
-                            showPrompt={defaultsFor(n.capability).prompt !== "none"}
-                            prompt={promptValue(n.params)}
-                            digest={digest}
-                            thumbSrc={digest ? `${API}/assets/${digest}/file` : undefined}
-                            video={Boolean(asset?.mime?.startsWith("video/"))}
-                            poster={posterUrl(asset)}
-                            runState={nodeState(n.id)}
-                            clock={nodeClock(n)}
-                            needs={needs}
-                            models={modelRows}
-                            modelId={nodeModelId(n)}
-                            {...framePills(n)}
-                            count={countValue(n.params)}
-                            costText={runText}
-                            runDisabled={Boolean(runBlock) || busy}
-                            runTitle={runBlock || `Run · ${runText || "cost unknown"}`}
-                            inspectorOpen={inspectorOpen && selectedNode === n.id}
-                            refCount={refsOf(n.params).length}
-                            promptRef={selectedNode === n.id ? settleOnUnmount : undefined}
-                            onPromptFocus={() => {
-                              promptBaseRef.current = graph;
-                            }}
-                            onPromptChange={(text) => {
-                              setGraphHistory((h) => preview(h, setParams(h.present, n.id, { prompt: typedPrompt(n.params, text) })));
-                            }}
-                            onPromptBlur={settlePrompt}
-                            onCount={(value) => setGraph((g) => setParams(g, n.id, countPatch(value)))}
-                            onAspect={(v) => setGraph((g) => setParams(g, n.id, { aspect_ratio: v }))}
-                            onResolution={(v) => setGraph((g) => setParams(g, n.id, { resolution: v }))}
-                            onDuration={(v) => setGraph((g) => setParams(g, n.id, { duration: Number(v) }))}
-                            onModel={(value) => setGraph((g) => updateNode(g, n.id, { model_id: value || undefined }))}
-                            onGear={() => {
-                              if (inspectorOpen && selectedNode === n.id) {
-                                setInspectorOpen(false);
-                                return;
-                              }
-                              setSelectedNode(n.id);
-                              setSelectedEdge(null);
-                              setInspectorOpen(true);
-                            }}
-                            onRun={() => runNodes([n.id])}
-                            library={mentionItems}
-                            onMention={(item) => applyLibraryMention(n.id, item)}
-                            onAddReference={() => {
-                              if (refsOf(n.params).length >= REF_LIMIT) return;
-                              nodeRefTarget.current = n.id;
-                              nodeRefRole.current = nextRefRole(refsOf(n.params));
-                              nodeRefInput.current?.click();
-                            }}
-                            onUpload={n.capability === "media" ? (file) => fillMedia(n.id, file) : undefined}
-                          />
-                        );
-                      })()}
-                    </div>
-                  );
-                })}
-                {comments.map((comment) => (
-                  <div
-                    key={comment.id}
-                    className="board-comment node-ui"
-                    data-testid="board-comment"
-                    style={{ left: comment.x, top: comment.y }}
-                    onPointerDown={(ev) => ev.stopPropagation()}
-                  >
-                    <button type="button" className="icon-round on" aria-label="Edit comment" onClick={() => setEditingComment(comment.id)}>
-                      C
-                    </button>
-                    {editingComment === comment.id || !comment.text ? (
-                      <textarea
-                        autoFocus
-                        aria-label="Comment text"
-                        value={comment.text}
-                        onChange={(ev) => setComments((list) => list.map((row) => (row.id === comment.id ? { ...row, text: ev.target.value } : row)))}
-                        onBlur={() => {
-                          if (comment.text.trim()) setEditingComment(null);
-                        }}
-                      />
-                    ) : (
-                      <p>{comment.text}</p>
-                    )}
-                    <button
-                      type="button"
-                      className="icon-round"
-                      aria-label="Delete comment"
-                      onClick={() => setComments((list) => list.filter((row) => row.id !== comment.id))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className={"results" + (view === "canvas" ? "" : " hidden")} id="results">
-                {graph.nodes.map((n) => {
-                  const digest = nodeDigest(n.id);
-                  if (!digest) return null;
-                  const asset = assets.find((a) => a.id === digest);
-                  return (
-                    <button
-                      key={n.id}
-                      className="shot"
-                      type="button"
-                      onClick={() => {
-                        setSelectedNode(n.id);
-                        setSelectedEdge(null);
-                      }}
-                    >
-                      <span className="muted">{n.id}</span>
-                      <span className="frame">
-                        {asset?.mime?.startsWith("video/") ? (
-                          <video src={`${API}/assets/${digest}/file`} poster={posterUrl(asset)} muted />
-                        ) : (
-                          <img alt="" src={`${API}/assets/${digest}/file`} />
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              {(() => {
-                const anchor = selectionAnchor();
-                if (!anchor) return null;
-                const rows = RUN_SCOPES.map((row) => ({ ...row, cost: scopeCost(row.id, selection).text }));
-                const pairs = edgesForStyle(graph, selection, selectedEdge);
-                const blocker = selection.length ? scopeBlocker(runScope, selection) : null;
-                return (
-                  <SelectionBar
-                    epoch={menuEpoch}
-                    x={anchor.x}
-                    y={anchor.y}
-                    below={anchor.below}
-                    scope={runScope}
-                    scopes={rows}
-                    cost={rows.find((row) => row.id === runScope)?.cost || "$0"}
-                    edgeStyle={commonEdgeStyle(graph, pairs) || project.edgeStyle}
-                    runDisabled={Boolean(blocker) || busy || !selection.length}
-                    runTitle={blocker || rows.find((row) => row.id === runScope)?.cost || "Run"}
-                    showRun={selection.length > 0}
-                    canDuplicate={selection.length > 0}
-                    canInstance={selection.length > 0}
-                    canDelete={selection.length > 0 || Boolean(selectedEdge)}
-                    canGroup={selection.length > 1}
-                    canUngroup={(graph.groups || []).some((grp) => grp.nodeIds.some((id) => selection.includes(id)))}
-                    onRun={() => runScoped(runScope)}
-                    onScope={setRunScope}
-                    onEdgeStyle={applyEdgeStyle}
-                    onDuplicate={() => runShortcut("duplicate")}
-                    onInstance={instanceSelection}
-                    onDelete={deleteSelection}
-                    onGroup={groupSelection}
-                    onUngroup={ungroupSelection}
-                  />
-                );
-              })()}
-              <EdgeTools
-                tool={canvasTool}
-                canUndo={graphHistory.past.length > 0}
-                canRedo={graphHistory.future.length > 0}
-                historyOpen={historyOpen}
-                addTitle={withKeys("addNode")}
-                selectTitle={withKeys("selectMode")}
-                panTitle={withKeys("panMode")}
-                commentTitle={withKeys("comment")}
-                undoTitle={withKeys("undo")}
-                redoTitle={withKeys("redo")}
-                onAdd={() => openAddMenu()}
-                onSelect={() => setCanvasTool("select")}
-                onPan={() => setCanvasTool("pan")}
-                onNote={() => setCanvasTool((tool) => (tool === "note" ? "select" : "note"))}
-                onComment={() => runShortcut("comment")}
-                onUndo={() => stepHistory("undo")}
-                onRedo={() => stepHistory("redo")}
-                onHistory={() => setHistoryOpen((open) => !open)}
-              />
-              <PageBar
-                pages={project.pages}
-                active={project.active}
-                onOpen={showPage}
-                onAdd={createPage}
-                onRemove={deletePage}
-                onRename={(id, name) => setProject((current) => renameBoardPage(current, id, name))}
-              />
-              <MinimapZoom
-                epoch={menuEpoch}
-                nodes={graph.nodes}
-                view={viewport}
-                boardW={boardSize().w}
-                boardH={boardSize().h}
-                onPan={(mx, my) => {
-                  const { w, h } = boardSize();
-                  const world = minimapWorld(graph.nodes, viewport, w, h);
-                  setViewport(viewportFromMinimap(world, MINIMAP_W, MINIMAP_H, mx, my, w, h, viewport.zoom));
-                }}
-                onZoomIn={() => zoomBy(1.2)}
-                onZoomOut={() => zoomBy(1 / 1.2)}
-                onFit={() => runShortcut("fit")}
-                onFitSelection={() => runShortcut("fitSelection")}
-                onReset={() => runShortcut("resetView")}
-              />
-              <HistoryPanel open={historyOpen} runs={projectRuns} money={money} onClose={() => setHistoryOpen(false)} />
-            </div>
-          ) : (
-            <>
-              <div className="tl-bar">
-                <span className="muted" id="tl-status">{tlStatus}</span>
-                <button className="ghost" type="button" id="tl-play" onClick={() => void playTimeline()}>
-                  Play timeline
-                </button>
-              </div>
-              <div className="tl-stage" id="tl-stage">
-                {tlMedia?.video ? <video src={tlMedia.src} autoPlay muted /> : tlMedia ? <img alt="" src={tlMedia.src} /> : <p className="muted">Nothing to play yet. Press Run, then play.</p>}
-              </div>
-            </>
-          )}
-          {view === "canvas" ? (
-            <>
-              <button
-                type="button"
-                className={"edge-btn edge-help help" + (sheetOpen ? " on" : "")}
-                aria-label="Show shortcuts"
-                title={withKeys("help")}
-                aria-expanded={sheetOpen}
-                onClick={() => setSheetOpen((open) => !open)}
-              >
-                <DockIcon d={DOCK_ICON.help} />
-              </button>
-            </>
-          ) : null}
-          <div className="canvas-bar">
-            {view === "canvas" ? (
-              <div className="canvas-view" role="toolbar" aria-label="Canvas view">
-                <button type="button" className={"dock-btn" + (canvasTool === "select" ? " on" : "")} aria-label="Select" aria-pressed={canvasTool === "select"} title={withKeys("selectMode")} onClick={() => { setCanvasTool("select"); setDockMenu(null); }}>
-                  <DockIcon d={DOCK_ICON.select} />
-                  <span className="dock-tip">Select <kbd>V</kbd></span>
-                </button>
-                <button type="button" className={"dock-btn" + (canvasTool === "pan" ? " on" : "")} aria-label="Pan" aria-pressed={canvasTool === "pan"} title={withKeys("panMode")} onClick={() => { setCanvasTool("pan"); setDockMenu(null); }}>
-                  <DockIcon d={DOCK_ICON.pan} />
-                  <span className="dock-tip">Pan <kbd>H</kbd></span>
-                </button>
-                <button type="button" className="dock-btn" aria-label="Frame" title={withKeys("group")} disabled={selection.length < 2} onClick={() => { groupSelection(); setDockMenu(null); }}>
-                  <DockIcon d={DOCK_ICON.frame} />
-                  <span className="dock-tip">Frame <kbd>⌘G</kbd></span>
-                </button>
-                <button
-                  type="button"
-                  className="dock-btn"
-                  aria-label="Text"
-                  title="Edit the selected prompt"
-                  onClick={() => {
-                    setDockMenu(null);
-                    const id = selection[0];
-                    const el = id ? document.querySelector(`[data-node-prompt="${id}"]`) : null;
-                    if (el instanceof HTMLTextAreaElement) el.focus();
-                  }}
-                >
-                  <DockIcon d={DOCK_ICON.text} />
-                  <span className="dock-tip">Text</span>
-                </button>
-                {/* Pen is a dock slot. It does not change the pointer; Select and Pan still do. */}
-                <button type="button" className="dock-btn" aria-label="Pen" title="Pen" onClick={() => setDockMenu(null)}>
-                  <DockIcon d={DOCK_ICON.pen} />
-                  <span className="dock-tip">Pen</span>
-                </button>
-                <button type="button" className="dock-btn" aria-label="Grid" aria-pressed={showGrid} title="Dot grid" onClick={() => { setShowGrid((on) => !on); setDockMenu(null); }}>
-                  <DockIcon d={DOCK_ICON.grid} />
-                  <span className="dock-tip">Grid</span>
-                </button>
-                <button type="button" className="dock-btn" aria-label="Add node" data-testid="canvas-add" title={withKeys("addNode")} onClick={() => { setDockMenu(null); openAddMenu(); }}>
-                  <DockIcon d={DOCK_ICON.add} />
-                  <span className="dock-tip">Add <kbd>N</kbd></span>
-                </button>
-                <span className="dock-slot">
-                  <button type="button" className={"dock-btn" + (dockMenu === "zoom" ? " on" : "")} aria-label="Zoom" aria-expanded={dockMenu === "zoom"} title={withKeys("zoomIn")} onClick={() => setDockMenu((m) => (m === "zoom" ? null : "zoom"))}>
-                    <DockIcon d={DOCK_ICON.zoom} />
-                    <span className="dock-tip">Zoom</span>
-                  </button>
-                  {dockMenu === "zoom" ? (
-                    <div className="dock-pop" role="menu">
-                      <button type="button" aria-label="Zoom out" title={withKeys("zoomOut")} onClick={() => zoomBy(1 / 1.2)}>−</button>
-                      <button type="button" className="zoom-pct" title={withKeys("resetView")} onClick={() => runShortcut("resetView")}>{Math.round(viewport.zoom * 100)}%</button>
-                      <button type="button" aria-label="Zoom in" title={withKeys("zoomIn")} onClick={() => zoomBy(1.2)}>+</button>
-                      <button type="button" title={withKeys("fit")} onClick={() => runShortcut("fit")}>Fit</button>
-                    </div>
-                  ) : null}
-                </span>
-                <button type="button" className="dock-btn" aria-label="Undo" title={withKeys("undo")} disabled={!graphHistory.past.length} onClick={() => stepHistory("undo")}>
-                  <DockIcon d={DOCK_ICON.undo} />
-                  <span className="dock-tip">Undo <kbd>⌘Z</kbd></span>
-                </button>
-                <button type="button" className="dock-btn" aria-label="Redo" title={withKeys("redo")} disabled={!graphHistory.future.length} onClick={() => stepHistory("redo")}>
-                  <DockIcon d={DOCK_ICON.redo} />
-                  <span className="dock-tip">Redo <kbd>⌘⇧Z</kbd></span>
-                </button>
-                <span className="dock-slot">
-                  <button type="button" className={"dock-btn" + (dockMenu === "more" ? " on" : "")} aria-label="More canvas actions" aria-expanded={dockMenu === "more"} onClick={() => setDockMenu((m) => (m === "more" ? null : "more"))}>
-                    <DockIcon d={DOCK_ICON.more} />
-                    <span className="dock-tip">More</span>
-                  </button>
-                  {dockMenu === "more" ? (
-                    <div className="dock-pop" role="menu">
-                      {selectedEdge || selection.length ? (
-                        <button type="button" title={withKeys("delete")} onClick={() => { setDockMenu(null); deleteSelection(); }}>
-                          {selectedEdge ? "Delete connection" : selection.length > 1 ? `Delete ${selection.length}` : "Delete"}
-                        </button>
-                      ) : null}
-                      <button type="button" onClick={() => { setDockMenu(null); void playTimeline(); }}>Play timeline</button>
-                    </div>
-                  ) : null}
-                </span>
-              </div>
-            ) : null}
-          </div>
-          {addMenu && view === "canvas" ? (
-            <CanvasAddMenu
-              x={addMenu.x}
-              y={addMenu.y}
-              query={addQuery}
-              index={addIndex}
-              chip={addChip}
-              takes={addMenu.kind}
-              models={rankSurface("canvas", modelsForNodeTypes(connected, models), connected, doctor).map((m) => ({ ...m, provider: providerName(m.provider) }))}
-              templates={templates}
-              canAdd={canAdd}
-              onQuery={setAddQuery}
-              onIndex={setAddIndex}
-              onChip={setAddChip}
-              onPick={(pick) => applyAddPick(pick, addMenu.from)}
-              onClose={closeAddMenu}
-            />
-          ) : null}
-          {marquee ? (
-            <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
-          ) : null}
-          {ctxMenu && view === "canvas"
-            ? (() => {
-                const inGroup = (graph.groups || []).some((grp) => grp.nodeIds.some((id) => selection.includes(id)));
-                const item = (id: ShortcutId, label: string, enabled: boolean) => (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    disabled={!enabled}
-                    onClick={() => {
-                      setCtxMenu(null);
-                      runShortcut(id);
-                    }}
-                  >
-                    <span>{label}</span>
-                    <kbd>{SHORTCUTS.find((row) => row.id === id)?.keys}</kbd>
-                  </button>
-                );
-                return (
-                  <div
-                    className="ctx-menu"
-                    role="menu"
-                    style={{ left: ctxMenu.x, top: ctxMenu.y }}
-                    onPointerDown={(ev) => ev.stopPropagation()}
-                  >
-                    {item("addNode", "Add node", true)}
-                    {(() => {
-                      const soloNode =
-                        selection.length === 1
-                          ? graph.nodes.find((node) => node.id === selection[0] && node.type === "generate")
-                          : undefined;
-                      const soloOnlyCost = soloNode ? runCost([soloNode.id], new Set([soloNode.id]), true).text : "";
-                      return (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          disabled={!soloNode || busy}
-                          onClick={() => {
-                            setCtxMenu(null);
-                            if (soloNode) runNodes([soloNode.id], true);
-                          }}
-                        >
-                          <span>Run this node only</span>
-                          <kbd>{soloOnlyCost}</kbd>
-                        </button>
-                      );
-                    })()}
-                    {item("group", "Group", selection.length > 1)}
-                    {item("ungroup", "Ungroup", inGroup)}
-                    {item("duplicate", "Duplicate", selection.length > 0)}
-                    {item("selectAll", "Select all", graph.nodes.length > 0)}
-                    {item("delete", "Delete", selection.length > 0 || Boolean(selectedEdge))}
-                  </div>
-                );
-              })()
-            : null}
-          {sheetOpen && view === "canvas" ? (
-            <div className="shortcut-sheet" role="dialog" aria-label="Keyboard shortcuts">
-              {(["Edit", "View"] as const).map((group) => (
-                <section key={group}>
-                  <p className="eyebrow">{group}</p>
-                  {SHORTCUTS.filter((s) => s.group === group).map((s) => (
-                    <div className="row" key={s.id}>
-                      <span>{s.label}</span>
-                      <kbd>{s.keys}</kbd>
-                    </div>
-                  ))}
-                </section>
-              ))}
-              <p className="muted">Scroll to pan. Pinch or ⌘ + scroll to zoom.</p>
-            </div>
-          ) : null}
-          <input
-            ref={nodeRefInput}
-            className="hidden"
-            type="file"
-            accept="image/*,video/*"
-            data-testid="node-ref-file"
-            onChange={(ev) => {
-              const file = ev.target.files?.[0];
-              ev.target.value = "";
-              const id = nodeRefTarget.current;
-              const role = nodeRefRole.current;
-              nodeRefTarget.current = null;
-              if (!file || !id) return;
-              void ingest(file)
-                .then((asset) => {
-                  setGraph((g) => {
-                    const row = g.nodes.find((n) => n.id === id);
-                    if (!row || refsOf(row.params).length >= REF_LIMIT) return g;
-                    return setParams(g, id, addRef(row.params, role, asset.id));
-                  });
-                })
-                .catch((err) => setLog(plainError(err))); // a refused upload says why
-            }}
-          />
-        </main>
-      </div>
-    );
+    main = <CanvasWorkspace c={canvasCtx} />;
   } else if (page === "edit") {
     main = (
       <div className="explore">
@@ -4469,7 +3934,7 @@ export function StudioClient() {
         <div className="stage-3d">
           <div className="card3d" style={{ transform: `rotateY(${yaw}deg)` }}>
             {lastStill ? (
-              <img src={`${API}/assets/${lastStill}/file`} alt="Last still" />
+              <img src={assetMediaSrc(lastStill, API)} alt="Last still" />
             ) : (
               <span className="muted">Make a still first. Open Image, then come back.</span>
             )}
@@ -4995,43 +4460,6 @@ export function StudioClient() {
     if (!selectedNode) setInspectorOpen(false);
   }, [selectedNode]);
 
-  // Wheel pans; pinch or ⌘/Ctrl+wheel zooms around the cursor. Non-passive so the page does not scroll.
-  useEffect(() => {
-    const el = boardRef.current;
-    if (!el) return;
-    function onWheel(ev: WheelEvent) {
-      const zoom = ev.ctrlKey || ev.metaKey;
-      // A list or text box on the board that can scroll takes a plain wheel itself. Bug fixed (first
-      // occurrence 2026-11-14, production Canvas crawl): the wheel panned the board under an open node
-      // model picker, so its last models could not be reached, and a long prompt could not scroll.
-      // Only a box that scrolls on the wheel's axis counts (PR-Agent review of #605); at its end it keeps
-      // the wheel too, so neither the board nor the page moves under it.
-      const vertical = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX);
-      for (let at = ev.target as HTMLElement | null; !zoom && at && at !== el; at = at.parentElement) {
-        const room = vertical ? at.scrollHeight - at.clientHeight : at.scrollWidth - at.clientWidth;
-        const style = getComputedStyle(at);
-        if (room <= 0 || !/auto|scroll/.test(vertical ? style.overflowY : style.overflowX)) continue;
-        const pos = vertical ? at.scrollTop : at.scrollLeft;
-        const delta = vertical ? ev.deltaY : ev.deltaX;
-        if ((delta > 0 && pos >= room - 1) || (delta < 0 && pos <= 0)) ev.preventDefault();
-        return;
-      }
-      ev.preventDefault();
-      const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-      if (zoom) {
-        const factor = wheelZoomFactor(ev.deltaY, ev.deltaMode, ev.ctrlKey);
-        setViewport((v) => zoomAt(v, v.zoom * factor, ev.clientX - r.left, ev.clientY - r.top));
-      } else {
-        // Some mice report notches in lines (deltaMode 1) or pages (2); pan in pixels.
-        const unit = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? r.height : 1;
-        setViewport((v) => ({ ...v, x: v.x - ev.deltaX * unit, y: v.y - ev.deltaY * unit }));
-      }
-    }
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-    // projectReady: on a direct #canvas load the board mounts only after the project loads (CodeRabbit on #688).
-  }, [page, view, projectReady]);
-
   // The page goes in the visible URL (#video), so reload, links and Back keep it (COREPRODUC-642).
   useEffect(() => {
     if (!urlReady.current || typeof window === "undefined") return;
@@ -5138,6 +4566,7 @@ export function StudioClient() {
       ? boardLoaded.current ?? (activeProject.default && !boardStale.current ? local() : null)
       : local();
     if (file) applyProject(file);
+    boardFresh.current = Boolean(activeProject) && !file;
     setProjectReady(true);
   }, [activeProject, applyProject]);
 
@@ -5174,6 +4603,15 @@ export function StudioClient() {
     }
     // On the server, 0.8 s after the last change and one save at a time, so a pan is not a request per frame.
     boardLatest.current = text;
+    if (boardFresh.current) {
+      // The empty board a new project opens with is not saved until an edit. Bug fixed (first
+      // occurrence 2026-12-15, projects.spec after the faster boot): its save 0.8 s after open moved the
+      // revision under a second window opened in that time, so that window's first edit was refused.
+      boardFresh.current = false;
+      boardSaved.current = text;
+      console.info("[projects] empty board: no save until an edit", { id: activeProject.id });
+      return;
+    }
     if (text === boardSaved.current || boardStale.current) return;
     const timer = window.setTimeout(() => queueBoardSave(activeProject.id), 800);
     return () => window.clearTimeout(timer);
@@ -5422,7 +4860,15 @@ export function StudioClient() {
                   </button>
                 ) : (
                   // Other host pages (sign-out) open in the host window, outside this Studio frame.
-                  <a key={link.href} role="menuitem" href={link.href} target="_top">
+                  <a
+                    key={link.href}
+                    role="menuitem"
+                    href={link.href}
+                    target="_top"
+                    onClick={() => {
+                      if (link.href.includes("sign-out")) clearBootCache();
+                    }}
+                  >
                     {link.title}
                   </a>
                 ),
@@ -5673,60 +5119,7 @@ export function StudioClient() {
         {/* No page until boot has picked the tab's project, so no feed loads unscoped (CodeRabbit on #688). */}
         <div className="page">{activeProject === undefined ? null : main}</div>
       </section>
-      {wantsInsp && page === "canvas" && canvasSelected ? (
-        (() => {
-          const n = canvasSelected;
-          const modelRows = comboModels(nodeModels(n.capability || "t2i"), statusSuffix, providerName);
-          const runText = runCost([n.id]).text;
-          const runBlock = n.type === "generate" ? runBlocker([n.id]) : null;
-          return (
-            <CanvasInspector
-              node={n}
-              label={NODE_CATALOG.find((row) => row.capability === n.capability)?.label || n.capability || n.id}
-              placeholder={defaultsFor(n.capability).placeholder}
-              prompt={promptValue(n.params)}
-              models={modelRows}
-              modelId={nodeModelId(n)}
-              {...framePills(n)}
-              count={countValue(n.params)}
-              costText={runText}
-              runDisabled={Boolean(runBlock) || busy}
-              runTitle={runBlock || `Run · ${runText || "cost unknown"}`}
-              assets={assets}
-              apiBase={API}
-              promptRef={settleOnUnmount}
-              onPromptFocus={() => {
-                promptBaseRef.current = graph;
-              }}
-              onPromptChange={(text) => {
-                setGraphHistory((h) => preview(h, setParams(h.present, n.id, { prompt: typedPrompt(n.params, text) })));
-              }}
-              onPromptBlur={settlePrompt}
-              onCount={(value) => setGraph((g) => setParams(g, n.id, countPatch(value)))}
-              onAspect={(v) => setGraph((g) => setParams(g, n.id, { aspect_ratio: v }))}
-              onResolution={(v) => setGraph((g) => setParams(g, n.id, { resolution: v }))}
-              onDuration={(v) => setGraph((g) => setParams(g, n.id, { duration: Number(v) }))}
-              onModel={(value) => setGraph((g) => updateNode(g, n.id, { model_id: value || undefined }))}
-              onSeed={(v) => {
-                const seed = v.trim();
-                setGraph((g) => setParams(g, n.id, { seed: seed === "" ? "" : Number(seed) || seed }));
-              }}
-              onShot={(patch) => setGraph((g) => setParams(g, n.id, patch))}
-              onRun={() => runNodes([n.id])}
-              onClose={() => setInspectorOpen(false)}
-              library={mentionItems}
-              onMention={(item) => applyLibraryMention(n.id, item)}
-              onAddSlot={(role) => {
-                if (refsOf(n.params).length >= REF_LIMIT) return;
-                nodeRefTarget.current = n.id;
-                nodeRefRole.current = role;
-                nodeRefInput.current?.click();
-              }}
-              onRemoveRef={(assetId) => setGraph((g) => setParams(g, n.id, removeRef(g.nodes.find((row) => row.id === n.id)?.params, assetId)))}
-            />
-          );
-        })()
-      ) : null}
+      {wantsInsp && page === "canvas" && canvasSelected ? <CanvasInspectorPanel c={canvasCtx} node={canvasSelected} /> : null}
       {onboardOpen ? (
         <div id="onboard" data-onboard data-step={String(onboardStep)}>
           <div className="onboard-scrim" />

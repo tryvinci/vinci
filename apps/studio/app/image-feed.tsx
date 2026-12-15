@@ -1,18 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { IMAGE_HOW_STEPS, trashRequest, type ImageFeedItem } from "../lib/image-page";
 import { daemonHasPath } from "../lib/daemon-routes";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
 import { GenProgress } from "./ui/gen-progress";
 import { ProblemNote } from "./ui/problem-note";
-import { MediaViewer, type FeedActions, type ViewerItem } from "./media-viewer";
+import type { FeedActions, ViewerItem } from "./media-viewer";
 import { plainError, type RunAction, type RunProblem } from "./ui/plain-text";
 import type { RunClock } from "../lib/progress";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 const API = "/vinci-api";
 const FILE = `${API}/assets`;
 
+// The viewer loads on the first card opened, not with the feed.
+const MediaViewer = dynamic(() => import("./media-viewer").then((m) => m.MediaViewer), { ssr: false });
+
+/** Same-origin file URL: Download and the viewer's Download keep the file name with it. */
 function fileUrl(assetId: string): string {
   return `${FILE}/${encodeURIComponent(assetId)}/file`;
 }
@@ -249,8 +255,8 @@ export function ImageFeed({
               <div className="image-card-thumb">
                 {item.mediaKind === "video" ? (
                   <video
-                    src={fileUrl(item.assetId)}
-                    poster={item.posterId ? fileUrl(item.posterId) : undefined}
+                    src={assetMediaSrc(item.assetId)}
+                    poster={item.posterId ? assetMediaSrc(item.posterId) : undefined}
                     muted
                     loop
                     playsInline
@@ -262,7 +268,7 @@ export function ImageFeed({
                     }}
                   />
                 ) : (
-                  <img src={fileUrl(item.assetId)} alt="" />
+                  <img src={assetMediaSrc(item.assetId)} alt="" />
                 )}
                 <div className="image-card-hover" data-testid={hoverTestId}>
                   {/* Under the buttons, over the picture: a click opens the viewer (COREPRODUC-729; a new tab before, COREPRODUC-650 paid-8). */}
@@ -316,7 +322,7 @@ export function ImageFeed({
         <MediaViewer
           item={shown[at]}
           url={fileUrl(shown[at].assetId)}
-          poster={shown[at].posterId ? fileUrl(shown[at].posterId!) : undefined}
+          poster={shown[at].posterId ? assetMediaSrc(shown[at].posterId!) : undefined}
           modelName={modelName?.(shown[at].modelId) || shown[at].modelId}
           actions={{
             onFavorite,

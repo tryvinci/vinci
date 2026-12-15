@@ -426,6 +426,21 @@ export function trashRequest(
   return restore ? { method: "POST", path: `${base}/restore` } : { method: "DELETE", path: base };
 }
 
+/**
+ * A key that changes only when a run gains outputs. Image and Video ask GET /library again on it.
+ *
+ * Args:
+ *   runs: GET /runs rows.
+ * Returns:
+ *   The id and output count of each run with outputs.
+ */
+export function finishedRunsKey(runs: ReadonlyArray<{ id?: string; outputs?: readonly string[] }>): string {
+  return runs
+    .filter((run) => run.outputs?.length)
+    .map((run) => `${run.id}:${run.outputs?.length}`)
+    .join(",");
+}
+
 /** Toggle an id in the local favorite set. */
 export function toggleFavorite(ids: readonly string[], id: string): string[] {
   return ids.includes(id) ? ids.filter((row) => row !== id) : [...ids, id];

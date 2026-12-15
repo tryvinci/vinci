@@ -152,7 +152,7 @@ def test_studio_wires_card_and_inspector_to_the_same_params() -> None:
     card = Path(__file__).resolve().parents[1] / "apps/studio/app/canvas-node-card.tsx"
     insp = Path(__file__).resolve().parents[1] / "apps/studio/app/canvas-inspector.tsx"
     empty = Path(__file__).resolve().parents[1] / "apps/studio/app/canvas-empty.tsx"
-    body = client.read_text(encoding="utf-8")
+    body = client.read_text(encoding="utf-8") + (client.parent / "canvas-workspace.tsx").read_text(encoding="utf-8")  # COREPRODUC-846
     assert "promptValue(n.params)" in body
     assert body.count("promptValue(n.params)") >= 2
     assert body.count("runNodes([n.id])") >= 2
@@ -184,6 +184,7 @@ def test_studio_wires_typed_ports_and_add_popover() -> None:
     """Acceptance: click-output uses insertNode(from); popover has chips + keyboard."""
     root = Path(__file__).resolve().parents[1]
     client = (root / "apps/studio/app/studio-client.tsx").read_text(encoding="utf-8")
+    client += (root / "apps/studio/app/canvas-workspace.tsx").read_text(encoding="utf-8")  # lazy Canvas, COREPRODUC-846
     menu = (root / "apps/studio/app/canvas-add-menu.tsx").read_text(encoding="utf-8")
     css = (root / "apps/studio/app/globals.css").read_text(encoding="utf-8")
     assert "insertNode(pick.capability, from" in client

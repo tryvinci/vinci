@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { money } from "../lib/model-capabilities";
+import { money, providerName } from "../lib/model-capabilities";
 import { AgentConnect } from "./agent-connect";
 
 /**
@@ -20,18 +20,6 @@ type KeyRow = {
   auth_state?: string;
 };
 
-const NAMES: Record<string, string> = {
-  vinci: "Vinci",
-  wavespeed: "Wavespeed",
-  elevenlabs: "ElevenLabs",
-  mcp_higgsfield: "Higgsfield",
-  mcp_magnific: "Magnific",
-};
-
-/** A provider's name for menus ("mcp_higgsfield" → "Higgsfield"); other ids stay as they are. */
-export function providerName(id = ""): string {
-  return NAMES[id] || id;
-}
 const NOTES: Record<string, string> = {
   wavespeed: "The Studio's models run on your key and show its dollar price.",
   elevenlabs: "Shows speaks dialogue and lists and clones voices on your key, at its dollar price.",
@@ -168,7 +156,7 @@ export function HostKeys(props: {
       <div className="host-key-list">
         {props.keys.map((id) => {
           const row = props.providers[id];
-          const name = row?.display_name || NAMES[id] || id;
+          const name = row?.display_name || providerName(id);
           const busy = Boolean(props.pending[id]);
           const out = props.pending[id] === "out";
           if (id.startsWith("mcp_")) {

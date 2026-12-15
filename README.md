@@ -45,6 +45,8 @@ make install
 
 Your studio opens at `http://127.0.0.1:4311`. When you are ready for real models, open **Connect** and add a provider key. `./scripts/vinci stop` stops the studio and its daemon.
 
+`make install` also builds the studio (`make build-studio`, about 20 seconds), so it starts in under a second. After you edit or pull studio code, run `make build-studio` again. Until you do, `vinci studio` uses the slower dev server (`next dev --turbopack`).
+
 Then pick your path:
 
 - **New here?** [Make your first scene](docs/first-film.md): a guided 10-minute walk from empty canvas to finished shot.

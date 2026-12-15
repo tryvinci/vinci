@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import functools
+import hashlib
 import json
 import logging
 import os
 import socket
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,10 +17,12 @@ from typing import Any
 import yaml
 from fastapi import FastAPI, Form, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
+    JSONResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
@@ -40,6 +45,7 @@ from vinci_daemon.journal_heartbeat import JournalWriterHeartbeat, attach_heartb
 from vinci_daemon.journal_middleware import JournalHealthMiddleware
 from vinci_daemon.outbox_dispatch import reconcile_pending_outbox
 from vinci_daemon.persistence_middleware import PersistenceHealthMiddleware
+from vinci_daemon.resident import IdleExitController, daemon_fingerprint, idle_seconds_from_env
 
 DAEMON_PORT = 4310
 _OAUTH_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
@@ -194,6 +200,58 @@ def _oauth_redirect_uri(request: Request) -> str:
     return f"{base}/providers/oauth/callback"
 
 
+def _etag_json(request: Request, payload: Any) -> Response:
+    """JSON with a weak ETag, or an empty 304 when ``If-None-Match`` names it.
+
+    ``no-cache`` makes the browser ask each time, so a new key or model shows at once, while an
+    unchanged answer costs a 304 with no body instead of the whole JSON.
+
+    Args:
+        request: The call, for its ``If-None-Match`` header.
+        payload: The JSON body.
+    Returns:
+        A 200 JSONResponse, or a 304 Response, both with ``ETag`` and ``Cache-Control``.
+    """
+    response = JSONResponse(jsonable_encoder(payload))
+    etag = f'W/"{hashlib.sha256(response.body).hexdigest()[:16]}"'
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    raw_tags = request.headers.get("if-none-match", "").split(",")
+    asked = {t.strip().removeprefix("W/") for t in raw_tags}
+    if "*" in asked or etag.removeprefix("W/") in asked:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
+
+
+@functools.lru_cache(maxsize=1)
+def _studio_html(mtime_ns: int) -> str:
+    """The 180 KB studio.html, read once per file version (``mtime_ns`` is the cache key)."""
+    return STUDIO_HTML.read_text(encoding="utf-8")
+
+
+def _has_active_work(eng: Any) -> bool:
+    """True while a job or run is queued or running (COREPRODUC-843).
+
+    One indexed ``LIMIT 1`` query on the store's tables, not a scan of every run, so ``/healthz``
+    and the idle-exit watch can ask often. A store without SQL tables (a test fake) lists jobs.
+
+    Args:
+        eng: The daemon engine.
+    Returns:
+        True when any job or run is in flight.
+    """
+    store = eng.store
+    conn, lock = getattr(store, "_conn", None), getattr(store, "_lock", None)
+    if conn is None or lock is None:
+        return any(str(getattr(j, "state", "")) in ("queued", "running") for j in store.list_jobs())
+    sql = (
+        "SELECT 1 FROM jobs WHERE state IN ('queued','running') "
+        "UNION ALL SELECT 1 FROM runs WHERE state IN ('queued','running') LIMIT 1"
+    )
+    with lock:
+        return conn.execute(sql).fetchone() is not None
+
+
 def _import_limit() -> int | None:
     """The largest .volf a show import unpacks to (``vinci_olf.package.MAX_BYTES``), or None
     when the Shows engine is not installed."""
@@ -299,6 +357,25 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
     app.state.persistence = persistence
     app.state.journal = journal
     app.state.journal_token = journal_token
+    # Resident daemon (COREPRODUC-843): a client restarts a daemon whose fingerprint is not its own;
+    # every request but a /healthz probe restarts the idle-exit clock (main() starts the watch).
+    fingerprint = daemon_fingerprint()
+    app.state.fingerprint = fingerprint
+    idle = app.state.idle_exit = IdleExitController()
+
+    def touch_idle_clock(app: Any) -> Any:
+        """Plain ASGI wrapper (no BaseHTTPMiddleware): streams and ranges pass through unchanged."""
+
+        async def asgi(scope: Any, receive: Any, send: Any) -> None:
+            # A health poll must not keep a resident daemon alive.
+            if scope["type"] == "http" and scope["path"] != "/healthz":
+                idle.touch()
+            await app(scope, receive, send)
+
+        return asgi
+
+    app.add_middleware(touch_idle_clock)  # innermost: only requests past bridge auth count
+
     desktop = os.environ.get("VINCI_DESKTOP", "") == "1"
     selfhost = desktop or os.environ.get("VINCI_SELFHOST", "") == "1" or bool(
         os.environ.get("VINCI_BRIDGE_TOKEN", "").strip()
@@ -321,7 +398,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
 
     @app.get("/studio", response_class=HTMLResponse)
     def studio() -> str:
-        return STUDIO_HTML.read_text(encoding="utf-8")
+        return _studio_html(STUDIO_HTML.stat().st_mtime_ns)
 
     @app.get("/studio/manifest.webmanifest")
     def studio_manifest() -> Response:
@@ -334,15 +411,82 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
     def studio_icon() -> Response:
         return Response(STUDIO_ICON.read_text(encoding="utf-8"), media_type="image/svg+xml")
 
+    def route_paths() -> dict[str, dict[str, Any]]:
+        """``paths`` of ``/openapi.json``, plus ``/bootstrap`` when ``VINCI_STUDIO_BOOTSTRAP=1``.
+
+        The Studio boots from ``/bootstrap`` when it is listed. The local e2e specs intercept the
+        separate boot calls (``/doctor``, ``/models``, ``/runs``), so the local list leaves it out.
+        """
+        extra = ["/bootstrap"] if os.environ.get("VINCI_STUDIO_BOOTSTRAP", "") == "1" else []
+        return {p: {} for p in sorted([*app.openapi()["paths"], *extra])}
+
+    @app.get("/routes")
+    def route_list(response: Response) -> dict[str, Any]:
+        """Studio boot probe: ``paths`` of ``/openapi.json`` (~2 KB instead of 90 KB)."""
+        response.headers["Cache-Control"] = "public, max-age=300"
+        return {"paths": route_paths()}
+
+    # Kept out of /openapi.json: /routes lists it only on opt-in.
+    @app.get("/bootstrap", include_in_schema=False)
+    def bootstrap(project: str = "") -> dict[str, Any]:
+        """The Studio's whole start in one call (COREPRODUC-842), as the hosted ``/bootstrap``.
+
+        Args:
+            project: The project the tab asks for; used when it exists and is open, else the
+                default project, else the newest open one.
+        Returns:
+            doctor, models, skills, templates, presets, settings, routes, projects, picked_project,
+            board, board_rev, runs and assets.
+        """
+        started = time.monotonic()
+        rows = projects.store(eng).all()
+        open_rows = [p for p in rows if not p.get("archived_at")]
+        picked = next((p for p in open_rows if p["id"] == project), None) or next(
+            (p for p in open_rows if p.get("default")), None
+        ) or (open_rows[0] if open_rows else None)
+        pid = picked["id"] if picked else ""
+        saved = projects.store(eng).get(pid) if pid else {"board": None, "board_rev": 0}
+        out = {
+            "doctor": doctor(),
+            "models": eng.models(),
+            "skills": skills()["skills"],
+            "templates": eng.templates(),
+            "presets": eng.adapt_presets(),
+            "settings": eng.settings(),
+            "routes": route_paths(),
+            "projects": rows,
+            "picked_project": pid or None,
+            "board": saved["board"],
+            "board_rev": saved["board_rev"],
+            "runs": list_runs(pid)["runs"],
+            "assets": list_assets(pid)["assets"],
+        }
+        logging.getLogger("vinci.daemon").info(
+            "bootstrap project=%s asked=%s runs=%d assets=%d ms=%.1f",
+            pid, project, len(out["runs"]), len(out["assets"]), (time.monotonic() - started) * 1000,
+        )
+        return out
+
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
+        """Health, build ``fingerprint`` and ``busy`` ("1" while a job or run is in flight)."""
         journal_state = app.state.journal
         if journal_state is not None and not journal_state.healthy():
             raise HTTPException(status_code=503, detail="journal_unhealthy")
         persistence = app.state.persistence
         if journal_state is None and persistence is not None and not persistence.healthy:
             raise HTTPException(status_code=503, detail="persistence_unhealthy")
-        payload: dict[str, str] = {"status": "ok", **eng.handshake()}
+        try:
+            busy = _has_active_work(eng)
+        except Exception:  # noqa: BLE001 - a failed check counts as busy, as the idle watch does
+            logging.getLogger("vinci.daemon").exception("healthz: busy check failed")
+            busy = True
+        payload: dict[str, str] = {
+            "status": "ok",
+            **eng.handshake(),
+            "fingerprint": fingerprint,
+            "busy": "1" if busy else "0",
+        }
         if desktop:
             payload["desktop"] = "1"
             payload["pid"] = str(os.getpid())
@@ -750,17 +894,20 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
 
     @app.get("/models")
     def models(
-        capability: str | None = None, max_price: float | None = Query(default=None)
-    ) -> dict[str, Any]:
-        return {
+        request: Request,
+        capability: str | None = None,
+        max_price: float | None = Query(default=None),
+    ) -> Response:
+        # ETag + 304: an unchanged list costs no body on the next Studio load.
+        return _etag_json(request, {
             "protocol_version": PROTOCOL_VERSION,
             "models": eng.models(capability=capability, max_price=max_price),
-        }
+        })
 
     @app.get("/skills")
     def skills(q: str | None = None) -> dict[str, Any]:
         hits = eng.skills.search(q or "")
-        return {"skills": [eng.skills.inspect(s.id) for s in hits]}
+        return {"skills": [eng.skills.inspect_skill(s) for s in hits]}
 
     @app.get("/templates")
     def templates() -> dict[str, Any]:
@@ -1263,14 +1410,30 @@ def main() -> None:
     os.environ["VINCI_DAEMON_PORT"] = str(port)
     import uvicorn
 
+    built: dict[str, FastAPI] = {}
+
+    def factory() -> FastAPI:
+        built["app"] = create_app()
+        return built["app"]
+
     config = uvicorn.Config(
-        "vinci_daemon.app:create_app",
+        factory,
         host=args.host,
         port=port,
         factory=True,
         log_level=os.environ.get("VINCI_LOG_LEVEL", "info"),
     )
     server = uvicorn.Server(config)
+    idle_seconds = idle_seconds_from_env()
+    if idle_seconds > 0:  # resident daemon (COREPRODUC-843): exit once idle and no job runs
+        # Build the app now so the watch can read its engine (serve() skips a loaded config).
+        config.load()
+        app = built["app"]
+
+        def on_idle() -> None:
+            server.should_exit = True
+
+        app.state.idle_exit.start(idle_seconds, on_idle, lambda: _has_active_work(app.state.engine))
     try:
         server.run(sockets=[sock])
     finally:

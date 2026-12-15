@@ -7,6 +7,7 @@ def test_studio_assets_page_and_feed() -> None:
     assets = (ROOT / "apps/studio/app/assets-page.tsx").read_text(encoding="utf-8")
     feed = (ROOT / "apps/studio/app/asset-feed.tsx").read_text(encoding="utf-8")
     client = (ROOT / "apps/studio/app/studio-client.tsx").read_text(encoding="utf-8")
+    client += (ROOT / "apps/studio/app/canvas-workspace.tsx").read_text(encoding="utf-8")  # lazy Canvas, COREPRODUC-846
     shell = (ROOT / "apps/studio/lib/studio-shell.ts").read_text(encoding="utf-8")
     css = (ROOT / "apps/studio/app/globals.css").read_text(encoding="utf-8")
 

@@ -42,8 +42,10 @@ def main() -> int:
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
+        # A precompiled .pyc holds its .py's strings: check it under its source name.
+        src = re.sub(r"__pycache__/(\w+)\.[\w-]+\.pyc$", r"\1.py", rel.as_posix())
         for pat in BANNED_CONTENT:
-            if pat.pattern == r"AGPL-3\.0" and rel.as_posix().endswith(LICENSE_ID_TABLES):
+            if pat.pattern == r"AGPL-3\.0" and src.endswith(LICENSE_ID_TABLES):
                 continue
             if pat.search(text):
                 print(f"banned content in {rel}: {pat.pattern}")

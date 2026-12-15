@@ -11,7 +11,8 @@ async function openCanvas(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "Skip for now" }).click();
   await expect(page.locator("#onboard")).toHaveCount(0);
-  await page.getByRole("button", { name: "Canvas" }).click();
+  // The rail button by its exact name: Home template cards that open the canvas also say "Canvas".
+  await page.getByRole("button", { name: "Canvas", exact: true }).click();
   await expect(page.getByTestId("choose-first-node")).toBeVisible();
 }
 

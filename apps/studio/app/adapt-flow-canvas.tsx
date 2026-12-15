@@ -2,6 +2,7 @@
 
 import type { AdaptCheck, AdaptPresetRow, AdaptTarget, BatchStatus } from "./adapt-ui-shared";
 import { engineLabel, formatBytes, presetLabel as labelFor } from "./adapt-ui-shared";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 type Props = {
   apiBase: string;
@@ -67,7 +68,7 @@ export function AdaptFlowCanvas({
           <div className="adapt-flow-node adapt-flow-node-lg">
             <div className="adapt-flow-thumb adapt-flow-thumb-lg">
               {sourceId ? (
-                <img alt="Source still" src={`${apiBase}/assets/${sourceId}/file`} />
+                <img alt="Source still" src={assetMediaSrc(sourceId, apiBase)} />
               ) : (
                 <button type="button" className="ghost adapt-flow-upload" onClick={onPickSource}>
                   Upload
@@ -141,7 +142,7 @@ function ExportThumb({
       <div className="adapt-pixel-frame">
         {check?.asset_id && width && height ? (
           <div className="adapt-pixel-stage" style={{ width, height }}>
-            <img alt="" width={width} height={height} src={`${apiBase}/assets/${check.asset_id}/file`} />
+            <img alt="" width={width} height={height} src={assetMediaSrc(check.asset_id, apiBase)} />
             {showSafe && margins ? (
               <span
                 className="adapt-safe-overlay"

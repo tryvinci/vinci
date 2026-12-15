@@ -15,6 +15,31 @@ export type AdaptPresetRow = {
   };
 };
 
+/** The New preset form. It lives here, not in adapts-panel.tsx, so the shell loads the panel only on its page. */
+export type PresetDraft = {
+  label: string;
+  platform: string;
+  width: string;
+  height: string;
+  kb: string;
+  left: string;
+  right: string;
+  top: string;
+  bottom: string;
+};
+
+export const EMPTY_PRESET_DRAFT: PresetDraft = {
+  label: "",
+  platform: "",
+  width: "",
+  height: "",
+  kb: "",
+  left: "",
+  right: "",
+  top: "",
+  bottom: "",
+};
+
 export type AdaptTarget = { preset_id?: string; width?: number; height?: number };
 
 export type AdaptCheck = {

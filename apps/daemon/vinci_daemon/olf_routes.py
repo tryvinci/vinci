@@ -1,12 +1,13 @@
 """OLF movie engine routes for the Studio Shows page (``vinci_olf``, Apache-2.0).
 
-``create_app`` mounts this router only when ``vinci_olf`` imports, so a build without it
+``create_app`` mounts this router only when ``vinci_olf`` is installed, so a build without it
 (the Mac bundle today) has no ``/olf`` paths and the Studio shows that the page is off.
 A project is a folder on this computer; every file the routes read or write stays inside it.
 """
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import math
 import shutil
@@ -17,54 +18,94 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from fastapi import APIRouter, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
-from vinci_olf import OlfError, Project, load
-from vinci_olf.api import library, sample_path, shot_detail, summary
-from vinci_olf.author import (
-    _slug,
-    add_character,
-    add_entry,
-    add_episode,
-    add_form,
-    add_scene,
-    add_sheet,
-    add_shot,
-    add_storyboard,
-    apply_template,
-    clone_voice,
-    delete_item,
-    new_show,
-    read_source,
-    replace_sheet,
-    set_entry,
-    set_reference,
-    set_scene_cast,
-    set_shot,
-    set_shot_direction,
-    set_variant,
-    set_voice,
-    write_source,
-)
-from vinci_olf.batch import render_batch
-from vinci_olf.cues import MAX_SECONDS, add_cue, place_cue, render_cue
-from vinci_olf.cut import cut_view, use_approved
-from vinci_olf.edit import set_clip, set_select, set_take
-from vinci_olf.explain import explain, keep_take
-from vinci_olf.export import export
-from vinci_olf.package import pack, unpack
-from vinci_olf.project import EXTS, read
-from vinci_olf.provenance import available as c2pa_available
-from vinci_olf.render import record_parked_runs, render, run_one
-from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
-from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
 
 from vinci_daemon import projects
 
+if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
+    raise ImportError("vinci_olf is not installed")
+
 log = logging.getLogger("vinci.olf")
-router = APIRouter(prefix="/olf", tags=["olf"])
+_olf_loaded = False
+
+
+def _load_olf() -> None:
+    """Import ``vinci_olf`` on the first ``/olf`` call, not at daemon start.
+
+    vinci_olf (and jsonschema under it) cost ~35 ms on every daemon start, and most starts never
+    open the Shows page. The imports bind module globals, so the routes, and a test that
+    monkeypatches a name here, see the same names as a top-level import gave.
+    """
+    global _olf_loaded, OlfError, Project, load, library, sample_path, shot_detail, summary, _slug
+    global add_character, add_entry, add_episode, add_form, add_scene, add_sheet, add_shot
+    global add_storyboard, apply_template, clone_voice, delete_item, new_show, read_source
+    global replace_sheet, set_entry, set_reference, set_scene_cast, set_shot, set_shot_direction
+    global set_variant, set_voice, write_source, render_batch, MAX_SECONDS, add_cue, place_cue
+    global render_cue, cut_view, use_approved, set_clip, set_select, set_take, explain, keep_take
+    global export, pack, unpack, EXTS, read, c2pa_available, record_parked_runs, render, run_one
+    global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
+    global preview, split_with_model
+    if _olf_loaded:
+        return
+    from vinci_olf import OlfError, Project, load
+    from vinci_olf.api import library, sample_path, shot_detail, summary
+    from vinci_olf.author import (
+        _slug,
+        add_character,
+        add_entry,
+        add_episode,
+        add_form,
+        add_scene,
+        add_sheet,
+        add_shot,
+        add_storyboard,
+        apply_template,
+        clone_voice,
+        delete_item,
+        new_show,
+        read_source,
+        replace_sheet,
+        set_entry,
+        set_reference,
+        set_scene_cast,
+        set_shot,
+        set_shot_direction,
+        set_variant,
+        set_voice,
+        write_source,
+    )
+    from vinci_olf.batch import render_batch
+    from vinci_olf.cues import MAX_SECONDS, add_cue, place_cue, render_cue
+    from vinci_olf.cut import cut_view, use_approved
+    from vinci_olf.edit import set_clip, set_select, set_take
+    from vinci_olf.explain import explain, keep_take
+    from vinci_olf.export import export
+    from vinci_olf.package import pack, unpack
+    from vinci_olf.project import EXTS, read
+    from vinci_olf.provenance import available as c2pa_available
+    from vinci_olf.render import record_parked_runs, render, run_one
+    from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
+    from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
+
+    _olf_loaded = True
+    log.info("olf engine loaded on first /olf call")
+
+
+def __getattr__(name: str) -> Any:
+    """Load vinci_olf when a caller (a test monkeypatch) reads one of its names off this module."""
+    if name.startswith("__"):  # the import system probes ``__path__``: no load for that
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    _load_olf()
+    try:
+        return globals()[name]
+    except KeyError:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from None
+
+
+router = APIRouter(prefix="/olf", tags=["olf"], dependencies=[Depends(_load_olf)])
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".wav", ".mp3", ".m4a"}
 MEDIA |= {".pdf"}  # the e-conte sheet (previs)
 T = TypeVar("T")

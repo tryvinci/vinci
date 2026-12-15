@@ -18,6 +18,7 @@ import { DockIcon, DOCK_ICON } from "./ui/icons";
 import { RefThumb } from "./ui/ref-thumb";
 import { ProblemNote } from "./ui/problem-note";
 import type { RunAction, RunProblem } from "./ui/plain-text";
+import { assetMediaSrc } from "../lib/asset-urls";
 
 type Menu = "model" | "aspect" | "quality" | "resolution" | "batch" | "mention" | null;
 
@@ -167,7 +168,7 @@ export function ImagePromptBar({
           <span className="dock-tip">{refTip}</span>
         </button>
         {refs.map((id) => (
-          <RefThumb key={id} className="image-ref-chip" src={`/vinci-api/assets/${encodeURIComponent(id)}/file`} onRemove={() => onRemoveRef(id)} />
+          <RefThumb key={id} className="image-ref-chip" src={assetMediaSrc(id)} onRemove={() => onRemoveRef(id)} />
         ))}
         {pendingRef ? <RefThumb className="image-ref-chip" src={pendingRef.url} share={pendingRef.share} /> : null}
         <button

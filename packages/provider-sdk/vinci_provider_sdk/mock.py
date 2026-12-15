@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import logging
@@ -130,8 +131,23 @@ def png_scene(seed: str, width: int = MOCK_PNG_WIDTH, height: int = MOCK_PNG_HEI
     return _png_rgba_rows(rows, width, height)
 
 
-PNG_SWATCH = png_scene("mock")
-PNG_1X1 = PNG_SWATCH
+@functools.cache
+def _png_swatch() -> bytes:
+    """The default mock still, drawn once on first use.
+
+    Drawing 960x540 pixels in pure Python took ~290 ms on every daemon import (it ran at module
+    load), so ``PNG_SWATCH`` / ``PNG_1X1`` are now served lazily by ``__getattr__``.
+    """
+    return png_scene("mock")
+
+
+def __getattr__(name: str) -> bytes:
+    """Lazy ``PNG_SWATCH`` / ``PNG_1X1`` (the same bytes) for importers of this module."""
+    if name in ("PNG_SWATCH", "PNG_1X1"):
+        return _png_swatch()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 MP4_SWATCH = (Path(__file__).resolve().parent / "fixtures" / "mock.mp4").read_bytes()
 _MP4_CACHE: dict[str, bytes] = {}
 
@@ -371,7 +387,6 @@ class MockProvider(Provider):
         self._jobs: dict[str, dict[str, Any]] = {}
         self._estimated: set[str] = set()
         self._blobs = {
-            "mock:png:v1": PNG_SWATCH,
             "mock:mp4:v1": MP4_SWATCH,
             "mock:txt:v1": b'{"text":"mock transcript"}',
         }
