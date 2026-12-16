@@ -27,6 +27,7 @@ import { ImagePage } from "./image-page";
 import { setShowsCredits } from "../lib/shows-credits";
 import { assetMediaSrc, registerAssetMediaUrls } from "../lib/asset-urls";
 import { bootUserKey, clearBootCache, isCacheForUser, readBootCache, writeBootCache } from "../lib/boot-cache";
+import { emitStudioBootReady, type StudioBootTelemetry } from "../lib/boot-telemetry";
 import { HOST_REQUEST_BYTES, type UploadLimits, setUploadLimits, uploadFile } from "../lib/upload";
 import { imageBlock, qualityOptions } from "../lib/image-page";
 import { nodeDurations, videoBlock, type VideoRefMode } from "../lib/video-page";
@@ -198,6 +199,13 @@ const CanvasInspectorPanel = dynamic(() => loadCanvas().then((m) => m.CanvasInsp
 const API = "/vinci-api";
 /** "1" once GET /doctor named a host at this origin: boot then asks /models beside /init (a host's /init is a no-op). */
 const HOSTED_KEY = "vinci-studio-hosted";
+/** Ensures the parent-frame boot telemetry ping fires at most once per page load. */
+let bootTelemetrySent = false;
+function emitBootOnce(payload: Omit<StudioBootTelemetry, "type">) {
+  if (bootTelemetrySent) return;
+  bootTelemetrySent = true;
+  emitStudioBootReady(payload);
+}
 
 /** Visible label for a command row kind. The raw `hit.kind` stays for routing and scoring. */
 function kindWord(kind: CommandHit["kind"]): string {
@@ -1333,6 +1341,7 @@ export function StudioClient() {
         setBooted(true);
         return doc;
       };
+      let cachePaintMs: number | null = null;
       if (cachedBoot?.doctor) {
         const cachedDoc = cachedBoot.doctor as Doctor;
         if (cachedDoc.host) {
@@ -1354,6 +1363,7 @@ export function StudioClient() {
             setAssets(cachedAssets);
           }
         }
+        cachePaintMs = Math.round(performance.now());
       }
       /** Spend settings, output destination and the model, template and preset lists. */
       const applyCatalog = (
@@ -1441,6 +1451,15 @@ export function StudioClient() {
           runs: [...(data.runs || [])].reverse(),
           assets: [...(data.assets || [])].reverse(),
         });
+        emitBootOnce({
+          boot_ms: Math.round(performance.now()),
+          cache_hit: cachePaintMs !== null,
+          cache_paint_ms: cachePaintMs,
+          source: "bootstrap",
+          eager_bootstrap: Boolean(useEager && eagerBootstrapAsk),
+          runs_count: (data.runs || []).length,
+          assets_count: (data.assets || []).length,
+        });
         console.info("[studio] booted from /bootstrap", { project: data.picked_project, runs: data.runs?.length, assets: data.assets?.length });
         // Cold /bootstrap skips waiting on Clerk REST and live provider model lists; silently
         // pull them in the background once the Studio is already painted.
@@ -1518,6 +1537,15 @@ export function StudioClient() {
           assets: [...media.assets].reverse(),
         });
       }
+      emitBootOnce({
+        boot_ms: Math.round(performance.now()),
+        cache_hit: cachePaintMs !== null,
+        cache_paint_ms: cachePaintMs,
+        source: "parallel",
+        eager_bootstrap: false,
+        runs_count: media.runs.length,
+        assets_count: media.assets.length,
+      });
     } catch (err) {
       setActiveProject((now) => (now === undefined ? null : now)); // the board still loads (from this browser)
       // A host answers 401 when the session ended. Bug fixed (first occurrence 2026-11-12, live UI
