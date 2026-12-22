@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -47,7 +47,7 @@ def _load_olf() -> None:
     global render_cue, cut_view, use_approved, set_clip, set_select, set_take, explain, keep_take
     global export, pack, unpack, EXTS, read, c2pa_available, record_parked_runs, render, run_one
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
-    global preview, split_with_model, hide_note, read_notes
+    global preview, split_with_model, check_cite, hide_message, post_message, settle, read_threads
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
@@ -83,14 +83,16 @@ def _load_olf() -> None:
     from vinci_olf.edit import set_clip, set_select, set_take
     from vinci_olf.explain import explain, keep_take
     from vinci_olf.export import export
-    from vinci_olf.marks import hide as hide_note
-    from vinci_olf.marks import notes as read_notes
     from vinci_olf.package import pack, unpack
     from vinci_olf.project import EXTS, read
     from vinci_olf.provenance import available as c2pa_available
     from vinci_olf.render import record_parked_runs, render, run_one
     from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
     from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
+    from vinci_olf.threads import check_cite, settle
+    from vinci_olf.threads import hide as hide_message
+    from vinci_olf.threads import post as post_message
+    from vinci_olf.threads import threads as read_threads
 
     _olf_loaded = True
     log.info("olf engine loaded on first /olf call")
@@ -159,14 +161,29 @@ class TakeBody(BaseModel):
     take: str
     status: str | None = None
     notes: str | None = None
+    renew: bool = False  # a new decision: a new approved_at for a take that is already approved
 
 
-class NoteBody(BaseModel):
-    """Hide or show the marks of one agent note."""
+class ThreadPost(BaseModel):
+    """A director's message: in ``thread``, else in a new thread (``vinci_olf.threads.post``)."""
 
     path: str
-    note: str
-    hidden: bool
+    thread: str = ""
+    text: str = ""
+    parts: list[Any] | None = None  # text and {"cite": k}; empty: the text alone
+    cites: list[Any] = []
+    episode: str = ""
+    id: str = ""  # the message's ID, made by the page: the same send twice writes one message
+
+
+class ThreadPatch(BaseModel):
+    """Settle or open a thread again (``settled``), or hide a message's marks (``message``)."""
+
+    path: str
+    thread: str
+    settled: bool | None = None
+    message: str | None = None
+    hidden: bool | None = None
 
 
 class SelectBody(BaseModel):
@@ -865,24 +882,45 @@ def keep(body: KeepBody) -> dict[str, Any]:
 def review_take(body: TakeBody) -> dict[str, Any]:
     with _project_lock(body.path):
         p = _project(body.path)
-        return _olf(lambda: set_take(p, body.take, status=body.status, notes=body.notes))
+        return _olf(
+            lambda: set_take(p, body.take, status=body.status, notes=body.notes, renew=body.renew)
+        )
 
 
-@router.get("/marks")
-def agent_notes(request: Request, path: str) -> dict[str, Any]:
-    """The agent notes of a show (``vinci.olf_annotate``), oldest first.
+@router.get("/threads")
+def review_threads(path: str, open_only: bool = Query(False, alias="open")) -> dict[str, Any]:
+    """The review threads of a show, the newest message first (``vinci_olf.threads``).
 
-    The review view asks every few seconds, so this reads one small file and never the show.
+    The review view asks every few seconds, so this reads only ``threads/`` and never the show.
     """
-    home = request.app.state.engine.config.home
-    return {"notes": _olf(lambda: read_notes(home, path))}
+    return {"threads": _olf(lambda: read_threads(path, open_only=open_only))}
 
 
-@router.patch("/marks")
-def hide_marks(request: Request, body: NoteBody) -> dict[str, Any]:
-    """Hide or show the marks of one note (``vinci_olf.marks.hide``)."""
-    home = request.app.state.engine.config.home
-    return _olf(lambda: hide_note(home, body.path, body.note, body.hidden))
+@router.post("/threads")
+def post_thread(body: ThreadPost) -> dict[str, Any]:
+    """Post the director's message. Each citation is checked against its take file only."""
+    p = _project(body.path)
+    cites = _olf(lambda: [check_cite(p, cite, n) for n, cite in enumerate(body.cites, 1)])
+    fields = {
+        "thread": body.thread,
+        "text": body.text,
+        "parts": body.parts,
+        "episode": body.episode,
+        "key": body.id,
+    }
+    return _olf(lambda: post_message(p, by={"role": "director", "name": ""}, cites=cites, **fields))
+
+
+@router.patch("/threads")
+def change_thread(body: ThreadPatch) -> dict[str, Any]:
+    """Settle a thread or open it again, or hide or show the marks of one message."""
+    if body.message is not None and body.hidden is not None:
+        return {
+            "thread": _olf(lambda: hide_message(body.path, body.thread, body.message, body.hidden))
+        }
+    if body.settled is None:
+        raise HTTPException(status_code=400, detail="give settled, or message and hidden")
+    return {"thread": _olf(lambda: settle(body.path, body.thread, bool(body.settled)))}
 
 
 @router.patch("/select")

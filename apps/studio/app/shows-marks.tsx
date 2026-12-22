@@ -1,85 +1,22 @@
 "use client";
 
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from "react";
-import { type OlfCut, type OlfMark, type OlfNote, type OlfShow, clockText, noteCovers, noteLive, noteStart, takeName, updatedText } from "../lib/shows";
-import { message, olf, send, useOlfRoute } from "./shows-api";
+import type { MouseEvent } from "react";
+import { type OlfMark, type OlfNote, noteCovers } from "../lib/shows";
 
 /**
- * Agent marks in the director view (COREPRODUC-886). An agent puts numbered boxes and arrows on a
- * frame with `vinci.olf_annotate`; the picture shows the marks of one note at a time, and the list
- * beside the viewer has the words. A mark never changes a take, its state or the cut.
+ * Agent marks in the director view (COREPRODUC-886, 888). An agent puts numbered boxes and arrows on a
+ * frame with `vinci.olf_annotate`, as a message in a review thread (`GET /olf/threads`); the picture
+ * shows the marks of one note at a time, and the thread list beside the viewer has the words
+ * (shows-threads.tsx). A director's point is drawn the same way. A mark never changes a take, its
+ * state or the cut.
  */
-
-const POLL_MS = 3000;
-
-/** The notes of the open show, and what the list does with them. */
-export type AgentNotes = { notes: OlfNote[]; error: string; hide: (note: OlfNote, hidden: boolean) => Promise<void> };
-
-/**
- * Read a show's agent notes every few seconds while the page is on screen.
- *
- * Args:
- *   show: The open show. Notes on a picture that a take no longer has are left out.
- *   onRefresh: Load the show again (a note names a take that this page does not have yet): false when it did not load.
- */
-export function useAgentNotes(show: OlfShow, onRefresh: () => Promise<boolean>): AgentNotes {
-  const on = useOlfRoute("/olf/marks"); // a host on an older engine has no agent marks
-  const [rows, setRows] = useState<OlfNote[]>([]);
-  const [error, setError] = useState("");
-  const asked = useRef(new Set<string>()); // takes this page already loaded the show for
-  const run = useRef(0);
-  const failed = useRef(0); // when the last Hide marks failed
-  const now = useRef({ show, onRefresh });
-  now.current = { show, onRefresh };
-  const { path } = show;
-  const load = useCallback(async () => {
-    const mine = ++run.current;
-    try {
-      const { notes } = await olf<{ notes: OlfNote[] }>(`/marks?path=${encodeURIComponent(path)}`);
-      if (mine !== run.current) return; // a newer read owns the list
-      setRows((old) => (JSON.stringify(old) === JSON.stringify(notes) ? old : notes));
-      if (Date.now() - failed.current > 10_000) setError(""); // the connection is back, and the person had time to read it
-      const fresh = [...new Set(notes.map((note) => note.take))].filter((take) => !now.current.show.takes[take] && !asked.current.has(take));
-      if (!fresh.length) return;
-      for (const take of fresh) asked.current.add(take); // one load per take: it can be gone for good
-      console.info("[shows] an agent marked a new take: loading the show again", { takes: fresh });
-      if (!(await now.current.onRefresh())) for (const take of fresh) asked.current.delete(take); // the next read tries again
-    } catch (err) {
-      console.warn("[shows] could not read the agent notes", { path, error: message(err) });
-    }
-  }, [path]);
-  useEffect(() => {
-    if (!on) return;
-    const tick = () => void (document.hidden || load());
-    tick();
-    const timer = window.setInterval(tick, POLL_MS);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      run.current += 1; // drop the read that still runs
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [on, load]);
-  const hide = async (note: OlfNote, hidden: boolean) => {
-    setError("");
-    try {
-      await olf("/marks", send("PATCH", { path, note: note.id, hidden }));
-      console.info("[shows] agent marks", { note: note.id, hidden });
-    } catch (err) {
-      failed.current = Date.now();
-      setError(message(err));
-    }
-    await load();
-  };
-  return { notes: on ? rows.filter((note) => noteLive(show, note)).reverse() : [], error, hide };
-}
 
 /** The note the person picked in the list or on the picture, and its mark that shows its label (0: none). */
 export type Picked = { note: string; n: number } | null;
 
-/** The note whose marks are on the picture: the picked one, else the newest one that is not hidden. */
+/** The note whose marks are on the picture: the picked one, else the newest one that is not hidden (or settled). */
 export function shownNote(notes: readonly OlfNote[], picked: Picked, take: string, offset: number): OlfNote | undefined {
-  const here = notes.filter((note) => !note.hidden && noteCovers(note, take, offset));
+  const here = notes.filter((note) => !note.hidden && noteCovers(note, take, offset) && (!note.settled || note.id === picked?.note));
   return here.find((note) => note.id === picked?.note) || here[0];
 }
 
@@ -91,6 +28,7 @@ export function MarkLayer({ note, picked, onPick }: { note: OlfNote; picked: Pic
   const line = (mark: OlfMark) => {
     const [x, y] = [mark.x * wide, mark.y * high];
     if (mark.kind === "box") return `M${x} ${y}h${mark.w * wide}v${mark.h * high}h${-mark.w * wide}z`;
+    if (mark.kind === "point") return `M${x - head} ${y}a${head} ${head} 0 1 0 ${2 * head} 0a${head} ${head} 0 1 0 ${-2 * head} 0`; // a ring round the place
     const [tipX, tipY] = [mark.x2 * wide, mark.y2 * high];
     const turn = Math.atan2(tipY - y, tipX - x);
     const side = (by: number) => `M${tipX} ${tipY}L${tipX + head * Math.cos(turn + by)} ${tipY + head * Math.sin(turn + by)}`;
@@ -137,7 +75,7 @@ export function MarkLayer({ note, picked, onPick }: { note: OlfNote; picked: Pic
             type="button"
             className="olf-mark-tag"
             style={place(mark)}
-            aria-label={`Mark ${mark.n}: ${mark.label}`}
+            aria-label={`Mark ${mark.n}${mark.label ? `: ${mark.label}` : ""}`}
             aria-pressed={active === mark}
             onClick={(event) => {
               event.stopPropagation(); // the picture under it plays and pauses
@@ -149,94 +87,12 @@ export function MarkLayer({ note, picked, onPick }: { note: OlfNote; picked: Pic
             {mark.n}
           </button>
         ))}
-        {active ? (
+        {active?.label ? ( // a director's point can have no label
           <span className={`olf-mark-label${active.x > 0.5 ? " is-left" : ""}${up ? " is-up" : ""}`} style={place(active)} ref={inside} data-testid="agent-mark-label">
             {active.label}
           </span>
         ) : null}
       </div>
     </div>
-  );
-}
-
-/**
- * The agent notes beside the viewer (below it on a narrow page), newest first. A press on a mark goes
- * to its frame and shows its label; Hide marks clears the picture and keeps the words.
- */
-export function NoteList({
-  agent,
-  notes,
-  cut,
-  picked,
-  heading,
-  onMark,
-}: {
-  agent: AgentNotes;
-  /** The notes of this page (one shot, or the cut). */
-  notes: readonly OlfNote[];
-  /** What the viewer can play for a note, so its time reads as the viewer's own clock; null: not in this viewer. */
-  cut: (note: OlfNote) => OlfCut | null;
-  picked: Picked;
-  /** The first words of a note's place, for example its shot. */
-  heading?: (note: OlfNote) => string;
-  onMark: (note: OlfNote, n: number, at: number) => void;
-}) {
-  if (!notes.length) return null;
-  return (
-    <section className="olf-notes" aria-label="Agent notes" data-testid="agent-notes">
-      <h2>Agent notes</h2>
-      {agent.error ? (
-        <p className="olf-error" role="alert">
-          {agent.error}
-        </p>
-      ) : null}
-      <ul>
-        {notes.map((note) => {
-          const view = cut(note);
-          const at = view ? noteStart(view, note) : null;
-          const length = note.end === null ? 0 : note.end - note.time;
-          const time = note.kind === "keyframe" ? "" : at === null ? "" : ` · ${clockText(at)}${length ? `–${clockText(at + length)}` : ""}`;
-          return (
-            <li key={note.id} data-testid="agent-note" data-note={note.id}>
-              <p className="olf-note-head">
-                <b>{note.by}</b>
-                <span className="muted olf-small-text">{updatedText(note.created)}</span>
-                <span className="olf-grow" />
-                <button type="button" className="ghost olf-small" aria-label={`${note.hidden ? "Show" : "Hide"} marks · ${takeName(note.take)}${time}`} onClick={() => void agent.hide(note, !note.hidden)} data-testid="agent-note-hide">
-                  {note.hidden ? "Show marks" : "Hide marks"}
-                </button>
-              </p>
-              <code className="olf-note-place">
-                {heading ? `${heading(note)} · ` : ""}
-                {takeName(note.take)}
-                {time}
-              </code>
-              {note.text ? <p>{note.text}</p> : null}
-              <span className="olf-note-marks">
-                {note.marks.map((mark) => (
-                  <button
-                    key={mark.n}
-                    type="button"
-                    className="olf-note-mark"
-                    aria-pressed={picked?.note === note.id && picked.n === mark.n}
-                    aria-disabled={at === null} // not disabled: that drops the focus to the page
-                    onClick={() => {
-                      if (at === null) return;
-                      if (note.hidden) void agent.hide(note, false); // a mark the person asks for is on the picture
-                      onMark(note, mark.n, at);
-                    }}
-                    data-testid="agent-note-mark"
-                  >
-                    <i>{mark.n}</i>
-                    {mark.label}
-                  </button>
-                ))}
-              </span>
-              {at === null ? <p className="muted olf-small-text">{view ? "The cut trims this part of the take off." : "This take is not in this viewer."}</p> : null}
-            </li>
-          );
-        })}
-      </ul>
-    </section>
   );
 }

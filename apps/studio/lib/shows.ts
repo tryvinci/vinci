@@ -78,6 +78,8 @@ export type OlfTake = {
   id: string;
   kind: "keyframe" | "video" | "audio";
   status: string;
+  /** When the take became approved (ISO UTC, set by the engine); none for an approval from before 2026-12-22. */
+  approved_at?: string;
   stale: boolean | null;
   file: string | null;
   output?: string;
@@ -1067,12 +1069,15 @@ export function takeCut(show: OlfShow, take: OlfTake, cut?: OlfCut | null, real?
   return { episode: shotId.split("/")[0], file: "", format: cut?.format || { resolution: "1920x1080", fps: 24 }, clips: [clip], duration: length, stale: clip.stale ? 1 : 0, missing: clip.missing ? 1 : 0, audio: [] };
 }
 
-/** One mark of an agent on a picture: positions are fractions (0 to 1) from the top left. */
-export type OlfMark = { n: number; label: string; x: number; y: number } & ({ kind: "box"; w: number; h: number } | { kind: "arrow"; x2: number; y2: number });
+/** One mark on a picture (an agent's box or arrow, or a director's point): positions are fractions (0 to 1) from the top left. */
+export type OlfMark = { n: number; label: string; x: number; y: number } & ({ kind: "box"; w: number; h: number } | { kind: "arrow"; x2: number; y2: number } | { kind: "point" });
 
-/** One message of an agent with its marks, on a frame or a range of a take (`vinci_olf.marks`). */
+/** One message of a review thread on one picture: a frame or a range of a take, with its marks (`vinci_olf.threads`). */
 export type OlfNote = {
   id: string;
+  /** The thread and the message: Hide marks changes the message. */
+  thread: string;
+  message: string;
   by: string;
   text: string;
   shot: string;
@@ -1090,9 +1095,104 @@ export type OlfNote = {
   /** The asset the agent saw: a take with another file does not get the marks. */
   output: string;
   hidden: boolean;
+  /** Its thread is settled: its marks are on the picture only when the person picks it. */
+  settled: boolean;
   created: string;
   marks: OlfMark[];
 };
+
+/** A citation of a message: a frame or range of a take, its number in the thread and at most one mark. */
+export type OlfCite = Pick<OlfNote, "shot" | "take" | "kind" | "time" | "end" | "until" | "duration" | "output"> & { n: number; size?: [number, number]; mark?: Omit<OlfMark, "n"> };
+
+/** A review thread as `GET /olf/threads` gives it, the newest message first. Settled is the director's word for done. */
+export type OlfThread = {
+  id: string;
+  title: string;
+  created: string;
+  /** Where the thread started (an episode ID, or ""): not a tie. */
+  episode?: string;
+  settled_at: string | null;
+  /** The director wrote last. */
+  waiting: boolean;
+  messages: OlfMessage[];
+};
+
+/** One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation. */
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string }; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[] };
+
+/** A citation in the composer, as `POST /olf/threads` checks it (`vinci_olf.threads.check_cite`). */
+export type OlfDraftCite = {
+  take: string;
+  output: string;
+  kind: "keyframe" | "video";
+  /** Seconds in the take's file: the start of the frame on screen, and of the next frame. */
+  time: number;
+  until: number;
+  size?: [number, number];
+  /** Where in the cut the director saw it (display only: the anchor is the take). */
+  cut?: { episode: string; clip: number; time: number };
+  mark?: { kind: "point"; x: number; y: number };
+};
+
+/** The number that the next citation of a thread gets (numbers are never used again). */
+export function nextCite(thread: OlfThread | undefined): number {
+  return Math.max(0, ...(thread?.messages.flatMap((message) => message.cites.map((cite) => cite.n)) || [])) + 1;
+}
+
+/**
+ * The composer's text as a message's parts: a token `[n]` of one of its `count` citations (numbered
+ * from `first`) becomes `{cite: k}`, k its place in the message; any other text stays text.
+ */
+export function draftParts(text: string, first: number, count: number): (string | { cite: number })[] {
+  const parts: (string | { cite: number })[] = [];
+  for (const [i, piece] of text.split(/(\[\d+\])/).entries()) {
+    const place = i % 2 ? Number(piece.slice(1, -1)) - first + 1 : 0;
+    if (place >= 1 && place <= count) parts.push({ cite: place });
+    else if (piece && typeof parts[parts.length - 1] === "string") parts[parts.length - 1] += piece;
+    else if (piece) parts.push(piece);
+  }
+  return parts;
+}
+
+/**
+ * The composer's text with each token of its `count` citations (numbered from `first`) changed by
+ * `to(place)`: a new number, or null to remove the token (and the space before it). Other text stays.
+ */
+export function citeTokens(text: string, first: number, count: number, to: (place: number) => number | null): string {
+  return text.replace(/( ?)\[(\d+)\]/g, (whole, space: string, n: string) => {
+    const place = Number(n) - first + 1;
+    if (place < 1 || place > count) return whole;
+    const next = to(place);
+    return next === null ? "" : `${space}[${next}]`;
+  });
+}
+
+/**
+ * The messages of review threads as the notes that the director view shows, oldest first: one for each
+ * picture that a message cites. A corrected message and a message with no citation are left out.
+ */
+export function threadNotes(threads: readonly OlfThread[]): OlfNote[] {
+  const notes = threads.flatMap((thread) =>
+    thread.messages
+      .filter((message) => !message.replaced_by)
+      .flatMap((message) => {
+        const pictures = new Map<string, OlfCite[]>();
+        for (const cite of message.cites) {
+          const key = `${cite.take} ${cite.time} ${cite.end}`; // one picture: the same frame or range
+          pictures.set(key, [...(pictures.get(key) || []), cite]);
+        }
+        return [...pictures.values()].map((cites, i): OlfNote => {
+          const { shot, take, kind, time, end, until, duration, output, size } = cites[0];
+          const by = message.by.name || (message.by.role === "director" ? "Director" : "Agent");
+          const marks = cites.flatMap((cite) => (cite.mark ? [{ ...cite.mark, n: cite.n } as OlfMark] : []));
+          const id = i ? `${message.id}-${i}` : message.id;
+          const settled = Boolean(thread.settled_at);
+          return { id, thread: thread.id, message: message.id, by, text: message.text, shot, take, kind, time, end, until, duration, output, size: size || [16, 9], hidden: message.hidden, settled, created: message.created, marks };
+        });
+      }),
+  );
+  return notes.sort((a, b) => a.created.localeCompare(b.created));
+}
 
 /** True while the note's take still has the picture that the agent marked. */
 export function noteLive(show: OlfShow, note: OlfNote): boolean {
@@ -1107,7 +1207,7 @@ export function noteLive(show: OlfShow, note: OlfNote): boolean {
 export const NUDGE = 1e-5;
 
 /** True when a note is on the picture at `offset` seconds in `take`. A keyframe has one picture. */
-export function noteCovers(note: OlfNote, take: string, offset: number): boolean {
+export function noteCovers(note: Pick<OlfNote, "take" | "kind" | "time" | "until">, take: string, offset: number): boolean {
   if (note.take !== take) return false;
   if (note.kind === "keyframe") return true;
   return offset + NUDGE >= note.time && offset + NUDGE < note.until;

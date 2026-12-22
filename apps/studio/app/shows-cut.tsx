@@ -16,7 +16,7 @@ import {
   takeName,
 } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
-import { Confirm, Field, OlfOnly, StalePill, usePick } from "./shows-parts";
+import { Confirm, CutPending, Field, OlfOnly, StalePill, usePick } from "./shows-parts";
 import { Player, useClock } from "./shows-player";
 
 type ClipFields = Record<string, string | number | null>;
@@ -45,9 +45,11 @@ export function exportLabel(job: { stage: string; since: number }, now: number):
 export function CutView({
   show,
   cut,
+  error,
   busy,
   job,
   result,
+  onRetry,
   onUseApproved,
   onClip,
   onExport,
@@ -55,10 +57,13 @@ export function CutView({
 }: {
   show: OlfShow;
   cut: OlfCut | null;
+  /** Why the cut did not load, else "". */
+  error: string;
   busy: string;
   /** The running export: its step and start (ms). */
   job?: { stage: string; since: number } | null;
   result: OlfExport | null;
+  onRetry: () => void;
   onUseApproved: () => void;
   onClip: (index: number, fields: ClipFields) => Promise<unknown>;
   onExport: (aspects: string[], subtitles: boolean, c2pa: boolean, otio: boolean, sound: boolean) => void;
@@ -89,7 +94,7 @@ export function CutView({
     (v) => clip && onClip(clip.index, { audio: v === "own" ? null : "separate" }),
     `${show.path} ${cut?.episode} ${clip?.index}`, // a pick shows only on its own clip
   );
-  if (!cut) return <p className="muted">Loading the cut…</p>;
+  if (!cut) return <CutPending error={error} onRetry={onRetry} />;
   const approvedOff = hasApprovedTakes(show, show.episodes.find((row) => row.id === cut.episode))
     ? ""
     : "Approve a keyframe or a video first.";

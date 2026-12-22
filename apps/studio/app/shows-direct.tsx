@@ -4,14 +4,18 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, 
 import {
   DIRECT_KEY,
   REVIEW_LABELS,
+  NUDGE,
   type OlfCut,
+  type OlfDraftCite,
   type OlfEpisode,
   type OlfNote,
   type OlfShow,
+  type OlfThread,
   type OlfTake,
   type ReviewState,
   type ShowRoute,
   busyText,
+  clipAt,
   clockText,
   cutTake,
   episodeShots,
@@ -19,6 +23,7 @@ import {
   framingShort,
   mediaMissing,
   neighbors,
+  noteCovers,
   noteStart,
   reviewState,
   reviewTakes,
@@ -27,9 +32,10 @@ import {
   takeCut,
   takeName,
 } from "../lib/shows";
-import { type AgentNotes, MarkLayer, NoteList, type Picked, shownNote, useAgentNotes } from "./shows-marks";
-import { StalePill } from "./shows-parts";
-import { Player, ownKeys, useClock } from "./shows-player";
+import { MarkLayer, type Picked, shownNote } from "./shows-marks";
+import { CutPending, StalePill } from "./shows-parts";
+import { type Clock, Player, ownKeys, pictureOf, useClock } from "./shows-player";
+import { ComposerBox, ThreadPanel, type Threads, useDraft, useThreads } from "./shows-threads";
 
 /**
  * The director review view (COREPRODUC-850, flag `DIRECT_KEY`): an episode at a glance, one shot
@@ -43,33 +49,6 @@ export function directOn(): boolean {
     return typeof window !== "undefined" && window.localStorage.getItem(DIRECT_KEY) === "1";
   } catch {
     return false; // no storage (a blocked frame): the flag is off
-  }
-}
-
-const APPROVED_KEY = "vinci-shows-approved-v1";
-
-/**
- * When this browser approved a take (ISO time), else "". The time rule reads it: a draft rendered after
- * the approval reopens the shot. The show files keep no approval time, so the browser does, as the
- * prototype did (an approval from another device or an agent has none: a newer draft then reopens).
- */
-export function approvedAt(path: string, take: string): string {
-  try {
-    return JSON.parse(window.localStorage.getItem(APPROVED_KEY) || "{}")[`${path}\n${take}`] || "";
-  } catch {
-    return "";
-  }
-}
-
-/** Keep the time of an approval for the time rule (`approvedAt`). */
-export function noteApproval(path: string, take: string) {
-  try {
-    const all = JSON.parse(window.localStorage.getItem(APPROVED_KEY) || "{}");
-    all[`${path}\n${take}`] = new Date().toISOString();
-    window.localStorage.setItem(APPROVED_KEY, JSON.stringify(all));
-    console.info("[shows] approval time kept", { take });
-  } catch {
-    // No storage: a newer draft reopens the shot (the safe side).
   }
 }
 
@@ -139,7 +118,7 @@ function shotState(show: OlfShow, id: string, cut: OlfCut | null, working: boole
   // shot when it was rendered after the chosen take's approval, or when either time is unknown. A draft the
   // director passed over (it was there at the approval) is only a note on the approved take.
   const kept = state === "unapproved" && take ? reviewTakes(show, id).find((other) => other.status === "approved" && takeName(other.id) === chosen && !mediaMissing(show, other)) : undefined;
-  const at = kept ? Date.parse(approvedAt(show.path, kept.id)) : NaN;
+  const at = Date.parse(kept?.approved_at || ""); // set_take writes it (COREPRODUC-884); none: the draft reopens
   const made = Date.parse(take?.provenance?.created || "");
   // `created` counts whole seconds: a draft from the approval's own second counts as newer (the safe side).
   if (kept && take && made < Math.floor(at / 1000) * 1000) {
@@ -200,7 +179,7 @@ export function DirectView({
   onCopy?: () => void;
 }) {
   const ids = episodeShots(episode);
-  const agent = useAgentNotes(show, onRefresh);
+  const agent = useThreads(show, onRefresh);
   const go = (next: string) => onRoute({ view: "direct", episode: episode.id, at: next });
   // To the editor: its page has no focus target of its own, so its heading takes the focus.
   const leave = (route: ShowRoute) => {
@@ -297,7 +276,7 @@ export function DirectView({
           {ids.length ? (
             <div className="olf-board olf-direct-grid" role="group" aria-label="Shots" onKeyDown={(event) => arrowFocus(event, '[data-testid="direct-card"]')} data-testid="direct-grid">
               {rows.map((row) => (
-                <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={agent.notes.filter((note) => note.shot === row.id && !note.hidden).length} onOpen={() => go(row.id)} />
+                <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={agent.notes.filter((note) => note.shot === row.id && !note.hidden && !note.settled).length} onOpen={() => go(row.id)} />
               ))}
             </div>
           ) : (
@@ -339,7 +318,7 @@ function ShotCard({
   working: string;
   cut: OlfCut | null;
   inCut?: string;
-  /** Agent notes on the take that the card's state is about. */
+  /** Notes on the take that the card's state is about. */
   notes: number;
   onOpen: () => void;
 }) {
@@ -347,7 +326,7 @@ function ShotCard({
   const still = shownKeyframe(show, id);
   const desc = useId();
   const outside = Boolean(cut?.clips.length) && !inCut; // an empty cut leaves no shot out
-  const noted = notes ? `${notes} agent ${notes === 1 ? "note" : "notes"}` : "";
+  const noted = notes ? `${notes} ${notes === 1 ? "note" : "notes"}` : "";
   return (
     <button
       type="button"
@@ -421,7 +400,7 @@ function DirectShot({
   onReload,
   onCopy,
 }: {
-  agent: AgentNotes;
+  agent: Threads;
   show: OlfShow;
   episode: OlfEpisode;
   id: string;
@@ -449,7 +428,9 @@ function DirectShot({
   const { prev, next } = neighbors(episode, id);
   const label = shotNumber(ids, id);
   const choice = (take: OlfTake) => show.shots[id]?.select?.[take.kind] === takeName(take.id);
-  const done = shown ? shown.status === "approved" && choice(shown) : false;
+  const state = shotState(show, id, cut, working);
+  // A newer draft reopened the shot (not a take in work): its chosen take is not done, the director can keep it (Keep v1).
+  const done = shown ? shown.status === "approved" && choice(shown) && (working || state.state !== "unapproved") : false;
   const readOnly = Boolean(show.read_only);
   const lost = Boolean(shown && mediaMissing(show, shown)); // nobody can see it, so nobody approves it
   const off = !shown ? "This shot has no take yet." : working ? "A take of this shot is in work." : lost ? "This take has no file. Re-render it in the editor." : readOnly ? "This sample is read-only." : "";
@@ -471,7 +452,6 @@ function DirectShot({
     console.info("[shows] direct approve", { take: shown.id });
     onApprove(shown);
   };
-  const state = shotState(show, id, cut, working);
   // The decision sits in the viewer's control row, so it is on screen without a scroll. `aria-disabled`
   // keeps a pressed button (and its focus) in place while the write runs. The slot also says how the
   // approval went ("✓ Approved v2" in place of the button, or an alert until Dismiss) and keeps its height.
@@ -520,7 +500,7 @@ function DirectShot({
           onClick={approve}
           data-testid="direct-approve"
         >
-          {pending ? "Approving…" : shown.status === "approved" ? `Use ${takeName(shown.id)}` : `Approve ${label}`}
+          {pending ? "Approving…" : shown.status === "approved" ? `${choice(shown) ? "Keep" : "Use"} ${takeName(shown.id)}` : `Approve ${label}`}
         </button>
       )}
       {stale ? (
@@ -642,7 +622,7 @@ function TakeViewer({
   actions,
   between,
 }: {
-  agent: AgentNotes;
+  agent: Threads;
   show: OlfShow;
   take: OlfTake;
   /** The takes this page can show; a mark on another one opens it (`onTake`). */
@@ -668,11 +648,17 @@ function TakeViewer({
     clock.setTime(goal?.take === take.id ? goal.at : 0);
   }
   const viewed = (note: OlfNote) => takes.find((other) => other.id === note.take);
+  const shot = one.clips[0].shot;
   return (
     <Marked
       agent={agent}
-      notes={agent.notes.filter((note) => note.shot === one.clips[0].shot)}
+      show={show}
+      list={agent.threads.filter((thread) => thread.messages.some((row) => row.cites.some((one) => one.shot === shot)))}
+      notes={agent.notes.filter((note) => note.shot === shot)}
       cut={(note) => (viewed(note) ? takeCut(show, viewed(note) as OlfTake, cut, real(note.take)) : null)}
+      view={one}
+      clock={clock}
+      place={shot}
       onGo={(note, at) => {
         clock.setPlaying(false);
         if (note.take === take.id) return clock.setTime(at);
@@ -680,31 +666,58 @@ function TakeViewer({
         onTake(note.take);
       }}
     >
-      {(over) => <Player show={show} cut={one} clock={clock} label={label} recover={{ label: "Open editor", run: onEditor }} over={over} actions={actions} between={between} />}
+      {({ over, onPin, cite: citeButton }) => (
+        <Player show={show} cut={one} clock={clock} label={label} recover={{ label: "Open editor", run: onEditor }} over={over} onPin={onPin} actions={<>{citeButton}{actions}</>} between={between} />
+      )}
     </Marked>
   );
 }
 
-/** A viewer with the agent notes beside it: it keeps the mark that the person picked. */
+/** What a viewer page draws in its player: the marks, a pin on a press, and Cite this frame. */
+type MarkedView = { over: (take: string, offset: number) => ReactNode; onPin?: (x: number, y: number, focus: boolean) => void; cite: ReactNode };
+
+/**
+ * A viewer with its threads and the composer beside it: it keeps the mark that the person picked, and
+ * cites the frame on screen (Cite this frame, `C`, or a press on the paused picture for a point).
+ * A host (no thread routes) and a read-only sample write nothing, so they get no composer.
+ */
 function Marked({
   agent,
+  show,
+  list,
   notes,
   cut,
+  view,
+  clock,
+  place,
+  full = false,
   heading,
   onGo,
   children,
 }: {
-  agent: AgentNotes;
+  agent: Threads;
+  show: OlfShow;
+  /** The threads of this page. */
+  list: OlfThread[];
   notes: OlfNote[];
   cut: (note: OlfNote) => OlfCut | null;
-  heading?: (note: OlfNote) => string;
+  /** What the viewer plays now, and its clock: a citation is the frame on screen. */
+  view: OlfCut;
+  clock: Clock;
+  /** The draft's page: the shot, or `cut:<episode>`. */
+  place: string;
+  /** The full cut: a citation also keeps its place in the cut. */
+  full?: boolean;
+  heading?: (shot: string) => string;
   /** Pause the viewer at the note's frame. */
   onGo: (note: OlfNote, at: number) => void;
-  children: (over: (take: string, offset: number) => ReactNode) => ReactNode;
+  children: (view: MarkedView) => ReactNode;
 }) {
   const [picked, setPicked] = useState<Picked>(null);
   const root = useRef<HTMLDivElement>(null);
   const viewer = () => root.current?.querySelector<HTMLElement>("[data-viewer]");
+  const writable = agent.on && !show.read_only;
+  const composer = useDraft(show.path, place, agent.threads);
   // A number or a note with the focus can go away (its range ends, the agent corrects it): the viewer takes the focus.
   // Only these: the shot page moves the focus of its own controls (Approve, then Try again).
   const held = useRef<Element | null>(null);
@@ -713,19 +726,83 @@ function Marked({
     held.current = null;
     if (document.activeElement === document.body) viewer()?.focus({ preventScroll: true });
   });
+  /** The frame on screen as a citation (paused there), or null when the clip has no picture. */
+  const frame = (mark?: OlfDraftCite["mark"]): OlfDraftCite | null => {
+    clock.setPlaying(false);
+    const time = Math.min(clock.time, Math.max(view.duration - 0.001, 0));
+    const at = clipAt(view, time);
+    const take = at && show.takes[at.clip.take];
+    if (!at || !take?.output || at.clip.missing) return null;
+    const fps = view.format.fps || 24;
+    const still = at.clip.kind === "keyframe";
+    const n = still ? 0 : Math.floor((at.offset + NUDGE) * fps); // the frame that the viewer shows
+    const { size } = pictureOf(root.current);
+    return {
+      take: take.id,
+      output: take.output,
+      kind: still ? "keyframe" : "video",
+      time: n / fps,
+      until: still ? 0.001 : (n + 1) / fps,
+      ...(size[0] && size[1] ? { size } : {}),
+      ...(full ? { cut: { episode: view.episode, clip: at.clip.index, time } } : {}),
+      ...(mark ? { mark } : {}),
+    };
+  };
+  const cite = (focus: boolean, mark?: OlfDraftCite["mark"]) => {
+    const one = frame(mark);
+    if (one) composer.add(one, focus);
+    else console.warn("[shows] no picture to cite here", { time: clock.time });
+  };
+  const latest = useRef(cite);
+  latest.current = cite;
+  // C cites the frame from anywhere on the page, but never while the person types in a field.
+  useEffect(() => {
+    if (!writable) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "c" || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.defaultPrevented) return;
+      if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
+      event.preventDefault();
+      latest.current(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [writable]);
   const over = (take: string, offset: number) => {
+    // The points of the draft show on their frame until it is sent.
+    const first = composer.first;
+    const pins = composer.draft.cites.flatMap((one, i) => (one.mark && noteCovers(one, take, offset) ? [{ ...one.mark, label: "", n: first + i }] : []));
+    const size = composer.draft.cites.find((one) => one.take === take)?.size || [16, 9];
+    if (pins.length) return <MarkLayer note={{ id: "draft", marks: pins, size } as unknown as OlfNote} picked={null} onPick={() => undefined} />;
     const note = shownNote(notes, picked, take, offset);
     return note ? <MarkLayer note={note} picked={picked} onPick={setPicked} /> : null;
   };
+  const citeButton = writable ? (
+    <button type="button" className="ghost olf-cite-frame" aria-label="Cite this frame" aria-keyshortcuts="C" title="Cite this frame in your note (C)" onClick={(event) => cite((event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch")} data-testid="cite-frame">
+      Cite<span className="olf-wide-only"> this frame</span>
+    </button>
+  ) : null;
   return (
     <div className="olf-marked" ref={root} onFocus={(event) => void (held.current = event.target.closest(".olf-marks, .olf-notes") && event.target)} onBlur={() => void (held.current = null)}>
-      {children(over)}
-      <NoteList
-        agent={agent}
+      {children({ over, onPin: writable ? (x, y, focus) => cite(focus, { kind: "point", x, y }) : undefined, cite: citeButton })}
+      <ThreadPanel
+        show={show}
+        threads={agent}
+        list={list}
         notes={notes}
         cut={cut}
         picked={picked}
         heading={heading}
+        composer={
+          writable ? (
+            <ComposerBox
+              show={show}
+              composer={composer}
+              chip={(one) => `${one.cut && heading ? `${heading(one.take.slice(0, one.take.lastIndexOf("/")))} · ` : ""}${takeName(one.take)}${one.kind === "video" ? ` · ${clockText(one.cut ? one.cut.time : one.time)}` : ""}${one.mark ? " · point" : ""}`}
+              onSend={() => void composer.submit(agent.post, view.episode, () => frame())}
+            />
+          ) : null
+        }
+        onReply={writable ? composer.answer : undefined}
         onMark={(note, n, at) => {
           setPicked({ note: note.id, n });
           onGo(note, at);
@@ -753,7 +830,7 @@ function DirectCut({
   onBack,
   onEditor,
 }: {
-  agent: AgentNotes;
+  agent: Threads;
   show: OlfShow;
   episode: OlfEpisode;
   ids: string[];
@@ -780,29 +857,26 @@ function DirectCut({
           Open editor
         </button>
       </header>
-      {!cut && error ? (
-        <div className="olf-direct-empty" role="alert" data-testid="direct-cut-error">
-          <p>Could not load the cut: {error}</p>
-          <button type="button" className="run" onClick={onRetry} data-testid="direct-cut-retry">
-            Try again
-          </button>
-        </div>
-      ) : !cut ? (
-        <p className="muted" data-testid="direct-cut-loading">
-          Loading the cut…
-        </p>
+      {!cut ? (
+        <CutPending error={error} onRetry={onRetry} />
       ) : cut.clips.length ? (
         <Marked
           agent={agent}
+          show={show}
+          list={agent.threads.filter((thread) => thread.messages.some((row) => row.cites.some((one) => cut.clips.some((clip) => clip.take === one.take))))}
           notes={agent.notes.filter((note) => noteStart(cut, note) !== null)}
           cut={() => cut}
-          heading={(note) => shotNumber(ids, note.shot)}
+          view={cut}
+          clock={clock}
+          place={`cut:${episode.id}`}
+          full
+          heading={(shot) => shotNumber(ids, shot)}
           onGo={(_, at) => {
             clock.setPlaying(false);
             clock.setTime(at);
           }}
         >
-          {(over) => <Player show={show} cut={cut} clock={clock} label={`${episode.id.toUpperCase()} · Full cut`} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} over={over} />}
+          {({ over, onPin, cite }) => <Player show={show} cut={cut} clock={clock} label={`${episode.id.toUpperCase()} · Full cut`} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} over={over} onPin={onPin} actions={cite} />}
         </Marked>
       ) : (
         <div className="olf-direct-empty" data-testid="direct-cut-empty">

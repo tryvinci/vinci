@@ -1509,6 +1509,73 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.unroute("**/olf/project?**");
   });
 
+  test("a long list on a phone, a cut that does not load, another show opening (COREPRODUC-890, 880, 879)", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("vinci-onboard-v1", "done");
+      localStorage.setItem("vinci-shows-guide-v1", "done");
+    });
+    const home = mkdtempSync(path.join(os.tmpdir(), "vinci-two-shows-"));
+    for (const name of ["first", "second"]) {
+      cpSync(SAMPLE, path.join(home, name), { recursive: true });
+      const manifest = path.join(home, name, "project.yaml");
+      writeFileSync(manifest, readFileSync(manifest, "utf8").replace(/^title:.*$/m, `title: ${name} show`));
+    }
+    const crumb = page.locator(".top-crumb");
+
+    // More shows than the screen holds: the header keeps its height, above the search field.
+    const many = Array.from({ length: 30 }, (_, i) => ({ path: `/x/show-${i}`, title: `Show ${i + 1}`, updated_at: "2026-12-20T10:00:00Z" }));
+    await page.route(/\/olf\/shows(\?|$)/, (route) => route.fulfill({ json: { shows: many } }));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/#shows");
+    await expect(page.getByTestId("shows-grid")).toContainText("Show 30");
+    const head = (await page.locator(".shows-home .olf-head").boundingBox())!;
+    const fresh = (await page.getByTestId("shows-new").boundingBox())!;
+    expect(fresh.y + fresh.height).toBeLessThanOrEqual(head.y + head.height);
+    expect((await page.locator(".shows-home-tools").boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height);
+    await page.screenshot({ path: path.join(shots, "shows_home_phone_many.png") });
+    await page.unroute(/\/olf\/shows(\?|$)/);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    const links: string[] = [];
+    for (const name of ["first", "second"]) {
+      await page.getByPlaceholder("/path/to/my-show").fill(path.join(home, name));
+      await page.getByRole("button", { name: "Open folder" }).click();
+      await expect(crumb).toContainText(`${name} show`);
+      await expect(page).toHaveURL(/#shows\/.+\/storyboard\/e02/);
+      links.push(new URL(page.url()).hash);
+      if (name === "first") await page.getByRole("button", { name: "Close show" }).click();
+    }
+    const visit = (hash: string) => page.evaluate((to) => void (location.hash = to), hash);
+
+    // The cut does not load: the page says why, with no notice for the same thing, and Try again loads it.
+    let failing = true;
+    await page.route("**/vinci-api/olf/cut?*", (route) => (failing ? route.fulfill({ status: 500, json: { detail: "boom" } }) : route.continue()));
+    await visit(links[1].replace("storyboard", "cut"));
+    await expect(page.getByTestId("cut-error")).toContainText("Could not load the cut: boom");
+    await expect(page.getByText("boom")).toHaveCount(1);
+    await page.screenshot({ path: path.join(shots, "shows_cut_failed.png") });
+    failing = false;
+    await page.getByTestId("cut-retry").click();
+    await expect(page.getByTestId("cut-error")).toHaveCount(0);
+    await expect(page.getByTestId("cut-loading")).toHaveCount(0);
+
+    // Another show opens slowly: the previous one is not on screen, so a press cannot change it.
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((done) => (release = done));
+    await page.route("**/olf/project?**", async (route) => {
+      await hold;
+      await route.continue();
+    });
+    await visit(links[0]);
+    await expect(page.getByTestId("shows-switching")).toHaveText("Opening the show…");
+    await expect(crumb).toHaveText("Shows");
+    await expect(page.getByTestId("shows-page")).toHaveCount(0);
+    await page.screenshot({ path: path.join(shots, "shows_switching.png") });
+    release();
+    await expect(crumb).toContainText("first show");
+    await expect(page.getByTestId("shows-switching")).toHaveCount(0);
+  });
+
   test("invalid show, wrong folder, engine off", async ({ page }) => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");

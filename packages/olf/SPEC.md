@@ -449,6 +449,8 @@ A take is one render: a keyframe (still) or a video for a shot, or audio for a s
 | `approved` | Accepted for the cut |
 | `rejected` | Not to be used |
 
+An engine that sets `status: approved` also writes `approved_at`: the time of the approval, in ISO 8601 UTC (`"2026-12-22T10:00:00Z"`). An approve of a take that is already approved keeps the first time, unless the person makes a new decision for it (the reference Studio asks for a new time then). Any other status removes the field. Readers use it to tell a newer take from one the person passed over. It is not in `inputs_hash`, so it never makes a take stale.
+
 Staleness is not a status. A take is stale when the hash of its current resolved inputs differs from its stored `inputs_hash`. Engines calculate this each time they read a project and MUST NOT store it.
 
 **Video take** (`takes/e02/s03/sh014/v2.yaml`)

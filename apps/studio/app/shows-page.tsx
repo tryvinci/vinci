@@ -50,7 +50,7 @@ import { BibleView, IssuesView } from "./shows-bible";
 import { OlfOnly } from "./shows-parts";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
-import { DirectView, directOn, noteApproval } from "./shows-direct";
+import { DirectView, directOn } from "./shows-direct";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
 import { NewShow } from "./shows-setup";
@@ -249,7 +249,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    * that the page makes by itself and tries again, so a failure goes to the log and no notice moves the page.
    */
   const load = useCallback(async (path: string, keepView = false, start: Route | null = null, quiet = false): Promise<boolean> => {
-    if (keepView && (opening.current || path !== shownPath.current)) {
+    if (keepView && (opening.current || linking.current || path !== shownPath.current)) {
       console.info("[shows] reload skipped: another show is on screen or opening", { path });
       return false;
     }
@@ -411,6 +411,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         if (path) await open(path, false, partRoute(part));
         else {
           setShow(null); // the open screen says why
+          opening.current = false; // a load this link replaced left the open screen busy (review of COREPRODUC-879)
+          setLoading(false);
           restoring.current = false;
           held.current = failed;
           setError(failed ? "Could not load your shows, so this link did not open. Reload the page to try again." : `That show is not in ${currentProject() ? "this project" : "your Studio"}.`);
@@ -492,7 +494,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       openRun.current += 1; // a pending lookup or load is stale now
       linking.current = 0;
       setNotice("");
-      if (!slug) return setShow(null);
+      if (!slug) {
+        opening.current = false;
+        setLoading(false);
+        return setShow(null);
+      }
       restoring.current = true;
       setSwitching(true);
       void openSlug(slug, part, parseRecent(window.localStorage.getItem(projectKey(RECENT_KEY))));
@@ -503,8 +509,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   }, [openSlug]);
 
   // Another show or episode: its Cut never shows the previous one's cut while its own loads.
-  const [cutError, setCutError] = useState(""); // why GET /olf/cut failed: the director view offers Try again
+  const [cutError, setCutError] = useState(""); // why GET /olf/cut failed: the page offers Try again
   const [cutTry, setCutTry] = useState(0); // a bump loads the cut again
+  const cutShown = useRef(false);
+  cutShown.current = cut !== null;
   useEffect(() => {
     setCut(null);
     setCutError("");
@@ -542,7 +550,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         // Bug fixed (review round 1 of #894): a failed load left "Loading the cut…" with no way out.
         console.warn("[shows] cut did not load", { episode: reviewEpisode, error: message(err) });
         setCutError(message(err));
-        if (routeRef.current.view !== "direct") setNotice(message(err)); // the director view says it in place
+        // The page says it in place when it has no cut to show (COREPRODUC-880): a notice went away after 7 s.
+        if (routeRef.current.view !== "direct" && cutShown.current) setNotice(message(err));
       });
     return () => {
       live = false;
@@ -562,6 +571,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       live = false;
     };
   }, [show, boardEpisode]);
+
+  /** Load the cut again after a failure. */
+  function retryCut() {
+    setCutError("");
+    setCutTry((n) => n + 1);
+  }
 
   /** Change the cut (use approved takes, or one clip's fields); the route answers with the new cut. */
   async function editCut(job: string, body: Record<string, unknown>) {
@@ -915,21 +930,22 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    */
   function approve(take: OlfTake) {
     if (take.status === "approved") return void patch([["/take", { take: take.id, status: "draft" }]]);
-    const path = show?.path || "";
-    void patch(approveCalls(take)).then((failed) => failed || noteApproval(path, take.id));
+    void patch(approveCalls(take));
   }
 
   /**
-   * The edits that approve a take and choose it for its shot, without the ones the files already say. The
+   * The edits that approve a take and choose it for its shot, without a choice the files already say. The
    * choice goes first: when the second write fails, the shot still reads "Unapproved take" (bug fixed, first
    * occurrence in the last review of #894, never in production: it read "Approved" with the old take in use).
+   * The approval is always sent, with `renew`: a decision on an approved take (Use v1, Keep v1) writes a new
+   * `approved_at`, so a draft from before it no longer reopens the shot (COREPRODUC-884).
    */
   function approveCalls(take: OlfTake): [string, Record<string, unknown>][] {
     const shot = take.id.slice(0, take.id.lastIndexOf("/"));
     const name = takeName(take.id);
     return [
       ...(show?.shots[shot]?.select?.[take.kind] === name ? [] : [["/select", { shot, choices: { [take.kind]: name } }] as [string, Record<string, unknown>]]),
-      ...(take.status === "approved" ? [] : [["/take", { take: take.id, status: "approved" }] as [string, Record<string, unknown>]]),
+      ["/take", { take: take.id, status: "approved", renew: true }],
     ];
   }
 
@@ -952,7 +968,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     const key = `${show.path}\n${shot}`;
     const name = takeName(take.id);
     const calls = approveCalls(take);
-    if (approving.current.has(key) || !calls.length) {
+    if (approving.current.has(key)) {
       console.info("[shows] direct approve skipped", { take: take.id, running: approving.current.has(key) });
       return;
     }
@@ -964,7 +980,6 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       // the header (review round 3 of #894); a failed reload is part of the alert, not a second notice.
       const failed = await patch(calls, true);
       const lost = reloadError.current;
-      if (!failed) noteApproval(show.path, take.id);
       if (lost) setNotice((now) => (now === lost ? "" : now));
       // A done write whose reload failed says so too: the page still shows the old state (review round 4 of #894).
       const said = failed ? `Could not approve ${name} · ${shotLabel(shot)}: ${failed}` : `Approved ${name}`;
@@ -1012,8 +1027,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   };
   // The show's header goes into the Studio top bar (as Canvas puts its view switch there).
   const has = (path: string) => !routes || routes.has(path);
-  // Another show opens from a director link: the top bar names no show until it is in (review round 2 of #894).
-  const switchingShow = route.view === "direct" && (switching || (loading && opening.current));
+  // Another show opens: neither the top bar nor the page keeps the previous one under the new link. Bug fixed (first
+  // occurrence 2026-12-21, review of #894, COREPRODUC-879): its Storyboard, Cut and Shot page stayed, and took clicks.
+  const switchingShow = switching || (loading && opening.current);
   const top = (node: ReactNode) => (
     <OlfRoutes.Provider value={has}>
       {topSlot
@@ -1035,7 +1051,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           )
         : null}
       {node}
-      {available && route.view !== "direct" ? <ShowsGuide show={show} route={route} creating={creating} loading={loading} stage={has("/olf/scene")} /> : null}
+      {available && route.view !== "direct" ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1078,6 +1094,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         onNew={() => setCreating(true)}
         onDelete={hosted && routes?.has("/olf/shows/{show_id}") ? deleteShow : undefined}
       />,
+    );
+  }
+  if (switchingShow) {
+    return top(
+      <div className="shows-page shows-solo" role="status" data-testid="shows-switching">
+        <p className="muted">Opening the show…</p>
+      </div>,
     );
   }
   const { errors } = issueCounts(show.issues);
@@ -1137,6 +1160,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           <CutView
             show={show}
             cut={cut?.episode === episode.id ? cut : null}
+            error={cutError}
+            onRetry={retryCut}
             busy={cutView && !cutView.result ? "export" : cutBusy}
             job={cutView && !cutView.result ? cutView : null}
             result={cutView?.result || null}
@@ -1149,12 +1174,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             }}
           />
         ) : null}
-        {route.view === "direct" && episode && switchingShow ? (
-          // Another show opens: the previous one's grid never stays under the new link (review round 1 of #894).
-          <p className="muted" data-testid="direct-switching">
-            Opening the show…
-          </p>
-        ) : route.view === "direct" && episode ? (
+        {route.view === "direct" && episode ? (
           <DirectView
             key={`${show.path}\n${episode.id}`} // another show or episode starts with its own focus and takes
             show={show}
@@ -1170,10 +1190,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             copying={copying}
             onRoute={navigate}
             onApprove={(take) => void approveTake(take)}
-            onRetryCut={() => {
-              setCutError("");
-              setCutTry((n) => n + 1);
-            }}
+            onRetryCut={retryCut}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)} // an approval loads the show itself
             onCopy={show.read_only ? () => void copySample() : undefined}
           />
