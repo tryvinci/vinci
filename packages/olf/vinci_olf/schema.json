@@ -610,6 +610,7 @@
         "id": { "$ref": "#/$defs/takeId" },
         "kind": { "enum": ["keyframe", "video", "audio"] },
         "status": { "enum": ["draft", "candidate", "approved", "rejected"], "description": "Stale is calculated, never stored." },
+        "approved_at": { "type": "string", "description": "When the take became approved (ISO 8601 UTC). Not in inputs_hash." },
         "output": { "$ref": "#/$defs/assetId" },
         "duration": { "$ref": "#/$defs/duration" },
         "inputs_hash": { "$ref": "#/$defs/hash" },

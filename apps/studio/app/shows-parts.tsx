@@ -17,6 +17,22 @@ import {
 } from "../lib/shows";
 import { message, olf, useOlfRoute } from "./shows-api";
 
+/** A cut that is not in yet: it loads, or it failed and says why, with a way to try again. */
+export function CutPending({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return error ? (
+    <div className="olf-direct-empty" role="alert" data-testid="cut-error">
+      <p>Could not load the cut: {error}</p>
+      <button type="button" className="run" onClick={onRetry} data-testid="cut-retry">
+        Try again
+      </button>
+    </div>
+  ) : (
+    <p className="muted" data-testid="cut-loading">
+      Loading the cut…
+    </p>
+  );
+}
+
 /** Its children only when the daemon serves `path`. A host serves fewer OLF routes for now. */
 export function OlfOnly({ path, children }: { path: string; children: ReactNode }) {
   return useOlfRoute(path) ? <>{children}</> : null;

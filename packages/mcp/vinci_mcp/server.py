@@ -34,7 +34,9 @@ if olf_tools.NAMES:
     INSTRUCTIONS += (
         " In a show (a movie project folder), look at a take with vinci.olf_frame, and point at a "
         "place in its picture with vinci.olf_annotate: when the person asks, and on your own when "
-        "a take you rendered has a fault that the director must see."
+        "a take you rendered has a fault that the director must see. The director's notes are in "
+        "review threads: read them with vinci.olf_threads and answer with vinci.olf_reply, or with "
+        "vinci.olf_annotate and its thread."
     )
 
 TOOL_NAMES = (

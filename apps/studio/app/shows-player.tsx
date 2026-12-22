@@ -70,10 +70,17 @@ export function useClock(duration: number): Clock {
   return { time, setTime, playing, setPlaying, loading, stage };
 }
 
-/** Keys of the viewer stay off form fields, buttons, menus and dialogs: those keep their own keys. */
+/** Keys of the viewer stay off form fields, buttons, menus, dialogs and the notes: those keep their own keys. */
 export function ownKeys(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement;
-  return !target.closest("input, textarea, select, button, a, [contenteditable], [role=dialog], [role=menu]");
+  return !target.closest("input, textarea, select, button, a, summary, [contenteditable], [role=dialog], [role=menu], .olf-notes");
+}
+
+/** The picture on screen in a viewer, and its size in its own pixels ([0, 0] while it loads). */
+export function pictureOf(viewer: HTMLElement | null): { layer?: HTMLElement; size: [number, number] } {
+  const layer = [...(viewer?.querySelectorAll<HTMLElement>(".olf-cut-wide .olf-cut-layer") || [])].pop();
+  const size: [number, number] = layer instanceof HTMLVideoElement ? [layer.videoWidth, layer.videoHeight] : layer instanceof HTMLImageElement ? [layer.naturalWidth, layer.naturalHeight] : [0, 0];
+  return { layer, size };
 }
 
 /** Play from the start again after the last frame, as a press of play does. */
@@ -96,6 +103,9 @@ function toggle(clock: Clock, duration: number) {
  *   between: A row between the transport and the timeline (the director view's take strip).
  *   recover: A way out for a stale, missing or failed clip (the director view opens the shot).
  *   over: Drawn over the picture, for the take and its second under the playhead (agent marks).
+ *   onPin: A press on the paused picture pins a point there (fractions of the picture from its top
+ *     left; `focus`: not a touch, so the composer can take the focus without a phone's keyboard).
+ *     A press on a picture that plays still only stops it. Unset: a press plays and pauses.
  */
 export function Player({
   show,
@@ -109,6 +119,7 @@ export function Player({
   between,
   recover,
   over,
+  onPin,
   label,
 }: {
   show: OlfShow;
@@ -122,6 +133,7 @@ export function Player({
   between?: ReactNode;
   recover?: { label: string; run: (clip: OlfClip) => void };
   over?: (take: string, offset: number) => ReactNode;
+  onPin?: (x: number, y: number, focus: boolean) => void;
   /** The viewer's name for assistive technology (`Viewer · Shot 03`). */
   label?: string;
 }) {
@@ -196,12 +208,23 @@ export function Player({
     event.preventDefault();
     event.stopPropagation(); // the grid around the viewer must not move its focus too
   };
+  /** The press's place on the picture itself; a press on the bars around it (`object-fit: contain`) pins nothing. */
+  const pin = (event: MouseEvent<HTMLDivElement>) => {
+    const { layer, size } = pictureOf(event.currentTarget);
+    if (!layer || !onPin) return;
+    const box = layer.getBoundingClientRect();
+    const [wide, high] = size[0] && size[1] ? size : [box.width, box.height];
+    const scale = Math.min(box.width / wide, box.height / high);
+    const x = (event.clientX - box.left - box.width / 2) / (wide * scale) + 0.5;
+    const y = (event.clientY - box.top - box.height / 2) / (high * scale) + 0.5;
+    if (Math.min(x, y) >= 0 && Math.max(x, y) <= 1) onPin(x, y, (event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch");
+  };
   const here = at?.clip;
   return (
     <div className="olf-player" onKeyDown={onKey} data-testid="player">
       <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} ref={clock.stage}>
-        {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses. */}
-        <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1" onClick={() => toggle(clock, duration)} data-testid="player-picture">
+        {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses (or pins a point: `onPin`). */}
+        <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1" onClick={(event) => (onPin && !playing ? pin(event) : toggle(clock, duration))} data-testid="player-picture">
           <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound className="olf-cut-wide" testId="cut-preview" />
           {over && at && !(fade && playing) && !at.clip.missing ? over(at.clip.take, at.offset) : null}
           {recover && here && (here.stale || here.missing) ? (

@@ -15,6 +15,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -117,9 +118,26 @@ def _save(path: Path, lines: list[str], ok: Callable[[Any], bool]) -> None:
 
 
 def set_take(
-    p: Project, take_id: str, *, status: str | None = None, notes: str | None = None
+    p: Project,
+    take_id: str,
+    *,
+    status: str | None = None,
+    notes: str | None = None,
+    renew: bool = False,
 ) -> dict[str, Any]:
     """Change a take's ``status`` and/or ``notes`` (an empty note removes it).
+
+    A change to ``approved`` also writes ``approved_at`` (UTC, whole seconds). An approve of a
+    take that is already approved keeps the first time, so an agent that approves again changes
+    nothing. Any other status removes ``approved_at``; a call with no status leaves it.
+
+    Args:
+        p: The loaded project.
+        take_id: The take, for example ``e01/s01/sh010/v2``.
+        status: The new OLF status, or None to keep it.
+        notes: The new note ("" removes it), or None to keep it.
+        renew: With ``approved``: write a new ``approved_at`` even when the take is already
+            approved. The Studio sends it for a new decision of the director (Use v1 / Keep v1).
 
     Raises:
         OlfError: The take is missing or the status is not an OLF status.
@@ -131,17 +149,27 @@ def set_take(
         raise OlfError(f"status must be one of {', '.join(STATUSES)}, not {status!r}")
     lines = doc.path.read_text(encoding="utf-8").splitlines(keepends=True)
     note = None if notes is None else notes.strip()
+    # "" keeps approved_at as it is; None removes it; a time writes it (quoted: always a string).
+    at: str | None = ""
+    if status == "approved" and (renew or doc.data.get("status") != "approved"):
+        at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    elif status not in (None, "approved"):
+        at = None
     if status is not None:
         _put(lines, 0, len(lines), "", "status", status)
+    if at != "":
+        _put(lines, 0, len(lines), "", "approved_at", json.dumps(at) if at else None)
     if note is not None:
         _put(lines, 0, len(lines), "", "notes", json.dumps(note) if note else None)
 
     def ok(data: Any) -> bool:
         good = status is None or data.get("status") == status
+        good = good and (at == "" or data.get("approved_at") == at)
         return good and (note is None or data.get("notes", "") == note)
 
     _save(doc.path, lines, ok)
-    log.info("take %s: status=%s notes=%s", take_id, status, note)
+    said = at or ("removed" if at is None else "kept")
+    log.info("take %s: status=%s approved_at=%s notes=%s", take_id, status, said, note)
     saved: dict[str, Any] = read(doc.path)
     doc.data = saved
     return saved

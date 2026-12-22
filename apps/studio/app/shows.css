@@ -1301,7 +1301,9 @@ img + .olf-pills-tag {
   .shows-mobile-pick { display: flex; }
   .shows-main { padding: 18px 16px 56px; }
   .shows-path input { min-width: 0; }
-  .shows-page.shows-home { padding: 20px 16px 56px; }
+  /* Auto rows: the solo page's one 0-to-1fr row gave a list longer than the screen a header 0 px high, under the
+     search and folder fields (first occurrence 2026-12-22, COREPRODUC-890). */
+  .shows-page.shows-home { grid-template-rows: none; padding: 20px 16px 56px; }
   .shows-path { flex: 1 1 100%; }
   .shows-path input { flex: 1; }
   /* New show wizard: stack the steps into a compact strip over the full-width form. */

@@ -76,6 +76,10 @@ NAMES = [
     "noteLive",
     "noteCovers",
     "noteStart",
+    "threadNotes",
+    "nextCite",
+    "draftParts",
+    "citeTokens",
 ]
 SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
@@ -639,5 +643,54 @@ eq(noteStart(fade, { ...note, time: 0, until: 2 }), 5, "a range opens after the 
 eq(noteStart(fade, { ...note, time: 0.25, until: 0.292 }), 4.75, "a frame that is only in the fade");
 eq(noteStart(fade, { ...note, time: 4.75, until: 4.792 }), null, "the next clip covers it");
 eq(noteStart({ clips: [] }, note), null, "not in the cut");
+"""
+    )
+
+
+def test_threads_flatten_to_the_notes_of_the_page() -> None:
+    """The director view reads threads and shows one note for each picture that a message cites."""
+    _run(
+        """
+const at = { shot: "e01/s01/sh010", take: "e01/s01/sh010/v1", kind: "video", end: null, duration: 6, output: "asset/aa" };
+const cite = (n, time, mark) => ({ ...at, n, time, until: time + 0.042, size: [1920, 1080], mark });
+const box = { kind: "box", x: 0.1, y: 0.1, w: 0.2, h: 0.2, label: "Lamp" };
+const by = (role, name) => ({ role, name });
+const threads = [
+  { id: "th-2", title: "", settled_at: null, waiting: false, messages: [
+    { id: "m-3", by: by("agent", "Claude"), created: "2026-12-22T10:02:00Z", text: "Fixed", hidden: false, cites: [cite(1, 2, box)] },
+  ] },
+  { id: "th-1", title: "", settled_at: null, waiting: true, messages: [
+    { id: "m-1", by: by("director", ""), created: "2026-12-22T10:00:00Z", text: "[1] [2] [3]", hidden: true, cites: [cite(1, 1, { kind: "point", x: 0.5, y: 0.5, label: "" }), cite(2, 1, box), cite(3, 4)] },
+    { id: "m-2", by: by("agent", "Claude"), created: "2026-12-22T10:01:00Z", text: "Old", hidden: false, replaced_by: "m-4", cites: [cite(4, 1, box)] },
+    { id: "m-5", by: by("agent", ""), created: "2026-12-22T10:03:00Z", text: "A reply", hidden: false, cites: [] },
+  ] },
+];
+const notes = threadNotes(threads);
+eq(notes.map((note) => note.id), ["m-1", "m-1-1", "m-3"], "oldest first; one note for each picture; no corrected message, no reply");
+eq(notes.map((note) => note.by), ["Director", "Director", "Claude"], "the author");
+eq(notes[0].marks.map((mark) => [mark.kind, mark.n]), [["point", 1], ["box", 2]], "two marks on one frame, by their numbers");
+eq(notes[1].marks, [], "a frame with no mark");
+eq([notes[0].thread, notes[0].message, notes[0].hidden, notes[0].size], ["th-1", "m-1", true, [1920, 1080]], "Hide marks names the message");
+eq(threadNotes([{ ...threads[0], settled_at: "2026-12-22T10:05:00Z" }])[0].settled, true, "a settled thread's notes say so");
+eq(threadNotes([{ ...threads[0], messages: [{ ...threads[0].messages[0], cites: [{ ...cite(1, 2), size: undefined }] }] }])[0].size, [16, 9], "no size: 16:9");
+"""
+    )
+
+
+def test_composer_text_becomes_parts_and_keeps_its_numbers() -> None:
+    """The composer's [n] tokens become citations of the message; removing a chip renumbers the rest."""
+    _run(
+        """
+const cite = (n) => ({ n, take: "e01/s01/sh010/v1", time: 1, until: 1.04 });
+eq(nextCite(undefined), 1, "a new thread starts at 1");
+eq(nextCite({ messages: [{ cites: [cite(1), cite(4)] }, { cites: [] }] }), 5, "a number is never used again");
+eq(draftParts("Warmer [1] and [2].", 1, 2), ["Warmer ", { cite: 1 }, " and ", { cite: 2 }, "."], "tokens become places");
+eq(draftParts("[5] here [6]", 5, 2), [{ cite: 1 }, " here ", { cite: 2 }], "a reply's numbers start at the thread's next one");
+eq(draftParts("Not [3] or [0] or [x]", 1, 2), ["Not [3] or [0] or [x]"], "other brackets stay text");
+eq(draftParts("", 1, 0), [], "nothing");
+const drop = (text, place, first, count) => citeTokens(text, first, count, (other) => (other === place ? null : first + other - (other > place ? 2 : 1)));
+eq(drop("The lamp [1] is cold, and here [2] [3] ", 1, 1, 3), "The lamp is cold, and here [1] [2] ", "remove the first: the rest move down");
+eq(drop("[4] a [5] b [6] and [9]", 2, 4, 3), "[4] a b [5] and [9]", "a reply's numbers; a number that is no chip stays");
+eq(citeTokens("[1] and [2]", 1, 2, (place) => 6 + place), "[7] and [8]", "a draft that moves to another thread");
 """
     )

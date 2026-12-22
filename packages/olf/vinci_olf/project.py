@@ -19,6 +19,7 @@ from typing import Any, TextIO
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
+from ruamel.yaml.representer import RoundTripRepresenter
 
 log = logging.getLogger(__name__)
 # One lock.yaml read-merge-write at a time: the daemon runs a render, an approved render's
@@ -132,6 +133,22 @@ def _plain(value: Any, count: list[int] | None = None) -> Any:
     return value
 
 
+class _Quoted(RoundTripRepresenter):
+    """Quotes the texts that ruamel writes plain but cannot read back as they were.
+
+    A leading ``:`` or ``?`` inside a one-line list or map (``[: x]``) made the file unreadable, and
+    a NEL character (``\\x85``) became a space. Found on 2026-12-22 in the review of the threads
+    (a message that starts with ``:``); first occurrence, 0 user reports.
+    """
+
+    def text(self, value: str) -> Any:
+        risky = value[:1] in (":", "?") or "\x85" in value
+        return self.represent_scalar("tag:yaml.org,2002:str", value, style='"' if risky else None)
+
+
+_Quoted.add_representer(str, _Quoted.text)
+
+
 def write(data: Any, target: Path | TextIO, *, compact: bool = False) -> None:
     """Write ``data`` as block-style YAML 1.2 to a file or a stream.
 
@@ -139,6 +156,7 @@ def write(data: Any, target: Path | TextIO, *, compact: bool = False) -> None:
     writes a new file in the spec's style: a list or map of plain values goes on one line.
     """
     yaml = YAML()
+    yaml.Representer = _Quoted
     yaml.default_flow_style = None if compact else False
     if compact and isinstance(data, dict):  # the top level stays one key per line
         data = CommentedMap(data)

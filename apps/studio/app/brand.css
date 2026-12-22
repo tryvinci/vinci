@@ -572,8 +572,9 @@ input[type="file"]::-webkit-file-upload-button {
 }
 .rail button:hover:not(.rail-create):not(.on) { background: var(--hover); color: var(--teal); }
 
-/* Top bar: 52px, the page name as plain text. */
-.top { height: 52px; }
+/* Top bar: 52px, the page name as plain text. Wide screens only: this rule comes after the narrow one above, so
+   without the query the bar's second row on a phone lay over the canvas (first occurrence 2026-12-20, COREPRODUC-892). */
+@media (min-width: 961px) { .top { height: 52px; } }
 
 /* Switches (Shows "toggleSet"): a glass pill track, a flat raised thumb, ink text. */
 :is(.views, .space-switch) { display: flex; width: fit-content; gap: 2px; padding: 2.5px; border-radius: var(--pill); }

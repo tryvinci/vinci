@@ -1,4 +1,4 @@
-import { type Page, type Request, type Route, expect, test } from "@playwright/test";
+import { type Locator, type Page, type Request, type Route, expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -114,6 +114,12 @@ async function agent(page: Page, tool: string, args: Record<string, unknown>): P
 const BOX = { kind: "box", x: 0.25, y: 0.25, w: 0.5, h: 0.5, label: "The coat has <b>no</b> hood" };
 const ARROW = { kind: "arrow", x: 0.9, y: 0.9, x2: 0.6, y2: 0.5, label: "The door is open here" };
 
+/** Open a thread's ⋯ menu: its Settle or Reopen, and Hide marks or Show marks. */
+async function menu(thread: Locator): Promise<Locator> {
+  await thread.getByTestId("thread-more").click();
+  return thread.getByRole("menu");
+}
+
 /** The viewer's playhead in seconds (`data-time`: the clock text only counts tenths). */
 const playhead = async (page: Page) => Number(await page.getByTestId("cut-time").getAttribute("data-time"));
 
@@ -167,6 +173,22 @@ async function framed(page: Page) {
       page.locator(".olf-player-pic .olf-cut-layer").first().evaluate((el) => (el instanceof HTMLVideoElement ? el.readyState >= 2 : (el as HTMLImageElement).naturalWidth > 0)),
     )
     .toBe(true);
+}
+
+/** Press the paused picture at a place of the picture itself (fractions), as a director pins a point. */
+async function pinAt(page: Page, x: number, y: number, touch = false) {
+  const pic = await page.locator(".olf-player-pic .olf-cut-layer").last().evaluate((el) => {
+    const [box, video] = [el.getBoundingClientRect(), el as HTMLVideoElement];
+    const height = (box.width * video.videoHeight) / video.videoWidth;
+    return { x: box.x, y: box.y + (box.height - height) / 2, width: box.width, height };
+  });
+  const [at, to] = [pic.x + pic.width * x, pic.y + pic.height * y];
+  await (touch ? page.touchscreen.tap(at, to) : page.mouse.click(at, to));
+}
+
+/** The threads of a show as the daemon gives them. */
+async function threadsOf(page: Page, dir: string): Promise<Record<string, any>[]> {
+  return (await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).threads;
 }
 
 test.describe("Shows director view (COREPRODUC-850)", () => {
@@ -367,7 +389,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const made = await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } });
     expect((await made.json()).takes).toEqual([`${E01[0]}/v2`]);
     await page.goto(`/#shows/${slug}/direct/e01`);
-    // The time rule: v1 has no approval time in this browser, so the newer v2 reopens the shot.
+    // The time rule: the sample's v1 has no `approved_at` (an approval from before 2026-12-22), so the newer v2 reopens the shot.
     await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Unapproved take");
     await expect(page.getByTestId("direct-summary")).toHaveText("12 shots · 10 in the cut · 3 to decide");
     // Enter twice from the grid (or a held Enter) opens the shot and approves nothing: the take was never seen.
@@ -519,7 +541,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await approve.click();
     await expect(approve).toHaveCount(0);
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
-    expect([takeWrites(), selects()]).toEqual([2, 3]);
+    expect([takeWrites(), selects()]).toEqual([3, 3]); // a new decision: the approval is sent again, with a new time
     await page.getByTestId("direct-back").click();
     await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved");
 
@@ -540,7 +562,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await approve.click({ force: true });
     free();
     await expect(approve).toHaveText("Use v2");
-    expect([takeWrites(), selects()]).toEqual([3, 4]);
+    expect([takeWrites(), selects()]).toEqual([4, 4]);
     // The time rule (review round 4 of #894): a draft rendered after the approval reopens the shot.
     await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } });
     await page.reload();
@@ -577,6 +599,52 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved · cut unchanged");
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v4");
     expect(errors.filter((line) => !/status of 50[03]/.test(line))).toEqual([]);
+  });
+
+  test("approval time is in the show: a new browser context keeps Approved, a newer draft reopens", async ({ page, browser }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, "lamp-oil-approval-time");
+    const v2 = path.join(dir, `takes/${E01[0]}/v2.yaml`);
+    const stamp = () => readFileSync(v2, "utf8").match(/^approved_at: "(.+)"$/m)?.[1];
+    await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } }); // v2, $0 mock
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await page.getByTestId("direct-approve").click();
+    await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
+    const first = stamp();
+    expect(first).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); // set_take wrote it into the take file
+    // A new browser context has none of the first one's storage: the show itself says Approved (COREPRODUC-884).
+    const other = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 900 } });
+    const fresh = await other.newPage();
+    const more = await boot(fresh);
+    await fresh.goto(`/#shows/${slug}/direct/e01`);
+    await expect(card(fresh, E01[0]).getByTestId("direct-state")).toHaveText("Approved · cut unchanged");
+    // A draft rendered after the approval reopens the shot, in this context too.
+    await fresh.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } }); // v3
+    await fresh.reload();
+    await expect(card(fresh, E01[0]).getByTestId("direct-state")).toHaveText("Unapproved take");
+    // An approve again by an agent (no `renew`) keeps the first time, so the shot stays open.
+    await fresh.waitForTimeout(1100); // the next second: a new time would differ from the first
+    await fresh.request.patch("/vinci-api/olf/take", { data: { path: dir, take: `${E01[0]}/v2`, status: "approved" } });
+    expect(stamp()).toBe(first);
+    await fresh.reload();
+    await expect(card(fresh, E01[0]).getByTestId("direct-state")).toHaveText("Unapproved take");
+    // The director keeps v2: a new decision writes a new time, and v3 is now only a note.
+    await card(fresh, E01[0]).click();
+    await fresh.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
+    await expect(fresh.getByTestId("direct-approve")).toHaveText("Keep v2");
+    await fresh.getByTestId("direct-approve").click();
+    await expect(fresh.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer · cut unchanged");
+    await expect(fresh.getByTestId("direct-done")).toHaveText("✓ Approved v2");
+    expect(stamp()! > first!).toBe(true);
+    await framed(fresh);
+    await fresh.screenshot({ path: path.join(shots, "direct_approval_time_new_context.png") });
+    // The first context reads the same files.
+    await page.goto(`/#shows/${slug}/direct/e01`);
+    await page.reload();
+    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved v2 · v3 newer · cut unchanged");
+    await other.close();
+    expect([...errors, ...more.errors]).toEqual([]);
   });
 
   test("Tidewatch E02: three shots, no cut, missing media and a way back", async ({ page }) => {
@@ -630,19 +698,19 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     );
     await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02/cut`);
     await page.reload(); // a fresh load of the page, so the cut is asked for again
-    await expect(page.getByTestId("direct-cut-error")).toContainText("Could not load the cut: boom");
+    await expect(page.getByTestId("cut-error")).toContainText("Could not load the cut: boom");
     await page.getByTestId("direct-back").click();
     await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · the cut did not load · 3 to decide");
     await page.getByTestId("direct-play-cut").click();
     failing = false;
-    await page.getByTestId("direct-cut-retry").click();
+    await page.getByTestId("cut-retry").click();
     await expect(page.getByTestId("direct-cut-empty")).toBeVisible();
     expect(cutEdits()).toBe(0);
     expect(lostAgain()).toBe(0);
     expect(errors.filter((line) => !/status of 500|404/.test(line))).toEqual([]); // 404: the editor's request for the lost file
   });
 
-  test("agent marks (COREPRODUC-886): live on the grid, the shot and the cut; hide; another take", async ({ page }) => {
+  test("agent marks (COREPRODUC-886, 888): live on the grid, the shot and the cut; hide; another take; a director's note", async ({ page }) => {
     test.setTimeout(240_000);
     const { errors, tidewatch } = await boot(page);
     const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-marks-${Date.now()}`); // notes stay with a folder
@@ -653,20 +721,21 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
 
     // The agent marks a frame while the page is open: the card says so with no reload.
     const first = await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, marks: [BOX, ARROW], text: "Two things to check here.", agent: "Claude" });
-    await expect(card(page, E01[0]).getByTestId("direct-notes")).toHaveText("1 agent note");
+    expect(existsSync(path.join(dir, "threads", `${first.thread}.yaml`))).toBe(true); // the note is in the show folder
+    await expect(card(page, E01[0]).getByTestId("direct-notes")).toHaveText("1 note");
     await expect(page.getByTestId("direct-notes")).toHaveCount(1);
     await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved"); // a mark changes no state
     await page.screenshot({ path: path.join(shots, "marks_grid.png") });
 
     // The shot: the words beside the viewer, and no marks on another frame.
     await card(page, E01[0]).click();
-    const note = page.getByTestId("agent-note");
+    const note = page.getByTestId("thread");
     await expect(note).toHaveCount(1);
     await expect(note).toContainText("Claude");
     await expect(note).toContainText("v1 · 0:01.0");
     await expect(note).toContainText("The coat has <b>no</b> hood"); // text, never HTML
     await expect(page.getByTestId("agent-marks")).toHaveCount(0);
-    await note.getByTestId("agent-note-mark").nth(1).click();
+    await note.getByTestId("cite").nth(1).click();
     await expect.poll(() => playhead(page)).toBeCloseTo(1, 2);
     await expect(page.getByTestId("agent-mark")).toHaveText(["1", "2"]);
     await expect(page.getByTestId("agent-mark-label")).toHaveText("The door is open here");
@@ -691,7 +760,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("player-picture").press("End");
     await expect(page.getByTestId("cut-frame")).toHaveText("frame 120");
     await expect.poll(frameNo).toBe(120); // the file goes on after the clip's Out
-    await note.getByTestId("agent-note-mark").nth(1).click();
+    await note.getByTestId("cite").nth(1).click();
     await expect(page.getByTestId("agent-mark-label")).toHaveText("The door is open here");
     // Each mark is on its place in the picture, not in the box around it (this take is wider than 16:9).
     const picture = await page.locator(".olf-player-pic video.olf-cut-layer").evaluate((el) => {
@@ -719,19 +788,22 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("player-picture")).toBeFocused();
 
     // Hide marks clears the picture, keeps the words and stays after a reload; a press on a mark shows them again.
-    await note.getByTestId("agent-note-hide").click();
-    await expect(note.getByTestId("agent-note-hide")).toHaveText("Show marks");
+    await (await menu(note)).getByTestId("thread-hide").click();
+    await expect(note).toContainText("marks hidden");
     await expect(page.getByTestId("agent-marks")).toHaveCount(0);
     await page.reload();
-    await expect(note.getByTestId("agent-note-hide")).toHaveText("Show marks");
-    await note.getByTestId("agent-note-mark").first().click();
-    await expect(note.getByTestId("agent-note-hide")).toHaveText("Hide marks");
+    await expect((await menu(note)).getByTestId("thread-hide")).toHaveText("Show marks");
+    await page.keyboard.press("Escape");
+    await note.getByTestId("cite").first().click();
+    await expect((await menu(note)).getByTestId("thread-hide")).toHaveText("Hide marks");
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("agent-marks")).toHaveAttribute("data-note", first.id);
 
     // The agent corrects its note: the new marks take the place of the old ones.
     const fixed = await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, marks: [ARROW], replaces: first.id });
+    expect(fixed.thread).toBe(first.thread);
     await expect(page.getByTestId("agent-marks")).toHaveAttribute("data-note", fixed.id);
-    await expect(page.getByTestId("agent-mark")).toHaveText(["1"]);
+    await expect(page.getByTestId("agent-mark")).toHaveText(["3"]); // new numbers: 1 and 2 stay with the old message
 
     // The agent renders a new take and marks it: the page loads the show again by itself, and a mark opens that
     // take at its frame. A range shows its marks from its start to its end.
@@ -741,7 +813,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const [v3] = (await agent(page, "render", { path: dir, shot: E01[1], kind: "video" })).takes;
     await agent(page, "annotate", { path: dir, shot: E01[1], time: 0.5, end: 1.5, marks: [BOX] });
     await expect(note).toContainText("v3 · 0:00.5–0:01.5");
-    await note.getByTestId("agent-note-mark").click();
+    await note.getByTestId("cite").click();
     await expect(page.locator(`[data-take="${v3}"]`)).toHaveAttribute("aria-selected", "true");
     await expect.poll(() => playhead(page)).toBeCloseTo(0.5, 2);
     await expect(page.getByTestId("agent-marks")).toHaveCount(1);
@@ -762,7 +834,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(CUT).toContain(inCut.shot);
     await expect(note).toHaveCount(2); // the one on shot 1, and this one (shot 2's is on v3, which the cut does not play)
     await expect(note.first()).toContainText(`Shot ${String(E01.indexOf(inCut.shot) + 1).padStart(2, "0")}`);
-    await note.first().getByTestId("agent-note-mark").click();
+    await note.first().getByTestId("cite").click();
     await expect.poll(() => playhead(page)).toBeCloseTo(9, 1);
     await expect(page.getByTestId("agent-marks")).toHaveAttribute("data-note", inCut.id);
     await framed(page);
@@ -771,7 +843,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       await noSideways(page, width);
-      expect((await page.getByTestId("agent-notes").boundingBox())!.y).toBeGreaterThan((await page.getByTestId("cut-timeline").boundingBox())!.y);
+      expect((await page.getByTestId("threads").boundingBox())!.y).toBeGreaterThan((await page.getByTestId("cut-timeline").boundingBox())!.y);
     }
     await page.screenshot({ path: path.join(shots, "marks_cut_320.png"), fullPage: true });
     // A mark in the list brings the picture back on screen, and a long label stays inside the picture.
@@ -780,7 +852,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(note).toHaveCount(3);
     for (const size of [{ width: 320, height: 700 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);
-      const mark = note.first().getByTestId("agent-note-mark").first();
+      const mark = note.first().getByTestId("cite").first();
       await mark.scrollIntoViewIfNeeded();
       await mark.click();
       await expect(page.getByTestId("agent-mark-label")).toBeInViewport({ ratio: 1 });
@@ -805,7 +877,316 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("direct-approve").click();
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer");
     await page.getByTestId("direct-back").click();
-    await expect(card(page, E01[1]).getByTestId("direct-notes")).toHaveText("1 agent note");
+    await expect(card(page, E01[1]).getByTestId("direct-notes")).toHaveText("1 note");
+    // A director's note (POST /olf/threads, as the composer of COREPRODUC-851 sends it) shows the same way, with its
+    // point. An agent's reply with no citation is not a note on the picture.
+    const cite = { take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24, mark: { kind: "point", x: 0.5, y: 0.5 } };
+    const posted = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, text: "Warmer here", cites: [cite] } })).json();
+    expect(existsSync(path.join(dir, "threads", `${posted.thread}.yaml`))).toBe(true);
+    await agent(page, "reply", { path: dir, thread: posted.thread, text: "On it.", agent: "Claude" });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    const mine = page.locator(`[data-testid="thread-message"][data-message="${posted.message.id}"]`);
+    await expect(mine).toContainText("Director");
+    await expect(mine).toContainText("Warmer here");
+    await expect(page.locator(`[data-thread="${posted.thread}"]`)).toContainText("On it."); // a reply with no citation is in its thread
+    await mine.getByTestId("cite").click();
+    await expect(page.getByTestId("agent-marks")).toHaveAttribute("data-note", posted.message.id);
+    await expect(page.getByTestId("agent-mark")).toHaveText(["1"]);
+    await page.screenshot({ path: path.join(shots, "marks_director_point.png") });
+    expect(errors).toEqual([]);
+  });
+
+  test("director note: cite a frame and a point, send, reload and a new context (COREPRODUC-851)", async ({ page, browser }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-notes-${Date.now()}`);
+    const posts = count(page, "POST", "/threads");
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await expect(page.getByTestId("threads-empty")).toHaveText("No notes on this take yet.");
+    await framed(page);
+    await page.screenshot({ path: path.join(shots, "notes_empty.png") });
+    const text = page.getByTestId("composer-text");
+    await text.fill("The lamp");
+    for (let i = 0; i < 3; i++) await page.getByTestId("player-forward").click();
+    // Cite this frame: the video stays paused there, and [1] goes in at the cursor.
+    await page.getByTestId("cite-frame").click();
+    await expect(text).toHaveValue("The lamp [1] ");
+    await expect(text).toBeFocused();
+    await page.keyboard.type("is too cold, and here");
+    // A press on the paused picture pins a point: its number is on the picture before the send.
+    await page.getByTestId("player-forward").click();
+    await pinAt(page, 0.5, 0.4);
+    await expect(page.locator('[data-testid="agent-marks"][data-note="draft"]').getByTestId("agent-mark")).toHaveText("2");
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play"); // a pin does not play
+    // C cites the frame from the viewer, but not while the person types.
+    await text.press("c");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(2);
+    await page.getByTestId("player-picture").focus();
+    await page.keyboard.press("c");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(3);
+    await expect(text).toHaveValue("The lamp [1] is too cold, and here [2] c [3] ");
+    // Remove the first chip: its [1] goes, and the rest move down.
+    await page.getByTestId("composer-remove").first().click();
+    await expect(page.getByTestId("composer-cite").locator("i")).toHaveText(["1", "2"]);
+    await expect(text).toHaveValue("The lamp is too cold, and here [1] c [2] ");
+    await text.fill("The lamp is too cold, and here [1] [2] ");
+    await page.screenshot({ path: path.join(shots, "notes_draft.png") });
+    // The draft stays while the director looks at another shot.
+    await page.getByTestId("direct-next").click();
+    await expect(page.getByTestId("composer-text")).toHaveValue("");
+    await page.getByTestId("direct-prev").click();
+    await expect(text).toHaveValue("The lamp is too cold, and here [1] [2] ");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(2);
+    // Send fires once, also on a double click.
+    await page.getByTestId("composer-send").dblclick();
+    const thread = page.getByTestId("thread");
+    await expect(thread).toHaveCount(1);
+    await expect(text).toHaveValue("");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(0);
+    expect(posts()).toBe(1);
+    const [saved] = await threadsOf(page, dir);
+    expect(existsSync(path.join(dir, "threads", `${saved.id}.yaml`))).toBe(true);
+    const [message] = saved.messages;
+    expect(message.parts).toEqual(["The lamp is too cold, and here ", { cite: 1 }, " ", { cite: 2 }, " "]);
+    expect(message.cites.map((cite: any) => [cite.take, cite.time, cite.until])).toEqual([1, 2].map(() => [`${E01[0]}/v1`, 4 / 24, 5 / 24]));
+    expect(message.cites[0].mark).toMatchObject({ kind: "point" });
+    expect(message.cites[0].mark.x).toBeCloseTo(0.5, 1);
+    expect(message.cites[0].mark.y).toBeCloseTo(0.4, 1);
+    expect(message.cites[0].size).toEqual([await page.locator(".olf-player-pic video").evaluate((el) => (el as HTMLVideoElement).videoWidth), expect.any(Number)]);
+    expect(message.cites[1].mark).toBeUndefined();
+    // A chip goes to its frame and shows the point.
+    await page.getByTestId("player-picture").press("Home");
+    await expect(page.getByTestId("agent-marks")).toHaveCount(0);
+    await thread.getByTestId("cite").first().click();
+    await expect.poll(() => playhead(page)).toBeCloseTo(4 / 24, 3);
+    await expect(page.getByTestId("agent-mark")).toHaveText("1");
+    await page.screenshot({ path: path.join(shots, "notes_sent.png") });
+    // A 600 px viewer (1280 × 720) says "Cite", so Approve stays on the control row.
+    await page.setViewportSize({ width: 1280, height: 720 });
+    const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
+    await expect(page.getByTestId("cite-frame")).toHaveText("Cite", { useInnerText: true });
+    expect(Math.abs((await top("direct-decide")) - (await top("cut-play")))).toBeLessThan(10);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Reload, and another browser: the note is in the show; the composer there is empty.
+    await page.reload();
+    await expect(thread).toContainText("The lamp is too cold, and here");
+    const other = await browser.newPage();
+    await boot(other);
+    await other.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await expect(other.getByTestId("thread")).toHaveCount(1);
+    await expect(other.getByTestId("thread").getByTestId("cite")).toHaveCount(2);
+    await expect(other.getByTestId("composer-text")).toHaveValue("");
+    await other.close();
+    // The cut page lists it too, and a note there keeps its place in the cut.
+    await page.goto(`/#shows/${slug}/direct/e01/cut`);
+    await expect(page.getByTestId("thread")).toHaveCount(1);
+    await expect(page.getByTestId("thread")).toContainText("Shot 01 · v1");
+    await page.getByTestId("player-picture").focus();
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.keyboard.press("c");
+    await page.getByTestId("composer-text").pressSequentially("in the cut");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread")).toHaveCount(2);
+    const cut = (await threadsOf(page, dir)).find((row) => row.id !== saved.id)!;
+    expect(cut.episode).toBe("e01");
+    expect(cut.messages[0].cites[0]).toMatchObject({ take: `${E01[0]}/v1`, cut: { episode: "e01", clip: 0, time: 1 } });
+    expect(errors).toEqual([]);
+  });
+
+  test("threads: an agent reply, Reply, Settle and Reopen, a failed send, a removed take, a poll while typing (COREPRODUC-851)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-threads-${Date.now()}`);
+    const cite = { take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24 };
+    const posted = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["Warmer ", { cite: 1 }], cites: [cite] } })).json();
+    await agent(page, "reply", { path: dir, thread: posted.thread, text: "On it: <i>warmer</i> in v2.", agent: "Claude" });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    const thread = page.locator(`[data-thread="${posted.thread}"]`);
+    await expect(thread.getByTestId("thread-message")).toHaveCount(2);
+    await expect(thread.getByTestId("thread-message").nth(1)).toContainText("ClaudeAgent");
+    await expect(thread.getByTestId("thread-message").nth(1)).toContainText("On it: <i>warmer</i> in v2."); // text, never HTML
+    await expect(thread.getByTestId("thread-message").first().getByTestId("cite")).toHaveText("1v1 · 0:01.0");
+    await page.screenshot({ path: path.join(shots, "notes_answered.png") });
+    // Reply: the chip shows the number that the citation gets in the thread.
+    await thread.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("composer")).toContainText("Reply to Warmer");
+    await expect(page.getByTestId("composer-text")).toBeFocused();
+    await page.getByTestId("cite-frame").click();
+    await expect(page.getByTestId("composer-cite").locator("i")).toHaveText("2");
+    await page.keyboard.type("and here too");
+    // A failed send keeps the words and the chips, and says why.
+    let fail = true;
+    await page.route("**/vinci-api/olf/threads", (route) => (route.request().method() === "POST" && fail ? ((fail = false), route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) })) : route.fallback()));
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("composer-error")).toHaveText("disk full");
+    await expect(page.getByTestId("composer-text")).toHaveValue("[2] and here too");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+    await page.screenshot({ path: path.join(shots, "notes_send_failed.png") });
+    await page.getByTestId("composer-send").click();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(3);
+    await expect(page.getByTestId("composer-error")).toHaveText("");
+    expect((await threadsOf(page, dir))[0].messages[2].cites[0].n).toBe(2);
+    // A poll while the director types moves neither the focus nor the cursor, and closes no menu.
+    const text = page.getByTestId("composer-text");
+    await text.fill("Keep the flame");
+    await text.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(5, 5));
+    await agent(page, "reply", { path: dir, thread: posted.thread, text: "Done.", agent: "Claude" });
+    await expect(thread.getByTestId("thread-message")).toHaveCount(4);
+    await expect(text).toBeFocused();
+    expect(await text.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.value])).toEqual([5, "Keep the flame"]);
+    const more = await menu(thread);
+    await agent(page, "reply", { path: dir, thread: posted.thread, text: "One more.", agent: "Claude" });
+    await expect(thread.getByTestId("thread-message")).toHaveCount(5);
+    await expect(more).toBeVisible();
+    // Settle: the thread folds into Settled, the focus stays near, and Reopen brings it back.
+    await more.getByTestId("thread-settle").click();
+    const settled = page.getByTestId("threads-settled");
+    await expect(settled.locator("summary")).toHaveText("Settled · 1");
+    await expect(settled.locator("summary")).toBeFocused();
+    await expect(thread).toBeHidden();
+    await settled.locator("summary").click();
+    await expect(thread).toContainText("Settled");
+    await page.screenshot({ path: path.join(shots, "notes_settled.png") });
+    await expect((await menu(thread)).getByTestId("thread-settle")).toHaveText("Reopen");
+    await thread.getByTestId("thread-settle").click();
+    await expect(settled).toHaveCount(0);
+    await expect(thread.getByTestId("thread-more")).toBeFocused();
+    // A new message opens a settled thread again.
+    await (await menu(thread)).getByTestId("thread-settle").click();
+    await expect(settled).toHaveCount(1);
+    await agent(page, "reply", { path: dir, thread: posted.thread, text: "A last word.", agent: "Claude" });
+    await expect(settled).toHaveCount(0);
+    await expect(thread).toBeVisible();
+    // A take that goes away: its chip says so, and a draft that cites it is refused with the reason.
+    const [v2] = (await agent(page, "render", { path: dir, shot: E01[2], kind: "video" })).takes;
+    await page.goto(`/#shows/${slug}/direct/${E01[2]}`);
+    await page.locator(`[data-take="${v2}"]`).click();
+    await framed(page);
+    await page.getByTestId("cite-frame").click();
+    await page.keyboard.type("too dark");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread")).toHaveCount(1);
+    await page.getByTestId("cite-frame").click();
+    await page.keyboard.type("still too dark");
+    for (const end of [".yaml", ".inputs.json"]) rmSync(path.join(dir, "takes", `${v2}${end}`), { force: true });
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("composer-error")).toContainText("no such take");
+    await expect(page.getByTestId("composer-text")).toHaveValue("[1] still too dark");
+    await page.reload();
+    await expect(page.getByTestId("composer-cite")).toContainText(`${v2.split("/").pop()} is gone`); // the draft survives the reload
+    const gone = page.getByTestId("thread").getByTestId("cite");
+    await expect(gone).toHaveText(`1${v2.split("/").pop()} is gone`);
+    await expect(gone).toHaveAttribute("aria-disabled", "true");
+    expect(errors.filter((line) => !/status of 500|400|422/.test(line))).toEqual([]); // the refused sends above
+  });
+
+  test("composer faults: no empty note, no double note, nothing lost in a send, a thread or a file that is gone, Enter on Settled (COREPRODUC-851)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-faults-${Date.now()}`);
+    const posts = count(page, "POST", "/threads");
+    const [text, sendButton, chips, thread] = [page.getByTestId("composer-text"), page.getByTestId("composer-send"), page.getByTestId("composer-cite"), page.getByTestId("thread")];
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    // An empty note, or only spaces: nothing goes out.
+    await sendButton.click({ force: true }); // aria-disabled: a person can still press it
+    await text.fill("    ");
+    await text.press("ControlOrMeta+Enter");
+    expect(posts()).toBe(0);
+    // A press on the bar above the picture pins nothing (this take is wider than 16:9).
+    const pic = (await page.getByTestId("player-picture").boundingBox())!;
+    await page.mouse.click(pic.x + pic.width / 2, pic.y + 12);
+    await expect(chips).toHaveCount(0);
+    // The answer of a send is lost: the same note does not go in twice, and the composer clears by itself.
+    const post = (route: Route) => route.request().method() === "POST";
+    await page.route("**/vinci-api/olf/threads", async (route) => (post(route) ? (await route.fetch(), route.abort()) : route.fallback()));
+    await text.fill("Warmer light");
+    await sendButton.click();
+    await expect(text).toHaveValue("");
+    await expect(page.getByTestId("composer-error")).toHaveText("");
+    await expect(thread).toHaveCount(1);
+    await page.unroute("**/vinci-api/olf/threads");
+    // A slow send: a citation or a word added meanwhile does not go in and get lost, and a page left meanwhile does not bring the note back.
+    await page.route("**/vinci-api/olf/threads", async (route) => (post(route) ? (await new Promise((done) => setTimeout(done, 1500)), route.fallback()) : route.fallback()));
+    await page.getByTestId("cite-frame").click();
+    await page.keyboard.type("first");
+    await sendButton.click();
+    await page.getByTestId("player-picture").focus();
+    await page.keyboard.press("c");
+    await expect(chips).toHaveCount(1);
+    await expect(thread).toHaveCount(2);
+    await expect(chips).toHaveCount(0);
+    await text.fill("Sent while I leave");
+    await sendButton.click();
+    await page.getByTestId("direct-back").click();
+    await expect.poll(async () => (await threadsOf(page, dir)).length).toBe(3);
+    await card(page, E01[0]).click();
+    await expect(thread).toHaveCount(3);
+    await expect(text).toHaveValue("");
+    await page.unroute("**/vinci-api/olf/threads");
+    // The thread of a reply goes away: × makes the draft a new note.
+    const gone = (await threadsOf(page, dir))[0].id;
+    await page.locator(`[data-thread="${gone}"]`).getByTestId("thread-reply").click();
+    await text.fill("Still here");
+    rmSync(path.join(dir, "threads", `${gone}.yaml`));
+    await expect(thread).toHaveCount(2);
+    await sendButton.click();
+    await expect(page.getByTestId("composer-error")).toContainText("no thread");
+    await page.getByTestId("composer-new").click();
+    await sendButton.click();
+    await expect(thread).toHaveCount(3);
+    // Settle puts the focus on "Settled · 1": Enter opens it, and approves no take.
+    await page.request.patch("/vinci-api/olf/take", { data: { path: dir, take: `${E01[0]}/v1`, status: "draft" } });
+    const edits = count(page, "PATCH", "/take");
+    await page.reload();
+    await expect(page.getByTestId("direct-approve")).toBeVisible();
+    await (await menu(thread.first())).getByTestId("thread-settle").click();
+    await expect(page.getByTestId("threads-settled").locator("summary")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("threads-settled")).toHaveAttribute("open", "");
+    expect(edits()).toBe(0);
+    // No picture to point at: the words stay, and the page says why.
+    rmSync(path.join(dir, "takes", `${E01[3]}/v1.mp4`));
+    await page.goto(`/#shows/${slug}/direct/${E01[3]}`);
+    await page.reload();
+    const before = posts();
+    await text.fill("Where does this go?");
+    await sendButton.click();
+    await expect(page.getByTestId("composer-error")).toContainText("no picture");
+    await expect(text).toHaveValue("Where does this go?");
+    expect(posts()).toBe(before);
+    expect(errors.filter((line) => !/status of 400|404|ERR_FAILED/.test(line))).toEqual([]);
+  });
+
+  test("a host without threads and a read-only sample: no composer, and the picture plays (COREPRODUC-851, 887)", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch);
+    await page.request.post("/vinci-api/olf/threads", { data: { path: dir, text: "A note", cites: [{ take: `${E01[0]}/v1`, time: 1, until: 1.04 }] } });
+    await page.route("**/vinci-api/routes", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      delete body.paths["/olf/threads"];
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await expect(page.getByTestId("threads")).toHaveCount(0);
+    await expect(page.getByTestId("cite-frame")).toHaveCount(0);
+    await page.getByTestId("player-picture").click(); // no pin: a press plays
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
+    await page.getByTestId("player-picture").click();
+    await page.unroute("**/vinci-api/routes");
+    await page.route("**/vinci-api/olf/project?*", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), read_only: true } });
+    });
+    await page.reload();
+    await expect(page.getByTestId("thread")).toHaveCount(1); // a sample's notes can be read
+    await expect(page.getByTestId("composer")).toHaveCount(0);
+    await expect(page.getByTestId("thread-more")).toHaveCount(0);
+    await expect(page.getByTestId("thread-reply")).toHaveCount(0);
+    await expect(page.getByTestId("cite-frame")).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -894,6 +1275,43 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await expect(page.getByTestId("cut-clip")).toHaveCount(10);
       expect(new Set(await touchScrub(page)).size).toBeGreaterThanOrEqual(4);
       expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]); // 500: the failed approve above
+    });
+
+    test("phones: the composer below the viewer, 44 px targets, no keyboard on a pin, both themes (COREPRODUC-851)", async ({ page }) => {
+      test.setTimeout(180_000);
+      const { errors, tidewatch } = await boot(page);
+      const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-phone-${Date.now()}`);
+      const posted = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["The lamp ", { cite: 1 }, " is too cold"], cites: [{ take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24, mark: { kind: "point", x: 0.5, y: 0.4 } }] } })).json();
+      await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, thread: posted.thread, marks: [BOX], text: "Here is the lamp.", agent: "Claude" });
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await expect(page.getByTestId("thread-message")).toHaveCount(2);
+      await framed(page);
+      await page.getByTestId("cite-frame").tap();
+      await pinAt(page, 0.3, 0.3, true); // a touch does not open the keyboard
+      await expect(page.getByTestId("composer-cite")).toHaveCount(2);
+      await expect(page.getByTestId("composer-text")).not.toBeFocused();
+      for (const size of [{ width: 390, height: 844 }, { width: 320, height: 700 }, { width: 844, height: 390 }]) {
+        await page.setViewportSize(size);
+        await noSideways(page, size.width);
+        expect((await page.getByTestId("threads").boundingBox())!.y).toBeGreaterThan((await page.getByTestId("cut-timeline").boundingBox())!.y);
+        for (const id of ["cite-frame", "composer-send", "composer-remove", "thread-more", "thread-reply"]) {
+          // The layout size: a tapped button can still be in its 0.96 press scale.
+          expect(await page.getByTestId(id).first().evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), id).toBeGreaterThanOrEqual(44);
+        }
+        await page.getByTestId("composer").scrollIntoViewIfNeeded(); // the Shows stage scrolls by itself
+        await page.screenshot({ path: path.join(shots, `notes_phone_${size.width}x${size.height}.png`) });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "graphite"));
+      await page.reload();
+      await expect(page.getByTestId("composer-cite")).toHaveCount(2);
+      await page.getByTestId("thread-more").scrollIntoViewIfNeeded();
+      await page.getByTestId("thread-more").tap();
+      await expect(page.getByRole("menu")).toBeInViewport();
+      await framed(page);
+      await page.screenshot({ path: path.join(shots, "notes_phone_390_graphite.png") });
+      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      expect(errors).toEqual([]);
     });
   });
 });

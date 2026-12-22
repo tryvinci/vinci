@@ -21,3 +21,55 @@
 .olf-dir-details { padding: 10px 14px; border-radius: var(--radius-md); } /* STATIC glass (brand.css) */
 .olf-dir-details > summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-dir-details[open] > summary { margin-bottom: 4px; }
+
+/* Review threads and the composer beside the viewer (shows-threads.tsx, COREPRODUC-851). */
+.olf-threads { display: grid; gap: 10px; align-content: start; }
+.olf-threads h2 { margin: 0; }
+.olf-threads > ul,
+.olf-settled > ul { max-height: calc(var(--pic-h) - 80px); min-height: 0; }
+.olf-composer { display: grid; gap: 6px; }
+.olf-composer .olf-composer-text { min-height: 72px; resize: vertical; font: 13.5px/1.5 var(--font-ui, inherit); }
+.olf-composer-text[readonly] { cursor: progress; opacity: 0.7; }
+.olf-composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.olf-composer-foot .run { margin-left: auto; }
+.olf-composer-foot .run[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+.olf-composer .olf-error:empty { display: none; }
+.olf-composer-to { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dim); }
+.olf-composer-to > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-composer-to b { color: var(--ink); font-weight: 500; }
+/* One chip style for a citation: its number box (as the marks on the picture) and its place. */
+.olf-notes .olf-cite-row { display: flex; flex-wrap: wrap; gap: 6px; max-height: none; margin: 0; padding: 0; overflow: visible; list-style: none; }
+.olf-notes .olf-cite-row li { display: inline-flex; padding: 0 0 0 4px; border: 1px solid var(--line); border-radius: var(--pill); }
+.olf-cite { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; line-height: 22px; color: var(--ink); vertical-align: baseline; }
+button.olf-cite { position: relative; padding: 0 8px 0 2px; border: 1px solid var(--line); border-radius: var(--pill); background: transparent; text-align: left; overflow-wrap: anywhere; }
+button.olf-cite:hover:not([aria-disabled="true"]) { background: var(--hover); }
+button.olf-cite[aria-pressed="true"] { border-color: var(--teal); background: var(--teal-soft); }
+button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
+.olf-cite i { flex: none; min-width: 18px; padding: 0 4px; border: 1px solid rgb(0 0 0 / 0.75); border-radius: 4px; background: #fff; color: #0b1210; font: 600 11px/16px var(--font-ui, inherit); font-style: normal; text-align: center; }
+.olf-cite .olf-x { padding: 2px 6px; font-size: 15px; }
+.olf-cite-label { color: var(--dim); }
+.olf-cite-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.olf-thread { align-content: start; }
+.olf-thread-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.olf-thread[data-settled] .olf-thread-title { color: var(--dim); }
+.olf-thread-more { flex: none; }
+.olf-thread-more .float-menu { right: 0; left: auto; min-width: 150px; }
+.olf-thread-reply { justify-self: start; }
+.olf-message { display: grid; gap: 4px; min-width: 0; }
+.olf-message + .olf-message { padding-top: 8px; border-top: 1px solid var(--line); }
+.olf-message-by { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.olf-notes .olf-message-text { white-space: pre-wrap; }
+.olf-settled > summary { width: fit-content; padding: 4px 0; color: var(--dim); font-size: 13px; cursor: pointer; }
+.olf-settled[open] > summary { margin-bottom: 8px; }
+@media (max-width: 760px) { .olf-threads > ul, .olf-settled > ul { max-height: none; } }
+/* A narrow viewer (a 600 px player beside the notes, or a phone) says "Cite", so Approve stays on the control row. */
+.olf-direct .olf-player { container: olf-player / inline-size; }
+@container olf-player (max-width: 760px) { .olf-wide-only { display: none; } .olf-direct .olf-cut-transport { gap: 8px; } }
+@media (forced-colors: active) { button.olf-cite[aria-pressed="true"] { outline: 2px solid Highlight; } }
+/* Touch: a citation chip in the text keeps its line height; its target grows to 44 px around it. */
+@media (pointer: coarse) {
+  .olf-key-hint { display: none; } /* a phone has no C key */
+  .olf-direct .olf-notes button.olf-cite { min-width: 0; min-height: 0; }
+  button.olf-cite::after { content: ""; position: absolute; inset: -11px -2px; }
+  .olf-direct .olf-notes .olf-cite .olf-x { min-width: 44px; min-height: 44px; }
+}

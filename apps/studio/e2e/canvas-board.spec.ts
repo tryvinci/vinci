@@ -60,6 +60,16 @@ test("the first node opens above the dock on a short screen", async ({ page }) =
   // From the board centre, the open node ran under the dock at 810 px (COREPRODUC-574).
   await page.setViewportSize({ width: 1440, height: 810 });
   await openCanvas(page);
+  // On a phone the bar's second row lay over the page tabs, and the empty minimap over the heading (COREPRODUC-892).
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".minimap-dock")).toBeHidden();
+  const bottomOfBar = await page.locator(".top").evaluate((el) => Math.max(...[el, ...el.querySelectorAll("button")].map((e) => e.getBoundingClientRect().bottom)));
+  expect((await page.getByTestId("canvas-pages").boundingBox())!.y).toBeGreaterThanOrEqual(bottomOfBar);
+  const tools = (await page.getByTestId("edge-tools").boundingBox())!;
+  expect((await page.locator('[data-start="t2i"]').boundingBox())!.x).toBeGreaterThanOrEqual(tools.x + tools.width);
+  await shot(page, "board-00-phone-empty");
+  await page.setViewportSize({ width: 1440, height: 810 });
+  await expect(page.locator(".minimap-dock")).toBeVisible();
   await page.locator('[data-start="t2i"]').click();
   const node = page.locator(".node[data-id]").first();
   await expect(node.getByTestId("node-model-chip")).toBeVisible();

@@ -191,6 +191,65 @@ def test_demo_render_writes_takes_and_tracks_staleness(
     assert stale(load(show), "e02/s03/sh014/kf1")
 
 
+def test_approval_time_is_written_kept_and_cleared(
+    show: Path, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """COREPRODUC-884: ``approved`` writes ``approved_at``; a repeat keeps it; others clear it."""
+    from vinci_olf.edit import set_take
+    from vinci_olf.render import render
+
+    kf = "e02/s03/sh014/kf1"
+    render(load(show), "e02/s03/sh014", kind="keyframe", engine=_demo_engine(tmp_path, monkeypatch))
+    path = show / f"takes/{kf}.yaml"
+    draft = path.read_text(encoding="utf-8")
+    assert "approved_at" not in draft
+    at = set_take(load(show), kf, status="approved")["approved_at"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", at)
+    # Only the status line changes and one line is added: the rest stays byte for byte.
+    assert (
+        path.read_text(encoding="utf-8")
+        == draft.replace("status: draft\n", "status: approved\n") + f'approved_at: "{at}"\n'
+    )
+    # An old approval, so a new time would differ (provenance.created can hold the same second).
+    edit(path, f'approved_at: "{at}"', 'approved_at: "2026-01-01T00:00:00Z"')
+    assert set_take(load(show), kf, status="approved")["approved_at"] == "2026-01-01T00:00:00Z"
+    assert set_take(load(show), kf, notes="Warm.")["approved_at"] == "2026-01-01T00:00:00Z"
+    assert set_take(load(show), kf, status="approved", renew=True)["approved_at"] != (
+        "2026-01-01T00:00:00Z"
+    )  # a new decision in the Studio
+    assert "approved_at" not in set_take(load(show), kf, status="candidate", notes="")
+    set_take(load(show), kf, status="draft")
+    assert path.read_text(encoding="utf-8") == draft  # byte for byte
+    assert "approved_at" not in set_take(load(show), kf, status="rejected")
+
+
+def test_approved_at_changes_no_hash_and_validates(
+    show: Path, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """``approved_at`` is a core take field: valid, not hashed, kept by pack and unpack."""
+    from vinci_olf.edit import set_take
+    from vinci_olf.package import pack, unpack
+    from vinci_olf.render import render
+
+    kf = "e02/s03/sh014/kf1"
+    render(load(show), "e02/s03/sh014", kind="keyframe", engine=_demo_engine(tmp_path, monkeypatch))
+    stored = load(show).docs[kf].data["inputs_hash"]
+    at = set_take(load(show), kf, status="approved")["approved_at"]
+    p = load(show)
+    assert p.docs[kf].data["inputs_hash"] == stored and stale(p, kf) is False
+    assert [str(i) for i in validate(p) if i.level == "error"] == []
+    path = show / f"takes/{kf}.yaml"
+    # Unquoted by hand: a YAML time, still valid.
+    edit(path, f'approved_at: "{at}"', "approved_at: 2026-12-22T10:00:00Z")
+    assert load(show).docs[kf].data["approved_at"] == "2026-12-22T10:00:00Z"
+    assert [str(i) for i in validate(load(show)) if i.level == "error"] == []
+    pack(load(show), tmp_path / "show.volf")
+    root = unpack(tmp_path / "show.volf", tmp_path / "copy")
+    assert load(root).docs[kf].data["approved_at"] == "2026-12-22T10:00:00Z"
+    edit(path, "approved_at: 2026-12-22T10:00:00Z", "approved_at: 5")
+    assert any("approved_at" in str(i) for i in validate(load(show)) if i.level == "error")
+
+
 def test_paid_render_stops_without_yes(show: Path, monkeypatch: Any) -> None:
     from types import SimpleNamespace
 
