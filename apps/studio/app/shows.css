@@ -1,6 +1,6 @@
 /* Shows page: the OLF movie engine editor (app/shows-*.tsx, lib/shows.ts).
-   Claude Design layout in the Studio look: tokens from theme.css (cyan accent, Inter Tight,
-   Inter headings, flat glass on floating surfaces). Status colours: --status-*; the orange stale
+   Claude Design layout in the Studio look: tokens from theme.css (Inter Tight, Inter headings, the
+   liquid glass material from brand.css on panels, stats, notices and controls). Status colours: --status-*; the orange stale
    mark: --stale (calculated, never stored). Class names avoid the global .empty overlay. */
 
 .shows-page {
@@ -41,8 +41,8 @@
   background: var(--chip);
   color: var(--dim);
 }
-.shows-health.ok { color: var(--teal); border-color: rgb(33 218 210 / 0.35); background: rgb(33 218 210 / 0.08); }
-.shows-health.bad { color: var(--danger); border-color: rgb(240 113 103 / 0.4); background: rgb(240 113 103 / 0.1); }
+.shows-health.ok { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 35%, transparent); background: color-mix(in srgb, var(--teal) 8%, transparent); }
+.shows-health.bad { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); }
 
 /* Left panel: the sections as a list, then episodes by season or bible entries (design) */
 .shows-nav {
@@ -51,8 +51,7 @@
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: var(--glass-fallback);
+  gap: 2px; /* STATIC glass panel (brand.css) */
 }
 .shows-sections { display: grid; gap: 2px; padding-bottom: 14px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
 .shows-sections button,
@@ -70,10 +69,11 @@
   white-space: nowrap;
 }
 .shows-list button { padding: 8px 12px; font-size: 13.5px; }
+/* Rows, as the Shows side lists: no fill until hover; "on" is a quiet fill with ice text. */
 .shows-sections button:hover:not(:disabled),
-.shows-list button:hover { background: var(--hover); color: var(--ink); }
+.shows-list button:hover,
 .shows-sections button.on,
-.shows-list button.on { background: var(--raised); color: var(--ink); box-shadow: var(--card-shadow); }
+.shows-list button.on { background: var(--hover); color: var(--teal); }
 .shows-sections button.on { font-weight: 600; }
 .shows-sections button:disabled { color: var(--mute); cursor: default; }
 .shows-list { display: grid; gap: 2px; }
@@ -100,8 +100,8 @@
 .olf-head-meta { display: grid; justify-items: end; gap: 4px; font-size: 12px; color: var(--dim); }
 /* Batch buttons (design): re-render stale in the stale colour, then the primary action */
 .olf-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.olf-stale-btn { color: var(--stale); border-color: var(--stale-line); }
-.olf-stale-btn:hover:not(:disabled) { color: var(--stale); background: var(--stale-soft); }
+.olf-stale-btn { color: var(--stale); --rim: var(--stale-line); }
+.olf-stale-btn:hover:not(:disabled) { color: var(--stale); --tint: var(--stale-soft); }
 .olf-head-meta code { font: 11.5px var(--font-mono); color: var(--mute); }
 .shows-notice,
 .shows-banner {
@@ -115,8 +115,11 @@
   font-size: 13px;
   color: var(--ink);
 }
-.shows-notice { background: rgb(33 218 210 / 0.08); border: 1px solid rgb(33 218 210 / 0.3); }
-.shows-banner { background: rgb(240 113 103 / 0.1); border: 1px solid rgb(240 113 103 / 0.35); }
+.shows-notice { gap: 0; --rim: color-mix(in srgb, var(--teal) 35%, transparent); } /* STATIC callout glass (brand.css) */
+.shows-banner { --rim: color-mix(in srgb, var(--danger) 40%, transparent); }
+/* The two live regions stay in the box (status, alert); only the one with words takes room. */
+.shows-notice-text:not(:empty) { flex: 1; }
+.shows-notice > .olf-x { margin-left: 12px; }
 .shows-banner .ghost { padding: 4px 12px; font-size: 12px; }
 .olf-x {
   border: 0;
@@ -142,7 +145,7 @@
 .olf-cast .chip { padding: 3px 10px; font-size: 12px; color: var(--dim); }
 .olf-chips .chip b,
 .olf-cast .chip b { color: var(--ink); font-weight: 500; }
-.olf-chips .used-stale { color: var(--stale); border-color: var(--stale-line); }
+.olf-chips .used-stale { color: var(--stale); --rim: var(--stale-line); }
 .olf-chips .used-fresh { color: var(--teal); }
 .olf-chips .used-error { color: var(--danger); }
 .tone-ok { color: var(--status-approved); }
@@ -170,10 +173,9 @@
 .olf-card-thumb .olf-pill {
   --ink: #f4f5f7; --dim: #f4f5f7;
   --status-approved: #6fbf98; --status-candidate: #8fa9d9; --status-rejected: #e07a6f; --stale: #d8a45c;
-  background: rgb(12 14 18 / 0.84);
-  border-color: rgb(255 255 255 / 0.16);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  background: var(--pin); /* opaque over the picture: no blur pass per card */
+  border-color: color-mix(in srgb, currentColor 75%, transparent);
+  box-shadow: 0 1px 5px #000a;
 }
 .olf-card-thumb .olf-pill.is-stale { background: rgb(36 24 10 / 0.86); }
 .status-text { text-transform: capitalize; color: var(--mute); }
@@ -187,9 +189,7 @@
   display: grid;
   gap: 4px;
   padding: 12px 14px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-line);
-  background: var(--glass-fallback);
+  border-radius: var(--radius-md); /* STATIC glass (brand.css) */
 }
 .olf-stat span { font-size: 11px; letter-spacing: 0; color: var(--mute); }
 .olf-stat b { font-size: 22px; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -200,24 +200,21 @@
 .olf-scene > header .muted { font-size: 12.5px; }
 .olf-scene-cast { flex-basis: 100%; } /* who is in the scene: its own line under the heading */
 .olf-board { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
-/* A card is one button: it opens the shot page (design). */
+/* A card is one button: it opens the shot page (design). A Shows card: no fill, no border, no blur;
+   the picture has the hairline (brand.css) and stale marks the picture's outline. */
 .olf-card {
   display: flex;
   flex-direction: column;
   width: 100%;
   padding: 0;
-  overflow: hidden;
   text-align: left;
   color: inherit;
   font: inherit;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--glass-line);
-  background: var(--glass-fallback);
-  box-shadow: var(--glass-shadow);
-  transition: transform 160ms ease, border-color 160ms ease;
+  border-radius: var(--r-chip);
+  border: 0;
+  background: none;
 }
-.olf-card:hover { transform: translateY(-2px); border-color: rgb(33 218 210 / 0.35); }
-.olf-card.is-stale { border-color: var(--stale-line); }
+.olf-card.is-stale .olf-card-thumb { outline-color: var(--stale-line); }
 .olf-card-thumb {
   position: relative;
   display: block;
@@ -240,7 +237,7 @@
   color: var(--mute);
   background:
     repeating-linear-gradient(135deg, rgb(var(--on) / 0.025) 0 10px, transparent 10px 20px),
-    radial-gradient(120% 80% at 50% 0%, rgb(33 218 210 / 0.08), transparent 70%);
+    radial-gradient(120% 80% at 50% 0%, color-mix(in srgb, var(--teal) 8%, transparent), transparent 70%);
 }
 .olf-card-tags { position: absolute; top: 10px; left: 10px; display: flex; gap: 6px; }
 /* Pills: the staging of a shot with no picture yet (same shapes as the e-conte sheet). */
@@ -256,10 +253,9 @@ img + .olf-pills-tag {
   padding: 2px 8px;
   border-radius: var(--pill);
   color: rgb(255 255 255 / 0.92);
-  background: rgb(8 10 12 / 0.68);
+  background: var(--pin);
   border: 1px solid rgb(255 255 255 / 0.16);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 5px #000a;
 }
 .olf-previs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 18px; }
 .olf-busy {
@@ -273,7 +269,7 @@ img + .olf-pills-tag {
   animation: olf-pulse 1.4s ease-in-out infinite;
 }
 @keyframes olf-pulse { 50% { background: rgb(8 10 12 / 0.38); } }
-.olf-card-body { display: grid; gap: 6px; padding: 12px 14px 14px; }
+.olf-card-body { display: grid; gap: 6px; padding: 10px 2px 0; } /* no fill: the text lines up with the picture */
 .olf-card-line { display: flex; justify-content: space-between; font-size: 12px; color: var(--mute); }
 .olf-card-desc,
 .olf-card-meta { display: block; }
@@ -299,7 +295,7 @@ img + .olf-pills-tag {
   color: var(--dim);
 }
 .olf-chip-btn:hover { color: var(--ink); border-color: rgb(var(--on) / 0.2); }
-.olf-chip-btn[aria-pressed="true"] { color: var(--btn-ink); background: var(--teal); border-color: var(--teal); }
+.olf-chip-btn[aria-pressed="true"] { color: var(--teal); background: var(--teal-soft); border-color: var(--teal); }
 
 /* Shots table */
 .olf-table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -323,9 +319,7 @@ img + .olf-pills-tag {
   display: grid;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-line);
-  background: var(--glass-fallback);
+  border-radius: var(--radius-md); /* STATIC glass (brand.css) */
 }
 .olf-panel > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .olf-panel h3,
@@ -382,7 +376,7 @@ img + .olf-pills-tag {
 
 /* Shot page: full width, no left panel (design) */
 .shows-page.is-full { grid-template-columns: minmax(0, 1fr); }
-.olf-back { padding: 0; border: 0; background: transparent; color: var(--teal); font-size: 14px; }
+.olf-back { padding: 0; border: 0; background: transparent; color: color-mix(in srgb, var(--teal-text) 80%, var(--ink)); font-size: 14px; }
 .olf-stale-banner {
   display: flex;
   flex-wrap: wrap;
@@ -404,14 +398,14 @@ img + .olf-pills-tag {
   display: flex; align-items: center; gap: 10px; padding: 10px 14px; text-align: left;
   border: 1px solid var(--line); border-radius: 0.9rem; background: var(--raised); color: var(--ink);
 }
-.olf-step:hover { border-color: rgb(33 218 210 / 0.45); background: var(--hover); }
+.olf-step:hover { border-color: color-mix(in srgb, var(--teal) 45%, transparent); background: var(--hover); }
 .olf-step > span:last-child { display: grid; gap: 2px; min-width: 0; }
 .olf-step-n {
   display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%;
   border: 1px solid var(--line); font-size: 12px; color: var(--dim);
 }
 .olf-step[aria-current="step"] { border-color: var(--teal); }
-.olf-step[aria-current="step"] .olf-step-n { background: var(--teal); border-color: var(--teal); color: var(--btn-ink); }
+.olf-step[aria-current="step"] .olf-step-n { background: var(--btn); border-color: var(--teal); color: var(--btn-ink); }
 .olf-camera { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 .olf-shot-main,
 .olf-shot-side,
@@ -468,6 +462,7 @@ img + .olf-pills-tag {
 .olf-strip-item.chosen { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
 .olf-strip-item.is-stale { border-color: var(--stale-line); }
 .olf-strip-item.on { outline: 2px solid rgb(var(--on) / 0.55); outline-offset: 2px; }
+.olf-strip-item.on:focus-visible { outline-color: var(--focus); } /* the focus ring wins over the selection mark */
 .olf-strip-meta { display: flex; justify-content: space-between; padding: 6px 10px; font-size: 12px; color: var(--dim); }
 .olf-strip-item.is-stale .status-text { color: var(--stale); }
 .olf-prov { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 16px; margin: 0; }
@@ -481,14 +476,14 @@ img + .olf-pills-tag {
 /* Take Action Bar: the take on screen, Approve / Reject and the shot's next step, right under the preview. */
 .olf-take-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px;
-  padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--glass-fallback);
+  padding: 8px 12px; border-radius: var(--radius-md); /* STATIC glass (brand.css) */
 }
 .olf-take-bar-name,
 .olf-take-bar-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .olf-take-bar-name code { font: 13px var(--font-mono); color: var(--ink); }
 /* Developer metadata stays closed under the strip (Technical details, What the engine sends next). */
 .olf-take-details,
-.olf-camera-details { padding: 10px 14px; border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--glass-fallback); }
+.olf-camera-details { padding: 10px 14px; border-radius: var(--radius-md); } /* STATIC glass (brand.css) */
 .olf-take-details[open] > summary,
 .olf-camera-details[open] > summary { margin-bottom: 10px; }
 .olf-camera-details > .olf-field { margin-top: 10px; }
@@ -532,7 +527,7 @@ img + .olf-pills-tag {
 .olf-ref-actions .olf-small { min-height: 24px; padding: 2px 8px; color: var(--dim); }
 .olf-ref-actions .olf-small:hover { color: var(--ink); }
 .olf-ref-actions .olf-danger,
-.olf-ref-actions .olf-danger:hover { color: var(--danger); border-color: rgb(240 113 103 / 0.4); }
+.olf-ref-actions .olf-danger:hover { color: var(--danger); }
 .olf-entry-form { flex: 1; min-width: 0; max-width: 640px; padding: 0; }
 .olf-variant-form { flex-wrap: wrap; margin-top: 10px; }
 .olf-variant-form .olf-input { flex: 1; min-width: 140px; }
@@ -586,9 +581,10 @@ img + .olf-pills-tag {
 
 /* Cut and export (design screen 4): full width, tabs in the top bar */
 .top-tabs { display: flex; gap: 2px; margin-right: auto; }
-.top-tabs button { padding: 6px 12px; border: 0; border-radius: 10px; font-size: 14px; background: transparent; color: var(--dim); }
-.top-tabs button:hover { background: var(--hover); color: var(--ink); }
-.top-tabs button.on { background: var(--raised); color: var(--ink); font-weight: 600; }
+.top-tabs button { padding: 6px 12px; border: 0; border-radius: var(--r-control); font-size: 14px; font-weight: 500; background: transparent; color: var(--dim); }
+/* The same look as the section rows in the left nav (one nav, one look). */
+.top-tabs button:is(:hover, .on) { background: var(--hover); color: var(--teal); }
+.top-tabs button.on { font-weight: 600; }
 .olf-cut { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
 .olf-cut-main { min-width: 0; }
 /* 3.16 : 1 columns give a 16:9 box and a 9:16 box the same height. */
@@ -626,16 +622,14 @@ img + .olf-pills-tag {
 .olf-cut-tall .olf-cue { font-size: 11px; }
 .olf-cut-transport { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 14px 0; }
 .olf-cut-transport code { font: 14px var(--font-mono); color: var(--ink); }
-.olf-play { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--teal); color: var(--btn-ink); font-size: 14px; }
+.olf-play { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--btn); color: var(--btn-ink); font-size: 14px; }
 .olf-timeline {
   position: relative;
   display: grid;
   grid-template-columns: 96px minmax(0, 1fr);
   row-gap: 8px;
   padding: 14px 16px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--glass-line);
-  background: var(--glass-fallback);
+  border-radius: var(--radius-md); /* STATIC glass (brand.css) */
 }
 .olf-track-label { align-self: center; font-size: 12.5px; color: var(--dim); }
 .olf-ruler { position: relative; height: 18px; font: 11px var(--font-mono); color: var(--mute); cursor: pointer; }
@@ -656,8 +650,8 @@ img + .olf-pills-tag {
   text-align: left;
   white-space: nowrap;
   border-radius: 8px;
-  border: 1px solid rgb(33 218 210 / 0.3);
-  background: rgb(33 218 210 / 0.08);
+  border: 1px solid color-mix(in srgb, var(--teal) 50%, transparent);
+  background: var(--raised); /* opaque cell, tone hairline */
   color: var(--ink);
   font-size: 11.5px;
 }
@@ -665,7 +659,7 @@ img + .olf-pills-tag {
 .olf-clip span { color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
 .olf-clip.on { box-shadow: 0 0 0 2px var(--teal); }
 .olf-clip.is-stale { border-color: var(--stale-line); background: var(--stale-soft); }
-.olf-clip.is-missing { border-color: rgb(240 113 103 / 0.5); }
+.olf-clip.is-missing { border-color: color-mix(in srgb, var(--danger) 50%, transparent); }
 .olf-cue-block {
   position: absolute;
   top: 4px;
@@ -680,7 +674,7 @@ img + .olf-pills-tag {
 }
 .olf-cue-block.is-music { border-color: var(--stale-line); background: var(--stale-soft); }
 .olf-cue-block.is-stale { border-color: var(--stale-line); color: var(--stale); }
-.olf-cue-block.is-missing { border-style: dashed; border-color: rgb(240 113 103 / 0.5); background: transparent; color: var(--mute); }
+.olf-cue-block.is-missing { border-style: dashed; border-color: color-mix(in srgb, var(--danger) 50%, transparent); background: transparent; color: var(--mute); }
 .olf-playhead-lane { position: absolute; top: 14px; bottom: 14px; left: calc(16px + 96px); right: 16px; pointer-events: none; }
 .olf-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--teal); }
 .olf-cut-side { display: grid; gap: 18px; padding-left: 24px; border-left: 1px solid var(--line); }
@@ -692,9 +686,9 @@ img + .olf-pills-tag {
 .olf-input {
   width: 100%;
   padding: 9px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: var(--panel);
+  border-radius: 12px;
+  border: 1px solid var(--line-2);
+  background: var(--field);
   color: var(--ink);
   font: 13px var(--font-mono);
 }
@@ -702,8 +696,8 @@ img + .olf-pills-tag {
 .olf-input[aria-busy="true"] { cursor: progress; animation: olf-saving 1s ease-in-out infinite; }
 @keyframes olf-saving { 50% { border-color: var(--teal); } }
 .olf-choice { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.olf-choice button { padding: 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--dim); }
-.olf-choice button[aria-pressed="true"] { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); color: var(--ink); }
+.olf-choice button { padding: 9px; border-radius: var(--r-control); border: 1px solid var(--line-2); background: var(--glass-tab); color: var(--dim); }
+.olf-choice button[aria-pressed="true"] { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); }
 .olf-choice button:disabled { opacity: 0.4; cursor: default; }
 .olf-check { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink); }
 .olf-check input { width: 16px; height: 16px; accent-color: var(--teal); }
@@ -726,11 +720,12 @@ img + .olf-pills-tag {
   gap: 12px;
   align-items: baseline;
   padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--glass-fallback);
+  border-radius: 10px;
+  border: 0;
+  border-bottom: 1px solid var(--line); /* a row: no fill, one divider */
   font-size: 13px;
 }
+.issue-list li:last-child { border-bottom: 0; }
 .issue-list li.error b { color: var(--danger); }
 .issue-list li.warning b { color: var(--stale); }
 .issue-list code { overflow-wrap: anywhere; font: 12px var(--font-mono); color: var(--dim); }
@@ -749,7 +744,7 @@ img + .olf-pills-tag {
   font: inherit;
   font-size: 13px;
 }
-.shows-path input:focus { outline: 2px solid rgb(33 218 210 / 0.5); outline-offset: 1px; }
+.shows-path input:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* Open screen with shows: top-aligned and scrolling, cards in auto-fill columns (the library-card look) */
 .shows-page.shows-home { place-content: start stretch; overflow: auto; padding: 28px 32px 72px; }
 .shows-home > * { width: 100%; max-width: 1200px; }
@@ -759,29 +754,28 @@ img + .olf-pills-tag {
   flex: 1 1 260px;
   padding: 8px 14px;
   border-radius: var(--pill);
-  border: 1px solid var(--line);
-  background: var(--chip);
+  border: 1px solid var(--field-line);
+  background: var(--field);
   color: var(--ink);
   font: inherit;
   font-size: 13px;
 }
-.shows-home-tools input[type="search"]:focus { outline: 2px solid rgb(33 218 210 / 0.5); outline-offset: 1px; }
+.shows-home-tools input[type="search"]:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
 .shows-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .show-card {
   display: grid; gap: 4px; min-width: 0; padding: 14px; text-align: left;
-  border: 1px solid var(--line); border-radius: 0.9rem; background: var(--raised); color: var(--ink);
+  border-radius: 0.9rem; color: var(--ink); /* STATIC callout glass (brand.css), no still */
 }
-.show-card:hover:not(:disabled) { border-color: rgb(33 218 210 / 0.45); background: var(--hover); }
 .show-card:disabled { opacity: 0.6; cursor: default; }
 .show-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
 .show-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mute); }
 /* Delete on a host's show (COREPRODUC-816): in the card's corner, dim until hovered or armed. */
 .show-card-wrap { position: relative; display: grid; min-width: 0; }
 .show-card-wrap:has(.show-card-delete) .show-card strong { padding-right: 60px; }
-.show-card-delete { position: absolute; top: 10px; right: 10px; min-height: 24px; padding: 2px 8px; color: var(--dim); background: var(--raised); }
+.show-card-delete { position: absolute; top: 10px; right: 10px; min-height: 24px; padding: 2px 8px; color: var(--dim); }
 .show-card-delete:hover:not(:disabled) { color: var(--ink); }
 .show-card-delete.olf-danger,
-.show-card-delete.olf-danger:hover { color: var(--danger); border-color: rgb(240 113 103 / 0.4); }
+.show-card-delete.olf-danger:hover { color: var(--danger); }
 
 /* Authoring (COREPRODUC-543): the design's dashed "+ Add shot" card and "+ Form" row */
 .olf-add {
@@ -815,8 +809,8 @@ img + .olf-pills-tag {
 
 /* Sheets (COREPRODUC-545): a tab per sheet */
 .olf-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-.olf-tabs button { padding: 4px 11px; border-radius: var(--pill); border: 1px solid var(--line); background: transparent; color: var(--dim); font: 12px var(--font-mono); }
-.olf-tabs button[aria-selected="true"] { color: var(--ink); border-color: var(--teal); }
+.olf-tabs { width: fit-content; }
+.olf-tabs button { padding: 4px 11px; font: 500 12px var(--font-mono); } /* flat panel tabs (brand.css) */
 
 /* See change (COREPRODUC-549): what changed since the take was rendered */
 .olf-diff { width: 100%; margin: -6px 0 14px; border-collapse: collapse; font-size: 12.5px; }
@@ -838,7 +832,7 @@ img + .olf-pills-tag {
 }
 .olf-playbar .olf-play { flex: none; width: 36px; height: 36px; font-size: 12px; }
 .olf-scrub { flex: 1; min-width: 0; accent-color: var(--teal); }
-.olf-playbar code { font: 12px var(--font-mono); color: var(--dim); white-space: nowrap; }
+.olf-playbar code { font: 12px var(--font-mono); color: rgb(255 255 255 / 0.72); white-space: nowrap; } /* on a fixed dark bar, both themes */
 .olf-share { display: inline-flex; align-items: center; text-decoration: none; }
 
 /* Preview fades (COREPRODUC-542): two layers, the clip that fades in on top */
@@ -880,8 +874,8 @@ img + .olf-pills-tag {
   border: 1px solid var(--line);
   font-size: 12px;
 }
-.setup-step.is-current .setup-dot { background: var(--teal); border-color: var(--teal); color: var(--btn-ink); }
-.setup-step.is-done .setup-dot { color: var(--teal); border-color: rgb(33 218 210 / 0.45); }
+.setup-step.is-current .setup-dot { background: var(--btn); border-color: var(--teal); color: var(--btn-ink); }
+.setup-step.is-done .setup-dot { color: var(--teal); border-color: color-mix(in srgb, var(--teal) 45%, transparent); }
 .setup-main { min-width: 0; overflow: auto; padding: 28px 32px 48px; display: grid; align-content: start; gap: 10px; }
 .setup-main h1 { margin: 0; font-size: 28px; }
 .setup-main > .muted { margin: 0 0 8px; }
@@ -928,7 +922,7 @@ img + .olf-pills-tag {
 .olf-add-cue .olf-field { width: 150px; }
 
 /* Why the storyboard is locked (COREPRODUC-642). */
-.olf-locked { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; color: var(--danger, #f07167); border: 1px solid currentColor; font-size: 13px; }
+.olf-locked { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; color: var(--danger); background: var(--glass-callout); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); font-size: 13px; }
 
 /* Scene lab on the shot page (COREPRODUC-722): the 3D view and its tries, then the request. */
 .scene-lab { margin-top: 22px; }
@@ -938,9 +932,11 @@ img + .olf-pills-tag {
 .scene-lab-tools { position: absolute; left: 10px; top: 10px; width: fit-content; max-width: calc(100% - 20px); display: flex; flex-wrap: wrap; gap: 6px; }
 /* Chips over the 3D view: light text on a dark glass in both themes (the light theme's dim text was unreadable there). */
 .scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]),
-.scene-lab-play { background: rgb(8 10 12 / 0.55); color: rgb(255 255 255 / 0.88); border-color: rgb(255 255 255 / 0.16); }
+.scene-lab-play { background: var(--on-media-scrim); color: rgb(255 255 255 / 0.88); border-color: rgb(255 255 255 / 0.16); }
 .scene-lab-tools .olf-chip-btn:not([aria-pressed="true"]):hover,
 .scene-lab-play:hover { color: #fff; border-color: rgb(255 255 255 / 0.4); }
+/* Paper ice is a deep teal: on the dark 3D view the pressed chip uses white text. */
+.scene-lab-tools .olf-chip-btn[aria-pressed="true"] { color: #fff; border-color: rgb(255 255 255 / 0.6); }
 .scene-lab-tools option { color: initial; }
 .scene-lab-tries { flex-wrap: wrap; }
 .scene-lab-issues { margin: 0; padding-left: 26px; }
@@ -950,7 +946,7 @@ img + .olf-pills-tag {
 .scene-lab-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
 .scene-lab-tag {
   position: absolute; left: 0; top: 0; padding: 2px 7px; border-radius: var(--pill); white-space: nowrap;
-  font-size: 11px; font-weight: 600; line-height: 1.4; color: #fff; background: rgb(8 10 12 / 0.62);
+  font-size: 11px; font-weight: 600; line-height: 1.4; color: #fff; background: var(--on-media-scrim);
   border: 1px solid rgb(255 255 255 / 0.18); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); opacity: 0.92;
 }
 /* A pin's stripes as a swatch: its color and near-black 45° bands, as on the 3D pin. */
@@ -985,8 +981,8 @@ img + .olf-pills-tag {
 .move-preview-words { font-size: 12px; color: var(--dim); }
 .scene-lab-from .move-preview { margin: 4px 0; }
 /* The visual move preset picker: a dialog of cards, grouped as the menu. */
-.preset-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: rgb(0 0 0 / 0.4); }
-.preset-picker { width: min(920px, 100%); max-height: min(86vh, 900px); overflow: auto; display: grid; gap: 14px; padding: 18px; background: var(--panel); }
+.preset-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; } /* scrim (brand.css) */
+.preset-picker { width: min(920px, 100%); max-height: min(86vh, 900px); overflow: auto; display: grid; gap: 14px; padding: 18px; } /* modal glass */
 .preset-picker header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
 .preset-picker header h3 { margin: 0; }
 .preset-picker header button { margin-left: auto; }
@@ -1015,7 +1011,7 @@ img + .olf-pills-tag {
 .scene-lab-drop:hover, .scene-lab-drop.is-over { border-color: var(--teal); background: color-mix(in srgb, var(--teal) 8%, transparent); }
 .scene-lab-fix { list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 0 -16px; }
 /* The scene lab's other screens (COREPRODUC-723) open full screen over the Studio. */
-.scene-lab.is-full { position: fixed; inset: 0; z-index: 60; margin: 0; overflow: auto; border-radius: 0; align-content: start; background: var(--bg); }
+.scene-lab.is-full { position: fixed; inset: 0; z-index: 60; margin: 0; overflow: auto; border-radius: 0; align-content: start; } /* HOST modal glass */
 .scene-lab-head-tools .scene-lab-tools { position: static; }
 .scene-lab-play { position: absolute; left: 10px; bottom: 10px; }
 .scene-lab-links { flex-wrap: wrap; }
@@ -1053,9 +1049,7 @@ img + .olf-pills-tag {
 .shows-guide {
   position: fixed; z-index: 39;
   width: min(300px, calc(100vw - 32px));
-  background: var(--glass-fallback); color: var(--ink); /* the panel surface (.olf-panel) */
-  border: 1px solid var(--glass-line); border-radius: var(--radius-lg);
-  box-shadow: 0 24px 48px -20px rgb(0 0 0 / 0.35);
+  color: var(--ink); /* FLOAT modal glass (brand.css) */
   padding: 16px 18px 14px;
   display: grid; gap: 6px; justify-items: start;
   animation: vinci-pop 0.2s ease-out;
@@ -1077,6 +1071,154 @@ img + .olf-pills-tag {
 .shows-guide-ring.is-dim { box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55); }
 @keyframes shows-guide-pulse { 50% { border-color: color-mix(in srgb, var(--teal) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .shows-guide, .shows-guide-ring { animation: none; } .shows-guide-bar i { transition: none; } }
+
+/* Director review view (shows-direct.tsx, COREPRODUC-850): the episode grid, one shot, the full cut.
+   It reuses the storyboard card, the take strip and the Cut viewer (shows-player.tsx). */
+/* One column that never grows past the page: a long take strip scrolls inside its own box. */
+.olf-direct, .olf-direct-shot { grid-template-columns: minmax(0, 1fr); }
+.olf-direct { display: grid; gap: 16px; max-width: 1440px; }
+.olf-direct .olf-head { margin-bottom: 0; }
+.olf-direct-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+/* The card has no frame of its own (liquid glass): the picture's outline carries the state. */
+.olf-direct-card:is(.is-unapproved, .is-working) .olf-card-thumb { outline: 2px solid var(--status-candidate); outline-offset: -2px; }
+.olf-direct-card:is(.is-missing, .is-error) .olf-card-thumb { outline: 2px solid var(--status-rejected); outline-offset: -2px; }
+/* The number over the state: they never touch, and a long state never changes the row height. */
+.olf-direct-card .olf-card-line { flex-direction: column; gap: 2px; }
+.olf-direct-card .olf-card-line b { font-weight: 600; color: var(--ink); }
+.olf-direct-card .olf-direct-state { overflow: hidden; text-overflow: ellipsis; }
+.olf-direct-check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 12px;
+  color: var(--bg); /* light on the Paper green, dark on the Graphite green */
+  background: var(--status-approved);
+}
+/* A state is coloured words everywhere in the view: the grid, the shot header, the take strip. */
+.olf-direct-state { font-size: 12px; color: var(--dim); white-space: nowrap; }
+.olf-direct-state.status-approved { color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); }
+.olf-direct-state.status-candidate { color: color-mix(in srgb, var(--status-candidate) 75%, var(--ink)); }
+.olf-direct-state.status-rejected { color: var(--status-rejected); }
+.olf-play-cut { min-width: 160px; } /* "Play cut · 0:45.0": the length arrives with the cut, the button keeps its size */
+.olf-direct-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.olf-direct-bar h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
+.olf-direct-bar h1 code { font: 13px var(--font-mono); color: var(--mute); letter-spacing: 0; }
+.olf-direct-steps { display: inline-flex; flex: none; gap: 2px; white-space: nowrap; }
+.olf-direct-shot { display: grid; gap: 12px; min-width: 0; }
+.olf-direct-desc { margin: 0; max-width: 60rem; }
+/* The decision slot is one fixed box at every width: Approve, "✓ Approved v2" or an alert (one line, the
+   whole text in its title) never move it or the timeline (review rounds 3 and 4 of #894). */
+.olf-direct-decide { display: flex; flex: 1 1 0; min-width: 170px; height: 40px; align-items: center; justify-content: flex-end; gap: 10px; }
+.olf-cut-transport:has(> .olf-direct-decide) > .olf-grow { display: none; } /* the slot takes the free room itself */
+.olf-direct-decide > * { flex: none; }
+.olf-direct-decide > .olf-direct-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-direct-said[role="status"] { font-size: 14px; color: var(--status-approved); }
+.olf-direct-said[role="alert"] { font-size: 14px; }
+.olf-direct-said[role="alert"] { color: var(--danger); }
+@media (pointer: coarse) { .olf-direct-decide { height: 44px; } }
+.olf-direct-takes { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px; margin-bottom: 14px; }
+.olf-direct-empty { display: grid; justify-items: start; gap: 12px; padding: 20px; border-radius: var(--radius-lg); border: 1px dashed var(--line-2); }
+.olf-direct-empty p { margin: 0; color: var(--dim); }
+.olf-direct-order { display: grid; gap: 8px; width: 100%; margin: 0; padding: 0; list-style: none; }
+.olf-direct-order li { display: grid; grid-template-columns: 96px auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.olf-direct-order code { overflow: hidden; text-overflow: ellipsis; font: 12px var(--font-mono); color: var(--mute); }
+.olf-direct-thumb { position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 8px; background: var(--media); }
+.olf-direct-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.olf-direct-thumb .olf-card-ph { font-size: 10px; }
+/* The viewer with one picture (a shot, or the director's cut). */
+.olf-cut-previews.is-one { grid-template-columns: minmax(0, 1fr); }
+.olf-player-pic { position: relative; min-width: 0; border-radius: var(--radius-lg); }
+.olf-player-pic:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+/* The picture is as tall as the window leaves after the header, the controls and the take strip, so Approve
+   and the takes need no scroll; the controls and the timeline share its left edge and its width (at least
+   600 px, so the control row stays one row beside a small picture). */
+.olf-direct { --pic-h: max(100svh - 400px, 200px); }
+.shows-main:has(> .shows-banner) :is(.olf-direct, .olf-direct-shot) { --pic-h: max(100svh - 465px, 200px); } /* the error banner's room */
+.olf-direct .olf-player { width: min(100%, max(600px, calc(var(--pic-h) * 16 / 9))); }
+.olf-direct .olf-player-pic { width: min(100%, calc(var(--pic-h) * 16 / 9)); }
+.olf-player-flag { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 6px; }
+.olf-player .olf-cut-ph { justify-items: center; align-content: center; gap: 8px; }
+.olf-frame-step { font: 12px var(--font-mono); }
+/* Agent marks (shows-marks.tsx): white lines on a dark edge, so they read on every picture and in both themes. */
+.olf-marked { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
+.olf-marks { position: absolute; inset: 1px; display: grid; place-items: center; container-type: size; overflow: clip; pointer-events: none; }
+.olf-marks > div { position: relative; }
+.olf-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.olf-marks path { fill: none; stroke: #fff; stroke-width: 2px; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.olf-marks path.is-edge { stroke: rgb(0 0 0 / 0.75); stroke-width: 5px; }
+.olf-marks .is-off { opacity: 0.45; }
+.olf-direct .olf-mark-tag,
+.olf-note-mark i {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0 5px;
+  border: 1px solid rgb(0 0 0 / 0.75);
+  border-radius: 4px;
+  background: #fff;
+  color: #0b1210;
+  font: 600 12px/20px var(--font-ui, inherit);
+  text-align: center;
+}
+.olf-direct .olf-mark-tag { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
+.olf-mark-tag::after { content: ""; position: absolute; inset: -11px; } /* a 44 px target around a small number */
+.olf-mark-tag[aria-pressed="true"] { z-index: 1; outline: 2px solid var(--teal); outline-offset: 2px; }
+.olf-mark-label {
+  position: absolute;
+  width: max-content;
+  max-width: min(260px, 44cqw); /* of the viewer: it has room beside a number in the middle */
+  margin: 6px 0 0 16px; /* beside its number, also when it moves to stay inside the viewer */
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.8);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.olf-mark-label.is-left { transform: translateX(-100%); margin-left: -16px; }
+.olf-mark-label.is-up { transform: translateY(-100%); margin-top: -6px; }
+.olf-mark-label.is-left.is-up { transform: translate(-100%, -100%); }
+.olf-notes { flex: 1 1 280px; min-width: 0; max-width: 460px; }
+.olf-notes h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+.olf-notes ul { display: grid; gap: 10px; max-height: calc(var(--pic-h) + 60px); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.olf-notes li { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.olf-notes li p { margin: 0; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.olf-notes .olf-note-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.olf-note-place { font: 12px var(--font-mono); color: var(--mute); }
+.olf-note-marks { display: grid; gap: 2px; }
+.olf-note-mark { display: flex; align-items: flex-start; gap: 8px; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--ink); font-size: 13px; line-height: 22px; text-align: left; overflow-wrap: anywhere; }
+.olf-note-mark i { flex: none; }
+.olf-note-mark:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.olf-note-mark[aria-pressed="true"] { background: var(--raised); }
+.olf-note-mark[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+@media (max-width: 760px) { .olf-notes ul { max-height: none; } .olf-notes { max-width: none; } }
+/* Scrub with touch: the ruler owns the pointer; the video track still lets the page scroll up and down. */
+.olf-ruler { touch-action: none; }
+.olf-lane-video { touch-action: pan-y; }
+.olf-clip { container-type: inline-size; }
+/* Phones: a clip too narrow for even one letter hides its words (wider screens draw clips as before). */
+@media (max-width: 760px) { @container (max-width: 14px) { .olf-clip > * { display: none; } } }
+/* Short windows (a phone held sideways): a compact header, and the picture fits what is left. */
+@media (max-height: 560px) {
+  .shows-main:has(> .olf-direct) { padding-top: 10px; }
+  .olf-direct, .olf-direct-shot { --pic-h: max(100svh - 230px, 110px); gap: 8px; }
+  .shows-main:has(> .shows-banner) :is(.olf-direct, .olf-direct-shot) { --pic-h: max(100svh - 270px, 90px); }
+  .shows-main:has(> .olf-direct) > .shows-banner { margin-bottom: 8px; padding: 4px 10px; font-size: 12px; }
+  /* The frame spans the controls' width; the take is letterboxed in it. */
+  .olf-direct .olf-player-pic { width: 100%; }
+  .olf-direct .olf-player-pic .olf-cut-wide { aspect-ratio: auto; height: var(--pic-h); }
+  .olf-direct-desc { display: none; }
+  .olf-direct .olf-cut-transport { margin: 8px 0; }
+}
+@media (max-width: 760px) and (max-height: 720px) { .olf-direct-desc { display: none; } }
+/* Touch: every control of the view and the viewer is at least 44 × 44 px (clips are sized by length). */
+@media (pointer: coarse) {
+  :is(.olf-direct, .olf-player) button:not(.olf-clip, .olf-mark-tag),
+  .shows-notices .olf-x { min-width: 44px; min-height: 44px; }
+  .olf-direct .olf-back { display: inline-flex; align-items: center; }
+  .olf-ruler { height: 32px; }
+}
 
 /* Responsive layout (consolidated after component rules so breakpoints always win; COREPRODUC-836). */
 @media (max-width: 1180px) {
@@ -1154,7 +1296,7 @@ img + .olf-pills-tag {
     margin-bottom: 0;
     border-bottom: 0;
   }
-  .shows-sections button { flex: none; padding: 6px 10px; font-size: 13px; }
+  .shows-sections button { flex: none; padding: 5px 9px; font-size: 13px; }
   .shows-list { display: none; }
   .shows-mobile-pick { display: flex; }
   .shows-main { padding: 18px 16px 56px; }
@@ -1181,6 +1323,19 @@ img + .olf-pills-tag {
   .setup-form { max-width: none; }
   .script-label { flex-wrap: wrap; white-space: normal; }
   .olf-timeline { grid-template-columns: 64px minmax(0, 1fr); padding: 10px 12px; }
+  /* Director grid: two columns of cards on a phone, as the prototype (COREPRODUC-850). */
+  .olf-direct-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .olf-direct-card .olf-card-desc { display: none; }
+  .olf-direct-card .olf-card-body { padding: 8px 10px 10px; }
+  /* Narrow lanes: clips lose their padding, so a short clip is as wide as its time, and the ruler drops the
+     tick before the end, which the end label would cover. */
+  .olf-clip { padding: 4px 2px; }
+  /* Phone: the shot header takes two rows and the controls fit one, so Approve stays on screen at 320 × 640. */
+  .olf-direct-bar h1 code { display: none; }
+  .olf-direct .olf-cut-transport { gap: 8px; }
+  .olf-frame-no { display: none; } /* the control row stays one row; data-time still has the exact time */
+  .olf-direct-order li { grid-template-columns: 72px minmax(0, 1fr) auto; }
+  .olf-direct-order li code { display: none; }
   .olf-playhead-lane { left: calc(12px + 64px); right: 12px; }
   .issue-list li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .preset-backdrop { padding: 12px; }

@@ -18,6 +18,12 @@ export const OLF_API = "/vinci-api/olf";
 export const RECENT_KEY = "vinci-shows-recent-v1";
 export const CLOSED_KEY = "vinci-shows-closed-v1"; // set by Close show: the next visit opens no show by itself
 export const TEXT_MODEL_KEY = "vinci-shows-text-model-v1"; // the text model a person picked last
+/**
+ * The director review view (`#shows/<slug>/direct`, COREPRODUC-850) is off unless this browser
+ * turns it on: `localStorage.setItem("vinci-shows-direct-v1", "1")`. Off, a direct link opens the
+ * episode's Storyboard.
+ */
+export const DIRECT_KEY = "vinci-shows-direct-v1";
 export const COPY_PROMPT = "copy"; // the "Your agent · copy prompt" text model: copy the prompt, run no model
 export const RECENT_LIMIT = 6;
 
@@ -782,7 +788,7 @@ export function upcomingVideos(cut: OlfCut, seconds: number, count = 2): string[
   const here = clipAt(cut, seconds)?.clip;
   const files = cut.clips
     .slice(here ? cut.clips.indexOf(here) + 1 : 0)
-    .filter((clip) => clip.kind === "video" && clip.file && clip.file !== here?.file)
+    .filter((clip) => clip.kind === "video" && clip.file && !clip.missing && clip.file !== here?.file) // a missing file is never asked for
     .map((clip) => clip.file as string);
   return [...new Set(files)].slice(0, count);
 }
@@ -810,11 +816,20 @@ export function fadeAt(
   };
 }
 
-/** Ruler marks: every 1, 2, 5, 10, 15, 30 or 60 s (at most about eight), then the end. */
-export function timelineTicks(duration: number): number[] {
+/**
+ * Ruler marks: every 1, 2, 5, 10, 15, 30 or 60 s (at most about eight), then the end.
+ *
+ * Args:
+ *   duration: The cut's length in seconds.
+ *   room: The ruler's width in px; the mark before the end drops when its label would touch the end's.
+ */
+export function timelineTicks(duration: number, room = Infinity): number[] {
   const step = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((size) => duration / size <= 8) || 600;
   const marks: number[] = [];
   for (let at = 0; at < duration - step * 0.4; at += step) marks.push(at);
+  // On a narrow ruler (`room` px), the mark before the end drops only when its label would touch the end's.
+  const last = marks[marks.length - 1];
+  if (marks.length > 1 && ((duration - last) / (duration || 1)) * room < 44) marks.pop();
   return [...marks, Math.round(duration * 10) / 10];
 }
 
@@ -853,7 +868,9 @@ export type ShowRoute =
   | { view: "storyboard" | "shots" | "cut"; episode: string }
   | { view: "shot"; shot: string }
   | { view: "bible"; entry: string }
-  | { view: "issues" };
+  | { view: "issues" }
+  /** Director review (flag-gated): the episode grid (`at` ""), its full cut ("cut"), or one shot (its ID). */
+  | { view: "direct"; episode: string; at: string };
 
 /**
  * The 8 characters that pick a show out in a URL: a host's show id (`show:<id>`), else a hash of the
@@ -882,6 +899,8 @@ export function routePart(route: ShowRoute): string {
   if (route.view === "shot") return `shot/${route.shot}`;
   if (route.view === "bible") return `bible/${route.entry}`;
   if (route.view === "issues") return "issues";
+  // A shot ID starts with its episode, so `direct/e01/s01/sh010` names the episode and the shot.
+  if (route.view === "direct") return route.at.includes("/") ? `direct/${route.at}` : ["direct", route.episode, route.at].filter(Boolean).join("/");
   return `${route.view}/${route.episode}`;
 }
 
@@ -890,6 +909,9 @@ export function partRoute(part: string): ShowRoute | null {
   const [view, ...rest] = part.split("/");
   const arg = rest.join("/");
   if (view === "issues") return { view: "issues" };
+  // `direct` alone: the page picks the active or first episode.
+  // A place the show may not have (`direct/e01/zzz`) stays in the route, so the page can say it is unknown.
+  if (view === "direct") return { view, episode: rest[0] || "", at: rest.length > 2 ? arg : rest[1] || "" };
   if (!arg) return null;
   if (view === "storyboard" || view === "shots" || view === "cut") return { view, episode: arg };
   if (view === "shot") return { view: "shot", shot: arg };
@@ -962,4 +984,148 @@ export function guideStep(show: OlfShow | null, route: ShowRoute, creating: bool
     return step(8 + x, "Shot", "Render the video", "Click Continue to Video, then render. The price is on the button.", ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
   }
   return step(9 + x, "Shot", "Approve the video", "Play the take. Approve it, or render again for a new take. The Cut uses approved takes only.", ["approve-video", "strip-video", "shot-step-video"]);
+}
+
+/** A shot's review state in the director view (COREPRODUC-850): the take that waits for a decision. */
+export type ReviewState = "approved" | "unapproved" | "missing" | "empty" | "error";
+export const REVIEW_LABELS: Record<ReviewState, string> = {
+  approved: "Approved",
+  unapproved: "Unapproved take",
+  missing: "Missing media",
+  empty: "No takes",
+  error: "Error",
+};
+
+/**
+ * The takes a director can compare for one shot: its videos, else its keyframes, newest first. A
+ * rejected take is left out; an audio take is the dialogue of a shot, not its picture.
+ */
+export function reviewTakes(show: OlfShow, shotId: string): OlfTake[] {
+  const usable = (kind: OlfTake["kind"]) => takesOf(show, shotId, kind).filter((take) => take.status !== "rejected");
+  const videos = usable("video");
+  return videos.length ? videos : usable("keyframe");
+}
+
+/**
+ * The review state of a shot: the newest take of its picture (`reviewTakes`) decides. A take that
+ * is newer than the approved one waits for approval again, as the prototype's time rule says.
+ *
+ * Returns:
+ *   The state and the take it is about (none for an empty or broken shot).
+ */
+export function reviewState(show: OlfShow, shotId: string): { state: ReviewState; take?: OlfTake } {
+  const shot = show.shots[shotId];
+  if (!shot || shot.error) return { state: "error" };
+  const take = reviewTakes(show, shotId)[0];
+  if (!take) return { state: "empty" };
+  if (mediaMissing(show, take)) return { state: "missing", take };
+  return { state: take.status === "approved" ? "approved" : "unapproved", take };
+}
+
+/** A take with no file, or whose file the engine reports missing (deleted from disk, or a wrong hash). */
+export function mediaMissing(show: OlfShow, take: OlfTake): boolean {
+  return !take.file || fileMissing(show, take.file);
+}
+
+/** The engine reports this show file missing (`<file> is missing`, vinci_olf/project.py). */
+function fileMissing(show: OlfShow, file: string): boolean {
+  return !!show.issues?.some((issue) => issue.message.includes(`${file} is missing`));
+}
+
+/**
+ * The saved cut with every clip whose file the engine reports missing marked `missing`: a clip of the
+ * saved cut does not say so (review round 2 of #894: the viewer then asked for the file and said
+ * "Could not load"), and a missing file is never asked for.
+ */
+export function markMissing(show: OlfShow, cut: OlfCut): OlfCut {
+  const clips = cut.clips.map((clip) => (clip.missing || !clip.file || !fileMissing(show, clip.file) ? clip : { ...clip, missing: true }));
+  return { ...cut, clips, missing: clips.filter((clip) => clip.missing).length };
+}
+
+/** The take a saved cut plays for a shot (its first occurrence), or undefined when the shot is not in it. */
+export function cutTake(cut: OlfCut | null | undefined, shotId: string): string | undefined {
+  return cut?.clips.find((clip) => clip.shot === shotId)?.take;
+}
+
+/**
+ * One take as a cut of one clip, so a shot plays in the same viewer as the full cut. The cut's own
+ * clip of that take keeps its trims and dialogue; another take plays whole, with its own sound.
+ *
+ * Args:
+ *   show: The open show.
+ *   take: The take on screen.
+ *   cut: The episode's saved cut, when it is loaded.
+ *   real: The real length of the file, when it is known: the take's own field can be a frame short.
+ */
+export function takeCut(show: OlfShow, take: OlfTake, cut?: OlfCut | null, real?: number | null): OlfCut {
+  const shotId = take.id.slice(0, take.id.lastIndexOf("/"));
+  const saved = cut?.clips.find((clip) => clip.take === take.id);
+  const length = saved?.length || real || durationSeconds(take.duration) || durationSeconds(show.shots[shotId]?.duration) || 3;
+  const clip: OlfClip = saved
+    ? { ...saved, index: 0, start: 0, transition: "cut" }
+    : { index: 0, take: take.id, shot: shotId, kind: take.kind === "video" ? "video" : "keyframe", file: take.file, in: 0, out: length, length, start: 0, transition: "cut", audio: "own", dialogue_take: null, stale: take.stale, missing: mediaMissing(show, take), dialogue: [] };
+  return { episode: shotId.split("/")[0], file: "", format: cut?.format || { resolution: "1920x1080", fps: 24 }, clips: [clip], duration: length, stale: clip.stale ? 1 : 0, missing: clip.missing ? 1 : 0, audio: [] };
+}
+
+/** One mark of an agent on a picture: positions are fractions (0 to 1) from the top left. */
+export type OlfMark = { n: number; label: string; x: number; y: number } & ({ kind: "box"; w: number; h: number } | { kind: "arrow"; x2: number; y2: number });
+
+/** One message of an agent with its marks, on a frame or a range of a take (`vinci_olf.marks`). */
+export type OlfNote = {
+  id: string;
+  by: string;
+  text: string;
+  shot: string;
+  take: string;
+  kind: "keyframe" | "video";
+  /** Seconds in the take's file; `end` is null for one frame. */
+  time: number;
+  end: number | null;
+  /** The marks show before this second: the start of the next frame. */
+  until: number;
+  /** The real length of the take's file (the take's own field can be a frame short); null for a still. */
+  duration: number | null;
+  /** The picture's own pixels, for its shape. */
+  size: [number, number];
+  /** The asset the agent saw: a take with another file does not get the marks. */
+  output: string;
+  hidden: boolean;
+  created: string;
+  marks: OlfMark[];
+};
+
+/** True while the note's take still has the picture that the agent marked. */
+export function noteLive(show: OlfShow, note: OlfNote): boolean {
+  return Boolean(note.output) && show.takes[note.take]?.output === note.output;
+}
+
+/**
+ * Seconds past the playhead that the player seeks to: Chromium cuts a seek to whole microseconds, so a
+ * seek to a frame's exact start showed the frame before it (40 % of the paused positions). The engine
+ * finds an agent's frame at the same place (`vinci_olf.marks.NUDGE`).
+ */
+export const NUDGE = 1e-5;
+
+/** True when a note is on the picture at `offset` seconds in `take`. A keyframe has one picture. */
+export function noteCovers(note: OlfNote, take: string, offset: number): boolean {
+  if (note.take !== take) return false;
+  if (note.kind === "keyframe") return true;
+  return offset + NUDGE >= note.time && offset + NUDGE < note.until;
+}
+
+/**
+ * Where a note's marks first show on a cut's timeline, or null when the cut plays no part of them. A
+ * range that starts in a fade opens after it, where its picture is clear.
+ */
+export function noteStart(cut: OlfCut, note: OlfNote): number | null {
+  for (const [i, clip] of cut.clips.entries()) {
+    if (clip.take !== note.take) continue;
+    const next = cut.clips[i + 1];
+    const end = clip.in + Math.min(clip.length, next ? next.start - clip.start : clip.length); // the next clip wins in its fade
+    const [first, last] = note.kind === "keyframe" ? [clip.in, end] : [Math.max(note.time, clip.in), Math.min(note.until, end)];
+    if (last - first < 2 * NUDGE) continue;
+    const clear = clip.in + (clip.transition === "fade" && i ? FADE : 0);
+    return clip.start + (clear < last - 2 * NUDGE ? Math.max(first, clear) : first) - clip.in;
+  }
+  return null;
 }

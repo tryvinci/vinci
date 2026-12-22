@@ -1,9 +1,9 @@
 """Studio shell: one format rail, All tools, and Ctrl+K.
 
 The rail is Explore / Image / Video / Canvas / Shows / Library, with Features|Models
-flyouts and the Skills, Find, Cost, Connect footer. All tools and Ctrl+K
-index those same entries. Home, Assets, Edit, and the avatar pages stay in
-that index; they are not a second rail.
+flyouts and one Settings button (General, Connect, Agents, Skills, Cost report,
+Appearance, Account). All tools and Ctrl+K index those same entries. Home, Assets,
+Edit, Find, Supercomputer, 3D, and Collab stay in that index; they are not a second rail.
 """
 
 from __future__ import annotations
@@ -18,11 +18,12 @@ def _run(body: str) -> None:
     names = [
         "LEGACY_PAGES",
         "RAIL_GROUPS",
-        "RAIL_FOOTER",
+        "SETTINGS_SECTIONS",
+        "CLIENT_PAGES",
+        "settingsSection",
         "FLYOUT_FEATURES",
         "OFF_RAIL_TOOLS",
         "TOOLS",
-        "AVATAR_MENU",
         "TOOL_CATEGORIES",
         "filterTools",
         "visibleCategories",
@@ -59,20 +60,24 @@ if (RAIL_GROUPS[1].items[0].flyout !== "image" || RAIL_GROUPS[1].items[1].flyout
 }
 const features = FLYOUT_FEATURES.image.map((row) => row.id).join(",") + "/" + FLYOUT_FEATURES.video.map((row) => row.id).join(",");
 if (features !== "image,upscale,adapts/video,speak") throw new Error("flyout features: " + features);
-if (RAIL_FOOTER.map((row) => row.id).join(",") !== "skills,find,cost,keys") {
-  throw new Error("footer");
+// One Settings button holds the old footer, theme switch and avatar menu (2026-12-21).
+const sections = SETTINGS_SECTIONS.map((row) => row.id + ":" + row.title).join(",");
+if (sections !== "settings:General,keys:Connect,agents:Agents,skills:Skills,cost:Cost report,appearance:Appearance,account:Account") {
+  throw new Error("settings sections: " + sections);
 }
+if (CLIENT_PAGES.join(",") !== "agents,appearance") throw new Error("client pages");
+if (settingsSection("keys")?.title !== "Connect" || settingsSection("image") !== undefined) throw new Error("settingsSection");
 const onRail = new Set(railPageIds());
-for (const id of ["explore", "image", "upscale", "adapts", "video", "speak", "canvas", "shows", "library", "skills", "find", "cost", "keys"]) {
+for (const id of ["explore", "image", "upscale", "adapts", "video", "speak", "canvas", "shows", "library", "skills", "cost", "keys", "settings", "appearance"]) {
   if (!onRail.has(id)) throw new Error(id + " left the rail");
 }
-for (const id of ["home", "assets", "edit", "agent", "space", "collab"]) {
+for (const id of ["home", "assets", "edit", "find", "agent", "space", "collab"]) {
   if (onRail.has(id)) throw new Error(id + " must not grow a second rail");
   if (!OFF_RAIL_TOOLS.some((row) => row.page === id)) throw new Error(id + " dropped from the index");
 }
 const indexed = new Set(TOOLS.map((row) => row.page));
 for (const id of onRail) {
-  if (!indexed.has(id)) throw new Error("All tools missed rail page " + id);
+  if (!indexed.has(id) && !settingsSection(id)) throw new Error("All tools missed rail page " + id);
 }
 if (!railItemOn(RAIL_GROUPS[1].items[0], "upscale")) throw new Error("Image flyout covers upscale");
 if (!railItemOn(RAIL_GROUPS[1].items[1], "speak")) throw new Error("Video flyout covers speak");
@@ -147,9 +152,13 @@ for (const id of LEGACY_PAGES) {
 for (const id of ["home", "assets", "edit"]) {
   if (!pages.has(id)) throw new Error("missing new page " + id);
 }
-const menu = new Set(AVATAR_MENU.map((row) => row.page));
+// The avatar menu left (2026-12-21): its pages are in All tools / Ctrl+K or in Settings.
+const indexed = new Set(TOOLS.map((row) => row.page));
 for (const id of ["keys", "cost", "agent", "space", "collab", "find"]) {
-  if (!menu.has(id)) throw new Error("avatar missing " + id);
+  if (!indexed.has(id)) throw new Error("All tools missing " + id);
+}
+for (const id of ["settings", "agents", "appearance", "account"]) {
+  if (!pages.has(id) || !settingsSection(id)) throw new Error("Settings missing " + id);
 }
 if (editTools().map((row) => row.id).join() !== "upscale,adapts") throw new Error("edit index");
 const models = commandSearch("flux", {
@@ -174,8 +183,12 @@ def test_studio_client_wires_shell() -> None:
     assert "FLYOUT_FEATURES" in body
     assert 'className="rail-flyout"' in body
     assert "SIDEBAR_CORE" not in body
-    # The footer lists only the pages a host serves (all of them on the local daemon).
-    assert "RAIL_FOOTER.filter((item) => served(item.id)).map" in body
+    # Settings lists only the sections a host serves (all of them on the local daemon, but Account).
+    assert "SETTINGS_SECTIONS.filter((row) => served(row.id))" in body
+    assert 'data-testid="rail-settings"' in body and 'data-testid="settings-page"' in body
+    assert 'aria-label="Find"' in body
+    for gone in ("RAIL_FOOTER", "AVATAR_MENU", "avatarOpen", "<ThemeToggle"):
+        assert gone not in body, gone
     assert "All tools" in body
     assert 'page === "home"' in body
     assert 'page === "assets"' in body
@@ -203,11 +216,13 @@ def test_studio_follows_a_host() -> None:
     assert "setPriceUnit(host.currency)" in body
     # Nothing counts as served before /doctor answers, so no local page flashes in a host's rail.
     # Credits ("account") is a host page only (COREPRODUC-747): the local Studio never serves it.
-    assert 'const served = (id: PageId) => booted && (hostPages?.length ? hostPages.includes(id) : id !== "account");' in body
+    assert "(CLIENT_PAGES.includes(id) ||" in body
+    assert '(id === "account" && !!doctor.host) ||' in body
+    assert '(hostPages?.length ? hostPages.includes(id) : id !== "account"));' in body
     for needle in (
         "group.items.filter((item) => served(item.id))",
         "FLYOUT_FEATURES[kind].filter((row) => served(row.id))",
-        "AVATAR_MENU.filter((item) => served(item.page))",
+        "SETTINGS_SECTIONS.filter((row) => served(row.id))",
         "filterTools(toolsQuery, toolsCategory).filter((tool) => served(tool.page))",
         "if (!served(next)) return;",
         'target="_top"',

@@ -19,6 +19,9 @@
   object-fit: contain;
 }
 .vinci-logo-word { display: none; height: 28px; width: auto; object-fit: contain; }
+/* White wordmark on Graphite, dark wordmark on Paper (the white one was not visible on the Paper drawer). */
+:root:not([data-theme="graphite"]) .vinci-logo-word:not(.vinci-logo-word-paper),
+:root[data-theme="graphite"] .vinci-logo-word-paper { display: none !important; }
 .vinci-logo-mark-only { width: 28px; margin: 0; }
 /* On a host the logo is a link to the host app (VinciLogo `home`). In the rail the link takes the
    logo's spacing, so its hover fill is the logo's box, as on the rail buttons. */
@@ -36,10 +39,7 @@
 }
 
 .surface,
-.model-card,
-.connect-sheet,
-.agent-log,
-.collab-card {
+.connect-sheet {
   background: var(--raised);
   border: 1px solid var(--line);
   box-shadow: var(--card-shadow);
@@ -74,14 +74,6 @@
 .empty a { pointer-events: auto; }
 .empty h2 { font-size: 2.4rem; margin: 0 0 8px; }
 
-.prompt-bar,
-.image-bar {
-  background: var(--glass-fallback);
-  border: 1px solid var(--glass-line);
-  box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
 .image-how-n {
   background: var(--chip);
   color: var(--dim);
@@ -94,24 +86,10 @@
   color: var(--ink);
   background: var(--raised);
 }
-.image-card-hover {
-  background: linear-gradient(180deg, transparent 28%, rgb(8 10 10 / 0.88));
-}
-.image-card-hover button,
-.image-card-hover a,
-.assets-hover button,
-.assets-hover a {
-  background: var(--raised);
-  color: var(--ink);
-  border: 1px solid var(--line);
-}
-.image-card-hover button:hover,
-.image-card-hover a:hover,
-.assets-hover button:hover,
-.assets-hover a:hover {
-  border-color: rgb(var(--on) / 0.2);
-  color: var(--ink);
-}
+.image-card-hover :is(button, a),
+.assets-hover :is(button, a) { color: var(--ink); }
+.image-card-hover :is(button, a):hover,
+.assets-hover :is(button, a):hover { --tint: var(--glass-hover); color: var(--teal); }
 .image-mention button:hover,
 .image-chip-menu button.on,
 .image-chip-menu button:hover,
@@ -127,54 +105,13 @@
   color: var(--dim);
 }
 .image-badge { background: var(--chip); color: var(--dim); }
-.image-card { transition: transform 160ms ease; }
-.image-card:hover { transform: translateY(-2px); }
-.image-how-step,
-.assets-card,
-.apps-card,
-.effects-preset-card {
-  transition: transform 160ms ease, border-color 160ms ease;
-}
-.image-how-step:hover,
-.assets-card:hover,
-.apps-card:hover .apps-thumb,
-.effects-preset-card:hover {
-  transform: translateY(-2px);
-}
-
-.video-tabs,
-.video-mode {
-  background: var(--bg);
-  border-color: var(--line);
-}
-.video-tabs button,
-.video-mode button,
-.video-tile {
-  background: transparent;
-  color: var(--dim);
-}
-.video-tabs button.on,
-.video-mode button.on,
-.video-tile.on,
-.video-tile:hover {
-  background: var(--hover);
-  color: var(--ink);
-  border-color: var(--line);
-}
-.video-tabs button.on,
-.video-mode button.on,
-.video-tile.on {
-  background: var(--hover);
-  color: var(--teal);
-}
-/* Full-size pickers over the page are solid: --bar is 5% white with no blur, so the page showed
-   through the Video presets and the Effects gallery, and its cards looked doubled. */
+.video-tile { border-radius: var(--pill); background: transparent; color: var(--dim); }
+.video-tile:hover { background: var(--hover); color: var(--ink); }
+.video-tile.on { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
+/* Full-size pickers over the page are FLOAT glass (--glass-strong + blur), so the page under them is
+   blurred and their cards do not look doubled. */
 .video-overlay,
-.effects-overlay-panel {
-  background: var(--glass-fallback);
-  color: var(--ink);
-  border-color: var(--line);
-}
+.effects-overlay-panel { color: var(--ink); }
 .video-prompt,
 .video-drop,
 .node-prompt {
@@ -183,13 +120,6 @@
   border-color: var(--line);
 }
 
-.node,
-.first-node-card {
-  background: var(--raised);
-  color: var(--ink);
-  border-color: var(--line);
-  box-shadow: var(--card-shadow);
-}
 .first-node-card span,
 .node .k,
 .node-ref-count,
@@ -203,12 +133,6 @@
   color: var(--ink);
   border-color: var(--line);
 }
-.node:hover,
-.node.on,
-.first-node-card:hover {
-  border-color: rgb(var(--on) / 0.18);
-  box-shadow: var(--card-shadow);
-}
 .canvas-view .views button:not(.on):hover { color: var(--ink); }
 .add-chips button.on { background: var(--hover); color: var(--teal); border-color: var(--line); }
 
@@ -218,19 +142,9 @@
 .assets-nav button.on { background: var(--hover); color: var(--ink); }
 .effects-error,
 .apps-stage.is-error { color: var(--danger); }
-.apps-search:focus,
-.effects-overlay input:focus { outline-color: rgb(var(--on) / 0.28); }
 
-.rail button.on {
-  background: var(--hover);
-  color: var(--teal);
-}
-.rail button:hover:not(.rail-create) {
-  background: var(--hover);
-  color: var(--ink);
-}
 .rail button.rail-create {
-  background: var(--teal);
+  background: var(--btn);
   color: var(--btn-ink);
   font-weight: 600;
 }
@@ -242,29 +156,12 @@
 .command-list button.on,
 .command-list button:hover,
 .all-tools-tabs button.on,
-.all-tools-open:hover,
-.avatar-menu button:hover,
-.avatar-menu a:hover {
+.all-tools-open:hover {
   background: var(--hover);
   color: var(--ink);
 }
 .all-tools,
-.command-box,
-.avatar-menu {
-  background: var(--glass-fallback);
-  color: var(--ink);
-  border-color: var(--glass-line);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shadow);
-}
-
-.card { transition: transform 160ms ease; }
-.card:hover { transform: translateY(-3px); }
-.card:hover img { box-shadow: 0 18px 36px -22px rgb(0 0 0 / 0.7); }
-.model-card { transition: border-color 140ms ease, transform 140ms ease; }
-.model-card:hover,
-.model-card.on { transform: translateY(-2px); }
+.command-box { color: var(--ink); }
 
 @media (max-width: 960px) {
   .top-logo { display: inline-flex; }
@@ -281,61 +178,22 @@
   .top .views { order: 3; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .card,
-  .model-card,
-  .image-card,
-  .image-how-step,
-  .assets-card,
-  .effects-preset-card { transition: none; }
-  .card:hover,
-  .model-card:hover,
-  .image-card:hover,
-  .image-how-step:hover,
-  .assets-card:hover { transform: none; }
   .image-card.pending .image-card-thumb,
   .node.run-running .thumb,
   .command-box,
   .add-menu,
   .ctx-menu,
-  .avatar-menu,
   .image-picker,
   .rail-flyout { animation: none; transition: none; }
   /* No fade, but the same late close: a delay is not motion. */
   .rail-flyout { transition: opacity 0s linear 300ms, visibility 0s linear 300ms; }
 }
 
-/* Glass is the surface. Solid fill is the fallback when blur is unavailable. */
 .command-box,
 .add-menu,
 .ctx-menu,
-.avatar-menu,
-.image-picker,
-.image-chip-menu,
-.rail-flyout,
-.model-combo-list,
-.onboard-card {
-  background: var(--glass-fallback);
-  border-color: var(--glass-line);
-  box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-}
-.command-box,
-.add-menu,
-.ctx-menu,
-.avatar-menu,
 .image-picker {
   animation: vinci-pop 160ms ease;
-}
-.rail button.on {
-  background: var(--hover);
-  color: var(--teal);
-  box-shadow: none;
-}
-.node.on {
-  border-width: 1px;
-  border-color: rgb(var(--on) / 0.22);
-  box-shadow: var(--card-shadow);
 }
 .command-list button.on,
 .add-list button.on,
@@ -346,15 +204,16 @@
 }
 .run {
   min-height: 36px;
-  padding: 9px 16px;
-  border-radius: var(--r-control);
+  padding: 8px 15px; /* 1px less than before: the glass rim adds 1px, so the button keeps its size */
   font-size: 14px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 /* Off is a neutral fill, not faded teal: 35% teal read as "loading", not "not ready". */
 .run[disabled],
-.run:disabled { opacity: 1; background: var(--btn-off); color: var(--btn-off-ink); }
+.run:disabled,
+.run[aria-disabled="true"] { opacity: 1; --tint: var(--btn-off); --rim: var(--line); --glass-sheen: none; color: var(--btn-off-ink); }
+.run[aria-disabled="true"] { cursor: not-allowed; } /* keeps its focus while blocked, but looks off */
 .node.run-running .thumb {
   background-image: linear-gradient(100deg, var(--media) 0%, var(--raised) 42%, rgb(var(--on) / 0.08) 50%, var(--raised) 58%, var(--media) 100%);
   background-size: 200% 100%;
@@ -375,82 +234,191 @@ input[type="file"]::-webkit-file-upload-button {
   cursor: pointer;
 }
 
-/* Docked surfaces are solid (flat glass, 2026-11): blur only on what floats over the work, which
-   is cheaper to paint and keeps the page calm. */
-.top { background: var(--bg); border-color: var(--line); box-shadow: none; }
-.rail { background: var(--rail); border-color: var(--line); box-shadow: none; }
-.video-panel, .insp, .assets-nav { background: var(--panel); border-color: var(--line); box-shadow: none; }
-/* Shared glass. Translucent fill only when backdrop-filter is supported. */
-.space-switch,
-.access-pill,
-.dock-pop,
-.edge-btn,
-.node .node-ui,
-.assets-overlay-card,
-.assets-selection {
-  background: var(--glass-fallback);
-  border: 1px solid var(--glass-line);
-  box-shadow: var(--glass-highlight), var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
+/* Shell: one dark (or frosted light) backdrop behind the whole app, as in Shows. The rail and the top
+   bar are clear, with one hairline each. html/body keep an opaque --bg (the e2e contrast helper stops there). */
+.shell { background: var(--backdrop); }
+.main { background: none; }
+.top { background: transparent; border-color: var(--glass-line); box-shadow: none; }
+.rail { background: transparent; border-color: var(--glass-line); box-shadow: none; }
+
+/* Liquid glass (2026-12-20). FLOAT blurs, HOST blurs on ::before, STATIC has the look without blur.
+   FLOAT: leaves that can sit over media or the canvas. HOST: holds menus or fixed children.
+   STATIC: on the static backdrop or inside the canvas transform layer (a blur of a flat gradient is
+   the same gradient, so these cost no blur pass). A surface sets --tint and --drop; --rim is for a
+   border that means something (stale, danger, selected). */
+:where(
+  .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list,
+  .float-menu, .dock-pop, .dock-tip, .account-popover, .node-pill-menu, .project-menu, .image-mention,
+  .assets-more, .video-overlay, .onboard-card, .shortcut-sheet, .preset-picker, .shows-guide,
+  .effects-overlay-panel, .edge-btn, .zoom-pct, .minimap, .assets-selection, .assets-overlay-card,
+  .image-card-hover :is(button, a), .assets-hover :is(button, a), .media-viewer-panel,
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full,
+  .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button, .access-pill, .insp,
+  .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
+  .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
+  .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
+  .model-card, .show-card, .node, .node .node-ui
+) {
+  --tint: var(--glass); --drop: var(--glass-drop); --rim: var(--glass-rim);
 }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .prompt-bar,
-  .image-bar,
-  .canvas-bar,
-  .command-box,
-  .all-tools,
-  .add-menu,
-  .ctx-menu,
-  .avatar-menu,
-  .image-picker,
-  .image-chip-menu,
-  .rail-flyout,
-  .model-combo-list,
-  .onboard-card,
-  .space-switch,
-  .access-pill,
-  .dock-pop,
-  .edge-btn,
-  .node .node-ui,
-  .assets-overlay-card,
-  .assets-selection {
-    background: var(--glass);
-  }
-  .command-box,
-  .all-tools {
-    background: var(--glass-strong);
-  }
+/* Only controls fade. A panel that fades its fill on a theme switch has text with no contrast for 170 ms
+   (bug fixed 2026-12-20, first occurrence, shows-page.spec.ts:159 in the review run). */
+:where(.run, .ghost, .chip, .icon-round, .cats button, .access-pill, .edge-btn,
+  .image-card-hover :is(button, a), .assets-hover :is(button, a)) {
+  transition: color var(--ease-ui), background-color var(--ease-ui), border-color var(--ease-ui),
+    box-shadow var(--ease-ui), opacity var(--ease-ui), scale var(--spring);
 }
-/* A menu that opens from the rail gets the solid fill: a blur inside a docked or glass surface sees
-   only that surface, and the page showed through these menus sharp. They get the solid
-   fallback. On a narrow screen the rail is a drawer over the page: it is solid too (the page showed
-   through it), and the flyout inside it is plain rows with no fill of its own. */
-.rail .avatar-menu { background: var(--glass-fallback); }
-/* The same holds for each menu that opens inside another glass surface: the Image and Video model
-   pickers in their bars, the chip menus, a canvas node's pill menu, the dock and float menus. */
-:is(.prompt-bar, .image-bar, .canvas-bar, .all-tools, .node-ui, .float-glass)
-  :is(.image-picker, .image-chip-menu, .model-combo-list, .dock-pop, .ctx-menu, .add-menu, .float-menu) {
-  background: var(--glass-fallback);
+:is(
+  .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list,
+  .float-menu, .dock-pop, .dock-tip, .account-popover, .node-pill-menu, .project-menu, .image-mention,
+  .assets-more, .video-overlay, .onboard-card, .shortcut-sheet, .preset-picker, .shows-guide,
+  .effects-overlay-panel, .edge-btn, .zoom-pct, .minimap, .assets-selection, .assets-overlay-card,
+  .image-card-hover :is(button, a), .assets-hover :is(button, a), .media-viewer-panel,
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full,
+  .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button, .access-pill, .insp,
+  .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
+  .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
+  .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
+  .model-card, .show-card, .node, .node .node-ui
+) {
+  background: var(--glass-sheen) var(--tint);
+  border: 1px solid; border-color: var(--rim);
+  box-shadow: var(--glass-inset), var(--drop);
 }
+/* FLOAT: a real backdrop blur. */
+:is(
+  .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list,
+  .float-menu, .dock-pop, .dock-tip, .account-popover, .node-pill-menu, .project-menu, .image-mention,
+  .assets-more, .video-overlay, .onboard-card, .shortcut-sheet, .preset-picker, .shows-guide,
+  .effects-overlay-panel, .edge-btn, .zoom-pct, .minimap, .assets-selection, .assets-overlay-card,
+  .image-card-hover :is(button, a), .assets-hover :is(button, a), .media-viewer-panel, .history-panel
+) { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+/* HOST: the blur is on ::before, so a fixed child keeps the viewport as its containing block and a
+   menu inside still blurs the page (Chromium test, 2026-12-20). A HOST needs a non-static position. */
+:is(
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .all-tools, .command-box, .scene-lab.is-full
+) { isolation: isolate; background: none; box-shadow: var(--drop); -webkit-backdrop-filter: none; backdrop-filter: none; }
+:is(
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .all-tools, .command-box, .scene-lab.is-full
+)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+  background: var(--glass-sheen) var(--tint); box-shadow: var(--glass-inset);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.prompt-bar { position: relative; }
+/* The full-screen scene lab scrolls: its glass layer stays at the viewport. */
+.scene-lab.is-full::before { position: fixed; }
+/* The composer text field has no frame of its own: the bar rim marks keyboard focus. */
+:is(.image-bar, .prompt-bar, .canvas-bar):focus-within { --rim: var(--teal); }
+/* Glass inside a STATIC panel or a FLOAT leaf: no blur, no drop (Shows: no glass nested in glass).
+   A control in a HOST bar keeps no drop either. */
+:is(
+  .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button, .access-pill, .insp,
+  .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
+  .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
+  .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
+  .model-card, .show-card, .node, .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .model-combo-list, .float-menu,
+  .dock-pop, .account-popover, .project-menu, .image-mention, .video-overlay, .preset-picker, .edge-btn,
+  .zoom-pct, .image-card-hover :is(button, a), .assets-hover :is(button, a)
+) :is(
+  .edge-btn, .zoom-pct, .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button,
+  .access-pill, .olf-panel, .olf-stat, .olf-dir-details, .olf-take-bar, .olf-take-details,
+  .olf-camera-details, .olf-timeline, .shows-notice, .shows-banner, .node-ui
+),
+:is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full)
+  :is(.run, .ghost, .chip, .icon-round, .views, .space-switch, .access-pill, .olf-panel) {
+  -webkit-backdrop-filter: none; backdrop-filter: none; --drop: 0 0 #0000;
+}
+:is(.run, .ghost, .chip, .icon-round, .views button, .space-switch button, .cats button):active:not(:disabled) { scale: 0.96; }
+/* The full-card Open button of a feed card is a click target, not glass. Bug fixed (first occurrence
+   2026-12-20, review): it matched `.image-card-hover button`, so a hovered card had a blurred glass pane. */
+.image-card-hover .image-card-open { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* Tints by role (Shows values). */
+.run { --tint: var(--btn); color: var(--btn-ink); border-radius: var(--pill); }
+.run:hover:not(:disabled) { --tint: var(--btn-hover); --rim: var(--teal); }
+:is(.ghost, .chip, .icon-round):hover:not(:disabled) { --tint: var(--glass-hover); color: var(--teal); }
+.icon-round.on { --tint: var(--teal-soft); --rim: var(--teal); color: var(--teal); }
+:is(.views, .space-switch) { --tint: var(--glass-track); }
+.cats button { --tint: var(--glass-tab); }
+.cats button.on { --tint: var(--teal-soft); --rim: var(--teal); color: var(--teal); }
+:is(.insp, .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
+  .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline) { --tint: var(--glass-panel); }
+:is(.collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card, .model-card, .show-card, .shows-notice, .shows-banner) { --tint: var(--glass-callout); }
+:is(.image-how-step, .video-how-card, .first-node-card, .model-card, .show-card:not(:disabled)):hover,
+.model-card.on { --tint: var(--glass-callout-hover); }
+:is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list, .float-menu,
+  .dock-pop, .dock-tip, .account-popover, .node-pill-menu, .project-menu, .image-mention, .assets-more, .video-overlay,
+  .media-viewer-panel, .prompt-bar, .image-bar, .canvas-bar, .float-glass, .edge-btn, .zoom-pct, .minimap,
+  .assets-selection, .image-card-hover :is(button, a), .assets-hover :is(button, a)) {
+  --tint: var(--glass-strong); --drop: var(--glass-drop-menu);
+}
+:is(.all-tools, .command-box, .shortcut-sheet, .preset-picker, .onboard-card, .shows-guide, .assets-overlay-card,
+  .effects-overlay-panel) { --tint: var(--glass-modal); --drop: var(--glass-drop-modal); border-radius: var(--r-float); }
+.scene-lab.is-full { --tint: var(--glass-modal); }
+:is(.node, .node .node-ui) { --tint: var(--glass-node); }
+.node.on { --rim: var(--teal); }
+.node.run-error { --rim: var(--danger); }
+.node.run-running { --rim: rgb(var(--on) / 0.22); }
+:is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list, .float-menu,
+  .account-popover, .project-menu, .image-mention, .assets-more) { border-radius: var(--r-card); }
+/* Quiet text on menus and modals uses --dim: --mute fails AA there over a white photo (Graphite, 3.5:1). */
+:is(.all-tools, .command-box, .rail-flyout, .image-picker, .model-combo-list, .add-menu, .ctx-menu,
+  .project-menu, .media-viewer-panel) { --mute: var(--dim); }
+/* Menu rows: keyboard focus is an inset ring, so it is not cut by the scroll box. */
+:is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .model-combo-list, .float-menu, .account-popover,
+  .project-menu, .image-mention, .command-list, .all-tools-list, .dock-pop) :is(button, a, li):focus-visible {
+  outline: 0; box-shadow: inset 0 0 0 1.5px var(--focus);
+}
+/* Danger: tone text on a faint tone fill (the armed Remove, Delete). */
+:is(.olf-danger, .olf-danger:hover:not(:disabled), .media-viewer-delete:hover:not(:disabled)) {
+  color: var(--danger);
+  --tint: color-mix(in srgb, var(--danger) 12%, transparent);
+  --rim: color-mix(in srgb, var(--danger) 25%, transparent);
+}
+/* Scrims are not material: one flat fill and a blur. A modal backdrop holds its dialog, so its blur is on
+   ::before (as a HOST). The rail scrim and the onboarding scrim have no children, so they blur themselves. */
+:is(.preset-backdrop, .assets-overlay) { isolation: isolate; background: var(--scrim-strong); }
+:is(.preset-backdrop, .assets-overlay)::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.rail-scrim { -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
 @media (min-width: 961px) {
-  .rail-flyout { background: var(--glass-fallback); }
+  /* All tools and Ctrl+K dim and blur the page (Shows finder). */
+  .shell:has(.all-tools, .command-box) .rail-scrim {
+    background: var(--scrim-strong); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  }
 }
+/* Phone: the top bar is solid (the drawer slides under it). The drawer is FLOAT glass: it scrolls, so a
+   ::before at inset 0 would scroll away, and it holds no fixed child. Its flyouts are plain rows. */
 @media (max-width: 960px) {
-  .rail { background: var(--rail); }
-  .rail-flyout { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .top { background: var(--bg); }
+  .rail {
+    background: var(--glass-sheen) var(--glass-strong); border-right: 1px solid var(--glass-line);
+    box-shadow: var(--glass-inset), var(--glass-drop-menu);
+    -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  }
+  .rail .rail-flyout { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root:not([data-theme="graphite"]) .rail button.on { background: var(--selected); box-shadow: none; }
 }
-.space-switch {
-  display: flex; gap: 2px; padding: 3px; border-radius: 16px;
+/* Accessibility: system high contrast draws a plain border; reduced motion stops the press spring. */
+@media (forced-colors: active) {
+  :is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full)::before { display: none; }
+  :is(.run, .ghost, .chip, .icon-round, .olf-panel, .node, .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools,
+    .command-box, .add-menu, .ctx-menu, .float-menu, .image-picker, .model-combo-list, .project-menu,
+    .rail-flyout, .image-mention, .media-viewer-panel) {
+    /* !important: the material rule is more specific (up to 0,2,0). */
+    border: 1px solid CanvasText !important; background: Canvas !important;
+    -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  }
 }
-.space-switch button {
-  border: 0; background: transparent; color: var(--dim);
-  border-radius: var(--pill); padding: 5px 12px; font-size: 13px;
+@media (prefers-reduced-motion: reduce) {
+  :is(.run, .ghost, .chip, .icon-round, .views button, .space-switch button, .cats button, .access-pill, .edge-btn) { transition: none; scale: none !important; }
 }
-.space-switch button.on { color: var(--teal); background: var(--hover); }
 /* Project switcher (COREPRODUC-702): the tab's project in the top bar; the menu uses the glass surface. */
 .project-switch { position: relative; flex: none; }
-/* The top bar's backdrop-filter makes it a stacking context under the page: lift it while the menu is open. */
+/* Lift the top bar over the page while the menu is open (the page's glass makes stacking contexts). */
 .top:has(.project-menu) { position: relative; z-index: 30; }
 .project-switch-btn {
   display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
@@ -463,9 +431,7 @@ input[type="file"]::-webkit-file-upload-button {
 .project-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
   width: min(260px, calc(100vw - 32px)); padding: 6px; display: grid; gap: 4px;
-  border: 1px solid var(--glass-line); border-radius: 14px; color: var(--ink);
-  background: var(--glass-fallback); box-shadow: var(--glass-shadow);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  color: var(--ink); /* FLOAT glass, radius 12 (the material block) */
   animation: vinci-pop 160ms ease;
 }
 .project-menu input { width: 100%; box-sizing: border-box; }
@@ -482,7 +448,7 @@ input[type="file"]::-webkit-file-upload-button {
 .project-menu-list a.on { color: var(--teal); }
 .project-menu-list a:hover,
 .project-menu-actions button:hover { background: var(--hover); }
-.project-menu-actions { display: grid; border-top: 1px solid var(--glass-line); padding-top: 4px; }
+.project-menu-actions { display: grid; border-top: 1px solid var(--line); padding-top: 4px; }
 .project-menu .muted { margin: 4px 10px; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .project-menu { animation: none; } }
 /* On a phone the page title was cut to "I…" beside the switcher; the rail names the page, so hide it (not from screen readers). */
@@ -507,9 +473,7 @@ input[type="file"]::-webkit-file-upload-button {
 .dock-tip {
   position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%);
   display: none; align-items: center; gap: 6px; white-space: nowrap;
-  padding: 4px 8px; border-radius: 8px; background: var(--glass-fallback);
-  border: 1px solid var(--glass-line); color: var(--ink); font-size: 11px;
-  box-shadow: var(--glass-shadow); pointer-events: none;
+  padding: 4px 8px; border-radius: 8px; color: var(--ink); font-size: 11px; pointer-events: none;
 }
 .dock-btn:hover .dock-tip,
 .dock-btn:focus-visible .dock-tip { display: flex; }
@@ -556,7 +520,7 @@ input[type="file"]::-webkit-file-upload-button {
   color: var(--dim);
 }
 .icon-btn:hover,
-.icon-btn:focus-visible { color: var(--ink); background: var(--hover); }
+.icon-btn:focus-visible { color: var(--teal); background: var(--hover); }
 /* The + tip starts at the button: a long reason ("FLUX Dev does not use references") stays on screen. */
 .image-bar-refs .dock-tip { left: 0; transform: none; z-index: 5; }
 .icon-btn .dock-tip { display: none; }
@@ -565,7 +529,7 @@ input[type="file"]::-webkit-file-upload-button {
 .icon-btn[aria-disabled="true"] { color: var(--mute); cursor: not-allowed; background: transparent; }
 
 /* ---------------------------------------------------------------------------------------------
-   Flat glass, "Graphite" (UI jam, 2026-11). Tokens in theme.css; these rules apply them by role.
+   Graphite and Paper by role (UI jam 2026-11; liquid glass 2026-12-20). Tokens in theme.css.
    --------------------------------------------------------------------------------------------- */
 
 /* Rail: fixed 72px, icon over a label, a 3px teal bar marks the page. It does not widen on hover.
@@ -588,13 +552,9 @@ input[type="file"]::-webkit-file-upload-button {
     flex-direction: column; justify-content: center; color: var(--mute); overflow: visible;
   }
   .rail button .rail-label,
-  .rail:hover button .rail-label,
-  .rail button.rail-text .rail-label,
-  .rail:hover button.rail-text .rail-label {
+  .rail:hover button .rail-label {
     max-width: 60px; opacity: 1; font-size: 11px; font-weight: 500; line-height: 1; text-overflow: ellipsis;
   }
-  .rail .rail-mini,
-  .rail:hover .rail-mini { display: inline; }
   .rail .rail-section,
   .rail:hover .rail-section { visibility: hidden; height: 6px; margin: 4px 0; padding: 0; }
   .rail .rail-entry,
@@ -603,68 +563,88 @@ input[type="file"]::-webkit-file-upload-button {
   .rail .vinci-logo-mark { display: block; }
   .rail .vinci-logo-word { display: none; }
 }
-.rail button.on { background: var(--selected); color: var(--ink); }
+.rail button.on { background: var(--raised-2); box-shadow: var(--thumb-shadow); color: var(--ink-strong); }
 .rail button.on svg { color: var(--teal); }
 @media (min-width: 961px) {
   .rail button.on:not(.flyout-row)::before {
     content: ""; position: absolute; left: -6px; top: 16px; width: 3px; height: 20px; border-radius: 2px; background: var(--teal);
   }
 }
-.rail button:hover:not(.rail-create):not(.on) { background: var(--hover); color: var(--ink); }
+.rail button:hover:not(.rail-create):not(.on) { background: var(--hover); color: var(--teal); }
 
 /* Top bar: 52px, the page name as plain text. */
 .top { height: 52px; }
 
-/* Segmented controls: a quiet track, a raised thumb, ink text (teal is kept for action). */
-:is(.views, .space-switch, .video-tabs, .video-mode) {
+/* Switches (Shows "toggleSet"): a glass pill track, a flat raised thumb, ink text. */
+:is(.views, .space-switch) { display: flex; width: fit-content; gap: 2px; padding: 2.5px; border-radius: var(--pill); }
+:is(.views, .space-switch) button {
+  border: 0; background: transparent; border-radius: var(--pill); padding: 5px 13px; font-size: 13px; color: var(--dim); box-shadow: none;
+}
+:is(.views, .space-switch) button:hover:not(.on) { color: var(--ink-strong); }
+:is(.views, .space-switch) button.on { background: var(--raised-2); color: var(--ink-strong); box-shadow: var(--thumb-shadow); }
+/* Tabs inside a panel: flat, a quiet track and a raised thumb. */
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) {
   gap: 2px; padding: 3px; border: 0; border-radius: var(--r-control); background: var(--btn-off); box-shadow: none;
-  -webkit-backdrop-filter: none; backdrop-filter: none;
 }
-:is(.views, .space-switch, .video-tabs, .video-mode) button {
-  border-radius: 7px; padding: 6px 12px; font-size: 13px; color: var(--dim); box-shadow: none;
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) button,
+.page-bar button[role="tab"] {
+  border: 0; border-radius: var(--r-chip); font-weight: 500; letter-spacing: -0.01em; color: var(--dim); background: transparent; box-shadow: none;
 }
-:is(.views, .space-switch, .video-tabs, .video-mode) button.on { background: var(--raised-2); color: var(--ink); box-shadow: var(--thumb-shadow); }
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) button:is(.on, [aria-selected="true"], [aria-checked="true"]),
+.page-bar button[role="tab"].on { background: var(--raised-2); color: var(--ink-strong); box-shadow: var(--thumb-shadow); }
+.page-bar button[role="tab"] { border-radius: var(--pill); }
 /* The Video panel is 220px: tighter tabs keep "Motion control" on one line. */
 :is(.video-tabs, .video-mode) button { padding: 6px 4px; font-size: 12px; white-space: nowrap; }
-.cats button { border-radius: var(--r-chip); color: var(--dim); }
-.cats button.on { background: var(--raised-2); color: var(--ink); box-shadow: var(--thumb-shadow); }
+/* Chips on the page (Explore categories): glass pill tabs; "on" is ice. The Shows nav is rows (shows.css). */
+.cats button { border-radius: var(--pill); color: var(--dim); }
 
-/* Controls by role: chips 8, buttons and fields 10. */
-.chip, .ghost { border-radius: var(--r-control); }
-.ghost { border-color: var(--line-2); }
-.image-chip { border-radius: var(--r-chip); background: var(--field); border-color: var(--line); padding: 7px 10px; font-size: 13px; }
+/* Controls by role: buttons and tabs are pills (globals.css), fields 10. Buttons are 500, the CTA 600. */
+.chip, .ghost, .cats button, .shows-sections button, .shows-list button, .olf-chip-btn, .olf-choice button, .video-tile,
+.access-pill, .image-chip { font-weight: 500; }
+.image-chip { background: var(--field); border-color: var(--line); padding: 7px 10px; font-size: 13px; }
 .image-chip.on { color: var(--ink); }
-.image-ref-add, .image-ref-chip { border-radius: var(--r-chip); }
+.image-ref-chip { border-radius: var(--r-chip); }
+.image-ref-add { background: var(--field); }
 .assets-toolbar :is(input, select) { border-radius: var(--r-control); }
-:is(button, a, [role="button"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(button, a, [role="button"], summary):focus-visible,
+input:is([type="checkbox"], [type="radio"], [type="range"]):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Focus ring follow-ups (review round 3 of #894): in a box that clips (the top crumb, take strips, the rail
+   flyout) the ring goes inside the item; a selected item's own teal mark gives way, so there is one ring;
+   a place the page focuses (a heading, the page) is no Tab stop and shows no ring. */
+:is(.top-crumb, .olf-strip, .olf-direct-takes, .rail) :is(button, a):focus-visible { outline-offset: -2px; }
+.top-crumb button { padding-inline: 6px; } /* room for the inner ring around the words */
+/* `.chosen` and `.on` in the :is() lift it over `.olf-clip.on` / `.olf-strip-item.chosen` (shows.css loads later). */
+:is(.olf-strip-item.chosen, .olf-clip.on, .olf-strip-item, .olf-clip, .olf-step):focus-visible { box-shadow: none; }
+:is(.olf-clip, .olf-step):focus-visible { outline-offset: 0; }
+:not(button, a, [role="option"])[tabindex="-1"]:focus { outline: none; }
 
 /* Prompt bar: one frame. The text field sits in the bar instead of a second box inside it. */
 .image-bar { border-radius: var(--r-prompt); padding: 10px; }
 .image-bar-prompt textarea { border: 0; background: transparent; box-shadow: none; padding: 9px 8px; font-size: 15px; }
 
-/* Media: 12px corners. Hover actions sit in a small glass bar, not a dark gradient wash. */
-.image-card-thumb, .asset-feed-thumb, .assets-thumb { border-radius: var(--r-card); }
-.image-card-hover { background: linear-gradient(180deg, transparent 60%, rgb(10 10 11 / 0.55)); }
-.image-card-hover button,
-.image-card-hover a,
-.assets-hover button,
-.assets-hover a {
-  border-radius: var(--r-chip); background: var(--glass); border-color: var(--glass-line);
-  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+/* Picture cards (Shows cards): no fill, no border, no blur. Only the picture has a hairline outline;
+   on hover the picture brightens and the title turns ice. Hover actions are glass pills over a light wash. */
+:is(.card, .image-card, .library-card, .assets-card, .apps-card, .asset-feed-card) {
+  background: none; border: 0; box-shadow: none; transform: none;
 }
-.image-card-hover button:hover,
-.image-card-hover a:hover { border-color: var(--line-2); color: var(--ink); }
-.image-card:hover { transform: none; }
+:is(.card img, .image-card-thumb, .library-card img, .assets-thumb, .apps-thumb, .asset-feed-thumb, .olf-card-thumb) {
+  border: 0; border-radius: var(--r-chip); outline: 1px solid var(--still-line); outline-offset: -1px;
+  box-shadow: none;
+}
+:is(.card, .image-card, .library-card, .assets-card, .apps-card, .asset-feed-card, .olf-card):hover
+  :is(img, .image-card-thumb, .assets-thumb, .apps-thumb, .asset-feed-thumb, .olf-card-thumb) { filter: brightness(1.12); }
+:is(.card, .library-card, .assets-card, .apps-card, .olf-card):hover :is(strong, .olf-card-line code) { color: var(--teal); }
+.image-card-hover { background: linear-gradient(180deg, transparent 60%, color-mix(in srgb, var(--on-media-scrim) 65%, transparent)); }
+/* Keyboard focus over a picture: a halo under the ring, so ice stays visible on a white photo. */
+:is(.image-card-hover, .assets-hover, .media-viewer, .scene-lab-tools) :is(button, a):focus-visible { box-shadow: 0 0 0 4px var(--focus-halo); }
 
 /* Template grid: one 16:10 thumbnail, so every card's top and title line up.
    Bug fixed (first occurrence 2026-11-15, UI scan): a fixed 156px height with art of mixed sizes
    left card tops and titles up to 10px apart in one row. */
 .explore h2, .keys.connect h2 { font-size: 28px; line-height: 1.15; }
 .grid { align-items: start; gap: 20px 16px; }
-.card, .card:hover { transform: none; }
-.card img { height: auto; aspect-ratio: 16 / 10; border-radius: var(--r-card); transition: border-color 120ms ease; }
-.card:hover img { box-shadow: none; border-color: var(--teal); }
-.card strong { font-size: 14px; font-weight: 600; }
+.card img { height: auto; aspect-ratio: 16 / 10; }
+.card strong { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
 
 /* Money is peach: estimated spend, model prices, tool and group costs. */
 [data-testid="spent"], .image-picker-price, .tool-cost, .group-cost, .olf-cost {

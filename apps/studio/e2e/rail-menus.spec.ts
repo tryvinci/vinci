@@ -32,16 +32,23 @@ function other(chip: string): string {
 }
 
 test.describe("Rail menus", () => {
-  test("account menu items take clicks", async ({ page }) => {
+  // 2026-12-21: one Settings button holds Connect, Agents, Appearance and the rest (the footer and avatar menu left).
+  test("the Settings button opens its sections", async ({ page }) => {
     await openImage(page);
-    // Open it from the keyboard: in `next dev` the Next.js dev indicator covers the account button.
-    await page.locator(".rail-avatar button").focus();
+    // Open it from the keyboard: in `next dev` the Next.js dev indicator covers the bottom-left button.
+    await page.getByTestId("rail-settings").focus();
     await page.keyboard.press("Enter");
-    await expect(page.locator(".avatar-menu")).toBeVisible();
-    await page.locator(".avatar-menu").getByRole("menuitem", { name: "Connect" }).click();
-    await expect(page.locator(".top h1")).toHaveText("Connect");
-    await expect(page.locator(".avatar-menu")).toHaveCount(0);
-    // COREPRODUC-777: the local Connect page points an agent at the daemon's /mcp; claude.ai cannot reach it.
+    await expect(page.locator(".top h1")).toHaveText("Settings/General");
+    const nav = page.locator(".settings-nav");
+    await nav.getByRole("button", { name: "Connect" }).click();
+    await expect(page.locator(".top h1")).toHaveText("Settings/Connect");
+    await expect(page.getByTestId("rail-settings")).toHaveClass(/\bon\b/);
+    await nav.getByRole("button", { name: "Appearance" }).click();
+    await page.getByTestId("theme-toggle").getByRole("button", { name: "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "graphite");
+    await page.getByTestId("theme-toggle").getByRole("button", { name: "Light" }).click();
+    // COREPRODUC-777: Agents points an agent at the daemon's /mcp; claude.ai cannot reach it.
+    await nav.getByRole("button", { name: "Agents" }).click();
     const card = page.getByTestId("agent-connect");
     await expect(card.locator('[data-agent="Claude Code"] pre')).toHaveText("claude mcp add --transport http vinci http://127.0.0.1:4310/mcp");
     await expect(card.locator('[data-agent="claude.ai"]')).toHaveCount(0);

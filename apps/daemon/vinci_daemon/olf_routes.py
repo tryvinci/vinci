@@ -47,7 +47,7 @@ def _load_olf() -> None:
     global render_cue, cut_view, use_approved, set_clip, set_select, set_take, explain, keep_take
     global export, pack, unpack, EXTS, read, c2pa_available, record_parked_runs, render, run_one
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
-    global preview, split_with_model
+    global preview, split_with_model, hide_note, read_notes
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
@@ -83,6 +83,8 @@ def _load_olf() -> None:
     from vinci_olf.edit import set_clip, set_select, set_take
     from vinci_olf.explain import explain, keep_take
     from vinci_olf.export import export
+    from vinci_olf.marks import hide as hide_note
+    from vinci_olf.marks import notes as read_notes
     from vinci_olf.package import pack, unpack
     from vinci_olf.project import EXTS, read
     from vinci_olf.provenance import available as c2pa_available
@@ -157,6 +159,14 @@ class TakeBody(BaseModel):
     take: str
     status: str | None = None
     notes: str | None = None
+
+
+class NoteBody(BaseModel):
+    """Hide or show the marks of one agent note."""
+
+    path: str
+    note: str
+    hidden: bool
 
 
 class SelectBody(BaseModel):
@@ -856,6 +866,23 @@ def review_take(body: TakeBody) -> dict[str, Any]:
     with _project_lock(body.path):
         p = _project(body.path)
         return _olf(lambda: set_take(p, body.take, status=body.status, notes=body.notes))
+
+
+@router.get("/marks")
+def agent_notes(request: Request, path: str) -> dict[str, Any]:
+    """The agent notes of a show (``vinci.olf_annotate``), oldest first.
+
+    The review view asks every few seconds, so this reads one small file and never the show.
+    """
+    home = request.app.state.engine.config.home
+    return {"notes": _olf(lambda: read_notes(home, path))}
+
+
+@router.patch("/marks")
+def hide_marks(request: Request, body: NoteBody) -> dict[str, Any]:
+    """Hide or show the marks of one note (``vinci_olf.marks.hide``)."""
+    home = request.app.state.engine.config.home
+    return _olf(lambda: hide_note(home, body.path, body.note, body.hidden))
 
 
 @router.patch("/select")

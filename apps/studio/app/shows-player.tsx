@@ -1,0 +1,502 @@
+"use client";
+
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  NUDGE,
+  type OlfClip,
+  type OlfCueRow,
+  type OlfCut,
+  type OlfShow,
+  clipAt,
+  clipLabel,
+  clockText,
+  cueAt,
+  dialogueLabel,
+  fadeAt,
+  fileUrl,
+  takeName,
+  timelineTicks,
+  upcomingVideos,
+} from "../lib/shows";
+
+/**
+ * The one viewer of Shows (COREPRODUC-850): the Cut editor and the director view play a cut, and a
+ * shot plays as a cut of one clip (`takeCut`). Playback runs in the browser over the take files (a
+ * clock that walks the clips), so nothing renders. Each clip keeps its trims and fade; a clip plays
+ * its take's own sound, or (`audio: separate`) the shot's chosen dialogue take from the start of the
+ * clip, as the export does. Music and SFX cues play at their volume, subtitles follow `cueAt`.
+ */
+
+/** The playhead: its time, play or pause, and whether a clip on screen still loads (the clock waits). */
+export type Clock = {
+  time: number;
+  setTime: (at: number | ((at: number) => number)) => void;
+  playing: boolean;
+  setPlaying: (on: boolean) => void;
+  loading: boolean;
+  stage: RefObject<HTMLDivElement | null>;
+};
+
+/**
+ * The clock of a viewer: advance while playing; stop at the end of the cut. It waits while a clip on
+ * screen loads or seeks, so the picture and the playhead stay together (COREPRODUC-680).
+ *
+ * Args:
+ *   duration: The length of the cut in seconds.
+ */
+export function useClock(duration: number): Clock {
+  const [time, setTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!playing || !duration) return;
+    let frame = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const step = (now - last) / 1000;
+      last = now;
+      const held = [...(stage.current?.querySelectorAll<HTMLVideoElement>("video.olf-cut-layer") || [])].some(stalled);
+      setLoading(held);
+      if (!held) setTime((at) => Math.min(at + step, duration));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, duration]);
+  useEffect(() => {
+    if (playing && time >= duration) setPlaying(false);
+  }, [playing, time, duration]);
+  return { time, setTime, playing, setPlaying, loading, stage };
+}
+
+/** Keys of the viewer stay off form fields, buttons, menus and dialogs: those keep their own keys. */
+export function ownKeys(event: KeyboardEvent): boolean {
+  const target = event.target as HTMLElement;
+  return !target.closest("input, textarea, select, button, a, [contenteditable], [role=dialog], [role=menu]");
+}
+
+/** Play from the start again after the last frame, as a press of play does. */
+function toggle(clock: Clock, duration: number) {
+  if (!clock.playing && clock.time >= duration) clock.setTime(0);
+  clock.setPlaying(!clock.playing);
+}
+
+/**
+ * The viewer: the picture (and on the Cut editor its 9:16 crop), one transport row, then the time
+ * ruler, the video track and the sound tracks. `Space` plays and pauses; `←` `→` move one frame
+ * (`Shift`: one second) while the viewer has the focus, never in a field or on a button. A press on
+ * the ruler, or a drag on the video track, scrubs (mouse, touch and pen).
+ *
+ * Args:
+ *   clock: From `useClock(cut.duration)`, so the page around it can read the playhead.
+ *   selected: The clip the Cut editor edits; a click on a clip selects it.
+ *   tall: Also draw the 9:16 crop (the Cut editor).
+ *   actions: More buttons at the end of the transport row.
+ *   between: A row between the transport and the timeline (the director view's take strip).
+ *   recover: A way out for a stale, missing or failed clip (the director view opens the shot).
+ *   over: Drawn over the picture, for the take and its second under the playhead (agent marks).
+ */
+export function Player({
+  show,
+  cut,
+  clock,
+  subtitles = true,
+  selected,
+  onSelect,
+  tall = false,
+  actions,
+  between,
+  recover,
+  over,
+  label,
+}: {
+  show: OlfShow;
+  cut: OlfCut;
+  clock: Clock;
+  subtitles?: boolean;
+  selected?: number;
+  onSelect?: (index: number) => void;
+  tall?: boolean;
+  actions?: ReactNode;
+  between?: ReactNode;
+  recover?: { label: string; run: (clip: OlfClip) => void };
+  over?: (take: string, offset: number) => ReactNode;
+  /** The viewer's name for assistive technology (`Viewer · Shot 03`). */
+  label?: string;
+}) {
+  const { time, setTime, playing, loading } = clock;
+  const duration = cut.duration;
+  // At the end the picture stays on the last frame of the cut (the take's file can go on after its Out).
+  const at = clipAt(cut, Math.min(time, Math.max(duration - 0.001, 0)));
+  const fade = fadeAt(cut, time); // the previews draw it as the export does
+  const cue = subtitles ? cueAt(cut, time) : "";
+  const rolling = playing && !loading; // while a clip loads, every layer waits with the clock
+  const pct = (seconds: number) => `${(seconds / (duration || 1)) * 100}%`;
+  const frame = 1 / (cut.format.fps || 24);
+  /** Seek to the pointer's place on a track (`track`: the ruler or the video lane). */
+  const seek = (event: MouseEvent, track = event.currentTarget as HTMLElement) => {
+    const box = track.getBoundingClientRect();
+    setTime(Math.min(Math.max(((event.clientX - box.left) / box.width) * duration, 0), duration));
+  };
+  // Scrub (COREPRODUC-850): the ruler seeks from the press; the video track only after a 4 px drag, so a
+  // tap on a clip keeps the clip's own click. `from` is the press's x, or -1 once the drag owns the pointer.
+  const scrub = useRef<number | null>(null);
+  const pic = useRef<HTMLDivElement>(null);
+  const press = (now: boolean) => (event: PointerEvent<HTMLDivElement>) => {
+    scrub.current = now ? -1 : event.clientX;
+    pic.current?.focus({ preventScroll: true }); // the keys (← → Space) go on working after a scrub
+    if (!now) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    seek(event);
+  };
+  const release = () => {
+    scrub.current = null;
+  };
+  const drag = (event: PointerEvent<HTMLDivElement>) => {
+    const from = scrub.current;
+    // No button down: the press ended outside the track (review round 2 of #894: the playhead then followed the mouse).
+    if (from !== null && !event.buttons) return release();
+    if (from === null || (from >= 0 && Math.abs(event.clientX - from) < 4)) return;
+    if (from >= 0) event.currentTarget.setPointerCapture(event.pointerId);
+    scrub.current = -1;
+    seek(event);
+  };
+  // The track handlers: a mouse press keeps the focus on the picture (a press on a track would blur it).
+  const track = (now: boolean) => ({
+    onPointerDown: press(now),
+    onPointerMove: drag,
+    onPointerUp: release,
+    onPointerCancel: release,
+    // Only the track's own capture: a clip's implicit touch capture ends on the first move (review round 3 of #894).
+    onLostPointerCapture: (event: PointerEvent<HTMLDivElement>) => event.target === event.currentTarget && release(),
+    onMouseDown: (event: MouseEvent) => event.preventDefault(),
+  });
+  // The ruler's width, so a tick that would touch the end label drops (`timelineTicks`).
+  const ruler = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState(Infinity);
+  useEffect(() => {
+    const node = ruler.current;
+    if (!node || typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(() => setRoom(node.clientWidth || Infinity));
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, []);
+  const step = (seconds: number) => {
+    clock.setPlaying(false);
+    setTime((now) => Math.min(Math.max(now + seconds, 0), duration));
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!ownKeys(event)) return;
+    if (event.key === " ") toggle(clock, duration);
+    else if (event.key === "ArrowLeft" || event.key === "ArrowRight") step((event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : frame));
+    else if (event.key === "Home") setTime(0);
+    else if (event.key === "End") setTime(duration);
+    else return;
+    event.preventDefault();
+    event.stopPropagation(); // the grid around the viewer must not move its focus too
+  };
+  const here = at?.clip;
+  return (
+    <div className="olf-player" onKeyDown={onKey} data-testid="player">
+      <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} ref={clock.stage}>
+        {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses. */}
+        <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1" onClick={() => toggle(clock, duration)} data-testid="player-picture">
+          <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound className="olf-cut-wide" testId="cut-preview" />
+          {over && at && !(fade && playing) && !at.clip.missing ? over(at.clip.take, at.offset) : null}
+          {recover && here && (here.stale || here.missing) ? (
+            <span className="olf-player-flag" data-testid="player-flag">
+              <span className={`olf-pill${here.missing ? " status-rejected" : " is-stale"}`}>{here.missing ? "missing media" : "stale"}</span>
+              <button type="button" className="olf-chip-btn" onClick={(event) => (event.stopPropagation(), recover.run(here))} data-testid="player-recover">
+                {recover.label}
+              </button>
+            </span>
+          ) : null}
+        </div>
+        {tall ? <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} className="olf-cut-tall" testId="cut-preview-tall" /> : null}
+        <DialogueSound show={show} at={at} playing={rolling} />
+        {cut.audio.map((row) => (
+          <CueSound key={row.take} show={show} row={row} time={time} playing={rolling} />
+        ))}
+        {/* The next clips load before the playhead reaches them; their clip then plays at once. */}
+        {upcomingVideos(cut, time).map((file) => (
+          <video key={file} src={fileUrl(show.path, file)} preload="auto" muted hidden aria-hidden data-testid="cut-preload" />
+        ))}
+      </div>
+      <div className="olf-cut-transport">
+        <button type="button" className="olf-play" aria-label={playing ? "Pause" : "Play"} onClick={() => toggle(clock, duration)} data-testid="cut-play">
+          {playing ? "❚❚" : "▶"}
+        </button>
+        {/* Visible frame steps: the same as ← → for touch and pointer (COREPRODUC-850). */}
+        <button type="button" className="olf-x olf-frame-step" aria-label="Previous frame (−1f)" onClick={() => step(-frame)} data-testid="player-back">
+          −1f
+        </button>
+        <button type="button" className="olf-x olf-frame-step" aria-label="Next frame (+1f)" onClick={() => step(frame)} data-testid="player-forward">
+          +1f
+        </button>
+        <code data-testid="cut-time" data-time={time.toFixed(3)}>
+          {clockText(time)} / {clockText(duration)}
+        </code>
+        {/* Paused, the frame number shows each frame step (the clock only counts tenths); the end is the last frame. */}
+        {playing ? null : (
+          <code className="muted olf-small-text olf-frame-no" data-testid="cut-frame">
+            frame {Math.min(Math.floor(time / frame + 1e-6), Math.max(Math.round(duration / frame) - 1, 0)) + 1}
+          </code>
+        )}
+        {playing && loading ? (
+          <span className="muted olf-small-text" data-testid="cut-loading">
+            Loading the clip…
+          </span>
+        ) : null}
+        <span className="olf-grow" />
+        {actions}
+      </div>
+      {between}
+      <div className="olf-timeline" data-testid="cut-timeline">
+        <span className="olf-track-label" />
+        <div className="olf-ruler" ref={ruler} {...track(true)} data-testid="cut-ruler">
+          {timelineTicks(duration, room).map((mark) => (
+            <span key={mark} style={{ left: pct(mark) }}>
+              {clockText(mark).replace(/\.0$/, "")}
+            </span>
+          ))}
+        </div>
+        <span className="olf-track-label">Video</span>
+        <div className="olf-lane olf-lane-video" onClick={seek} {...track(false)}>
+          {cut.clips.map((clip) => {
+            const words = clipLabel(clip);
+            const on = selected === undefined ? clip === here : clip.index === selected;
+            return (
+              <button
+                key={clip.index}
+                type="button"
+                className={`olf-clip${on ? " on" : ""}${clip.stale ? " is-stale" : ""}${clip.missing ? " is-missing" : ""}`}
+                style={{ left: pct(clip.start), width: pct(clip.length) }}
+                title={`${clip.take} · ${clip.length.toFixed(1)} s`}
+                aria-label={`${words.shot} · ${words.take}, at ${clockText(clip.start)}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  // The review viewer (no clip to select) seeks inside the clip on screen; else a clip opens at its start.
+                  if (!onSelect && clip === here) return seek(event, event.currentTarget.parentElement || undefined);
+                  onSelect?.(clip.index);
+                  setTime(clip.start);
+                }}
+                data-testid="cut-clip"
+                data-shot={clip.shot}
+              >
+                <code>{words.shot}</code>
+                <span>{words.take}</span>
+              </button>
+            );
+          })}
+        </div>
+        <span className="olf-track-label">Dialogue</span>
+        <div className="olf-lane">
+          {/* A separate dialogue take starts with its clip; its block is as long as the speech. */}
+          {cut.clips
+            .filter((clip) => clip.audio === "separate")
+            .map((clip) => (
+              <span
+                key={clip.index}
+                className={`olf-cue-block${clip.dialogue_take?.file ? "" : " is-missing"}${clip.dialogue_take?.stale ? " is-stale" : ""}`}
+                style={{ left: pct(clip.start), width: pct(Math.min(clip.dialogue_take?.length || clip.length, clip.length)) }}
+                title={clip.dialogue_take ? `${clip.dialogue_take.take} · ${clip.dialogue_take.length.toFixed(1)} s` : ""}
+                data-testid="cut-dialogue"
+              >
+                {dialogueLabel(show, clip)}
+              </span>
+            ))}
+          {cut.clips.some((clip) => clip.audio === "separate") ? null : (
+            // The Cut editor (it selects clips) says where to choose it; the review viewer cannot.
+            <span className="olf-lane-note">{onSelect ? "No separate dialogue in this cut. Choose it for a clip under Audio." : "No separate dialogue"}</span>
+          )}
+        </div>
+        <span className="olf-track-label">Music · SFX</span>
+        <div className="olf-lane">
+          {cut.audio.length ? (
+            cut.audio.map((row) => (
+              <span
+                key={row.take}
+                className={`olf-cue-block is-music${row.missing ? " is-missing" : ""}${row.stale ? " is-stale" : ""}`}
+                style={{ left: pct(row.start), width: pct(Math.min(row.length || 1, Math.max(duration - row.start, 0.5))) }}
+                title={`${row.take} · ${row.length.toFixed(1)} s from ${clockText(row.start)} · volume ${row.volume}${row.duck ? " · ducked under dialogue" : ""}`}
+                data-testid="cut-cue"
+              >
+                {row.label} · {takeName(row.take)} · vol {row.volume}
+                {row.duck ? " · ducked" : ""}
+                {row.stale ? " · stale" : ""}
+              </span>
+            ))
+          ) : (
+            <span className="olf-lane-note">No music cues yet</span>
+          )}
+        </div>
+        <div className="olf-playhead-lane" aria-hidden>
+          <span className="olf-playhead" style={{ left: pct(time) }} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The separate dialogue of the clip under the playhead, on the clock: it starts with its clip
+ * (as in the export) and stops at its end.
+ */
+function DialogueSound({ show, at, playing }: { show: OlfShow; at: { clip: OlfClip; offset: number } | null; playing: boolean }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  const take = at?.clip.audio === "separate" ? at.clip.dialogue_take : null;
+  useEffect(() => {
+    const audio = ref.current;
+    if (!audio || !at || !take) return;
+    const offset = at.offset - at.clip.in; // seconds since the clip started
+    const live = playing && offset < take.length;
+    if (Math.abs(audio.currentTime - offset) > 0.3 && offset < take.length) audio.currentTime = offset;
+    if (live && audio.paused) void audio.play().catch(() => undefined);
+    if (!live && !audio.paused) audio.pause();
+  });
+  return take?.file ? (
+    <audio key={take.take} ref={ref} src={fileUrl(show.path, take.file)} preload="auto" data-testid="cut-dialogue-audio" />
+  ) : null;
+}
+
+/** A music or SFX cue on the clock: it plays from its start for its length, at its volume. */
+function CueSound({ show, row, time, playing }: { show: OlfShow; row: OlfCueRow; time: number; playing: boolean }) {
+  const ref = useRef<HTMLAudioElement>(null);
+  useEffect(() => {
+    const audio = ref.current;
+    if (!audio) return;
+    const offset = time - row.start;
+    const live = playing && offset >= 0 && offset < row.length;
+    audio.volume = Math.min(Math.max(row.volume, 0), 1); // the browser caps volume at 1
+    if (live && Math.abs(audio.currentTime - offset) > 0.3) audio.currentTime = offset;
+    if (live && audio.paused) void audio.play().catch(() => undefined);
+    if (!live && !audio.paused) audio.pause();
+  });
+  return row.file ? <audio ref={ref} src={fileUrl(show.path, row.file)} preload="auto" data-testid="cut-cue-audio" /> : null;
+}
+
+type At = { clip: OlfClip; offset: number };
+
+/** A video on screen that cannot play on yet (loading or seeking). A failed or ended one does not hold the clock. */
+function stalled(video: HTMLVideoElement): boolean {
+  return !video.error && !video.ended && (video.seeking || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
+}
+
+/**
+ * Seek a layer to its second in the take when it drifted, never past the end of its file: a clip's
+ * Out can be longer than the file, and a seek past the end would repeat (CodeRabbit on #660).
+ *
+ * Bug fixed (first occurrence, 2026-12-22 build of the agent marks, 0 user reports, COREPRODUC-886): a
+ * paused viewer also allowed 0.3 s of drift, so a frame step or a short scrub moved the playhead and
+ * not the picture. Also, Chromium cuts a seek to whole microseconds, so a seek to the start of a frame
+ * showed the frame before it (40 % of the paused positions): `NUDGE` goes just past that start.
+ */
+function follow(video: HTMLVideoElement, offset: number, still: boolean) {
+  const target = Math.min(offset + NUDGE, video.duration || Infinity);
+  if (Math.abs(video.currentTime - target) > (still ? NUDGE / 2 : 0.3)) video.currentTime = target;
+}
+
+/**
+ * One preview: the clip under the playhead (video, or a keyframe still) with the subtitle line.
+ * In a fade, the clip that fades in covers the clip before it, more each frame (as in export).
+ */
+function Preview({
+  show,
+  at,
+  fade,
+  playing,
+  still,
+  cue,
+  sound = false,
+  className,
+  testId,
+}: {
+  show: OlfShow;
+  at: At | null;
+  fade: { from: At; to: At; mix: number } | null;
+  playing: boolean;
+  /** Paused by the person (not a clip that loads): the picture is the exact frame. */
+  still: boolean;
+  cue: string;
+  /** Play the take's own sound (only when the clip does not play separate dialogue). */
+  sound?: boolean;
+  className: string;
+  testId: string;
+}) {
+  return (
+    <div className={className} data-testid={testId} data-fade={fade ? fade.mix.toFixed(2) : undefined}>
+      {fade ? (
+        <>
+          <Layer show={show} at={fade.from} playing={playing} still={still} sound={false} />
+          <Layer show={show} at={fade.to} playing={playing} still={still} sound={sound} opacity={fade.mix} />
+        </>
+      ) : (
+        <Layer show={show} at={at} playing={playing} still={still} sound={sound} />
+      )}
+      {cue ? <span className="olf-cue">{cue}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * One clip in a preview, kept on the clock: seek when it drifts, play and pause with the transport.
+ * A file that fails to load says so and offers Try again (it loads the file once more). A file the
+ * engine reports missing is never asked for: the placeholder says so, and the flag offers the way out.
+ */
+function Layer({ show, at, playing, still, sound, opacity }: { show: OlfShow; at: At | null; playing: boolean; still: boolean; sound: boolean; opacity?: number }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState(""); // the file that did not load
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !at) return;
+    // Seek once the file's index is in (onLoadedMetadata seeks first), and not over a running seek.
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA && !video.seeking) follow(video, at.offset, still);
+    // An ended file (shorter than its clip) keeps its last frame: play() started it again from its first one.
+    if (playing && video.paused && !video.ended) void video.play().catch(() => undefined);
+    if (!playing && !video.paused) video.pause();
+  });
+  const clip = at?.clip;
+  const style = opacity === undefined ? undefined : { opacity };
+  if (clip?.missing) return <span className="olf-cut-ph" data-testid="player-missing">No file for {takeName(clip.take)}</span>;
+  if (clip?.file && failed === clip.file) {
+    return (
+      <span className="olf-cut-ph" data-testid="player-failed">
+        <span>Could not load {takeName(clip.take)}</span>
+        <button type="button" className="olf-chip-btn" onClick={(event) => (event.stopPropagation(), setFailed(""), setTries((n) => n + 1))} data-testid="player-retry">
+          Try again
+        </button>
+      </span>
+    );
+  }
+  const onError = () => {
+    if (!clip?.file) return;
+    console.warn("[shows] a clip did not load", { take: clip.take, file: clip.file });
+    setFailed(clip.file);
+  };
+  if (clip?.file && clip.kind === "video") {
+    return (
+      <video
+        key={`${clip.take}:${tries}`}
+        ref={ref}
+        className="olf-cut-layer"
+        style={style}
+        src={fileUrl(show.path, clip.file)}
+        muted={!sound || clip.audio === "separate"}
+        playsInline
+        preload="auto"
+        onError={onError}
+        onLoadedMetadata={(event) => {
+          event.currentTarget.currentTime = (at?.offset || 0) + NUDGE;
+        }}
+        onSeeked={(event) => {
+          // The playhead moved while the seek ran (a click on the timeline): go there now.
+          if (at) follow(event.currentTarget, at.offset, still);
+        }}
+      />
+    );
+  }
+  if (clip?.file) return <img key={tries} className="olf-cut-layer" style={style} src={fileUrl(show.path, clip.file)} alt="" onError={onError} />;
+  return <span className="olf-cut-ph">{clip ? `No file for ${clip.take}` : "No clip"}</span>;
+}

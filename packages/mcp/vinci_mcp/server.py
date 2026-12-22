@@ -7,6 +7,7 @@ One difference: ``max_cost`` here is USD; the hosted server takes ``max_credits`
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -29,6 +30,12 @@ INSTRUCTIONS = (
     "waits for their approval: the tool result gives the price and the Studio link to "
     "show them. You cannot approve spend yourself."
 )
+if olf_tools.NAMES:
+    INSTRUCTIONS += (
+        " In a show (a movie project folder), look at a take with vinci.olf_frame, and point at a "
+        "place in its picture with vinci.olf_annotate: when the person asks, and on your own when "
+        "a take you rendered has a fault that the director must see."
+    )
 
 TOOL_NAMES = (
     "vinci.models_list",
@@ -425,11 +432,17 @@ def _tools_call(
         log.exception("mcp_tool_failed tool=%s", name)
         text = f"Vinci could not run {name}: {type(exc).__name__}: {exc}. See the daemon log."
         return _tool_text(rpc_id, [text], error=True)
+    image = result.pop("image", None) if name in olf_tools.NAMES else None  # JPEG bytes
     texts = [json.dumps(result, default=str)]
     if hint := _next_step(result):
         log.info("mcp_run_awaiting_approval tool=%s run_id=%s", name, result.get("id"))
         texts.append(hint)  # content[0] stays the JSON: the journal rewrites only that block
-    return _tool_text(rpc_id, texts)
+    reply = _tool_text(rpc_id, texts)
+    if image:  # after the text: content[0] stays the JSON
+        data = base64.b64encode(image).decode()
+        block = {"type": "image", "data": data, "mimeType": "image/jpeg"}
+        reply["result"]["content"].append(block)
+    return reply
 
 
 def _tool_text(rpc_id: Any, texts: list[str], *, error: bool = False) -> dict[str, Any]:

@@ -28,6 +28,8 @@ export function VinciLogo({
       <span className="vinci-logo" data-testid="vinci-logo">
         <img className="vinci-logo-mark" src={`${BASE}/brand/mark.png`} alt="Vinci" width={28} height={28} />
         <img className="vinci-logo-word" src={`${BASE}/brand/lockup-dark.png`} alt="Vinci" width={86} height={28} />
+        {/* Dark-ink wordmark for Paper; brand.css shows one of the two by theme. */}
+        <img className="vinci-logo-word vinci-logo-word-paper" src={`${BASE}/brand/lockup-light.png`} alt="Vinci" width={86} height={28} />
       </span>
     );
   if (!home) return logo;

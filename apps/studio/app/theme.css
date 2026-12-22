@@ -1,16 +1,28 @@
-/* Vinci Studio tokens: flat glass, two themes (UI jam, 2026-11).
+/* Vinci Studio tokens: liquid glass, two themes (2026-12-20).
+   Owner decision, 2026-12-20: "The studio's UI would have to be updated to match the liquid glass
+   asthetic of shows." Studio uses the Shows material everywhere (director prototype v35). This
+   replaces the 2026-11 "flat glass" rule.
    "Paper" (light) is the default. "Graphite" (dark) is html[data-theme="graphite"], set by the rail's
    theme switch (app/ui/theme-toggle.tsx) and restored before paint by the script in layout.tsx.
    Brand sources from apps/vinci-landing (tryvinci.com): cyan #21dad2, peach #f0dec6, paper #f7f4ee.
    Rules:
-   - Warm neutrals, never pure black or white, so photos and video sit naturally.
-   - The primary button is the same bright teal in both themes (--btn). --teal is the teal for
-     marks, selection and teal text: a deeper step on Paper so it passes contrast on white.
-   - Peach/brown (--money) only for money: prices, spend, credits.
-   - Glass is one translucent tone + blur + one hairline, and only on surfaces that float over work.
+   - One glass material for each control, panel, menu and notice: a tint (--tint, default --glass),
+     a sheen (--glass-sheen), a lit rim (--glass-rim, top edge brightest), inset light (--glass-inset)
+     and one drop shadow (--glass-drop). A surface changes only its tint and its drop. Buttons, tabs
+     and switches are pills.
+   - Real blur (--glass-blur) only on surfaces over changing content: menus, popovers, modals, the
+     prompt and canvas bars, buttons over media. Glass on the static backdrop (buttons, tabs, docked
+     panels, text cards, canvas nodes) is the same material without backdrop-filter.
+   - A glass surface that holds menus or fixed children puts its blur on ::before (brand.css), so it
+     does not become their containing block. Glass inside glass has no blur and no drop.
+   - Picture cards have no fill: only the picture has a hairline outline.
+   - The primary button is the teal CTA with dark ink in both themes (--btn). --teal marks focus,
+     selection, hover text and links: ice on Graphite, a deeper teal on Paper for contrast.
+   - Peach/brown (--money) only for money. Sun (--stale) means "needs review" or out of date.
+   - Text on glass that can sit over media uses --glass-strong (AA over a white or black photo).
    - --on is the channel for overlays on the page (hover tints, hairlines, wires): ink on Paper,
      white on Graphite. Text and scrims that sit on photos or video stay white/black.
-   - Radius by role: chip 8, control 10, card 12, float 16, prompt 20.
+   - Radius by role: chip 8, control 10, card and menu 12, float and prompt 18; buttons and tabs pill.
    Page CSS uses the variable names below; change values here, not hex in page files. */
 
 :root {
@@ -20,9 +32,9 @@
   --vinci-paper: #f7f4ee;
 
   /* Theme-independent. */
-  --btn: #3cc9c1;
-  --btn-hover: #4fd3cb;
-  --btn-ink: #04201e;
+  --btn: rgb(52 203 195 / 0.92);
+  --btn-hover: rgb(126 224 218 / 0.95);
+  --btn-ink: #0c0e12;
   --peach: var(--vinci-peach);
   --font-ui: var(--font-inter), "Inter", -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-ui);
@@ -30,54 +42,81 @@
   --r-chip: 8px;
   --r-control: 10px;
   --r-card: 12px;
-  --r-float: 16px;
-  --r-prompt: 20px;
+  --r-float: 18px;
+  --r-prompt: 18px;
   --radius-lg: var(--r-float);
   --radius-md: var(--r-card);
   --pill: 9999px;
-  --glass-blur: blur(20px) saturate(135%);
+  --ease-ui: 0.17s ease;
+  --spring: 0.3s cubic-bezier(0.3, 1.6, 0.5, 1);
+  --viewer: #07080a; /* media viewer and lightbox backdrop, both themes (photos sit on black) */
+  --on-media-scrim: rgb(12 14 18 / 0.84); /* chips over pictures, both themes */
+  --pin: rgb(33 39 42 / 0.92);
 
-  /* Paper (default). */
+  /* Paper (default): the same material, frosted light. */
   --on: 26 25 23;
-  --bg: #f4f3f0;
+  --bg: #f2f1ee;
+  --backdrop: linear-gradient(155deg, #f6f5f2 0%, #f0efeb 55%, #f4f3f0);
   --panel: #faf9f7;
-  --raised: #ffffff;
-  --raised-2: #ffffff;
-  --thumb-shadow: 0 1px 2px rgb(26 25 23 / 0.1);
-  --rail: #f0efeb;
-  --board: #f4f3f0;
+  --raised: #fff;
+  --raised-2: rgb(255 255 255 / 0.92);
+  --thumb-shadow: inset 0 1px #fff, 0 1px 3px rgb(26 25 23 / 0.12);
+  --rail: transparent;
+  --board: #f2f1ee;
   --media: #e8e7e3;
   --line: rgb(26 25 23 / 0.08);
-  --line-2: rgb(26 25 23 / 0.14);
+  --line-2: rgb(26 25 23 / 0.16);
+  --field-line: rgb(26 25 23 / 0.14);
+  --ink-strong: #0f0e0d;
   --ink: #1a1917;
-  --dim: #5d5b56;
-  --mute: #716f69;
-  --teal: #0e8a83;
-  --teal-text: #0d7f79;
-  --teal-soft: rgb(13 127 121 / 0.1);
+  --dim: #57554f;
+  --mute: #67655f;
+  --teal: #0b6f6a;
+  --teal-text: #0b6f6a;
+  --teal-soft: rgb(11 111 106 / 0.1);
   --btn-off: rgb(26 25 23 / 0.06);
   --btn-off-ink: #9a9892;
   --money: #80603a;
-  --focus: rgb(13 127 121 / 0.35);
-  --ok: #2f8a5e;
-  --danger: #b5483c;
-  --stale: #9a6a1f;
-  --stale-soft: rgb(154 106 31 / 0.1);
-  --stale-line: rgb(154 106 31 / 0.4);
-  --status-candidate: #4f66a3;
-  --hover: rgb(26 25 23 / 0.04);
-  --wash: rgb(26 25 23 / 0.04);
+  --focus: #0b6f6a;
+  --focus-halo: #fff;
+  --ok: #25724d;
+  --danger: #a8402f;
+  --note: #7b4fa8;
+  --stale: #8a5d14;
+  --stale-soft: rgb(138 93 20 / 0.1);
+  --stale-line: rgb(138 93 20 / 0.4);
+  --status-candidate: #485e9a;
+  --hover: rgb(26 25 23 / 0.05);
+  --wash: var(--hover);
   --chip: rgb(26 25 23 / 0.05);
-  --bar: rgb(26 25 23 / 0.04);
-  --field: rgb(255 255 255 / 0.7);
-  --selected: rgb(26 25 23 / 0.06);
-  --glass: rgb(255 255 255 / 0.76);
-  --glass-strong: rgb(255 255 255 / 0.9);
-  --glass-line: rgb(26 25 23 / 0.08);
-  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.6);
-  --glass-fallback: #ffffff;
+  --field: rgb(255 255 255 / 0.6);
+  --selected: rgb(26 25 23 / 0.07);
+  --glass: #ffffff9e;
+  --glass-hover: #ffffffcc;
+  --glass-panel: #ffffffb8;
+  --glass-callout: #ffffffa8;
+  --glass-callout-hover: var(--glass-hover);
+  --glass-strong: #fbfaf8f2; /* .95: dim and mute pass AA over a black photo */
+  --glass-modal: #fbfaf8f2;
+  --glass-toast: #fbfaf8eb;
+  --glass-node: #fffffff2;
+  --glass-track: rgb(26 25 23 / 0.06); /* switch track (.views, .space-switch) */
+  --glass-tab: var(--glass); /* chip tabs on the page */
+  --glass-sheen: linear-gradient(172deg, #ffffffb3, #ffffff4d 28%, #fff0 55%, #ffffff33);
+  --glass-rim: #ffffffe6 rgb(26 25 23 / 0.1) rgb(26 25 23 / 0.18) rgb(26 25 23 / 0.08);
+  --glass-inset: inset 0 1px 1px #fffffff2, inset 0 -1px 1px rgb(26 25 23 / 0.06), inset 0 0 1.4em rgb(255 255 255 / 0.35);
+  --glass-drop: 0 0.5em 1.7em rgb(38 34 28 / 0.14);
+  --glass-drop-menu: var(--glass-drop);
+  --glass-drop-modal: 0 10px 52px rgb(38 34 28 / 0.22);
+  --glass-blur: blur(16px) saturate(1.5) brightness(1.04);
+  --glass-line: rgb(26 25 23 / 0.1);
+  --glass-highlight: var(--glass-inset);
+  --glass-fallback: #fbfaf8;
+  --glass-shadow: var(--glass-inset), var(--glass-drop);
+  --scrim: rgb(236 234 229 / 0.62);
+  --scrim-strong: rgb(236 234 229 / 0.82);
+  --still-line: rgb(26 25 23 / 0.1);
   --card-shadow: none;
-  --glass-shadow: 0 10px 30px -14px rgb(26 25 23 / 0.18);
   --kind-image: #4f66a3;
   --kind-video: #a3634f;
   --kind-audio: #7f63a3;
@@ -85,47 +124,70 @@
   color-scheme: light;
 }
 
-/* Graphite (dark). */
+/* Graphite (dark). These values reproduce Shows. */
 :root[data-theme="graphite"] {
   --on: 255 255 255;
-  --bg: #0f1011;
-  --panel: #161718;
-  --raised: #1d1e20;
-  --raised-2: #25262a;
-  --thumb-shadow: none;
-  --rail: #121314;
-  --board: #0f1011;
-  --media: #0a0a0b;
-  --line: rgb(255 255 255 / 0.07);
-  --line-2: rgb(255 255 255 / 0.12);
-  --ink: #ecebe8;
-  --dim: #a3a29d;
-  --mute: #85847f;
-  --teal: #3cc9c1;
-  --teal-text: #5ad6ce;
-  --teal-soft: rgb(60 201 193 / 0.12);
-  --btn-off: rgb(255 255 255 / 0.06);
-  --btn-off-ink: #6f6e6a;
+  --bg: #0f1216;
+  --backdrop: linear-gradient(155deg, #111318 0%, #0a0c10 55%, #101317);
+  --panel: #13161a;
+  --raised: #1b1e22;
+  --raised-2: rgb(255 255 255 / 0.12);
+  --thumb-shadow: inset 0 1px #ffffff24, 0 1px 4px #0004; /* Shows segment "on" */
+  --rail: transparent;
+  --board: #0f1216;
+  --media: #07080a;
+  --line: rgb(228 232 236 / 0.08);
+  --line-2: rgb(227 231 234 / 0.2);
+  --field-line: rgb(223 229 233 / 0.21);
+  --ink-strong: #fff;
+  --ink: #f8fbff;
+  --dim: #cbced0;
+  --mute: #b7bbbf;
+  --teal: #9af7f4;
+  --teal-text: #9af7f4;
+  --teal-soft: rgb(145 249 246 / 0.14);
+  --btn-off: rgb(255 255 255 / 0.05);
+  --btn-off-ink: #8d9195;
   --money: #e6cfae;
-  --focus: rgb(60 201 193 / 0.45);
-  --ok: #6fbf98;
-  --danger: #e07a6f;
-  --stale: #d8a45c;
-  --stale-soft: rgb(216 164 92 / 0.12);
-  --stale-line: rgb(216 164 92 / 0.45);
+  --focus: #9af7f4;
+  --focus-halo: #0f1216;
+  --ok: #9aead4;
+  --danger: #ff9d94;
+  --note: #e1bcff;
+  --stale: #ffcf80;
+  --stale-soft: rgb(255 207 128 / 0.1);
+  --stale-line: rgb(255 207 128 / 0.45);
   --status-candidate: #8fa9d9;
-  --hover: rgb(255 255 255 / 0.05);
-  --wash: rgb(255 255 255 / 0.05);
-  --chip: rgb(255 255 255 / 0.06);
-  --bar: rgb(255 255 255 / 0.05);
-  --field: rgb(255 255 255 / 0.04);
-  --selected: rgb(255 255 255 / 0.08);
-  --glass: rgb(24 25 27 / 0.72);
-  --glass-strong: rgb(24 25 27 / 0.86);
-  --glass-line: rgb(255 255 255 / 0.08);
-  --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 0.04);
-  --glass-fallback: #18191b;
-  --glass-shadow: var(--glass-highlight), 0 10px 30px -12px rgb(0 0 0 / 0.5);
+  --hover: rgb(217 225 230 / 0.11);
+  --wash: var(--hover);
+  --chip: rgb(213 219 226 / 0.07);
+  --field: rgb(255 255 255 / 0.05);
+  --selected: rgb(255 255 255 / 0.12);
+  --glass: #171a1d73;
+  --glass-hover: #3a3f4499;
+  --glass-panel: #171a1d99;
+  --glass-callout: #191c1f99;
+  --glass-callout-hover: #22262ac2;
+  --glass-strong: #191d20eb; /* .92: Shows uses .70; dim text then fails AA over a white photo */
+  --glass-modal: #14171aeb;
+  --glass-toast: #0f1114c7;
+  --glass-node: #1b1e22f2;
+  --glass-track: #0c0e1180;
+  --glass-tab: #0d10135e;
+  --glass-sheen: linear-gradient(172deg, #ffffff2e, #ffffff0d 28%, #fff0 55%, #ffffff12);
+  --glass-rim: #ffffff73 #ffffff26 #ffffff17 #ffffff40;
+  --glass-inset: inset 0 1px 1px #ffffff40, inset 0 -1px 1px #ffffff14, inset 0 0 1.4em #ffffff0d;
+  --glass-drop: 0 0.5em 1.7em #05070b66;
+  --glass-drop-menu: 0 1.1em 3em #060809c4;
+  --glass-drop-modal: 0 10px 52px #0005;
+  --glass-blur: blur(16px) saturate(2) brightness(1.1);
+  --glass-line: rgb(237 242 244 / 0.15);
+  --glass-highlight: var(--glass-inset);
+  --glass-fallback: #1b1e22;
+  --glass-shadow: var(--glass-inset), var(--glass-drop);
+  --scrim: #090b0c8f;
+  --scrim-strong: #0a0d11c9;
+  --still-line: rgb(255 255 255 / 0.12);
   --kind-image: #7d93c9;
   --kind-video: #c98f7d;
   --kind-audio: #b7a2cf;
@@ -143,6 +205,21 @@
   --status-rejected: var(--danger);
 }
 
-@media (prefers-reduced-transparency: reduce) {
-  :root, :root[data-theme="graphite"] { --glass: var(--glass-fallback); --glass-strong: var(--glass-fallback); --glass-blur: none; }
+/* Reduced transparency or more contrast: every glass tint is solid and nothing blurs. */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root, :root[data-theme="graphite"] {
+    --glass: var(--glass-fallback); --glass-hover: var(--raised); --glass-panel: var(--glass-fallback);
+    --glass-callout: var(--glass-fallback); --glass-callout-hover: var(--raised); --glass-strong: var(--glass-fallback);
+    --glass-modal: var(--glass-fallback); --glass-toast: var(--glass-fallback); --glass-node: var(--glass-fallback);
+    --glass-tab: var(--glass-fallback); --glass-sheen: none;
+    --btn: #34cbc3; --btn-hover: #7ee0da; --scrim: rgb(236 234 229 / 0.94); --scrim-strong: rgb(236 234 229 / 0.94);
+  }
+  :root[data-theme="graphite"] { --scrim: rgb(9 11 12 / 0.9); --scrim-strong: rgb(9 11 12 / 0.94); }
+  *, *::before { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+}
+/* More contrast: also plain hairline rims and stronger lines. */
+@media (prefers-contrast: more) {
+  :root, :root[data-theme="graphite"] { --glass-rim: var(--line-2); }
+  :root { --line: rgb(26 25 23 / 0.2); }
+  :root[data-theme="graphite"] { --line: rgb(228 232 236 / 0.2); }
 }

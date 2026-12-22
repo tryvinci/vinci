@@ -35,6 +35,7 @@ def test_routes_are_listed_for_the_studio(client: TestClient) -> None:
         "/olf/render",
         "/olf/batch",
         "/olf/take",
+        "/olf/marks",
         "/olf/select",
         "/olf/file",
         "/olf/camerawork",

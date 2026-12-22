@@ -2,9 +2,9 @@
  * Studio shell navigation. One format-grouped rail, plus All tools and Ctrl+K.
  *
  * The rail is the format groups (Explore, Image, Video, Canvas, Shows, Library) with
- * Features|Models flyouts and the Skills / Find / Cost / Connect footer.
+ * Features|Models flyouts and one Settings button at the bottom (SETTINGS_SECTIONS).
  * All tools and Ctrl+K index those same entries. They are not a second menu.
- * Home, Assets, Edit, Supercomputer, 3D, and Collab have no rail slot; they
+ * Home, Assets, Edit, Find, Supercomputer, 3D, and Collab have no rail slot; they
  * stay in that same index so the pages remain reachable.
  *
  * Pure functions. No React, DOM, or imports: tests load this file on its own
@@ -32,6 +32,8 @@ export type PageId =
   | "cost"
   | "keys"
   | "settings"
+  | "agents"
+  | "appearance"
   | "account";
 
 export type ToolCategory = "image" | "video" | "audio" | "edit" | "canvas" | "library" | "templates" | "utilities";
@@ -156,18 +158,34 @@ export const RAIL_GROUPS: RailGroup[] = [
   },
 ];
 
-/** Text buttons under the format groups. Same pages as the daemon rail. */
-/** Footer items. An icon shows in the narrow rail, as for the items above; without one the label was cut to "Conn…". */
-export const RAIL_FOOTER: { id: PageId; title: string; icon?: string }[] = [
-  { id: "skills", title: "Skills", icon: "M4 4h4v4H4zM10 4h4v4h-4zM4 10h4v4H4zM10 10h4v4h-4z" },
-  { id: "find", title: "Find", icon: "M8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zM11.5 11.5L15 15" },
+/** Gear of the one Settings button at the bottom of the rail: the Lucide "settings" cog (ISC) on the 18x18 rail grid. */
+export const SETTINGS_ICON =
+  "M9.165 1.5h-0.33a1.5 1.5 0 0 0 -1.5 1.5v0.135a1.5 1.5 0 0 1 -0.75 1.297l-0.323 0.188a1.5 1.5 0 0 1 -1.5 0l-0.112 -0.06a1.5 1.5 0 0 0 -2.047 0.547l-0.165 0.285a1.5 1.5 0 0 0 0.547 2.047l0.112 0.075a1.5 1.5 0 0 1 0.75 1.29v0.383a1.5 1.5 0 0 1 -0.75 1.305l-0.112 0.068a1.5 1.5 0 0 0 -0.547 2.047l0.165 0.285a1.5 1.5 0 0 0 2.047 0.547l0.112 -0.06a1.5 1.5 0 0 1 1.5 0l0.323 0.188a1.5 1.5 0 0 1 0.75 1.297V15a1.5 1.5 0 0 0 1.5 1.5h0.33a1.5 1.5 0 0 0 1.5 -1.5v-0.135a1.5 1.5 0 0 1 0.75 -1.297l0.323 -0.188a1.5 1.5 0 0 1 1.5 0l0.112 0.06a1.5 1.5 0 0 0 2.047 -0.547l0.165 -0.292a1.5 1.5 0 0 0 -0.547 -2.047l-0.112 -0.06a1.5 1.5 0 0 1 -0.75 -1.305v-0.375a1.5 1.5 0 0 1 0.75 -1.305l0.112 -0.068a1.5 1.5 0 0 0 0.547 -2.047l-0.165 -0.285a1.5 1.5 0 0 0 -2.047 -0.547l-0.112 0.06a1.5 1.5 0 0 1 -1.5 0l-0.323 -0.188a1.5 1.5 0 0 1 -0.75 -1.297V3a1.5 1.5 0 0 0 -1.5 -1.5zM9 6.75a2.25 2.25 0 1 1 0 4.5 2.25 2.25 0 0 1 0-4.5z";
+/** Find in the top bar (a search, not a setting). */
+export const FIND_ICON = "M8 3a5 5 0 1 1 0 10A5 5 0 0 1 8 3zM11.5 11.5L15 15";
+
+/**
+ * Sections of the Settings page, in list order. Each is a page id, so an old link (#keys, #cost) opens
+ * Settings at that section. They replace the rail footer, the theme switch, and the avatar menu
+ * (2026-12-21, COREPRODUC-875; Product owner: "a gear icon in the left rail instead of the group of icons").
+ */
+export const SETTINGS_SECTIONS: { id: PageId; title: string }[] = [
+  { id: "settings", title: "General" },
+  { id: "keys", title: "Connect" },
+  { id: "agents", title: "Agents" },
+  { id: "skills", title: "Skills" },
   { id: "cost", title: "Cost report" },
-  {
-    id: "keys",
-    title: "Connect",
-    icon: "M7.5 10.5l3-3M8.5 5.5l1.2-1.2a2.6 2.6 0 0 1 3.7 3.7l-1.2 1.2M9.5 12.5l-1.2 1.2a2.6 2.6 0 0 1-3.7-3.7l1.2-1.2",
-  },
+  { id: "appearance", title: "Appearance" },
+  { id: "account", title: "Account" },
 ];
+
+/** Settings sections the browser draws by itself: every Studio serves them, a host lists them or not. */
+export const CLIENT_PAGES: readonly PageId[] = ["agents", "appearance"];
+
+/** The Settings section of this page, or undefined when the page is not in Settings. */
+export function settingsSection(page: PageId): { id: PageId; title: string } | undefined {
+  return SETTINGS_SECTIONS.find((row) => row.id === page);
+}
 
 /** Feature column of the Image and Video flyouts. All tools lists these rows. */
 export const FLYOUT_FEATURES: Record<FlyoutKind, FlyoutFeature[]> = {
@@ -204,7 +222,6 @@ const RAIL_INDEX: Tool[] = [
   { id: "shows", title: "Shows", blurb: "Episodes from a show bible: render shots, review takes", page: "shows", category: "video", pinable: false },
   { id: "library", title: "Library", blurb: "People, places, props, and styles to @mention", page: "library", category: "library", pinable: false },
   { id: "skills", title: "Skills", blurb: "Workflows installed on this computer", page: "skills", category: "templates", pinable: true },
-  { id: "find", title: "Find", blurb: "Search files on this computer", page: "find", category: "utilities", pinable: true },
   { id: "cost", title: "Cost report", blurb: "What you have spent, by provider", page: "cost", category: "utilities", pinable: true },
   { id: "keys", title: "Connect", blurb: "Add a provider key", page: "keys", category: "utilities", pinable: true },
 ];
@@ -217,6 +234,7 @@ export const OFF_RAIL_TOOLS: Tool[] = [
   { id: "home", title: "Home", blurb: "Templates on this computer", page: "home", category: "templates", pinable: true },
   { id: "edit", title: "Edit", blurb: "Tools that start from a file you upload", page: "edit", category: "edit", pinable: false },
   { id: "assets", title: "Assets", blurb: "Everything you have made", page: "assets", category: "library", pinable: false },
+  { id: "find", title: "Find", blurb: "Search files on this computer", page: "find", category: "utilities", pinable: true }, // top-bar search icon (2026-12-21)
   { id: "agent", title: "Supercomputer", blurb: "Describe a job. Get steps you can run.", page: "agent", category: "utilities", pinable: true },
   { id: "space", title: "3D", blurb: "Turn the last still and make a new angle", page: "space", category: "utilities", pinable: true },
   { id: "collab", title: "Collab", blurb: "Share a session on this computer", page: "collab", category: "utilities", pinable: true },
@@ -224,17 +242,6 @@ export const OFF_RAIL_TOOLS: Tool[] = [
 
 /** All tools and Ctrl+K. Rail entries first, then pages that have no rail slot. */
 export const TOOLS: Tool[] = [...RAIL_INDEX, ...OFF_RAIL_TOOLS];
-
-/** Keys / Cost / moved rail pages. Magnific avatar menu. */
-export const AVATAR_MENU: { id: string; title: string; page: PageId }[] = [
-  { id: "keys", title: "Connect", page: "keys" },
-  { id: "settings", title: "Settings", page: "settings" },
-  { id: "cost", title: "Cost report", page: "cost" },
-  { id: "agent", title: "Supercomputer", page: "agent" },
-  { id: "space", title: "3D", page: "space" },
-  { id: "collab", title: "Collab", page: "collab" },
-  { id: "find", title: "Find", page: "find" },
-];
 
 /** Score a haystack. Prefix beats a word prefix beats a substring. Miss is -1. */
 function hitScore(haystack: string, query: string): number {
@@ -306,6 +313,7 @@ export function sidebarPins(pinned: readonly string[], tools: readonly Tool[] = 
 const PAGE_IDS: readonly PageId[] = [
   "home", "explore", "image", "adapts", "video", "speak", "upscale", "edit", "canvas", "shows",
   "library", "assets", "agent", "space", "collab", "skills", "find", "cost", "keys", "settings",
+  "agents", "appearance",
   "account", // Credits, a host page (COREPRODUC-747)
 ];
 
@@ -348,7 +356,7 @@ export function parseCollapsed(raw: string | null | undefined): boolean {
   return raw === "1" || raw === "true";
 }
 
-/** Pages drawn on the format rail (groups, flyout features, and the footer). */
+/** Pages the rail opens (groups, flyout features, and the Settings sections behind the gear). */
 export function railPageIds(): PageId[] {
   const ids: PageId[] = [];
   const push = (id: PageId) => {
@@ -356,7 +364,7 @@ export function railPageIds(): PageId[] {
   };
   for (const group of RAIL_GROUPS) for (const item of group.items) push(item.id);
   for (const kind of ["image", "video"] as const) for (const row of FLYOUT_FEATURES[kind]) push(row.id);
-  for (const row of RAIL_FOOTER) push(row.id);
+  for (const row of SETTINGS_SECTIONS) push(row.id);
   return ids;
 }
 
@@ -467,15 +475,9 @@ export function isCommandHotkey(ev: { key: string; metaKey?: boolean; ctrlKey?: 
   return (Boolean(ev.metaKey) || Boolean(ev.ctrlKey)) && ev.key.toLowerCase() === "k";
 }
 
-/** Union of the All tools index and the avatar menu. Used to prove no page is lost. */
-export function reachablePages(
-  tools: readonly Tool[] = TOOLS,
-  menu: readonly { page: PageId }[] = AVATAR_MENU,
-): PageId[] {
-  const pages = new Set<PageId>();
-  for (const tool of tools) pages.add(tool.page);
-  for (const item of menu) pages.add(item.page);
-  return [...pages];
+/** Union of the All tools index and the Settings sections. Used to prove no page is lost. */
+export function reachablePages(tools: readonly Tool[] = TOOLS): PageId[] {
+  return [...new Set<PageId>([...tools.map((tool) => tool.page), ...SETTINGS_SECTIONS.map((row) => row.id)])];
 }
 
 /** Higgsfield Edit index: upload-first tools only. */

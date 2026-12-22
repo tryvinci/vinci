@@ -31,16 +31,10 @@
 
 .apps-search {
   width: min(28rem, 100%);
-  border: 1px solid var(--line);
-  background: var(--raised);
+  border: 1px solid var(--field-line);
+  background: var(--field);
   border-radius: var(--pill);
   padding: 8px 14px;
-  box-shadow: var(--card-shadow);
-}
-
-.apps-search:focus {
-  outline: 2px solid hsl(177 59% 50% / 0.35);
-  outline-offset: 1px;
 }
 
 .apps-grid {
@@ -58,26 +52,10 @@
   gap: 10px;
 }
 
-.apps-card:hover .apps-thumb,
-.apps-card:focus-visible .apps-thumb {
-  transform: translateY(-2px);
-}
-
-.apps-card:focus-visible {
-  outline: none;
-}
-
 .apps-thumb {
   position: relative;
   height: 148px;
-  border-radius: 1.1rem;
-  overflow: hidden;
-  box-shadow: var(--card-shadow);
-  transition: transform 140ms ease;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .apps-thumb { transition: none; }
+  overflow: hidden; /* picture card: radius, hairline and hover in brand.css */
 }
 
 .apps-thumb-art {
@@ -95,7 +73,7 @@
   margin: 0;
   padding: 3px 8px;
   border-radius: var(--pill);
-  background: rgb(8 10 10 / 0.78);
+  background: var(--on-media-scrim);
   color: var(--peach);
   font-size: 12px;
   letter-spacing: 0;
@@ -147,8 +125,8 @@
 .apps-form input,
 .apps-form textarea,
 .apps-form select {
-  border: 1px solid var(--line);
-  background: var(--raised);
+  border: 1px solid var(--field-line);
+  background: var(--field);
   border-radius: 12px;
   padding: 9px 12px;
   width: 100%;
@@ -157,8 +135,8 @@
 .apps-form input:focus,
 .apps-form textarea:focus,
 .apps-form select:focus {
-  outline: 2px solid hsl(177 59% 50% / 0.35);
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--teal);
 }
 
 .apps-drop {
@@ -359,8 +337,7 @@
 .effects-panel {
   border-right: 1px solid var(--line);
   padding: 16px 14px 24px;
-  overflow: auto;
-  background: var(--raised);
+  overflow: auto; /* STATIC glass panel (brand.css) */
   display: grid;
   gap: 14px;
   align-content: start;
@@ -393,8 +370,8 @@
   font-size: 12px;
 }
 .effects-tile-row button.on {
-  border-color: hsl(177 59% 42%);
-  background: hsl(177 59% 50% / 0.12);
+  border-color: var(--teal);
+  background: var(--teal-soft);
 }
 
 .effects-toggle { flex-direction: row !important; align-items: center; gap: 8px !important; }
@@ -458,17 +435,16 @@
 .effects-overlay-scrim {
   position: absolute;
   inset: 0;
-  background: hsl(30 10% 8% / 0.55);
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
 }
 
 .effects-overlay-panel {
   position: relative;
   margin: 24px;
   padding: 20px 24px 32px;
-  background: var(--raised);
-  border-radius: 1.25rem;
-  overflow: auto;
-  box-shadow: 0 24px 80px hsl(30 10% 8% / 0.35);
+  overflow: auto; /* FLOAT modal glass (brand.css) */
   max-height: calc(100vh - 48px);
 }
 
@@ -503,9 +479,9 @@
 }
 
 .effects-chips button.on {
-  background: var(--teal);
+  background: var(--btn);
   color: var(--btn-ink);
-  border-color: var(--teal);
+  border-color: var(--btn);
 }
 
 .effects-overlay-grid { margin-top: 8px; }

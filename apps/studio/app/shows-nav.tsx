@@ -17,6 +17,7 @@ import {
   shownKeyframe,
   takesOf,
 } from "../lib/shows";
+import { directOn } from "./shows-direct";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
 
 /** Where the Shows page is (`lib/shows.ts`, so the URL helpers there can use it). */
@@ -36,7 +37,7 @@ export type BibleScope = { episode: string; all: boolean };
  *     episode the show does not have (another show, a deleted episode) falls back to the first one.
  */
 export function routeEpisode(show: OlfShow, route: Route, last = ""): string | undefined {
-  if (route.view === "storyboard" || route.view === "shots" || route.view === "cut") return route.episode;
+  if (route.view === "storyboard" || route.view === "shots" || route.view === "cut" || route.view === "direct") return route.episode;
   // A shot ID starts with its episode ID (`e02/s03/sh014`), even after the shot leaves the show.
   if (route.view === "shot") return route.shot.split("/")[0];
   return show.episodes.some((ep) => ep.id === last) ? last : episodeGroups(show)[0]?.episodes[0]?.id;
@@ -78,6 +79,8 @@ function sections(show: OlfShow, route: Route, episode: string) {
   const used = episodeEntries(show, episode);
   const first = (show.bible.character.find((row) => used.has(row.id)) || show.bible.character[0])?.id || "style";
   return [
+    // The director review view, first when this browser turned it on (COREPRODUC-850).
+    ...(directOn() ? [{ id: "direct", label: "Direct", on: route.view === "direct", go: { view: "direct", episode, at: "" } }] : []),
     { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } },
     { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", go: { view: "storyboard", episode } },
     { id: "shots", label: "Shots", on: route.view === "shots", go: { view: "shots", episode } },
@@ -411,7 +414,7 @@ export function ShowTop({
             .filter(Boolean)
             .join(" · ")
         : ep
-          ? `${ep.id.toUpperCase()} · ${route.view === "cut" ? "Cut" : ep.title || "Episode"}`
+          ? `${ep.id.toUpperCase()} · ${route.view === "cut" ? "Cut" : route.view === "direct" ? "Direct" : ep.title || "Episode"}`
           : "";
   return (
     <>
@@ -424,14 +427,16 @@ export function ShowTop({
           </>
         ) : null}
       </span>
-      {route.view === "cut" ? (
-        // The design's Cut screen moves the sections into tabs, so the timeline gets the full width.
+      {route.view === "cut" || route.view === "direct" ? (
+        // The design's Cut screen moves the sections into tabs, so the timeline gets the full width; the
+        // director view has no sidebar either, so it shows them too.
         <nav className="top-tabs" aria-label="Show sections">
           {sections(show, route, episodeId).map((row) => (
             <button
               key={row.id}
               type="button"
               className={row.on ? "on" : ""}
+              aria-current={row.on ? "page" : undefined}
               onClick={() => onRoute(row.go as Route)}
               data-testid={`shows-tab-${row.id}`}
             >

@@ -19,7 +19,7 @@ def test_studio_uses_real_logo_and_shared_tokens() -> None:
     assert (STUDIO / "public" / "brand" / "lockup-dark.png").is_file()
     assert "#21dad2" in theme
     assert "#f0dec6" in theme
-    assert "--bar:" in theme
+    assert "--glass-sheen:" in theme
     assert "--hover:" in theme
     assert 'import "./theme.css"' in layout
     assert 'import "./brand.css"' in layout
@@ -31,7 +31,7 @@ def test_studio_uses_real_logo_and_shared_tokens() -> None:
     assert "./fonts/Inter-latin.woff2" in layout
     assert (fonts / "Inter-latin.woff2").read_bytes()[:4] == b"wOF2"
     assert (fonts / "OFL-Inter.txt").is_file()
-    assert "#3cc9c1" in theme and "--money:" in theme
+    assert "#9af7f4" in theme and "--money:" in theme
     assert "EmptyState" in (STUDIO / "app" / "ui" / "empty-state.tsx").read_text(encoding="utf-8")
     assert "PromptBar" in (STUDIO / "app" / "ui" / "prompt-bar.tsx").read_text(encoding="utf-8")
 
@@ -58,6 +58,6 @@ def test_paper_is_default_theme_with_graphite_switch() -> None:
     """Paper (light) is :root; Graphite is html[data-theme=graphite], restored before paint."""
     theme = (ROOT / "apps/studio/app/theme.css").read_text(encoding="utf-8")
     layout = (ROOT / "apps/studio/app/layout.tsx").read_text(encoding="utf-8")
-    assert ':root[data-theme="graphite"]' in theme and "--bg: #f4f3f0;" in theme
+    assert ':root[data-theme="graphite"]' in theme and "--bg: #f2f1ee;" in theme
     assert '"vinci-theme"' in layout and "graphite" in layout
     assert (ROOT / "apps/studio/app/ui/theme-toggle.tsx").is_file()
