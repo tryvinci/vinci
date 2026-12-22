@@ -1,9 +1,10 @@
 """MCP tools for the OLF movie engine (``vinci-olf``, Apache-2.0).
 
 The tools are listed only when ``vinci_olf`` imports, as the daemon mounts ``/olf`` only then.
-A show is a folder on this computer (``path``); the tools write only inside it. They write show
-files, not daemon state, so the durable journal does not record them, and ``vinci.olf_render``
-refuses to spend while the journal is on (as ``POST /olf/render`` does; COREPRODUC-545).
+A show is a folder on this computer (``path``); the tools write only inside it, but the marks of
+``vinci.olf_annotate`` go in ``$VINCI_HOME`` (``vinci_olf.marks``). They write no daemon state, so
+the durable journal keeps their replies (the frames too) and not their writes, and
+``vinci.olf_render`` refuses to spend while it is on (as ``POST /olf/render``; COREPRODUC-545).
 """
 
 from __future__ import annotations
@@ -23,6 +24,18 @@ DESCRIPTIONS = {
     "vinci.olf_render": (
         "Render an OLF shot: keyframe (count 1-4), video or audio (dialogue). Plans first; a paid "
         "render runs only within max_cost. dry_run returns the plan and price only."
+    ),
+    "vinci.olf_frame": (
+        "Look at one frame of an OLF take: returns the picture, and the marks on it. Give a shot "
+        "(its newest take, approved or not), a take, or an episode with a time in its cut. "
+        "Free, changes nothing."
+    ),
+    "vinci.olf_annotate": (
+        "Put numbered boxes and arrows on a frame of an OLF take, or on a range of a video. The "
+        "director sees them in the Studio's review view. Look with vinci.olf_frame first. Use it "
+        "when the person asks where something is, or when you find a fault in a take. Returns the "
+        "marked frame: check that each mark is on its place, and correct it with replaces. Free; "
+        "a mark never approves, rejects or renders a take."
     ),
 }
 NAMES = tuple(DESCRIPTIONS) if AVAILABLE else ()
@@ -50,7 +63,47 @@ SCHEMAS: dict[str, dict[str, Any]] = {
         "dry_run": {"type": "boolean", "description": "Return the plan and price only"},
     },
 }
-REQUIRED = {"vinci.olf_validate": ["path"], "vinci.olf_status": ["path"]}
+_FRAME: dict[str, Any] = {
+    "path": _PATH,
+    "shot": _SHOT | {"description": "Shot ID: its newest video (else keyframe), not rejected"},
+    "take": {"type": "string", "description": "Take ID (e02/s03/sh014/v1), or v1 with shot"},
+    "episode": {"type": "string", "description": "In place of shot: time is in this episode's cut"},
+    "time": {"type": "number", "minimum": 0, "description": "Seconds in the take (or cut)"},
+}
+_PART = {"type": "number", "minimum": 0, "maximum": 1}
+SCHEMAS["vinci.olf_frame"] = _FRAME | {
+    "marks": {"type": "boolean", "description": "Draw the marks that are on this frame"}
+}
+SCHEMAS["vinci.olf_annotate"] = _FRAME | {
+    "end": {"type": "number", "description": "Last second of a range; empty: one frame"},
+    "marks": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "description": (
+            "Positions are fractions of the picture from its top left (0 to 1), not pixels. "
+            "box: x, y, w, h. arrow: from x, y to its tip at x2, y2."
+        ),
+        "items": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["box", "arrow"]},
+                "label": {"type": "string", "maxLength": 60, "description": "What is there"},
+                **{key: _PART for key in ("x", "y", "w", "h", "x2", "y2")},
+            },
+            "required": ["kind", "label", "x", "y"],
+        },
+    },
+    "text": {"type": "string", "maxLength": 1000, "description": "Your message to the director"},
+    "agent": {"type": "string", "maxLength": 40, "description": "Your name, for example Claude"},
+    "replaces": {"type": "string", "description": "ID of your earlier note that this one corrects"},
+}
+REQUIRED = {
+    "vinci.olf_validate": ["path"],
+    "vinci.olf_status": ["path"],
+    "vinci.olf_frame": ["path"],  # and a shot, a take or an episode: the engine says so
+    "vinci.olf_annotate": ["path", "marks"],
+}
 
 
 def schema(name: str) -> dict[str, Any]:
@@ -65,6 +118,9 @@ def call(engine: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
     Raises:
         vinci_olf.OlfError: The show, the shot or the price stops the call. The MCP error
             envelope carries the engine's message, which is written for people.
+
+    Returns:
+        The tool's JSON. ``image`` (JPEG bytes), when it is there, goes out as an image block.
     """
     from vinci_olf import OlfError, load, stale, validate
 
@@ -96,6 +152,15 @@ def call(engine: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
             if take_id.startswith(prefix)
         ]
         return {"takes": takes, "count": len(takes)}
+    if name in ("vinci.olf_frame", "vinci.olf_annotate"):
+        from vinci_olf import marks
+
+        given: dict[str, Any] = {"marks": None}
+        given |= {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
+        for key in ("shot", "take", "episode"):  # null, as some clients send an empty field
+            given[key] = str(given.get(key) or "")
+        run = marks.frame if name == "vinci.olf_frame" else marks.annotate
+        return run(p, engine.config.home, **given)
     if name != "vinci.olf_render":
         raise KeyError(name)
     from vinci_olf.render import render

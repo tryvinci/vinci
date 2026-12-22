@@ -18,6 +18,6 @@
   .olf-dir-line-top input { grid-column: 1 / -1; grid-row: 2; }
 }
 /* Cast & props drawer: closed by default so Dialogue sits right under the description; the summary names who is in. */
-.olf-dir-details { padding: 10px 14px; border-radius: var(--radius-md); border: 1px solid var(--glass-line); background: var(--glass-fallback); }
+.olf-dir-details { padding: 10px 14px; border-radius: var(--radius-md); } /* STATIC glass (brand.css) */
 .olf-dir-details > summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-dir-details[open] > summary { margin-bottom: 4px; }

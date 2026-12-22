@@ -1,40 +1,32 @@
 "use client";
 
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  type OlfClip,
-  type OlfCueRow,
   type OlfCut,
   type OlfExport,
   type OlfPlan,
   type OlfShow,
-  clipAt,
   clipLabel,
   clockText,
-  cueAt,
-  dialogueLabel,
-  fadeAt,
   fileUrl,
   hasApprovedTakes,
   price,
   silentClips,
   spendText,
   takeName,
-  timelineTicks,
-  upcomingVideos,
 } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
 import { Confirm, Field, OlfOnly, StalePill, usePick } from "./shows-parts";
+import { Player, useClock } from "./shows-player";
 
 type ClipFields = Record<string, string | number | null>;
 
 /**
  * Cut and export (Claude Design, screen 4): the 16:9 preview and its 9:16 crop, the timeline,
- * the selected clip and the export. Playback runs in the browser over the take files (a clock
- * that walks the clips), so nothing renders until Export. Full width: the top bar holds the tabs.
- * A clip plays its take's own sound, or (`audio: separate`) the shot's chosen dialogue take from
- * the start of the clip, as the export does. "Add music cue" renders a music or SFX cue (price
- * first) and places it at the playhead; the cues play over the preview at their volume.
+ * the selected clip and the export. The picture and timeline are the one viewer of Shows
+ * (`shows-player.tsx`), so nothing renders until Export. Full width: the top bar holds the tabs.
+ * "Add music cue" renders a music or SFX cue (price first) and places it at the playhead; the cues
+ * play over the preview at their volume.
  */
 /** The steps a host's export job reports (`stage`), as the Cut button says them. */
 const EXPORT_STEPS: Record<string, string> = {
@@ -73,8 +65,6 @@ export function CutView({
   /** A cue was rendered and placed: reload the cut. */
   onCueAdded: (text: string) => void;
 }) {
-  const [time, setTime] = useState(0);
-  const [playing, setPlaying] = useState(false);
   const [selected, setSelected] = useState(0);
   const [aspects, setAspects] = useState<string[]>(["16:9", "9:16"]);
   const [subtitles, setSubtitles] = useState(true);
@@ -82,36 +72,15 @@ export function CutView({
   const [signed, setSigned] = useState(true); // C2PA provenance, when the daemon can sign
   const [otio, setOtio] = useState(false); // also OpenTimelineIO and stems
   const [sound, setSound] = useState(true); // off: no audio stream, the lines are only subtitles
-  const [loading, setLoading] = useState(false); // a clip on screen is loading: the clock waits
   const [now, setNow] = useState(() => Date.now()); // the export timer's clock
   useEffect(() => {
     if (!job) return;
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(tick);
   }, [job]);
-  const stage = useRef<HTMLDivElement>(null);
   const duration = cut?.duration || 0;
-
-  // The clock: advance while playing; stop at the end of the cut. It waits while a clip on screen
-  // loads or seeks, so the picture and the playhead stay together (COREPRODUC-680).
-  useEffect(() => {
-    if (!playing || !duration) return;
-    let frame = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      const step = (now - last) / 1000;
-      last = now;
-      const held = [...(stage.current?.querySelectorAll<HTMLVideoElement>("video.olf-cut-layer") || [])].some(stalled);
-      setLoading(held);
-      if (!held) setTime((at) => Math.min(at + step, duration));
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [playing, duration]);
-  useEffect(() => {
-    if (playing && time >= duration) setPlaying(false);
-  }, [playing, time, duration]);
+  const clock = useClock(duration);
+  const time = clock.time;
 
   // The Audio menu shows a pick while it saves (a hook, so before the returns below).
   const clip = cut?.clips[selected] || cut?.clips[0];
@@ -144,19 +113,10 @@ export function CutView({
       </section>
     );
   }
-  const at = clipAt(cut, time);
-  const fade = fadeAt(cut, time); // the previews draw it as the export does
-  const cue = subtitles ? cueAt(cut, time) : "";
   const sel = cut.clips[selected] || cut.clips[0];
-  const rolling = playing && !loading; // while a clip loads, every layer waits with the clock
-  const pct = (seconds: number) => `${(seconds / (duration || 1)) * 100}%`;
   const [width, height] = cut.format.resolution.split("x");
   const speech = sel.dialogue_take;
   const silent = sound ? silentClips(cut) : []; // with no sound, a missing dialogue take stops nothing
-  const seek = (event: MouseEvent<HTMLDivElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    setTime(Math.min(Math.max(((event.clientX - box.left) / box.width) * duration, 0), duration));
-  };
   const commit = (key: "in" | "out", text: string) => {
     const value = Number.parseFloat(text);
     if (Number.isFinite(value) && value >= 0 && value !== sel[key]) onClip(sel.index, { [key]: value });
@@ -165,50 +125,27 @@ export function CutView({
   return (
     <section className="olf-cut" data-testid="cut-page">
       <div className="olf-cut-main">
-        <div className="olf-cut-previews" ref={stage}>
-          {/* Only the wide preview plays the take's own sound, so it is heard once. */}
-          <Preview show={show} at={at} fade={fade} playing={rolling} cue={cue} sound className="olf-cut-wide" testId="cut-preview" />
-          <Preview show={show} at={at} fade={fade} playing={rolling} cue={cue} className="olf-cut-tall" testId="cut-preview-tall" />
-          <DialogueSound show={show} at={at} playing={rolling} />
-          {cut.audio.map((row) => (
-            <CueSound key={row.take} show={show} row={row} time={time} playing={rolling} />
-          ))}
-          {/* The next clips load before the playhead reaches them; their clip then plays at once. */}
-          {upcomingVideos(cut, time).map((file) => (
-            <video key={file} src={fileUrl(show.path, file)} preload="auto" muted hidden aria-hidden data-testid="cut-preload" />
-          ))}
-        </div>
-        <div className="olf-cut-transport">
-          <button
-            type="button"
-            className="olf-play"
-            aria-label={playing ? "Pause" : "Play"}
-            onClick={() => {
-              if (!playing && time >= duration) setTime(0);
-              setPlaying(!playing);
-            }}
-            data-testid="cut-play"
-          >
-            {playing ? "❚❚" : "▶"}
-          </button>
-          <code data-testid="cut-time">
-            {clockText(time)} / {clockText(duration)}
-          </code>
-          {playing && loading ? (
-            <span className="muted olf-small-text" data-testid="cut-loading">
-              Loading the clip…
-            </span>
-          ) : null}
-          <span className="olf-grow" />
-          <button type="button" className="ghost" disabled={Boolean(busy || approvedOff)} title={approvedOff || undefined} onClick={onUseApproved} data-testid="cut-use-approved">
-            {busy === "approved" ? "Building the cut…" : "Use approved takes"}
-          </button>
-          <OlfOnly path="/olf/cue">
-            <button type="button" className="ghost" aria-pressed={adding} onClick={() => setAdding(!adding)} data-testid="cut-add-cue">
-              Add music cue
-            </button>
-          </OlfOnly>
-        </div>
+        <Player
+          show={show}
+          cut={cut}
+          clock={clock}
+          subtitles={subtitles}
+          selected={sel.index}
+          onSelect={setSelected}
+          tall
+          actions={
+            <>
+              <button type="button" className="ghost" disabled={Boolean(busy || approvedOff)} title={approvedOff || undefined} onClick={onUseApproved} data-testid="cut-use-approved">
+                {busy === "approved" ? "Building the cut…" : "Use approved takes"}
+              </button>
+              <OlfOnly path="/olf/cue">
+                <button type="button" className="ghost" aria-pressed={adding} onClick={() => setAdding(!adding)} data-testid="cut-add-cue">
+                  Add music cue
+                </button>
+              </OlfOnly>
+            </>
+          }
+        />
         {adding ? (
           <AddCue
             path={show.path}
@@ -220,86 +157,6 @@ export function CutView({
             }}
           />
         ) : null}
-        <div className="olf-timeline" data-testid="cut-timeline">
-          <span className="olf-track-label" />
-          <div className="olf-ruler" onClick={seek}>
-            {timelineTicks(duration).map((mark) => (
-              <span key={mark} style={{ left: pct(mark) }}>
-                {clockText(mark).replace(/\.0$/, "")}
-              </span>
-            ))}
-          </div>
-          <span className="olf-track-label">Video</span>
-          <div className="olf-lane olf-lane-video" onClick={seek}>
-            {cut.clips.map((clip) => {
-              const label = clipLabel(clip);
-              return (
-                <button
-                  key={clip.index}
-                  type="button"
-                  className={`olf-clip${clip.index === sel.index ? " on" : ""}${clip.stale ? " is-stale" : ""}${clip.missing ? " is-missing" : ""}`}
-                  style={{ left: pct(clip.start), width: pct(clip.length) }}
-                  title={`${clip.take} · ${clip.length.toFixed(1)} s`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setSelected(clip.index);
-                    setTime(clip.start);
-                  }}
-                  data-testid="cut-clip"
-                >
-                  <code>{label.shot}</code>
-                  <span>{label.take}</span>
-                </button>
-              );
-            })}
-          </div>
-          <span className="olf-track-label">Dialogue</span>
-          <div className="olf-lane">
-            {/* A separate dialogue take starts with its clip; its block is as long as the speech. */}
-            {cut.clips
-              .filter((clip) => clip.audio === "separate")
-              .map((clip) => (
-                <span
-                  key={clip.index}
-                  className={`olf-cue-block${clip.dialogue_take?.file ? "" : " is-missing"}${clip.dialogue_take?.stale ? " is-stale" : ""}`}
-                  style={{
-                    left: pct(clip.start),
-                    width: pct(Math.min(clip.dialogue_take?.length || clip.length, clip.length)),
-                  }}
-                  title={clip.dialogue_take ? `${clip.dialogue_take.take} · ${clip.dialogue_take.length.toFixed(1)} s` : ""}
-                  data-testid="cut-dialogue"
-                >
-                  {dialogueLabel(show, clip)}
-                </span>
-              ))}
-            {cut.clips.some((clip) => clip.audio === "separate") ? null : (
-              <span className="olf-lane-note">No separate dialogue in this cut. Choose it for a clip under Audio.</span>
-            )}
-          </div>
-          <span className="olf-track-label">Music · SFX</span>
-          <div className="olf-lane">
-            {cut.audio.length ? (
-              cut.audio.map((row) => (
-                <span
-                  key={row.take}
-                  className={`olf-cue-block is-music${row.missing ? " is-missing" : ""}${row.stale ? " is-stale" : ""}`}
-                  style={{ left: pct(row.start), width: pct(Math.min(row.length || 1, Math.max(duration - row.start, 0.5))) }}
-                  title={`${row.take} · ${row.length.toFixed(1)} s from ${clockText(row.start)} · volume ${row.volume}${row.duck ? " · ducked under dialogue" : ""}`}
-                  data-testid="cut-cue"
-                >
-                  {row.label} · {takeName(row.take)} · vol {row.volume}
-                  {row.duck ? " · ducked" : ""}
-                  {row.stale ? " · stale" : ""}
-                </span>
-              ))
-            ) : (
-              <span className="olf-lane-note">No music cues yet</span>
-            )}
-          </div>
-          <div className="olf-playhead-lane" aria-hidden>
-            <span className="olf-playhead" style={{ left: pct(time) }} />
-          </div>
-        </div>
       </div>
 
       <aside className="olf-cut-side">
@@ -453,43 +310,6 @@ export function CutView({
 }
 
 /**
- * The separate dialogue of the clip under the playhead, on the clock: it starts with its clip
- * (as in the export) and stops at its end.
- */
-function DialogueSound({ show, at, playing }: { show: OlfShow; at: { clip: OlfClip; offset: number } | null; playing: boolean }) {
-  const ref = useRef<HTMLAudioElement>(null);
-  const take = at?.clip.audio === "separate" ? at.clip.dialogue_take : null;
-  useEffect(() => {
-    const audio = ref.current;
-    if (!audio || !at || !take) return;
-    const offset = at.offset - at.clip.in; // seconds since the clip started
-    const live = playing && offset < take.length;
-    if (Math.abs(audio.currentTime - offset) > 0.3 && offset < take.length) audio.currentTime = offset;
-    if (live && audio.paused) void audio.play().catch(() => undefined);
-    if (!live && !audio.paused) audio.pause();
-  });
-  return take?.file ? (
-    <audio key={take.take} ref={ref} src={fileUrl(show.path, take.file)} preload="auto" data-testid="cut-dialogue-audio" />
-  ) : null;
-}
-
-/** A music or SFX cue on the clock: it plays from its start for its length, at its volume. */
-function CueSound({ show, row, time, playing }: { show: OlfShow; row: OlfCueRow; time: number; playing: boolean }) {
-  const ref = useRef<HTMLAudioElement>(null);
-  useEffect(() => {
-    const audio = ref.current;
-    if (!audio) return;
-    const offset = time - row.start;
-    const live = playing && offset >= 0 && offset < row.length;
-    audio.volume = Math.min(Math.max(row.volume, 0), 1); // the browser caps volume at 1
-    if (live && Math.abs(audio.currentTime - offset) > 0.3) audio.currentTime = offset;
-    if (live && audio.paused) void audio.play().catch(() => undefined);
-    if (!live && !audio.paused) audio.pause();
-  });
-  return row.file ? <audio ref={ref} src={fileUrl(show.path, row.file)} preload="auto" data-testid="cut-cue-audio" /> : null;
-}
-
-/**
  * "Add music cue": a music or SFX cue from a description and a length, rendered with the price
  * first (`POST /olf/cue`) and placed at the playhead with a volume and ducking under dialogue.
  */
@@ -588,97 +408,4 @@ function AddCue({ path, episode, start, onDone }: { path: string; episode: strin
       {error ? <p className="olf-error olf-small-text">{error}</p> : null}
     </form>
   );
-}
-
-type At = { clip: OlfClip; offset: number };
-
-/** A video on screen that cannot play on yet (loading or seeking). A failed or ended one does not hold the clock. */
-function stalled(video: HTMLVideoElement): boolean {
-  return !video.error && !video.ended && (video.seeking || video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA);
-}
-
-/**
- * Seek a layer to its second in the take when it drifted, never past the end of its file: a clip's
- * Out can be longer than the file, and a seek past the end would repeat (CodeRabbit on #660).
- */
-function follow(video: HTMLVideoElement, offset: number) {
-  const target = Math.min(offset, video.duration || offset);
-  if (Math.abs(video.currentTime - target) > 0.3) video.currentTime = target;
-}
-
-/**
- * One preview: the clip under the playhead (video, or a keyframe still) with the subtitle line.
- * In a fade, the clip that fades in covers the clip before it, more each frame (as in export).
- */
-function Preview({
-  show,
-  at,
-  fade,
-  playing,
-  cue,
-  sound = false,
-  className,
-  testId,
-}: {
-  show: OlfShow;
-  at: At | null;
-  fade: { from: At; to: At; mix: number } | null;
-  playing: boolean;
-  cue: string;
-  /** Play the take's own sound (only when the clip does not play separate dialogue). */
-  sound?: boolean;
-  className: string;
-  testId: string;
-}) {
-  return (
-    <div className={className} data-testid={testId} data-fade={fade ? fade.mix.toFixed(2) : undefined}>
-      {fade ? (
-        <>
-          <Layer show={show} at={fade.from} playing={playing} sound={false} />
-          <Layer show={show} at={fade.to} playing={playing} sound={sound} opacity={fade.mix} />
-        </>
-      ) : (
-        <Layer show={show} at={at} playing={playing} sound={sound} />
-      )}
-      {cue ? <span className="olf-cue">{cue}</span> : null}
-    </div>
-  );
-}
-
-/** One clip in a preview, kept on the clock: seek when it drifts, play and pause with the transport. */
-function Layer({ show, at, playing, sound, opacity }: { show: OlfShow; at: At | null; playing: boolean; sound: boolean; opacity?: number }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const video = ref.current;
-    if (!video || !at) return;
-    // Seek once the file's index is in (onLoadedMetadata seeks first), and not over a running seek.
-    if (video.readyState >= HTMLMediaElement.HAVE_METADATA && !video.seeking) follow(video, at.offset);
-    if (playing && video.paused) void video.play().catch(() => undefined);
-    if (!playing && !video.paused) video.pause();
-  });
-  const clip = at?.clip;
-  const style = opacity === undefined ? undefined : { opacity };
-  if (clip?.file && clip.kind === "video") {
-    return (
-      <video
-        key={clip.take}
-        ref={ref}
-        className="olf-cut-layer"
-        style={style}
-        src={fileUrl(show.path, clip.file)}
-        muted={!sound || clip.audio === "separate"}
-        playsInline
-        preload="auto"
-        onLoadedMetadata={(event) => {
-          event.currentTarget.currentTime = at?.offset || 0;
-        }}
-        onSeeked={(event) => {
-          // The playhead moved while the seek ran (a click on the timeline): go there now.
-          if (at) follow(event.currentTarget, at.offset);
-        }}
-      />
-    );
-  }
-  if (clip?.file) return <img className="olf-cut-layer" style={style} src={fileUrl(show.path, clip.file)} alt="" />;
-  return <span className="olf-cut-ph">{clip ? `No file for ${clip.take}` : "No clip"}</span>;
 }

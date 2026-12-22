@@ -57,6 +57,7 @@ NAMES = [
     "textStepQuestion",
     "hasApprovedTakes",
     "upcomingVideos",
+    "markMissing",
     "updatedText",
     "showKey",
     "showSlug",
@@ -67,6 +68,14 @@ NAMES = [
     "guideStep",
     "showStripe",
     "PIN_STRIPES",
+    "reviewTakes",
+    "reviewState",
+    "cutTake",
+    "takeCut",
+    "mediaMissing",
+    "noteLive",
+    "noteCovers",
+    "noteStart",
 ]
 SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
@@ -271,6 +280,9 @@ eq(clipAt(cut, 3.7).clip.index, 1, "inside a fade, the later clip wins");
 eq(clipAt({ ...cut, clips: [] }, 1), null, "no clips");
 eq(timelineTicks(52), [0, 10, 20, 30, 40, 52], "design ruler: every 10 s, then the end");
 eq(timelineTicks(6), [0, 1, 2, 3, 4, 5, 6], "a short cut: every second");
+eq(timelineTicks(45, 1000), [0, 10, 20, 30, 40, 45], "a wide ruler keeps every mark");
+eq(timelineTicks(45, 300), [0, 10, 20, 30, 45], "a narrow ruler drops the mark that touches the end");
+eq(timelineTicks(2, 300), [0, 1, 2], "a short take keeps its middle mark");
 eq([clipLabel(cut.clips[0]), clipLabel(cut.clips[1])],
    [{ shot: "s03/sh014", take: "v1 · stale" }, { shot: "s03/sh015", take: "kf only · fade" }], "block words");
 eq([cueAt(cut, 1), cueAt(cut, 3), cueAt(cut, 5)], ["You kept the key?", "I did.", ""], "subtitles share the clip");
@@ -352,6 +364,8 @@ eq(upcomingVideos(cut, 1), ["c.mp4", "d.mp4"], "the next two video files: not st
 eq(upcomingVideos(cut, 9), ["d.mp4", "e.mp4"], "not the file on screen now, even when a later clip repeats it");
 eq(upcomingVideos(cut, 19), [], "the last clip: nothing to load");
 eq(upcomingVideos({ ...cut, clips: [] }, 0), [], "no clips");
+cut.clips[5].missing = true;
+eq(upcomingVideos(cut, 9), ["e.mp4"], "a file the engine reports missing is never asked for");
 """
     )
 
@@ -455,7 +469,79 @@ for (const place of places) {
 }
 if (routePart({ view: "shot", shot: "e01/s03/sh010" }) !== "shot/e01/s03/sh010") throw new Error("shot part");
 if (partRoute("cut") !== null || partRoute("nope/e01") !== null || partRoute("") !== null) throw new Error("unknown parts");
+// The director view (COREPRODUC-850): the grid, the full cut and one shot; `direct` alone names no episode.
+const direct = [
+  { view: "direct", episode: "e01", at: "" }, { view: "direct", episode: "e01", at: "cut" },
+  { view: "direct", episode: "e01", at: "e01/s02/sh010" },
+];
+for (const place of direct) {
+  if (JSON.stringify(partRoute(routePart(place))) !== JSON.stringify(place)) throw new Error("direct round trip " + routePart(place));
+}
+eq(routePart(direct[2]), "direct/e01/s02/sh010", "a shot names its episode once");
+eq(partRoute("direct"), { view: "direct", episode: "", at: "" }, "direct alone: the page picks the episode");
+eq(partRoute("direct/e01/zzz"), { view: "direct", episode: "e01", at: "zzz" }, "an unknown place stays unknown, so the page says so");
 """)
+
+
+def test_review_state_and_one_clip_cut() -> None:
+    """The director view (COREPRODUC-850): the newest picture take decides a shot's state, and a take
+    plays in the cut viewer as a cut of one clip (the saved clip keeps its trims and dialogue)."""
+    _run("""
+const s = JSON.parse(JSON.stringify(show));
+s.shots["e02/s03/sh014"].duration = "4+00";
+s.takes["e02/s03/sh014/v1"].status = "approved";
+eq(reviewTakes(s, "e02/s03/sh014").map((t) => t.id), ["e02/s03/sh014/v1"], "videos before keyframes");
+eq(reviewTakes(s, "e02/s03/sh015").map((t) => t.id), ["e02/s03/sh015/kf1"], "no video: the keyframes");
+eq(reviewState(s, "e02/s03/sh014").state, "approved", "the newest take is approved");
+s.shots["e02/s03/sh014"].takes.push("e02/s03/sh014/v2");
+s.takes["e02/s03/sh014/v2"] = take("e02/s03/sh014/v2", "video", false, "takes/e02/s03/sh014/v2.mp4");
+eq(reviewState(s, "e02/s03/sh014"), { state: "unapproved", take: s.takes["e02/s03/sh014/v2"] }, "a newer take waits again");
+s.takes["e02/s03/sh014/v2"].status = "rejected";
+eq(reviewState(s, "e02/s03/sh014").take.id, "e02/s03/sh014/v1", "a rejected take is out of review");
+eq(reviewState(s, "e02/s03/sh015").state, "missing", "a take with no file");
+eq(["e02/s03/sh016", "e02/s03/sh017"].map((id) => reviewState(s, id).state), ["empty", "error"], "no takes, a broken shot");
+s.issues = [{ level: "error", where: "assets/lock.yaml", message: "asset/1: takes/e02/s03/sh014/v1.mp4 is missing or its hash does not match" }];
+eq([reviewState(s, "e02/s03/sh014").state, mediaMissing(s, s.takes["e02/s03/sh014/kf1"])], ["missing", false], "a file gone from disk");
+s.issues = [];
+const clip = { index: 3, take: "e02/s03/sh014/v1", shot: "e02/s03/sh014", kind: "video", file: "takes/e02/s03/sh014/v1.mp4",
+  in: 0.5, out: 2.5, length: 2, start: 9, transition: "fade", audio: "separate", dialogue_take: null, stale: false, missing: false, dialogue: [] };
+const cut = { episode: "e02", file: "", format: { resolution: "1280x720", fps: 24 }, clips: [clip], duration: 11, stale: 0, missing: 0, audio: [] };
+eq(cutTake(cut, "e02/s03/sh014"), "e02/s03/sh014/v1", "the take the cut plays");
+eq(cutTake(cut, "e02/s03/sh015"), undefined, "a shot outside the cut");
+const saved = takeCut(s, s.takes["e02/s03/sh014/v1"], cut);
+eq([saved.duration, saved.clips[0].in, saved.clips[0].start, saved.clips[0].transition, saved.clips[0].audio], [2, 0.5, 0, "cut", "separate"], "the cut's clip, at 0");
+const own = takeCut(s, s.takes["e02/s03/sh014/v2"], cut);
+eq([own.duration, own.clips[0].in, own.clips[0].out, own.clips[0].audio, own.format.fps], [4, 0, 4, "own", 24], "another take plays whole, as long as its shot");
+eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).clips[0].kind, "keyframe", "a keyframe is a held still");
+eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).missing, 1, "with no file, the clip is missing");
+""")
+
+
+def test_media_missing_reads_the_engine_message(tmp_path) -> None:
+    """`mediaMissing` (the director view's Missing media) matches the engine's words for a lost file:
+    `Project.local_file` in vinci_olf/project.py. A change of that message must change both."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    import pytest
+    from vinci_olf.project import OlfError, load
+
+    root = tmp_path / "tidewatch"
+    shutil.copytree(Path(__file__).resolve().parents[1] / "packages/olf/conformance/tidewatch", root)
+    (root / "bible/style/mood.png").unlink()
+    with pytest.raises(OlfError) as lost:
+        load(root).local_file("asset/2f58f14cb2a5a8f639984afb5442f682133dbb253ac6a924c7c7ebd5c4f26126")
+    _run(
+        f"""
+const s = {{ issues: [{{ level: "error", where: "assets/lock.yaml", message: {json.dumps(str(lost.value))} }}] }};
+eq(mediaMissing(s, {{ file: "bible/style/mood.png" }}), true, "the engine's message names the lost file");
+eq(mediaMissing(s, {{ file: "bible/style/other.png" }}), false, "another file is not missing");
+const cut = markMissing(s, {{ clips: [{{ file: "bible/style/mood.png", missing: false }}, {{ file: "bible/style/other.png", missing: false }}], missing: 0 }});
+eq(cut.clips.map((clip) => clip.missing), [true, false], "a saved cut's clip of a lost file is marked missing");
+eq(cut.missing, 1, "the cut counts it");
+"""
+    )
 
 
 def test_guide_step_follows_the_show() -> None:
@@ -518,5 +604,40 @@ eq(showStripe(cast3, "char/tomas"), ["#1fa84a", "green"], "tomas third");
 eq(showStripe(cast3, "loc/lamp-room"), undefined, "not a character: no stripes");
 const many = {{ bible: {{ character: Array.from({{ length: 11 }}, (_, i) => ({{ id: `char/c${{String(i).padStart(2, "0")}}` }})) }} }};
 eq(showStripe(many, "char/c10"), ["#e3261f", "red"], "the eleventh takes the first color again");
+"""
+    )
+
+
+def test_agent_notes_stay_on_their_picture() -> None:
+    """An agent's marks show on their take, on their frame or range, while the take keeps its file."""
+    _run(
+        """
+const id = "e02/s03/sh014/v1";
+show.takes[id].output = "asset/aa";
+const note = { take: id, kind: "video", time: 1, end: null, until: 1.041667, output: "asset/aa" };
+eq(noteLive(show, note), true, "the same file");
+eq(noteLive(show, { ...note, output: "asset/bb" }), false, "another file under the same take ID");
+eq(noteLive(show, { ...note, take: "e02/s03/sh014/v9" }), false, "a take that is gone");
+eq([0.958, 1, 1.03, 1.0417].map((at) => noteCovers(note, id, at)), [false, true, true, false], "one frame");
+const film = { ...note, time: 0.041708, until: 0.083417 }; // 23.976 fps on the 24 fps steps of the viewer
+eq([1 / 24, 2 / 24].map((at) => noteCovers(film, id, at)), [false, true], "a step that is before the frame shows the frame before");
+eq([0.9, 1, 1.5, 2, 2.1].map((at) => noteCovers({ ...note, end: 2, until: 2.042 }, id, at)), [false, true, true, true, false], "a range");
+eq(noteCovers(note, "e02/s03/sh014/v2", 1), false, "another take");
+eq(noteCovers({ ...note, kind: "keyframe" }, id, 3), true, "a still has one picture");
+const clip = (take, start, more) => ({ take, start, in: 0, length: 5, transition: "cut", ...more });
+const cut = { clips: [clip("x", 0), clip(id, 5, { in: 0.5, length: 2 }), clip("y", 7)] };
+eq(noteStart(cut, note), 5.5, "the trim counts");
+eq(noteStart(cut, { ...note, time: 3, until: 3.042 }), null, "trimmed off");
+eq(noteStart(cut, { ...note, time: 2.5, until: 2.542 }), null, "the clip's end is the next clip");
+eq(noteStart(cut, { ...note, time: 0.458333, until: 0.5 }), null, "the trim starts on the next frame");
+eq(noteStart(cut, { ...note, time: 0.48, until: 0.521 }), 5, "the frame that is on screen at the trim");
+eq(noteStart(cut, { ...note, time: 0.2, until: 1 }), 5, "a range that starts before the trim");
+const still = takeCut(show, { id: "e02/s03/sh014/v8", kind: "video", duration: "4s" }, null, 4.041667);
+eq(noteStart(still, { ...note, take: "e02/s03/sh014/v8", time: 4, until: 5.04 }), 4, "the last frame of a file that is longer than its field");
+const fade = { clips: [clip("x", 0), clip(id, 4.5, { transition: "fade" }), clip("y", 9, { transition: "fade" })] };
+eq(noteStart(fade, { ...note, time: 0, until: 2 }), 5, "a range opens after the fade");
+eq(noteStart(fade, { ...note, time: 0.25, until: 0.292 }), 4.75, "a frame that is only in the fade");
+eq(noteStart(fade, { ...note, time: 4.75, until: 4.792 }), null, "the next clip covers it");
+eq(noteStart({ clips: [] }, note), null, "not in the cut");
 """
     )

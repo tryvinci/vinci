@@ -34,6 +34,7 @@ Paths that change durable application state or accept work that must survive abr
 | `/olf/sample` | POST | none (copies a show into `$VINCI_HOME/shows`) | no | project files, not journaled |
 | `/olf/render` | POST | runtime run + project files | outputs | **409 while the journal is on** (not journaled yet, COREPRODUC-545) |
 | `/olf/batch` | POST | runtime runs + project files (one render per job) | outputs | **409 while the journal is on** (not journaled yet, COREPRODUC-545) |
+| `/olf/marks` | PATCH | `$VINCI_HOME/olf-marks/<show>.json` (hide or show an agent note; `vinci.olf_annotate` adds one) | no | review notes, not the show and not journaled |
 | `/olf/take` | PATCH | project file (take status, notes) | no | user's folder, not journaled |
 | `/olf/shot` | PATCH, POST | project file (shot fields; a new inline shot) | no | user's folder, not journaled |
 | `/olf/scene`, `/olf/episode` | POST | new scene or episode files, plus the list that names them | no | user's folder, not journaled |

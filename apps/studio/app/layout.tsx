@@ -18,7 +18,7 @@ export const metadata = { title: "Vinci Studio" };
 
 export const viewport = { themeColor: "#f4f3f0" };
 
-// Restores the rail theme switch (ui/theme-toggle.tsx) before first paint: Paper unless "graphite" was saved.
+// Restores the Settings > Appearance theme (ui/theme-toggle.tsx) before first paint: Paper unless "graphite" was saved.
 const THEME_BOOT = `try{if(localStorage.getItem("vinci-theme")==="graphite")document.documentElement.dataset.theme="graphite"}catch(e){}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {

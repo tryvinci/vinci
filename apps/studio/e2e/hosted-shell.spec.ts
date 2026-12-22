@@ -48,21 +48,22 @@ test.describe("Hosted shell", () => {
     await expect(page.locator("nav#studio-rail")).toHaveCount(0);
   });
 
-  test("the account menu shows the host's signed-in user and a Sign out link", async ({ page }) => {
+  test("Settings > Account shows the host's signed-in user and a Sign out link", async ({ page }) => {
     const photo = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#e85"/></svg>');
     await openHosted(page, {
       ...HOST,
       links: [...HOST.links, { title: "Sign out", href: "/sign-out" }],
       user: { name: "Ada Lovelace", email: "ada@example.com", image: photo },
     });
-    const account = page.getByRole("button", { name: "Account menu" });
-    await expect(account.locator(".rail-label")).toHaveText("Ada Lovelace");
-    await expect(account.locator(".rail-label")).toHaveAttribute("title", "ada@example.com");
-    await expect.poll(() => account.locator(".avatar-face img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-    // Keyboard, not a click: in `next dev` the Next.js dev indicator covers the bottom-left account button.
-    await account.focus();
+    // Keyboard, not a click: in `next dev` the Next.js dev indicator covers the bottom-left Settings button.
+    await page.getByTestId("rail-settings").focus();
     await page.keyboard.press("Enter");
-    const signOut = page.getByRole("menuitem", { name: "Sign out" });
+    await page.locator(".settings-nav").getByRole("button", { name: "Account" }).click();
+    const account = page.getByTestId("settings-account");
+    await expect(account).toContainText("Ada Lovelace");
+    await expect(account).toContainText("ada@example.com");
+    await expect.poll(() => account.locator(".avatar-face img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+    const signOut = account.getByRole("link", { name: "Sign out" });
     await expect(signOut).toHaveAttribute("href", "/sign-out");
     await expect(signOut).toHaveAttribute("target", "_top");
   });
@@ -89,7 +90,7 @@ test.describe("Hosted shell", () => {
       await expect(rail.locator(`button[aria-label="${name}"]`)).toHaveCount(0);
     }
     await expect(page.locator(".top h1")).toHaveText("");
-    await expect(rail.getByRole("button", { name: "Account menu" }).locator(".rail-label")).toHaveText("");
+    await expect(rail.getByTestId("rail-settings")).toHaveCount(0);
     release();
     await expect(rail.locator('button[aria-label="Image"]')).toBeVisible();
     await expect(page.locator(".top h1")).toHaveText("Image");
@@ -112,8 +113,7 @@ test.describe("Hosted shell", () => {
     await expect(page.locator('.first-node-card[data-start="t2i"]')).toBeVisible();
     await expect(page.locator('.first-node-card[data-start="tts"]')).toHaveCount(0);
     await page.locator("button.access-pill").click();
-    await expect(page.locator(".top h1")).toHaveText("Connect");
-    await expect(page.locator(".avatar-menu")).toHaveCount(0);
+    await expect(page.locator(".top h1")).toHaveText("Settings/Connect");
   });
 
   // Bug fixed (first occurrence 2026-11-13, 1 report, phone screenshot): each flyout in the phone drawer
@@ -129,13 +129,13 @@ test.describe("Hosted shell", () => {
     await expect(drawer.locator(".rail-flyout").first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   });
 
-  // COREPRODUC-777: Connect shows a "Connect an agent" card with the page origin's /mcp, no key step.
-  test("Connect shows the agent setup with this origin's /mcp", async ({ page, context, baseURL }) => {
+  // COREPRODUC-777: Settings > Agents shows a "Connect an agent" card with the page origin's /mcp, no key step.
+  test("Agents shows the agent setup with this origin's /mcp", async ({ page, context, baseURL }) => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await openHosted(page, { ...HOST, keys: ["wavespeed"] });
-    await page.locator(".rail-avatar button").focus();
+    await page.getByTestId("rail-settings").focus();
     await page.keyboard.press("Enter");
-    await page.locator(".avatar-menu").getByRole("menuitem", { name: "Connect" }).click();
+    await page.locator(".settings-nav").getByRole("button", { name: "Agents" }).click();
     const card = page.getByTestId("agent-connect");
     const url = `${new URL(baseURL || "").origin}/mcp`;
     await expect(card.locator('[data-agent="Claude Code"] pre')).toHaveText(`claude mcp add --transport http vinci ${url}`);
@@ -186,7 +186,7 @@ test.describe("Hosted shell", () => {
     await lamp.click(); // the first click only arms it
     await expect(lamp).toHaveText("Delete show");
     await expect(lamp).toHaveClass(/olf-danger/);
-    await expect(lamp).toHaveCSS("color", "rgb(181, 72, 60)"); // --danger (light), after its colour transition
+    await expect(lamp).toHaveCSS("color", "rgb(168, 64, 47)"); // --danger (light), after its colour transition
     expect(deleted).toEqual([]);
     await page.screenshot({ path: path.join(shots, "shows-delete-armed.png") });
     await lamp.click();

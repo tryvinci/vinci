@@ -32,7 +32,9 @@ def check_licenses(p: Project, view: dict[str, Any]) -> list[str]:
     file, and its terms must allow derivatives.
     """
     problems: set[str] = set()
-    music = [{"take": row["take"], "audio": "own", "dialogue_take": None} for row in view["audio"]]
+    music: list[dict[str, Any]] = [
+        {"take": row["take"], "audio": "own", "dialogue_take": None} for row in view["audio"]
+    ]
     for clip in [*view["clips"], *music]:
         speech = clip["dialogue_take"] if clip["audio"] == "separate" else None
         for take_id in [clip["take"], *([speech["take"]] if speech else [])]:

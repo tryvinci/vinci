@@ -131,10 +131,13 @@ import {
   type ProjectFile,
 } from "../lib/canvas-board";
 import {
-  AVATAR_MENU,
+  CLIENT_PAGES,
+  FIND_ICON,
   FLYOUT_FEATURES,
-  RAIL_FOOTER,
   RAIL_GROUPS,
+  SETTINGS_ICON,
+  SETTINGS_SECTIONS,
+  settingsSection,
   commandSearch,
   editTools,
   filterTools,
@@ -172,7 +175,7 @@ import {
   type LibraryTab,
 } from "../lib/library";
 import { topWindow, useUrlPart } from "./url-part";
-import { ThemeToggle } from "./ui/theme-toggle";
+import { ThemeChoice } from "./ui/theme-toggle";
 import { usePasteFile } from "./ui/focus";
 import { templateTile } from "../lib/tiles";
 
@@ -735,7 +738,8 @@ export function StudioClient() {
   const [commandOpen, setCommandOpen] = useState(false);
   const [commandQuery, setCommandQuery] = useState("");
   const [commandIndex, setCommandIndex] = useState(0);
-  const [avatarOpen, setAvatarOpen] = useState(false);
+  /** Phone only: Settings shows its section list, not the open section (globals.css .settings-page.list). */
+  const [settingsList, setSettingsList] = useState(false);
   /** The rail item just clicked: its flyout stays shut until the pointer leaves it (see globals.css). */
   const [flyoutOff, setFlyoutOff] = useState("");
   const [focusAssetId, setFocusAssetId] = useState<string | null>(null);
@@ -1331,11 +1335,14 @@ export function StudioClient() {
           setShowsCredits(host.currency === "credits");
           // The page the URL names when the host serves it (reload, a link, Back), else today's choice.
           const asked = urlPage();
-          if (host.pages?.length) setPage((now) => (asked && host.pages!.includes(asked) ? asked : host.pages!.includes(now) ? now : host.pages![0]));
+          // Settings > Agents, Appearance and Account show on every host (see served()): a host need not list them.
+          const ok = (id: PageId | "") => !!id && (host.pages!.includes(id) || CLIENT_PAGES.includes(id) || id === "account");
+          if (host.pages?.length) setPage((now) => (ok(asked) ? (asked as PageId) : ok(now) ? now : host.pages![0]));
         } else {
           openOnboardOnce();
           const asked = urlPage();
-          if (asked) setPage(asked);
+          // Credits ("account") is a host page only: a local #account link keeps the start page.
+          if (asked && asked !== "account") setPage(asked);
         }
         urlReady.current = true;
         setBooted(true);
@@ -1461,7 +1468,7 @@ export function StudioClient() {
           assets_count: (data.assets || []).length,
         });
         console.info("[studio] booted from /bootstrap", { project: data.picked_project, runs: data.runs?.length, assets: data.assets?.length });
-        // Cold /bootstrap skips waiting on Clerk REST and live provider model lists; silently
+        // Cold /bootstrap skips waiting on the host user lookup and live provider model lists; silently
         // pull them in the background once the Studio is already painted.
         if (doc.host && !doc.host.user) {
           void api<Doctor>("/doctor")
@@ -3420,11 +3427,13 @@ export function StudioClient() {
     space: "3D",
     collab: "Collab",
     keys: "Connect",
-    settings: "Settings",
+    settings: "General",
+    agents: "Agents",
+    appearance: "Appearance",
     skills: "Skills",
     find: "Find",
     cost: "Cost report",
-    account: "Credits",
+    account: "Account",
   };
 
   const live = Object.entries(doctor.providers || {}).filter(([id, row]) => id !== "mock" && row && row.available);
@@ -3433,7 +3442,16 @@ export function StudioClient() {
   // page counted as served, so Explore, Library, Skills, Find and Cost report flashed in the rail.
   const hostPages = doctor.host?.pages;
   // Credits ("account") is a host page only: the local daemon has no ledger (COREPRODUC-747).
-  const served = (id: PageId) => booted && (hostPages?.length ? hostPages.includes(id) : id !== "account");
+  // Agents and Appearance need no server page: every Studio draws them (CLIENT_PAGES). On a host, Settings >
+  // Account always shows (who is signed in, the host links such as sign-out); Credits only when the host serves it.
+  const served = (id: PageId) =>
+    booted &&
+    (CLIENT_PAGES.includes(id) ||
+      (id === "account" && !!doctor.host) ||
+      (hostPages?.length ? hostPages.includes(id) : id !== "account"));
+  /** The Settings page: the open section (undefined on other pages) and the sections this Studio serves. */
+  const section = settingsSection(page);
+  const sections = SETTINGS_SECTIONS.filter((row) => served(row.id));
   // Empty before /doctor: "Local" flashed on a host too.
   const accountName = !booted ? "" : doctor.host?.user?.name || doctor.host?.name || (live.length ? live.map(([id, row]) => row.display_name || id).join(" · ") : "Local");
   const spent = projectRuns.reduce((sum, r) => sum + Number(r.estimate?.total || 0), 0);
@@ -3544,11 +3562,10 @@ export function StudioClient() {
       ...sessions.map((row) => ({ id: row.id, title: row.name, blurb: "Collab session", page: "collab" as const })),
     ],
   }).filter((hit) => !hit.page || served(hit.page));
-  /** Close All tools, Ctrl+K, the avatar menu, and the mobile drawer. */
+  /** Close All tools, Ctrl+K, and the mobile drawer. */
   function closeShellOverlays() {
     setToolsOpen(false);
     setCommandOpen(false);
-    setAvatarOpen(false);
     setNavOpen(false);
     if (typeof document !== "undefined") {
       (document.activeElement as HTMLElement | null)?.blur();
@@ -3572,9 +3589,20 @@ export function StudioClient() {
     if (kept) setModelId(kept);
     // The log line is about the page it was set on ("You are on Video" stayed on Canvas).
     setLog("");
+    setSettingsList(false);
     setPage(next);
     setModelsOpen(false);
     closeShellOverlays();
+  }
+  /**
+   * The rail gear: open Settings at its first served section (or keep the open one). On a phone it
+   * shows the section list first, as T3 Code settings do.
+   */
+  function openSettings() {
+    const next = section && served(section.id) ? section.id : sections[0]?.id;
+    console.info("[studio] settings open", { section: next, sections: sections.map((row) => row.id) });
+    if (next) openPage(next);
+    setSettingsList(true); // after openPage, which shows the section
   }
   function persistPins(next: string[]) {
     setPinnedIds(next);
@@ -4057,7 +4085,54 @@ export function StudioClient() {
       </div>
     );
   } else if (page === "account" && doctor.host) {
-    main = <HostAccount hostName={doctor.host.name} contact={doctor.host.credits_contact} />;
+    // Account: who is signed in and the host links (Credits, sign-out) that the avatar menu held, then Credits.
+    main = (
+      <>
+        <div className="keys connect settings-account" data-testid="settings-account">
+          <p className="eyebrow">{doctor.host.name}</p>
+          <h2>Account</h2>
+          <div className="account-who">
+            <span className="avatar-face" aria-hidden="true">
+              {doctor.host.user?.image ? (
+                <img src={doctor.host.user.image} alt="" referrerPolicy="no-referrer" />
+              ) : (
+                accountName.slice(0, 1).toUpperCase()
+              )}
+            </span>
+            <div>
+              <strong>{accountName}</strong>
+              {doctor.host.user?.email ? <p className="muted">{doctor.host.user.email}</p> : null}
+            </div>
+          </div>
+          <div className="file-row">
+            {(doctor.host.links || []).map((link) =>
+              link.href.startsWith("#") ? (
+                // A "#page" link is a Studio page the host serves (Credits, COREPRODUC-747).
+                <button key={link.href} className="ghost" type="button" onClick={() => openHostLink(link.href)}>
+                  {link.title}
+                </button>
+              ) : (
+                // Other host pages (sign-out) open in the host window, outside this Studio frame.
+                <a
+                  key={link.href}
+                  className="ghost"
+                  href={link.href}
+                  target="_top"
+                  onClick={() => {
+                    if (link.href.includes("sign-out")) clearBootCache();
+                  }}
+                >
+                  {link.title}
+                </a>
+              ),
+            )}
+          </div>
+        </div>
+        {hostPages?.includes("account") ? (
+          <HostAccount hostName={doctor.host.name} contact={doctor.host.credits_contact} />
+        ) : null}
+      </>
+    );
   } else if (page === "keys" && doctor.host) {
     // A host takes own keys only for the providers it lists; the local Connect page is not served there.
     const hostKeys = doctor.host.keys || [];
@@ -4348,7 +4423,6 @@ export function StudioClient() {
             <p className="muted">Pick a mark, or choose from the list. Providers take a key. A custom server takes an address.</p>
           </div>
         )}
-        <AgentConnect hosted={false} />
         <div className="connect-routing">
           <p className="eyebrow">Model choice</p>
           <label>Prefer</label>
@@ -4389,7 +4463,7 @@ export function StudioClient() {
     main = (
       <div className="keys connect">
         <p className="eyebrow">Vinci</p>
-        <h2>Settings</h2>
+        <h2>General</h2>
         <p className="muted lede">Preferences on this computer. Provider keys stay in Connect.</p>
         <OutputSettingsPanel
           outputDestKind={outputDestKind}
@@ -4412,6 +4486,22 @@ export function StudioClient() {
         <button className="ghost" type="button" onClick={() => setPage("assets")}>
           View Assets
         </button>
+      </div>
+    );
+  } else if (page === "agents") {
+    // Connect an agent (COREPRODUC-777): the local daemon's /mcp, or the host origin's /mcp.
+    main = (
+      <div className="keys connect">
+        <h2>Agents</h2>
+        <AgentConnect hosted={Boolean(doctor.host)} />
+      </div>
+    );
+  } else if (page === "appearance") {
+    main = (
+      <div className="keys connect">
+        <h2>Appearance</h2>
+        <p className="muted lede">The theme of the Studio in this browser.</p>
+        <ThemeChoice />
       </div>
     );
   } else if (page === "skills") {
@@ -4466,6 +4556,34 @@ export function StudioClient() {
       </div>
     );
   }
+  // Settings (2026-12-21): the section list at the left, the open section at the right. On a phone the
+  // list shows first; a section opens full width with a back control.
+  if (section && booted) {
+    main = (
+      <div className={"settings-page" + (settingsList ? " list" : "")} data-testid="settings-page">
+        <nav className="settings-nav" aria-label="Settings sections">
+          <p className="eyebrow">Settings</p>
+          {sections.map((row) => (
+            <button
+              key={row.id}
+              type="button"
+              className={row.id === page ? "on" : ""}
+              aria-current={row.id === page ? "page" : undefined}
+              onClick={() => openPage(row.id)}
+            >
+              {row.title}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-body">
+          <button type="button" className="ghost settings-back" onClick={() => setSettingsList(true)}>
+            ‹ Settings
+          </button>
+          {main}
+        </div>
+      </div>
+    );
+  }
 
   /**
    * End a node-prompt edit as one undo step. Reads a ref and a stable setter, so a stale closure is safe.
@@ -4481,7 +4599,7 @@ export function StudioClient() {
   const canvasKeyRef = useRef<(ev: KeyboardEvent) => void>(() => {});
   canvasKeyRef.current = (ev) => {
     const el = ev.target as HTMLElement | null;
-    if (commandOpen || toolsOpen || avatarOpen) return;
+    if (commandOpen || toolsOpen) return;
     if (el?.closest("input, textarea, select, [contenteditable='true'], .node-pill")) return;
     if (ev.key === " ") {
       if (el?.closest("button")) return; // let a focused toolbar button activate
@@ -4528,13 +4646,17 @@ export function StudioClient() {
 
   // The page goes in the visible URL (#video), so reload, links and Back keep it (COREPRODUC-642).
   useEffect(() => {
-    if (!urlReady.current || typeof window === "undefined") return;
+    // Bug fixed (first occurrence 2026-12-21, found by the Shows director e2e): a cached boot set the
+    // ref in the same commit as setPage(urlPage()), so this effect saw the old "home" and pushed `#home`
+    // over the link; a reload then lost its place. `booted` is this render's value, so wait for it.
+    if (!urlReady.current || !booted || typeof window === "undefined") return;
     const w = topWindow();
     const named = pageFromUrl(w.location.search, w.location.hash);
     if (named === page) return;
     if (named) w.history.pushState(w.history.state, "", "#" + page);
     else w.history.replaceState(w.history.state, "", "#" + page); // a first visit adds no Back step
     console.info("[studio] page in url", { page });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `booted` is only read: the URL follows page changes
   }, [page]);
 
   const openPageRef = useRef(openPage);
@@ -4751,7 +4873,6 @@ export function StudioClient() {
         setCommandQuery("");
         setCommandIndex(0);
         setToolsOpen(false);
-        setAvatarOpen(false);
         return;
       }
       if (ev.key === "Escape") {
@@ -4759,7 +4880,6 @@ export function StudioClient() {
         if (toolsOpenRef.current) requestAnimationFrame(() => toolsBtnRef.current?.focus());
         setCommandOpen(false);
         setToolsOpen(false);
-        setAvatarOpen(false);
       }
     }
     window.addEventListener("keydown", onKey);
@@ -4784,7 +4904,7 @@ export function StudioClient() {
       className={"shell" + (wantsInsp ? " with-insp" : "")}
       data-testid="vinci-studio-root"
     >
-      {navOpen || toolsOpen || commandOpen || avatarOpen ? (
+      {navOpen || toolsOpen || commandOpen ? (
         <button
           type="button"
           className="rail-scrim"
@@ -4872,76 +4992,20 @@ export function StudioClient() {
             : items;
         })}
         <span className="spacer" />
-        {RAIL_FOOTER.filter((item) => served(item.id)).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={[page === item.id ? "on" : "", item.icon ? "" : "rail-text", item.id === "cost" ? "has-mini" : ""]
-              .filter(Boolean)
-              .join(" ")}
-            aria-label={item.title}
-            onClick={() => openPage(item.id)}
-          >
-            {item.icon ? <RailIcon d={item.icon} /> : null}
-            {item.id === "cost" ? <span className="rail-mini" aria-hidden="true">$</span> : null}
-            <span className="rail-label">{item.title}</span>
-          </button>
-        ))}
-        <ThemeToggle />
-        <div className="rail-avatar">
+        {/* One Settings button (2026-12-21): Connect, Agents, Skills, Cost report, Appearance and Account
+            are sections of the Settings page, as in T3 Code. They were a footer, a theme switch and an avatar menu. */}
+        {sections.length ? (
           <button
             type="button"
-            className={avatarOpen || page === "keys" || page === "cost" || page === "account" ? "on" : ""}
-            aria-label="Account menu"
-            aria-expanded={avatarOpen}
-            onClick={() => {
-              setAvatarOpen((open) => !open);
-              setToolsOpen(false);
-              setCommandOpen(false);
-            }}
+            className={section ? "on" : ""}
+            aria-label="Settings"
+            data-testid="rail-settings"
+            onClick={openSettings}
           >
-            <span className="avatar-face" aria-hidden="true">
-              {doctor.host?.user?.image ? (
-                <img src={doctor.host.user.image} alt="" referrerPolicy="no-referrer" />
-              ) : accountName === "Local" ? (
-                "V"
-              ) : (
-                accountName.slice(0, 1).toUpperCase()
-              )}
-            </span>
-            <span className="rail-label" title={doctor.host?.user?.email}>{accountName}</span>
+            <RailIcon d={SETTINGS_ICON} />
+            <span className="rail-label">Settings</span>
           </button>
-          {avatarOpen ? (
-            <div className="avatar-menu" role="menu">
-              {AVATAR_MENU.filter((item) => served(item.page)).map((item) => (
-                <button key={item.id} type="button" role="menuitem" onClick={() => openPage(item.page)}>
-                  {item.title}
-                </button>
-              ))}
-              {(doctor.host?.links || []).map((link) =>
-                link.href.startsWith("#") ? (
-                  // A "#page" link is a Studio page the host serves (Credits, COREPRODUC-747).
-                  <button key={link.href} type="button" role="menuitem" onClick={() => openHostLink(link.href)}>
-                    {link.title}
-                  </button>
-                ) : (
-                  // Other host pages (sign-out) open in the host window, outside this Studio frame.
-                  <a
-                    key={link.href}
-                    role="menuitem"
-                    href={link.href}
-                    target="_top"
-                    onClick={() => {
-                      if (link.href.includes("sign-out")) clearBootCache();
-                    }}
-                  >
-                    {link.title}
-                  </a>
-                ),
-              )}
-            </div>
-          ) : null}
-        </div>
+        ) : null}
       </nav>
       {toolsOpen ? (
         <div className="all-tools" role="dialog" aria-label="All tools" data-testid="all-tools-popover">
@@ -5076,7 +5140,15 @@ export function StudioClient() {
             <h1 className={page === "canvas" || page === "shows" || !booted ? "sr-only" : ""}>
               {!booted
                 ? ""
-                : page === "speak" || page === "upscale" || page === "adapts"
+                : section
+                  ? (
+                    // The crumb: Settings, then the section.
+                    <>
+                      Settings<span className="crumb-sep" aria-hidden="true">/</span>
+                      {section.title}
+                    </>
+                  )
+                  : page === "speak" || page === "upscale" || page === "adapts"
                   ? getApp(effectAppId)?.name || titles[page]
                   : titles[page]}
             </h1>
@@ -5133,13 +5205,8 @@ export function StudioClient() {
                   onClick={() => {
                     // Open "Your accounts" (Connect). Bug fixed (first occurrence 2026-11-12, live UI check):
                     // it opened the account menu, which sits in the rail at the bottom left, far from this pill.
-                    if (served("keys")) {
-                      openPage("keys");
-                      return;
-                    }
-                    setAvatarOpen((open) => !open);
-                    setCommandOpen(false);
-                    setToolsOpen(false);
+                    if (served("keys")) openPage("keys");
+                    else openSettings();
                   }}
                 >
                   {/* The accounts the canvas can run on. Bug fixed (first occurrence 2026-11-14, production
@@ -5165,6 +5232,18 @@ export function StudioClient() {
                 {doctor.providers ? `≈ ${spentText} used` : ""}
               </span>
             )}
+            {/* Find is a search, not a setting: it left the rail for the top bar (2026-12-21). */}
+            {served("find") ? (
+              <button
+                className="icon-btn"
+                type="button"
+                aria-label="Find"
+                title="Find files on this computer. Ctrl+K searches tools, models and assets."
+                onClick={() => openPage("find")}
+              >
+                <RailIcon d={FIND_ICON} />
+              </button>
+            ) : null}
             <button
               ref={toolsBtnRef}
               className="ghost"
@@ -5175,7 +5254,6 @@ export function StudioClient() {
                 setToolsQuery("");
                 setToolsCategory("all");
                 setCommandOpen(false);
-                setAvatarOpen(false);
               }}
             >
               All tools

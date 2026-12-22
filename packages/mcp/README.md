@@ -26,6 +26,8 @@ Local and hosted differ in one argument: `max_cost` here is **USD**; the hosted 
 | `vinci.olf_resolve` | `GET /olf/shot` without the prices: resolved view, hashes, prompts, references |
 | `vinci.olf_status` | `vinci olf status`: takes with kind, status and `stale` |
 | `vinci.olf_render` | `POST /olf/render`: plans first; a paid render runs only within `max_cost`, and a model with no flat price is refused (`olf_tools.py`) |
+| `vinci.olf_frame` | One frame of a take as an image block (JPEG, at most 1280 px), and the marks on it (`vinci_olf.marks`) |
+| `vinci.olf_annotate` | Numbered boxes and arrows on a frame or a range; `GET /olf/marks` gives them to the Studio. Returns the marked frame |
 
 `vinci mcp print-config` prints a client config whose URL is the daemon `/mcp` endpoint.
 

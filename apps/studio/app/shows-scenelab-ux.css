@@ -14,16 +14,16 @@
   bottom: 10px;
   max-width: calc(100% - 96px);
   border-radius: 999px;
-  background: rgb(8 10 12 / 0.62);
+  background: var(--on-media-scrim); /* over the 3D view: dark in both themes */
   color: rgb(255 255 255 / 0.88);
   border: 1px solid rgb(255 255 255 / 0.16);
 }
 .scene-lab-drag-hint { padding: 4px 10px; pointer-events: none; }
 .scene-lab-drag-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 4px 4px 12px; font-size: 12px; }
 .scene-lab-drag-bar > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.scene-lab-drag-bar .ghost { color: rgb(255 255 255 / 0.88); }
+.scene-lab-drag-bar .ghost { color: rgb(255 255 255 / 0.88); --tint: transparent; --glass-sheen: none; --rim: rgb(255 255 255 / 0.25); }
 /* No pins in the shot frame: the drag bar's place and shape, a darker glass so the text stays AA on the light clay. */
-.scene-lab-off-frame { background: rgb(8 10 12 / 0.8); color: #fff; }
+.scene-lab-off-frame { background: var(--on-media-scrim); color: #fff; }
 @media (max-width: 520px) {
   .scene-lab-drag-hint { display: none; }
   .scene-lab-drag-bar { border-radius: var(--radius-lg); }

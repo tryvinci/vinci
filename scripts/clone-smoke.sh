@@ -479,6 +479,8 @@ page = Path("apps/studio/app/page.tsx").read_text()
 if "iframe" in page:
     raise SystemExit("clone smoke TS Studio still iframes daemon HTML")
 client = Path("apps/studio/app/studio-client.tsx").read_text()
+# The Canvas is its own lazy file since COREPRODUC-846 (this check failed on each run from 2026-12-15 to 2026-12-22).
+client += Path("apps/studio/app/canvas-workspace.tsx").read_text()
 need = ("vinci-api", "Play timeline", "Run this node", "motion", "Paste a provider key", "New connector", "connector-mark", "connect-select", "Another server", "Supercomputer", "Collab", "Custom server", "data-port", "Start generating", "image_urls", "creativity", "t.defaults", "t.page || \"canvas\"", "Talking scenes open Video", "Skip for now", "vinci-onboard-v1", "Stills, video, and campaigns in one place", "onShot=")
 missing = [item for item in need if item not in client]
 if missing:

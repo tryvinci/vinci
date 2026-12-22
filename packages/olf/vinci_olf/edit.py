@@ -142,8 +142,9 @@ def set_take(
 
     _save(doc.path, lines, ok)
     log.info("take %s: status=%s notes=%s", take_id, status, note)
-    doc.data = read(doc.path)
-    return doc.data
+    saved: dict[str, Any] = read(doc.path)
+    doc.data = saved
+    return saved
 
 
 def set_select(p: Project, shot_id: str, **choices: str | None) -> dict[str, Any]:
@@ -175,7 +176,7 @@ def set_select(p: Project, shot_id: str, **choices: str | None) -> dict[str, Any
 
     def ok(data: Any) -> bool:
         shots = data.get("shots") or []
-        node = (
+        node: dict[str, Any] = (
             data
             if data.get("id") == shot_id
             else next((s for s in shots if s.get("id") == shot_id), {})
