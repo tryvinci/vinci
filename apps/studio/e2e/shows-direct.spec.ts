@@ -1,6 +1,6 @@
 import { type Locator, type Page, type Request, type Route, expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -111,6 +111,13 @@ async function agent(page: Page, tool: string, args: Record<string, unknown>): P
   expect(result.isError, result.content[0].text).toBeFalsy();
   return JSON.parse(result.content[0].text);
 }
+/** A note with an agent at work in its thread, on no matter which page. `starter`: an agent outside the show's threads started it. */
+async function work(page: Page, dir: string, note: Record<string, unknown>, starter = "") {
+  const { thread } = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, ...note } })).json();
+  if (starter) appendFileSync(path.join(dir, "threads", `${thread}.yaml`), `started_by: {thread: '', agent: ${starter}}\n`);
+  const started = await page.request.post("/vinci-api/olf/threads/agent", { data: { path: dir, thread, agent: "cursor_agent" } });
+  expect(started.ok(), await started.text()).toBe(true);
+}
 const BOX = { kind: "box", x: 0.25, y: 0.25, w: 0.5, h: 0.5, label: "The coat has <b>no</b> hood" };
 const ARROW = { kind: "arrow", x: 0.9, y: 0.9, x2: 0.6, y2: 0.5, label: "The door is open here" };
 
@@ -175,21 +182,130 @@ async function framed(page: Page) {
     .toBe(true);
 }
 
-/** Press the paused picture at a place of the picture itself (fractions), as a director pins a point. */
-async function pinAt(page: Page, x: number, y: number, touch = false) {
+/** The page point of a place of the picture itself (fractions from its top left). */
+async function picPoint(page: Page, x: number, y: number): Promise<[number, number]> {
   const pic = await page.locator(".olf-player-pic .olf-cut-layer").last().evaluate((el) => {
     const [box, video] = [el.getBoundingClientRect(), el as HTMLVideoElement];
     const height = (box.width * video.videoHeight) / video.videoWidth;
     return { x: box.x, y: box.y + (box.height - height) / 2, width: box.width, height };
   });
-  const [at, to] = [pic.x + pic.width * x, pic.y + pic.height * y];
+  return [pic.x + pic.width * x, pic.y + pic.height * y];
+}
+
+/** Press the paused picture at a place of the picture itself (fractions), as a director pins a point. */
+async function pinAt(page: Page, x: number, y: number, touch = false) {
+  const [at, to] = await picPoint(page, x, y);
   await (touch ? page.touchscreen.tap(at, to) : page.mouse.click(at, to));
 }
+
+/**
+ * Drag on the picture from one place to another (fractions; past 0 or 1 is off the picture), with a
+ * mouse or a touch (CDP). `between` runs while the pointer is still down.
+ */
+async function dragOn(page: Page, from: [number, number], to: [number, number], touch = false, between?: () => Promise<void>) {
+  const [a, b] = [await picPoint(page, ...from), await picPoint(page, ...to)];
+  const cdp = touch ? await page.context().newCDPSession(page) : null;
+  const at = (i: number) => ({ x: a[0] + ((b[0] - a[0]) * i) / 6, y: a[1] + ((b[1] - a[1]) * i) / 6 });
+  if (cdp) await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] });
+  else await page.mouse.move(a[0], a[1]), await page.mouse.down();
+  for (let i = 1; i <= 6; i++) {
+    if (cdp) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(i)] });
+    else await page.mouse.move(at(i).x, at(i).y);
+  }
+  await between?.();
+  if (cdp) await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  else await page.mouse.up();
+}
+
+/** Drag a range handle by `dx` pixels with a mouse, or a touch (CDP). */
+async function dragHandle(page: Page, id: string, dx: number, touch = false) {
+  const box = (await page.getByTestId(id).boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  if (!touch) {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + dx, y, { steps: 5 });
+    return page.mouse.up();
+  }
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+  for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (dx * i) / 5, y }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+}
+
+/** A range handle's frame (`aria-valuenow`). */
+const handle = async (page: Page, id: string) => Number(await page.getByTestId(id).getAttribute("aria-valuenow"));
 
 /** The threads of a show as the daemon gives them. */
 async function threadsOf(page: Page, dir: string): Promise<Record<string, any>[]> {
   return (await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).threads;
 }
+
+/** Each item of the open menu is on top where it is drawn: a short notes list cut the menu off
+ * (bug found in the recording of COREPRODUC-897, never in production). */
+async function menuShown(page: Page) {
+  for (const item of await page.getByRole("menuitem").all())
+    expect(await item.evaluate((el) => { const r = el.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('[role="menuitem"]') === el; })).toBe(true);
+}
+
+/**
+ * How far the chip layer's text is from the field's own text (COREPRODUC-897): the pixels that differ by
+ * more than 40 of 255 between the two, for each pixel of text. Anti-aliasing alone gives about 0.15; a
+ * shift of one pixel gives more than 2 (measured 2026-12-23).
+ */
+async function misaligned(page: Page): Promise<number> {
+  const field = page.locator(".olf-composer-field");
+  await page.getByTestId("composer-text").blur(); // a focused field is a layer of its own, with other anti-aliasing
+  const frames = () => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await frames(); // the field scrolls its caret into view after the change
+  const flat = await page.addStyleTag({ content: ".olf-chip-token, .olf-chip-token > span { background: none !important; box-shadow: none !important; color: inherit !important } .olf-composer-text { caret-color: transparent !important }" });
+  await frames();
+  const layer = (await field.screenshot()).toString("base64");
+  const own = await page.addStyleTag({ content: ".olf-composer-chips { visibility: hidden } .olf-composer-field .olf-composer-text { color: var(--ink) !important }" });
+  await frames();
+  const text = (await field.screenshot()).toString("base64");
+  await flat.evaluate((el) => el.remove());
+  await own.evaluate((el) => el.remove());
+  return page.evaluate(async (shots) => {
+    const [a, b] = await Promise.all(
+      shots.map(async (data) => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], { type: "image/png" }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
+        canvas.drawImage(bitmap, 0, 0);
+        return canvas.getImageData(0, 0, bitmap.width, bitmap.height);
+      }),
+    ).then((both) => both.map((one) => Object.assign(one.data, { width: one.width })));
+    const far = (x: Uint8ClampedArray, i: number, y: Uint8ClampedArray, j: number) => Math.max(...[0, 1, 2].map((k) => Math.abs(x[i + k] - y[j + k]))) > 40;
+    const ground = (6 * b.width + 16) * 4; // a pixel in the field's padding: its background
+    let [off, ink] = [0, 0];
+    for (let i = 0; i < Math.min(a.length, b.length); i += 4) {
+      off += Number(far(a, i, b, i));
+      ink += Number(far(b, i, b, ground));
+    }
+    return a.length === b.length ? off / Math.max(ink, 1) : Infinity;
+  }, [layer, text]);
+}
+
+/** Choose an agent in the composer's agent menu ("" is No agent), with a press or a tap. */
+async function chooseAgent(page: Page, id: string, touch = false) {
+  await page.getByTestId("agent-menu")[touch ? "tap" : "click"]();
+  await page.locator(`[data-testid="agent-option"][data-agent="${id}"]`)[touch ? "tap" : "click"]();
+}
+
+/** Write a note that cites the frame on screen, and send it. */
+async function note(page: Page, words: string) {
+  await page.getByTestId("cite-frame").click();
+  await page.keyboard.type(words);
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("composer-text")).toHaveValue("");
+}
+
+/** The composer's caret: [start, end] of its selection. */
+const caretOf = (text: Locator) => text.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd]);
+/** Put the composer's caret at `at` (or select `at` to `end`). */
+const caretAt = (text: Locator, at: number, end = at) => text.evaluate((el: HTMLTextAreaElement, [a, b]) => (el.focus(), el.setSelectionRange(a, b)), [at, end]);
+/** The draft of a page as the session keeps it. */
+const draftOf = (page: Page, dir: string, place: string) => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) || "{}"), `vinci-shows-draft:${dir}:${place}`);
 
 test.describe("Shows director view (COREPRODUC-850)", () => {
   test("flag off: a direct link opens the episode's Storyboard", async ({ page }) => {
@@ -993,6 +1109,181 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(errors).toEqual([]);
   });
 
+  test("range and box (COREPRODUC-897): cite a range, play it, draw a box, Escape, a chip plays its range", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-range-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    const text = page.getByTestId("composer-text");
+    for (let i = 0; i < 5; i++) await page.getByTestId("player-forward").click();
+    // Range: one second from the frame on screen, paused; Cite range takes the place of Cite this frame.
+    await page.getByTestId("cut-play").click();
+    await page.getByTestId("cite-range-open").click();
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
+    const from = await handle(page, "range-start");
+    expect(await handle(page, "range-end")).toBe(from + 24);
+    expect(await playhead(page)).toBeCloseTo(from / 24, 3);
+    await expect(page.getByTestId("range-length")).toHaveText("1.0 s");
+    await expect(page.getByTestId("cite-frame")).toHaveCount(0);
+    await expect(page.getByTestId("cite-range-open")).toHaveCount(0);
+    await expect(page.getByTestId("range-start")).toBeFocused();
+    await expect(page.getByTestId("range-cite")).toHaveAccessibleName("Cite range");
+    // The handles are sliders: one frame, one second, the limits; they never cross, and the picture shows their frame.
+    await page.keyboard.press("ArrowRight");
+    expect(await handle(page, "range-start")).toBe(from + 1);
+    expect(await playhead(page)).toBeCloseTo((from + 1) / 24, 3);
+    await page.keyboard.press("End");
+    expect(await handle(page, "range-start")).toBe(from + 23);
+    await page.keyboard.press("Home");
+    expect(await handle(page, "range-start")).toBe(0);
+    await page.keyboard.press("Shift+ArrowRight");
+    expect(await handle(page, "range-start")).toBe(24);
+    await page.getByTestId("range-end").focus();
+    await page.keyboard.press("Home");
+    expect(await handle(page, "range-end")).toBe(25);
+    expect(await playhead(page)).toBeCloseTo(24 / 24, 3); // the last frame
+    // A mouse drag on the end handle: whole frames, and the picture shows the last one.
+    await dragHandle(page, "range-end", 60);
+    const end = await handle(page, "range-end");
+    expect(end).toBeGreaterThan(25);
+    expect(await playhead(page)).toBeCloseTo((end - 1) / 24, 3);
+    await expect(page.getByTestId("range-length")).toHaveText(`${((end - 24) / 24).toFixed(1)} s`);
+    // A seek while Play range plays goes on from there, past the end of the range (review of #906).
+    await page.getByTestId("range-play").click();
+    await page.getByTestId("player-picture").press("Home");
+    await expect.poll(() => playhead(page), { timeout: 15_000 }).toBeGreaterThan((end + 2) / 24);
+    await page.getByTestId("player-picture").press(" ");
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
+    // A box on a frame outside the open range is a citation of that frame, never the range's mark (review of #906).
+    await dragOn(page, [0.2, 0.3], [0.5, 0.7]);
+    await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+    await expect(page.getByTestId("composer-cite")).not.toContainText("–");
+    await page.getByTestId("composer-remove").click();
+    await expect(page.getByTestId("range-band")).toHaveCount(1);
+    // Play range plays from its start and stops on its last frame.
+    await page.getByTestId("range-play").click();
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play", { timeout: 10_000 });
+    expect(await playhead(page)).toBeCloseTo((end - 1) / 24, 3);
+    // A drag on the paused picture draws a box live; with a range open it stays with the range, unsent.
+    await dragOn(page, [0.2, 0.3], [0.5, 0.7], false, async () => {
+      await expect(page.getByTestId("draw-box")).toHaveCount(1);
+    });
+    await expect(page.getByTestId("draw-box")).toHaveCount(0);
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play"); // a drag never plays
+    await expect(page.getByTestId("composer-cite")).toHaveCount(0);
+    await expect(page.locator('[data-testid="agent-marks"][data-note="draft"]').getByTestId("agent-mark")).toHaveText("1");
+    expect(await page.evaluate(() => String(window.getSelection()))).toBe(""); // and selects no text
+    // Escape during a drag cancels it; the range and its box stay.
+    await dragOn(page, [0.6, 0.6], [0.9, 0.9], false, async () => {
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("draw-box")).toHaveCount(0);
+    });
+    await expect(page.getByTestId("range-band")).toHaveCount(1);
+    await page.screenshot({ path: path.join(shots, "range_box_desktop.png") });
+    // C cites the range: one chip with its times and "box"; the note is not sent.
+    await page.getByTestId("player-picture").focus();
+    await page.keyboard.press("c");
+    await expect(page.getByTestId("range-band")).toHaveCount(0);
+    await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+    await expect(page.getByTestId("composer-cite")).toContainText(`v1 · 0:01.0–0:${((end - 1) / 24).toFixed(1).padStart(4, "0")} · box`);
+    await expect(text).toHaveValue("[1] ");
+    await expect(text).toBeFocused();
+    await expect(page.getByTestId("thread")).toHaveCount(0);
+    // No range open: a box is on the frame on screen, a box under 1 % is a point, and it stays inside the picture.
+    await page.getByTestId("player-picture").press("Home");
+    await dragOn(page, [0.7, 0.6], [1.3, 1.4]);
+    await dragOn(page, [0.4, 0.4], [0.405, 0.45]);
+    await expect(page.getByTestId("composer-cite")).toHaveCount(3);
+    await expect(page.getByTestId("composer-cite").nth(1)).toContainText("v1 · 0:00.0 · box");
+    await expect(page.getByTestId("composer-cite").nth(2)).toContainText("· point");
+    // R opens a range again; Escape (and ×) close it and bring back the frame from before.
+    await page.getByTestId("player-picture").press("Shift+ArrowRight");
+    await page.getByTestId("player-picture").press("r");
+    await expect(page.getByTestId("range-band")).toHaveCount(1);
+    await page.getByTestId("range-end").press("End");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("range-band")).toHaveCount(0);
+    await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", E01[0]); // the page stays
+    expect(await playhead(page)).toBeCloseTo(1, 3);
+    await expect(page.getByTestId("cite-range-open")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.getByTestId("range-cancel").click();
+    await expect(page.getByTestId("range-band")).toHaveCount(0);
+    await text.fill("Warmer here [1] and [2] [3]");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread")).toHaveCount(1);
+    const [saved] = await threadsOf(page, dir);
+    const [range, frame, point] = saved.messages[0].cites;
+    expect([range.time, range.end, range.until]).toEqual([1, (end - 1) / 24, end / 24]);
+    expect(range.mark).toMatchObject({ kind: "box" });
+    expect([range.mark.x, range.mark.y, range.mark.w, range.mark.h].map((v: number) => Math.round(v * 10) / 10)).toEqual([0.2, 0.3, 0.3, 0.4]);
+    expect([frame.time, frame.end, frame.mark.kind]).toEqual([0, null, "box"]);
+    expect(frame.mark.x + frame.mark.w).toBeCloseTo(1, 3); // the pointer left the picture: the box stops at its edge
+    expect(frame.mark.y + frame.mark.h).toBeCloseTo(1, 3);
+    expect(point.mark).toMatchObject({ kind: "point" });
+    // A sent range chip goes to its first frame and plays through its last frame, then stops; its box shows.
+    await page.getByTestId("player-picture").press("End");
+    await page.getByTestId("thread").getByTestId("cite").first().click();
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play", { timeout: 10_000 });
+    expect(await playhead(page)).toBeCloseTo((end - 1) / 24, 3);
+    await expect(page.getByTestId("agent-mark")).toHaveText("1");
+    expect(errors).toEqual([]);
+  });
+
+  test("range in the full cut (COREPRODUC-897): one citation for each clip, all or none at the limit; no Range on a keyframe", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-range-cut-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/e01/cut`);
+    await expect(page.getByTestId("cut-clip")).toHaveCount(10);
+    await framed(page);
+    // Half a second before the second clip: a one-second range spans two clips.
+    await page.getByTestId("cut-clip").nth(1).click();
+    const second = await playhead(page);
+    for (let i = 0; i < 12; i++) await page.getByTestId("player-picture").press("ArrowLeft");
+    await page.getByTestId("cite-range-open").click();
+    await dragOn(page, [0.1, 0.1], [0.4, 0.5]);
+    await page.getByTestId("range-cite").click();
+    await expect(page.getByTestId("composer-cite")).toHaveCount(2);
+    await expect(page.getByTestId("composer-cite").nth(0)).toContainText("Shot 01 · v1");
+    await expect(page.getByTestId("composer-cite").nth(1)).toContainText(`Shot 02 · v2 · 0:${second.toFixed(1).padStart(4, "0")}–`);
+    await expect(page.getByTestId("composer-text")).toHaveValue("[1] [2] ");
+    // At the limit of 20 the whole range is refused, and the composer says so.
+    for (let i = 0; i < 17; i++) await page.getByTestId("player-picture").press("c"); // a citation moves the focus to the text
+    await expect(page.getByTestId("composer-cite")).toHaveCount(19);
+    await page.getByTestId("player-picture").press("End");
+    await page.getByTestId("cut-clip").nth(1).click();
+    for (let i = 0; i < 12; i++) await page.getByTestId("player-picture").press("ArrowLeft");
+    await page.getByTestId("player-picture").press("r");
+    await page.getByTestId("player-picture").press("c");
+    await expect(page.getByTestId("composer-error")).toHaveText("A note has at most 20 citations: this range needs 2.");
+    await expect(page.getByTestId("composer-cite")).toHaveCount(19);
+    await expect(page.getByTestId("range-band")).toHaveCount(1);
+    await page.getByTestId("range-cancel").click();
+    for (let i = 0; i < 17; i++) await page.getByTestId("composer-remove").last().click();
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread")).toHaveCount(1);
+    const cites = (await threadsOf(page, dir))[0].messages[0].cites;
+    expect(cites.map((cite: any) => [cite.take, cite.cut.clip])).toEqual([[`${CUT[0]}/v1`, 0], [`${CUT[1]}/v2`, 1]]);
+    expect(cites[1]).toMatchObject({ time: 0, end: expect.any(Number), cut: { time: expect.closeTo(second, 3) } });
+    expect(cites[0].end).toBeGreaterThan(cites[0].time); // the first clip's part is a range too
+    expect(cites.every((cite: any) => cite.mark?.kind === "box")).toBe(true);
+    // A sent chip of the cut plays its part and stops.
+    await page.getByTestId("thread").getByTestId("cite").nth(1).click();
+    await expect.poll(() => playhead(page), { timeout: 10_000 }).toBeCloseTo(second + cites[1].end, 2); // from `second`: it played
+    await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
+    // A keyframe take has no range: Shot 08 is a Scene 2 still.
+    await page.goto(`/#shows/${slug}/direct/${E01[7]}`);
+    await expect(page.getByTestId("cite-frame")).toHaveCount(1);
+    await expect(page.getByTestId("cite-range-open")).toHaveCount(0);
+    await page.keyboard.press("r");
+    await expect(page.getByTestId("range-band")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test("threads: an agent reply, Reply, Settle and Reopen, a failed send, a removed take, a poll while typing (COREPRODUC-851)", async ({ page }) => {
     test.setTimeout(240_000);
     const { errors, tidewatch } = await boot(page);
@@ -1158,6 +1449,245 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(errors.filter((line) => !/status of 400|404|ERR_FAILED/.test(line))).toEqual([]);
   });
 
+  test("chips in the text: one character, its frame, undo, and exact while typing, scrolling and resizing (COREPRODUC-897)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-chips-${Date.now()}`);
+    const [text, chips, tokens] = [page.getByTestId("composer-text"), page.getByTestId("composer-cite"), page.getByTestId("composer-chips").locator(".olf-chip-token")];
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await text.fill("The lamp");
+    for (let i = 0; i < 3; i++) await page.getByTestId("player-forward").click();
+    await page.getByTestId("cite-frame").click();
+    await page.keyboard.type("is cold [7] and");
+    await page.getByTestId("player-forward").click();
+    await page.getByTestId("cite-frame").click();
+    await expect(text).toHaveValue("The lamp [1] is cold [7] and [2] ");
+    // Each [n] of a citation is a chip on its own characters; [7] cites nothing, so it stays text.
+    await expect(tokens).toHaveText(["[1]", "[2]"]);
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await page.locator(".olf-composer").screenshot({ path: path.join(shots, "notes_chips.png") });
+    // ← and → step over a chip, and a press in it puts the caret beside it; a selection takes it whole.
+    await caretAt(text, 12);
+    await text.press("ArrowLeft");
+    expect(await caretOf(text)).toEqual([9, 9]);
+    await text.press("ArrowRight");
+    expect(await caretOf(text)).toEqual([12, 12]);
+    await text.press("ArrowRight");
+    expect(await caretOf(text)).toEqual([13, 13]); // a plain character is one step
+    const chip = (await tokens.first().boundingBox())!;
+    await page.mouse.click(chip.x + chip.width * 0.3, chip.y + chip.height / 2);
+    await expect.poll(() => caretOf(text)).toEqual([9, 9]);
+    await page.mouse.click(chip.x + chip.width * 0.75, chip.y + chip.height / 2);
+    await expect.poll(() => caretOf(text)).toEqual([12, 12]);
+    await text.press("Shift+ArrowLeft");
+    await expect.poll(() => caretOf(text)).toEqual([9, 12]);
+    // Backspace after a chip takes its [n] and its citation, and the later numbers move down. Undo gives both back.
+    await caretAt(text, 12);
+    await text.press("Backspace");
+    await expect(text).toHaveValue("The lamp  is cold [7] and [1] ");
+    await expect(chips.locator("i")).toHaveText(["1"]);
+    expect(await caretOf(text)).toEqual([9, 9]);
+    await text.press("ControlOrMeta+z");
+    await expect(text).toHaveValue("The lamp [1] is cold [7] and [2] ");
+    await expect(chips.locator("i")).toHaveText(["1", "2"]);
+    expect(await caretOf(text)).toEqual([12, 12]);
+    // Delete before a chip does the same.
+    await caretAt(text, 29);
+    await text.press("Delete");
+    await expect(text).toHaveValue("The lamp [1] is cold [7] and  ");
+    await expect(chips).toHaveCount(1);
+    await text.press("ControlOrMeta+z");
+    await expect(chips).toHaveCount(2);
+    // A selection cut or typed over is another edit: the row above the field keeps the citation, as before.
+    await caretAt(text, 29, 32);
+    await page.keyboard.type("x");
+    await expect(text).toHaveValue("The lamp [1] is cold [7] and x ");
+    await expect(tokens).toHaveText(["[1]"]);
+    await expect(chips).toHaveCount(2);
+    // A press on a chip above the field shows its frame.
+    const draft = await draftOf(page, dir, E01[0]);
+    await page.getByTestId("player-picture").press("Home");
+    await page.getByTestId("composer-cite-go").nth(1).click();
+    await expect.poll(() => playhead(page)).toBeCloseTo(draft.cites[1].time, 3);
+    await page.getByTestId("composer-cite-go").nth(0).click();
+    await expect.poll(() => playhead(page)).toBeCloseTo(draft.cites[0].time, 3);
+    // The chips stay on their characters with long words, line breaks, a scroll and a resize.
+    await caretAt(text, (await text.inputValue()).length);
+    await page.keyboard.type("a-very-long-word-with-no-break-at-all-and-more-and-more-letters-to-wrap");
+    for (let i = 0; i < 8; i++) await page.keyboard.press("Enter");
+    await page.keyboard.type("last line");
+    await page.getByTestId("cite-frame").click();
+    await expect(tokens).toHaveText(["[1]", "[3]"]);
+    expect(await text.evaluate((el) => el.scrollHeight > el.clientHeight && el.scrollTop > 0)).toBe(true);
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await text.evaluate((el) => (el.scrollTop = 20));
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await page.setViewportSize({ width: 1280, height: 720 });
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await text.evaluate((el) => (el.style.height = "220px")); // as the field's own resize handle
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await page.evaluate(() => localStorage.setItem("vinci-theme", "graphite"));
+    await page.reload();
+    await expect(tokens).toHaveText(["[1]", "[3]"]);
+    expect(await misaligned(page)).toBeLessThan(0.5);
+    await page.locator(".olf-composer").screenshot({ path: path.join(shots, "notes_chips_graphite.png") });
+    await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+    expect(errors).toEqual([]);
+  });
+
+  test("correct, delete and rename a note: Edit keeps the page's draft, Delete asks once more, no number twice (COREPRODUC-897)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-edit-${Date.now()}`);
+    const cite = { take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24 };
+    const posted = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["The lamp ", { cite: 1 }, " is too cold"], cites: [cite] } })).json();
+    await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, thread: posted.thread, marks: [BOX], text: "Here is the lamp.", agent: "Claude" });
+    const [text, thread, messages, title] = [page.getByTestId("composer-text"), page.getByTestId("thread"), page.getByTestId("thread-message"), page.getByTestId("thread-title-input")];
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await expect(messages).toHaveCount(2);
+    // Only the director's own message has a ⋯.
+    await expect(messages.nth(0).getByTestId("message-more")).toHaveCount(1);
+    await expect(messages.nth(1).getByTestId("message-more")).toHaveCount(0);
+    await text.fill("Words I did not send");
+    await page.getByTestId("cite-frame").click();
+    const unsent = await text.inputValue();
+    // Edit: its words and citation go in the composer, with the thread's next number ([2] is the agent's box).
+    await messages.nth(0).getByTestId("message-more").click();
+    await page.getByTestId("message-edit").click();
+    await expect(page.getByTestId("composer-editing")).toContainText("Edit your note");
+    await expect(text).toHaveValue("The lamp [3] is too cold");
+    await expect(text).toBeFocused();
+    expect(await caretOf(text)).toEqual([24, 24]);
+    await expect(messages.nth(0)).toHaveAttribute("data-editing", "true");
+    await expect(page.getByTestId("composer-chips").locator(".olf-chip-token")).toHaveText(["[3]"]);
+    await page.locator(".olf-marked").screenshot({ path: path.join(shots, "notes_edit.png") });
+    await page.keyboard.type(", warmer please");
+    await page.getByTestId("composer-send").click();
+    // Send writes the correction in the note's place; the page's draft comes back.
+    await expect(text).toHaveValue(unsent);
+    await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+    await expect(page.getByTestId("composer-editing")).toHaveCount(0);
+    await expect(messages.nth(0)).toContainText("is too cold, warmer please");
+    await expect(messages.nth(0)).toContainText("edited");
+    await expect(messages.nth(1)).toContainText("Here is the lamp.");
+    let [row] = await threadsOf(page, dir);
+    expect(row.messages.map((one: any) => [one.by.role, one.replaced_by || ""])).toEqual([["director", row.messages[2].id], ["agent", ""], ["director", ""]]);
+    expect(row.messages[2].cites).toMatchObject([{ n: 3, take: cite.take, time: 1 }]);
+    // Edit again, then ×: the page's draft is back as it was, and the focus is in the field.
+    await messages.nth(0).getByTestId("message-more").click();
+    await page.getByTestId("message-edit").click();
+    await expect(text).toHaveValue("The lamp [4] is too cold, warmer please");
+    await page.getByTestId("composer-stop").click();
+    await expect(text).toHaveValue(unsent);
+    await expect(text).toBeFocused();
+    // Reply does not drop a changed correction; when another window corrects the note, the words become a reply.
+    await messages.nth(0).getByTestId("message-more").click();
+    await page.getByTestId("message-edit").click();
+    await text.fill("My second correction [4]");
+    await thread.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("composer-error")).toContainText("Send your correction first");
+    await expect(text).toHaveValue("My second correction [4]");
+    const now = row.messages[2];
+    await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["The lamp ", { cite: 1 }, " is too cold, warmer please"], cites: [cite], replaces: now.id } });
+    await expect(page.getByTestId("composer-editing")).toHaveCount(0);
+    await expect(page.getByTestId("composer-error")).toContainText("Your words are now a reply");
+    await expect(text).toHaveValue("My second correction [4]");
+    await page.getByTestId("composer-send").click();
+    await expect(messages).toHaveCount(3);
+    await expect(text).toHaveValue(unsent);
+    [row] = await threadsOf(page, dir);
+    await page.request.delete("/vinci-api/olf/threads", { data: { path: dir, thread: posted.thread, message: row.messages[row.messages.length - 1].id } });
+    await expect(messages).toHaveCount(2);
+    // Rename: Enter saves, Escape stops, 60 characters at most, and an empty title is the first words again.
+    await (await menu(thread)).getByTestId("thread-rename").click();
+    await expect(title).toBeFocused();
+    await expect(title).toHaveAttribute("maxlength", "60");
+    await title.fill("Lamp colour");
+    await title.press("Enter");
+    await expect(thread.locator(".olf-thread-title")).toHaveText("Lamp colour");
+    await expect(thread.getByTestId("thread-more")).toBeFocused();
+    // A long title wraps, and ⋯ stays at its right (it dropped under the title: found in the recording of this change).
+    await (await menu(thread)).getByTestId("thread-rename").click();
+    await title.fill("The lamp is too cold here, make it warmer and softer too, OK");
+    await title.press("Enter");
+    await expect(thread.locator(".olf-thread-title")).toContainText("softer too, OK");
+    const [name, more] = [(await thread.locator(".olf-thread-title").boundingBox())!, (await thread.getByTestId("thread-more").boundingBox())!];
+    expect(name.height).toBeGreaterThan(30); // two lines
+    expect(more.x).toBeGreaterThanOrEqual(name.x + name.width);
+    await (await menu(thread)).getByTestId("thread-rename").click();
+    await title.fill("Lamp colour");
+    await title.press("Enter");
+    await expect(thread.locator(".olf-thread-title")).toHaveText("Lamp colour");
+    await (await menu(thread)).getByTestId("thread-rename").click();
+    await title.fill("Something else");
+    await title.press("Escape");
+    await expect(thread.locator(".olf-thread-title")).toHaveText("Lamp colour");
+    expect((await threadsOf(page, dir))[0].title).toBe("Lamp colour");
+    await (await menu(thread)).getByTestId("thread-rename").click();
+    await title.fill("");
+    await title.press("Enter");
+    await expect(thread.locator(".olf-thread-title")).toHaveText("The lamp is too cold, warmer please");
+    // Delete asks once more in place; Escape takes the question back.
+    await messages.nth(0).getByTestId("message-more").click();
+    const remove = page.getByTestId("message-delete");
+    await remove.click();
+    await expect(remove).toHaveText("Delete for good");
+    await page.keyboard.press("Escape");
+    await messages.nth(0).getByTestId("message-more").click();
+    await expect(remove).toHaveText("Delete");
+    await remove.click();
+    await remove.click();
+    // The message and its older version are gone for good; the agent's answer (it cites a frame) stays; no number is used twice.
+    await expect(messages).toHaveCount(1);
+    await expect(messages).toContainText("Here is the lamp.");
+    await expect(thread.getByTestId("thread-more")).toBeFocused();
+    [row] = await threadsOf(page, dir);
+    expect([row.messages.length, row.next_cite]).toEqual([1, 6]); // [4] and [5] are used too
+    await thread.getByTestId("thread-reply").click();
+    await expect(text).toHaveValue(unsent.replace("[1]", "[6]"));
+    // A note whose answers cite nothing would be on no page without it: Delete takes the whole thread and says so.
+    const other = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, text: "Too dark", cites: [cite] } })).json();
+    await agent(page, "reply", { path: dir, thread: other.thread, text: "Brighter in v2.", agent: "Claude" });
+    const lone = page.locator(`[data-thread="${other.thread}"]`);
+    await expect(lone.getByTestId("thread-message")).toHaveCount(2);
+    await lone.getByTestId("message-more").click();
+    await page.getByTestId("message-delete").click();
+    await expect(page.getByTestId("message-delete")).toHaveText("Delete with the answers");
+    // An answer that the page has not shown yet does not go with it: the page says so, and shows it.
+    await page.route("**/olf/threads?*", (route) => route.abort());
+    await agent(page, "reply", { path: dir, thread: other.thread, text: "One more answer.", agent: "Claude" });
+    const refused = page.waitForResponse((one) => one.request().method() === "DELETE");
+    await page.getByTestId("message-delete").click();
+    expect((await refused).status()).toBe(400);
+    await page.unroute("**/olf/threads?*");
+    await expect(page.getByTestId("threads").getByText("A new message came in this note")).toBeVisible();
+    await expect(lone.getByTestId("thread-message")).toHaveCount(3);
+    await (await menu(lone)).getByTestId("thread-delete").click();
+    await expect(page.getByTestId("thread-delete")).toHaveText("Delete note and answers");
+    await page.keyboard.press("Escape");
+    await lone.getByTestId("message-more").click();
+    await page.getByTestId("message-delete").click();
+    await page.getByTestId("message-delete").click();
+    await expect(lone).toHaveCount(0);
+    await expect(thread.getByTestId("thread-more")).toBeFocused();
+    expect((await threadsOf(page, dir)).map((one) => one.id)).toEqual([posted.thread]);
+    // Delete note takes the whole thread with its answers, and its file.
+    await (await menu(thread)).getByTestId("thread-delete").click();
+    await expect(page.getByTestId("thread-delete")).toHaveText("Delete for good"); // one message is left in it
+    await page.getByTestId("thread-delete").click();
+    await expect(thread).toHaveCount(0);
+    await expect(text).toBeFocused();
+    expect(await threadsOf(page, dir)).toEqual([]);
+    expect(existsSync(path.join(dir, "threads", `${posted.thread}.yaml`))).toBe(false);
+    // One short note: the ⋯ of its message is low in a short list, and its whole menu shows.
+    await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["Short ", { cite: 1 }, " here."], cites: [cite] } });
+    await expect(messages).toHaveCount(1);
+    await messages.nth(0).getByTestId("message-more").click();
+    await menuShown(page);
+    expect(errors.filter((line) => !/status of 400/.test(line))).toEqual([]); // 400: the delete that was refused
+  });
+
   test("a host without threads and a read-only sample: no composer, and the picture plays (COREPRODUC-851, 887)", async ({ page }) => {
     test.setTimeout(180_000);
     const { errors, tidewatch } = await boot(page);
@@ -1173,6 +1703,9 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await framed(page);
     await expect(page.getByTestId("threads")).toHaveCount(0);
     await expect(page.getByTestId("cite-frame")).toHaveCount(0);
+    await expect(page.getByTestId("cite-range-open")).toHaveCount(0);
+    await page.getByTestId("player-picture").press("r");
+    await expect(page.getByTestId("range-band")).toHaveCount(0);
     await page.getByTestId("player-picture").click(); // no pin: a press plays
     await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
     await page.getByTestId("player-picture").click();
@@ -1186,7 +1719,12 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("composer")).toHaveCount(0);
     await expect(page.getByTestId("thread-more")).toHaveCount(0);
     await expect(page.getByTestId("thread-reply")).toHaveCount(0);
+    await expect(page.getByTestId("message-more")).toHaveCount(0); // no Edit, Delete or Rename (COREPRODUC-897)
     await expect(page.getByTestId("cite-frame")).toHaveCount(0);
+    await expect(page.getByTestId("cite-range-open")).toHaveCount(0);
+    await framed(page); // the picture has its size: the drag is on it
+    await dragOn(page, [0.2, 0.2], [0.6, 0.6]); // no box either
+    await expect(page.getByTestId("agent-marks")).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
@@ -1277,6 +1815,58 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]); // 500: the failed approve above
     });
 
+    test("phones: a range and a box by touch, a swipe up or down scrolls, 44 px handles, both themes (COREPRODUC-897)", async ({ page }) => {
+      test.setTimeout(180_000);
+      const { errors, tidewatch } = await boot(page);
+      const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-range-phone-${Date.now()}`);
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await framed(page);
+      await page.getByTestId("cite-range-open").tap();
+      await expect(page.getByTestId("range-band")).toHaveCount(1);
+      await expect(page.getByTestId("range-start")).not.toBeFocused(); // a touch moves no focus
+      for (const id of ["range-start", "range-end", "range-play", "range-cite", "range-cancel"]) {
+        expect(await page.getByTestId(id).evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), id).toBeGreaterThanOrEqual(44);
+      }
+      // A touch drag on a handle moves it by whole frames.
+      const before = await handle(page, "range-end");
+      await dragHandle(page, "range-end", 40, true);
+      expect(await handle(page, "range-end")).toBeGreaterThan(before);
+      // A swipe up or down on the picture is the page's (touch-action: pan-y): no box, no point, no play.
+      expect(await page.getByTestId("player-picture").evaluate((el) => getComputedStyle(el).touchAction)).toBe("pan-y");
+      await dragOn(page, [0.5, 0.2], [0.52, 0.9], true);
+      await expect(page.locator('[data-testid="agent-marks"][data-note="draft"]')).toHaveCount(0);
+      await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
+      // A sideways drag draws the range's box; Cite range adds it, and no keyboard opens.
+      await dragOn(page, [0.2, 0.3], [0.6, 0.6], true);
+      await expect(page.locator('[data-testid="agent-marks"][data-note="draft"]')).toHaveCount(1);
+      await noSideways(page, 390);
+      await page.screenshot({ path: path.join(shots, "range_box_phone.png") });
+      await page.getByTestId("range-cite").tap();
+      await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+      await expect(page.getByTestId("composer-cite")).toContainText("· box");
+      await expect(page.getByTestId("composer-text")).not.toBeFocused();
+      // No range: a sideways drag is a box on the frame, a tap a point.
+      await dragOn(page, [0.3, 0.3], [0.7, 0.5], true);
+      await pinAt(page, 0.5, 0.5, true);
+      await expect(page.getByTestId("composer-cite")).toHaveCount(3);
+      await expect(page.getByTestId("composer-cite").nth(1)).toContainText("· box");
+      await expect(page.getByTestId("composer-cite").nth(2)).toContainText("· point");
+      await page.getByTestId("composer-send").tap();
+      await expect(page.getByTestId("thread")).toHaveCount(1);
+      const cites = (await threadsOf(page, dir))[0].messages[0].cites;
+      expect(cites.map((cite: any) => [cite.mark.kind, cite.end === null])).toEqual([["box", false], ["box", true], ["point", true]]);
+      for (const theme of ["graphite", ""]) {
+        await page.evaluate((name) => (name ? localStorage.setItem("vinci-theme", name) : localStorage.removeItem("vinci-theme")), theme);
+        await page.reload();
+        await framed(page);
+        await page.getByTestId("cite-range-open").tap();
+        await dragOn(page, [0.25, 0.25], [0.65, 0.6], true);
+        await page.screenshot({ path: path.join(shots, `range_phone_${theme || "light"}.png`) });
+        await page.getByTestId("range-cancel").tap();
+      }
+      expect(errors).toEqual([]);
+    });
+
     test("phones: the composer below the viewer, 44 px targets, no keyboard on a pin, both themes (COREPRODUC-851)", async ({ page }) => {
       test.setTimeout(180_000);
       const { errors, tidewatch } = await boot(page);
@@ -1310,6 +1900,649 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await expect(page.getByRole("menu")).toBeInViewport();
       await framed(page);
       await page.screenshot({ path: path.join(shots, "notes_phone_390_graphite.png") });
+      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      expect(errors).toEqual([]);
+    });
+    test("phones: chips by touch, Edit, Rename and Delete by touch, 44 px targets, both themes (COREPRODUC-897)", async ({ page }) => {
+      test.setTimeout(180_000);
+      const { errors, tidewatch } = await boot(page);
+      const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-phone-edit-${Date.now()}`);
+      const cite = { take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24 };
+      const posted = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["The lamp ", { cite: 1 }, " is too cold"], cites: [cite] } })).json();
+      await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, thread: posted.thread, marks: [BOX], text: "Warmer in v2.", agent: "Claude" });
+      const [text, thread, messages, tokens] = [page.getByTestId("composer-text"), page.getByTestId("thread"), page.getByTestId("thread-message"), page.getByTestId("composer-chips").locator(".olf-chip-token")];
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await expect(messages).toHaveCount(2);
+      await framed(page);
+      await text.tap();
+      await page.keyboard.type("Too dark");
+      await page.getByTestId("cite-frame").tap();
+      await expect(text).toHaveValue("Too dark [1] ");
+      await expect(tokens).toHaveText(["[1]"]);
+      expect(await misaligned(page)).toBeLessThan(0.5);
+      // A tap in a chip puts the caret beside it; Backspace then takes the chip and its citation.
+      const chip = (await tokens.first().boundingBox())!;
+      await page.touchscreen.tap(chip.x + chip.width * 0.8, chip.y + chip.height / 2);
+      await expect.poll(() => caretOf(text)).toEqual([12, 12]);
+      await page.keyboard.press("Backspace");
+      await expect(text).toHaveValue("Too dark  ");
+      await expect(page.getByTestId("composer-cite")).toHaveCount(0);
+      await page.getByTestId("cite-frame").tap();
+      await expect(page.getByTestId("composer-cite")).toHaveCount(1);
+      // Edit by touch: the composer says so, and every control is 44 px or more.
+      await messages.nth(0).getByTestId("message-more").tap();
+      await page.getByTestId("message-edit").tap();
+      await expect(page.getByTestId("composer-editing")).toBeVisible();
+      await expect(text).toHaveValue("The lamp [3] is too cold"); // [2] is the agent's box
+      for (const id of ["message-more", "thread-more", "composer-stop", "composer-cite-go", "composer-remove", "composer-send"]) {
+        expect(await page.getByTestId(id).first().evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), id).toBeGreaterThanOrEqual(44);
+      }
+      await noSideways(page, 390);
+      await page.getByTestId("composer").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shots, "notes_phone_edit_390.png") });
+      await page.getByTestId("composer-stop").tap();
+      await expect(text).toHaveValue("Too dark [1] ");
+      // Rename by touch: Done on the keyboard (Enter) saves.
+      await thread.getByTestId("thread-more").tap();
+      await page.getByTestId("thread-rename").tap();
+      await page.getByTestId("thread-title-input").fill("Too cold");
+      await page.getByTestId("thread-title-input").press("Enter");
+      await expect(thread.locator(".olf-thread-title")).toHaveText("Too cold");
+      await noSideways(page, 390);
+      // Delete by two taps: the director's note goes, the agent's answer stays; then the whole note.
+      await messages.nth(0).getByTestId("message-more").tap();
+      await page.getByTestId("message-delete").tap();
+      await expect(page.getByTestId("message-delete")).toHaveText("Delete for good");
+      await expect(page.getByRole("menu")).toBeInViewport();
+      await page.screenshot({ path: path.join(shots, "notes_phone_delete_390.png") });
+      await page.getByTestId("message-delete").tap();
+      await expect(messages).toHaveCount(1);
+      await expect(messages).toContainText("Warmer in v2.");
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "graphite"));
+      await page.reload();
+      await expect(tokens).toHaveText(["[1]"]);
+      expect(await misaligned(page)).toBeLessThan(0.5);
+      await thread.getByTestId("thread-more").tap();
+      await page.getByTestId("thread-delete").tap();
+      await expect(thread.locator(".olf-thread-title")).toBeInViewport(); // the menu does not scroll the list
+      expect(await page.locator(".olf-threads > ul").evaluate((list) => list.scrollTop)).toBe(0);
+      await page.getByTestId("composer").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shots, "notes_phone_390_graphite_delete.png") });
+      await page.getByTestId("thread-delete").tap();
+      await expect(thread).toHaveCount(0);
+      expect(await threadsOf(page, dir)).toEqual([]);
+      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      expect(errors).toEqual([]);
+    });
+  });
+});
+
+test.describe("the person's agent in a thread (COREPRODUC-861)", () => {
+  // The fake adapter of shows-predict.spec.ts is on the path: here Claude Code still needs its own.
+  test.beforeEach(({ page }) =>
+    page.route("**/vinci-api/olf/agents", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      await route.fulfill({ response: res, json: { ...body, agents: body.agents.map((one: { id: string }) => (one.id === "claude_code" ? { ...one, ready: false } : one)) } });
+    }),
+  );
+  test("the menu by keyboard, a turn with its step, the answer, no start on a reload, Reply and Edit start the thread's agent, Stop", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-agent-${Date.now()}`);
+    const starts = seen(page, "POST", "/olf/threads/agent");
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    // A new person: No agent. The menu works with the arrows, Enter and Escape, and the focus comes back.
+    const pick = page.getByTestId("agent-menu");
+    await expect(page.getByTestId("agent-chosen")).toHaveText("No agent");
+    await pick.focus();
+    await page.keyboard.press("Enter");
+    const options = page.getByTestId("agent-option");
+    await expect(options).toHaveText(["No agent", "Claude CodeSet up", "Cursor Agent"]);
+    await expect(options.first()).toBeFocused();
+    await expect(options.first()).toHaveAttribute("aria-checked", "true");
+    await page.screenshot({ path: path.join(shots, "agent_menu.png") });
+    await page.keyboard.press("Escape");
+    await expect(options).toHaveCount(0);
+    await expect(pick).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("ArrowUp"); // the arrows wrap: up from No agent is the last one
+    await expect(options.last()).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await expect(pick).toBeFocused();
+    expect(await page.evaluate(() => localStorage.getItem("vinci-shows-agent"))).toBe("cursor_agent");
+    // Send: the note is saved first, then the agent answers in its thread.
+    await note(page, "The lamp is too cold");
+    const thread = page.getByTestId("thread").first();
+    const turn = thread.getByTestId("agent-turn");
+    await expect(thread.getByTestId("thread-message")).toHaveCount(2);
+    await expect(thread.getByTestId("thread-message").nth(1)).toContainText("Cursor AgentAgent");
+    await expect(thread.getByTestId("thread-message").nth(1)).toContainText("The lamp is too cold. I have 1 prompts.");
+    await expect(turn).toHaveCount(0);
+    await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent answered in");
+    await page.screenshot({ path: path.join(shots, "agent_answered.png") });
+    expect(starts()).toBe(1);
+    // A reload and another page start nothing; the remembered agent stays.
+    await page.reload();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(2);
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await page.waitForTimeout(3500); // one poll
+    expect(starts()).toBe(1);
+    // No agent for new notes; Reply still offers the agent that answered in the thread.
+    await chooseAgent(page, "");
+    await expect(page.getByTestId("agent-chosen")).toHaveText("No agent");
+    await thread.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await page.getByTestId("composer-new").click();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("No agent");
+    // Edit: the correction starts the thread's agent too.
+    await thread.getByTestId("message-more").click();
+    await page.getByTestId("message-edit").click();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await page.getByTestId("composer-text").fill("The lamp is far too cold");
+    await page.getByTestId("composer-send").click();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(3);
+    await expect(thread.getByTestId("thread-message").nth(2)).toContainText("I have 2 prompts.");
+    expect(starts()).toBe(2);
+    // A slow turn: the quiet line with its step and Stop, the start for a screen reader (no step).
+    await thread.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("composer-text")).toBeFocused();
+    await page.keyboard.type("Go slow on this one");
+    await page.getByTestId("composer-send").click();
+    await expect(turn).toContainText("Cursor Agent is working");
+    await expect(page.getByTestId("agent-news")).toHaveText(/^Cursor Agent is working in .+\.$/);
+    await expect(turn.getByTestId("agent-step")).toHaveText(" · Looking at a frame");
+    await expect(page.getByTestId("agent-news")).not.toContainText("frame");
+    await page.screenshot({ path: path.join(shots, "agent_working.png") });
+    // A page opened while the agent works shows it, and announces nothing: that is no start.
+    await page.reload();
+    await expect(turn.getByTestId("agent-step")).toHaveText(" · Looking at a frame");
+    await page.waitForTimeout(3500); // one poll
+    await expect(page.getByTestId("agent-news")).toHaveText("");
+    // A Stop that did not reach the daemon: the button works again.
+    await page.route("**/vinci-api/olf/threads/agent", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "busy" }) }), { times: 1 });
+    await turn.getByTestId("agent-stop").click();
+    await expect(turn.getByTestId("agent-stop")).toHaveText("Stop");
+    await expect(turn.getByTestId("agent-stop")).toHaveAttribute("aria-disabled", "false");
+    // Stop: it says so with ×, and the focus moves from Stop to × and then to Reply.
+    await turn.getByTestId("agent-stop").focus();
+    await page.keyboard.press("Enter");
+    await expect(turn).toContainText("You stopped Cursor Agent.");
+    await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent stopped in");
+    await expect(turn.getByTestId("agent-close")).toBeFocused();
+    await page.screenshot({ path: path.join(shots, "agent_stopped.png") });
+    await page.keyboard.press("Enter");
+    await expect(turn).toHaveCount(0);
+    await expect(thread.getByTestId("thread-reply")).toBeFocused();
+    expect(starts()).toBe(6); // 3 starts and 3 stops (the failed one, Stop, then ×)
+    // No agent chosen in a thread stays for the next reply there.
+    await thread.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await chooseAgent(page, "");
+    await page.getByTestId("composer-text").fill("A note for me only");
+    await page.getByTestId("composer-send").click();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(5);
+    await expect(page.getByTestId("agent-chosen")).toHaveText("No agent");
+    expect(starts()).toBe(6);
+    expect(errors.filter((line) => !/status of 503/.test(line))).toEqual([]);
+  });
+
+  test("a failed turn with Try again and ×, a refused start keeps the note, no menu on a host or with no agent", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-agent-fail-${Date.now()}`);
+    await page.addInitScript(() => localStorage.getItem("vinci-shows-agent") ?? localStorage.setItem("vinci-shows-agent", "cursor_agent"));
+    const starts = seen(page, "POST", "/olf/threads/agent");
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    // Failed: the engine's error, Try again (the same place as Stop) and ×.
+    await note(page, "This one will crash");
+    const turn = page.getByTestId("agent-turn");
+    await expect(turn).toHaveAttribute("data-state", "failed");
+    await expect(turn).toContainText("Cursor Agent could not answer:");
+    await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent could not answer in");
+    await page.screenshot({ path: path.join(shots, "agent_failed.png") });
+    const again = page.waitForResponse((res) => res.url().endsWith("/olf/threads/agent") && res.request().method() === "POST");
+    await turn.getByTestId("agent-retry").click();
+    await again;
+    expect(starts()).toBe(2);
+    const state = async () => Object.values((await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).turns).map((one: any) => one.state);
+    await expect.poll(state).toEqual(["failed"]);
+    await expect(turn).toHaveAttribute("data-state", "failed");
+    await turn.getByTestId("agent-close").click();
+    await expect(turn).toHaveCount(0);
+    expect(starts()).toBe(3);
+    expect((await threadsOf(page, dir))[0].messages).toHaveLength(1); // the note stays, with no answer
+    // Refused (its CLI is gone): the note is saved, the composer clears, and the reason shows in its thread.
+    await page.route("**/vinci-api/olf/threads/agent", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ detail: "Cursor Agent is not installed on this computer" }) }));
+    await page.getByTestId("direct-next").click();
+    await framed(page);
+    await note(page, "A note on the next shot");
+    const refused = page.getByTestId("agent-refused");
+    await expect(refused).toContainText("Cursor Agent did not start: Cursor Agent is not installed on this computer");
+    await expect(page.getByTestId("thread-message")).toHaveCount(1);
+    await page.screenshot({ path: path.join(shots, "agent_refused.png") });
+    await refused.getByTestId("agent-close").click();
+    await expect(refused).toHaveCount(0);
+    await expect(page.getByTestId("thread-reply")).toBeFocused();
+    await page.unroute("**/vinci-api/olf/threads/agent");
+    // No agent on this computer: no menu, and Send starts nothing.
+    await page.route("**/vinci-api/olf/agents", (route) => route.fulfill({ json: { agents: [] } }));
+    await page.reload();
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await expect(page.getByTestId("agent-menu")).toHaveCount(0);
+    const before = starts();
+    await note(page, "Nobody answers this one");
+    await expect(page.getByTestId("thread")).toHaveCount(2);
+    expect(starts()).toBe(before);
+    await page.unroute("**/vinci-api/olf/agents");
+    // A host (or an older daemon) with no /olf/agents: no menu, and no request for it.
+    const lists = seen(page, "GET", "/olf/agents");
+    await page.route("**/vinci-api/routes", async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      delete body.paths["/olf/agents"];
+      await route.fulfill({ response: res, json: body });
+    });
+    await page.reload();
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await expect(page.getByTestId("agent-menu")).toHaveCount(0);
+    expect(lists()).toBe(0);
+    expect(errors.filter((line) => !/status of 409/.test(line))).toEqual([]);
+  });
+
+  test("an agent that needs its adapter asks first: package and version, Cancel, Install with progress, an error, Try again", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { slug } = await lampOilShow(tidewatch, `lamp-oil-agent-setup-${Date.now()}`);
+    // No real npm install in a test: the route answers as the daemon does, an error first.
+    const installs: string[] = [];
+    await page.route("**/vinci-api/olf/agents/install", async (route) => {
+      installs.push(route.request().postDataJSON().agent);
+      await new Promise((done) => setTimeout(done, 1500));
+      if (installs.length === 1) return route.fulfill({ status: 502, contentType: "application/json", body: JSON.stringify({ detail: "npm could not install it: ETIMEDOUT" }) });
+      const listed = await (await page.request.get("/vinci-api/olf/agents")).json();
+      await route.fulfill({ json: { agents: listed.agents.map((one: { id: string }) => ({ ...one, ready: true })) } });
+    });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await chooseAgent(page, "claude_code");
+    const setup = page.getByTestId("agent-setup");
+    await expect(setup).toContainText("Claude Code needs its adapter to answer here.");
+    await expect(setup).toContainText("@agentclientprotocol/claude-agent-acp");
+    await expect(setup).toContainText("version 0.119.2");
+    await expect(setup).toContainText("your own sign-in and plan");
+    await expect(page.getByTestId("agent-install")).toBeFocused();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("No agent"); // not chosen before it is installed
+    await page.screenshot({ path: path.join(shots, "agent_setup_question.png") });
+    await page.getByTestId("agent-cancel").click();
+    await expect(setup).toHaveCount(0);
+    await expect(page.getByTestId("agent-menu")).toBeFocused();
+    expect(installs).toEqual([]);
+    // Install: progress, then the error with Try again (the focus stays), then the agent is chosen.
+    await chooseAgent(page, "claude_code");
+    await page.getByTestId("agent-install").click();
+    await expect(page.getByTestId("agent-installing")).toContainText("Installing.");
+    await expect(page.getByTestId("agent-install")).toHaveText("Installing…");
+    await page.screenshot({ path: path.join(shots, "agent_setup_installing.png") });
+    await expect(page.getByTestId("agent-setup-error")).toHaveText("npm could not install it: ETIMEDOUT");
+    await expect(page.getByTestId("agent-install")).toHaveText("Try again");
+    await expect(page.getByTestId("agent-install")).toBeFocused();
+    await page.screenshot({ path: path.join(shots, "agent_setup_error.png") });
+    await page.keyboard.press("Enter");
+    await expect(setup).toHaveCount(0);
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Claude Code");
+    await expect(page.getByTestId("agent-menu")).toBeFocused();
+    await expect(page.getByTestId("agent-news")).toHaveText("Claude Code is ready.");
+    expect(installs).toEqual(["claude_code", "claude_code"]);
+    expect(await page.evaluate(() => localStorage.getItem("vinci-shows-agent"))).toBe("claude_code");
+    expect(errors.filter((line) => !/status of 502/.test(line))).toEqual([]);
+  });
+
+  test.describe("phones", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("390 px, both themes: the menu, a turn, the question; 44 px targets and no sideways scroll", async ({ page }) => {
+      test.setTimeout(180_000);
+      const { errors, tidewatch } = await boot(page);
+      const { slug } = await lampOilShow(tidewatch, `lamp-oil-agent-phone-${Date.now()}`);
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await framed(page);
+      const big = async (id: string) => expect(await page.getByTestId(id).first().evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), id).toBeGreaterThanOrEqual(44);
+      for (const theme of ["", "graphite"]) {
+        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.removeItem("vinci-theme")), theme);
+        await page.reload();
+        await framed(page);
+        await page.getByTestId("agent-menu").scrollIntoViewIfNeeded();
+        await page.getByTestId("agent-menu").tap();
+        await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 }); // near the bottom it opens upward
+        for (const id of ["agent-menu", "agent-option"]) await big(id);
+        await noSideways(page, 390);
+        await page.screenshot({ path: path.join(shots, `agent_phone_menu${theme && "_" + theme}.png`) });
+        await page.locator('[data-testid="agent-option"][data-agent="claude_code"]').tap();
+        await expect(page.getByTestId("agent-setup")).toBeVisible();
+        for (const id of ["agent-install", "agent-cancel"]) await big(id);
+        await noSideways(page, 390);
+        await page.getByTestId("agent-setup").scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(shots, `agent_phone_setup${theme && "_" + theme}.png`) });
+        await page.getByTestId("agent-cancel").tap();
+        await chooseAgent(page, "cursor_agent", true);
+        await page.getByTestId("cite-frame").tap();
+        await page.getByTestId("composer-text").fill("[1] Go slow, please");
+        await page.getByTestId("composer-send").tap();
+        const turn = page.getByTestId("agent-turn");
+        await expect(turn).toContainText("Cursor Agent is working");
+        await big("agent-stop");
+        await noSideways(page, 390);
+        await turn.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(shots, `agent_phone_working${theme && "_" + theme}.png`) });
+        await turn.getByTestId("agent-stop").tap();
+        await expect(turn).toContainText("You stopped");
+        await big("agent-close");
+        await turn.getByTestId("agent-close").tap();
+        await expect(turn).toHaveCount(0);
+      }
+      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      expect(errors).toEqual([]);
+    });
+  });
+});
+
+/** Send a note to Cursor Agent (the fake) that starts a helper's thread for each task; its thread. */
+async function team(page: Page, ...tasks: string[]): Promise<Locator> {
+  await note(page, `Use helpers: ${tasks.map((task) => `"${task}"`).join(" and ")}`);
+  const thread = page.getByTestId("thread").first();
+  await expect(thread.getByTestId("helper")).toHaveCount(tasks.length);
+  return thread;
+}
+
+test.describe("agents that work with other threads (COREPRODUC-898)", () => {
+  const LAMP = "Is the lamp warm enough? Take your time.";
+  const COAT = "Does the coat match the last shot? Take your time.";
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("vinci-shows-agent", "cursor_agent"));
+  });
+
+  test("two helpers: rows in the parent's thread, waiting, a reload in the middle, their results in one line each", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-team-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    const thread = await team(page, LAMP, COAT);
+    const helpers = thread.getByTestId("helper");
+    const lamp = helpers.filter({ hasText: "Is the lamp" }); // two that start in one second have no order
+    // The helpers cite nothing: they show in the parent's thread, folded, and nowhere else.
+    await expect(page.getByTestId("thread")).toHaveCount(1);
+    await expect(lamp).toContainText("Cursor Agent Is the lamp warm enough?");
+    await expect(lamp).toContainText("Working · ");
+    await expect(lamp.getByTestId("helper-open")).toHaveAttribute("aria-expanded", "false");
+    // The parent waits: it is live, and its Stop says that it stops all three.
+    const turn = thread.getByTestId("agent-turn");
+    await expect(turn).toContainText("Cursor Agent waits for 2 agents");
+    await expect(turn.getByRole("button", { name: "Stop Cursor Agent and the 2 agents that work for it" })).toHaveText("Stop all 3");
+    await expect(page.getByTestId("agents-count")).toHaveText("0/3");
+    // One line for a screen reader: the parent's start. The helpers say nothing.
+    await expect(page.getByTestId("agent-news")).toHaveText(/^Cursor Agent is working in Use helpers: "Is the lamp warm enough\? Take your time\."…\.$/);
+    await page.screenshot({ path: path.join(shots, "team_waiting.png") });
+    await page.reload();
+    await expect(turn).toContainText("Cursor Agent waits for");
+    await expect(helpers).toHaveCount(2);
+    await expect(page.getByTestId("agent-news")).toHaveText("");
+    // Each end is one line, never a message of the director; a press shows what the helper said.
+    const ends = thread.getByTestId("thread-handoff");
+    await expect(ends).toHaveCount(2, { timeout: 40_000 });
+    await expect(ends.first()).toContainText("Finished");
+    await expect(ends.first()).not.toContainText("Director");
+    await expect(thread.getByText("I looked at three frames.").first()).toBeHidden();
+    await ends.first().locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await expect(ends.first().getByText("I looked at three frames.")).toBeVisible();
+    // All is over: no pill, the rows say Done, and the last answer is the parent's.
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0, { timeout: 20_000 });
+    await expect(lamp).toHaveAttribute("data-state", "done");
+    await expect(helpers.filter({ hasText: "Does the coat" })).toContainText("Done");
+    await expect(page.getByTestId("agent-news")).toHaveText(/^Cursor Agent answered in Use helpers: "Is the lamp warm enough\? Take your time\."…\.$/);
+    // Press a row: the whole thread with its task (folded), its answer and its own Reply; press again: folded.
+    const row = lamp.getByTestId("helper-open");
+    await row.focus();
+    await page.keyboard.press("Enter");
+    await expect(row).toHaveAttribute("aria-expanded", "true");
+    await expect(row).toBeFocused();
+    await expect(lamp.getByTestId("thread-started-by")).toHaveText("Started by Cursor Agent");
+    await expect(lamp.getByTestId("thread-handoff")).toContainText("Task");
+    await expect(lamp.getByTestId("thread-message")).toHaveCount(1);
+    await lamp.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(shots, "team_done_open.png") });
+    await page.keyboard.press("Enter");
+    await expect(lamp.getByTestId("thread-reply")).toHaveCount(0);
+    // The director writes in a helper's thread: a normal reply, by the agent that works there.
+    await row.press("Enter");
+    await lamp.getByTestId("thread-reply").click();
+    await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+    await page.getByTestId("composer-text").fill("Which frame is the warmest?");
+    await page.getByTestId("composer-send").click();
+    await expect(lamp.getByTestId("thread-message")).toHaveCount(3);
+    // Delete of that reply takes no answers with it: the thread shows without a citation.
+    await lamp.getByTestId("message-more").click();
+    await page.getByTestId("message-delete").click();
+    await expect(page.getByTestId("message-delete")).toHaveText("Delete for good");
+    await page.getByTestId("message-delete").click();
+    await expect(lamp.getByTestId("thread-message")).toHaveCount(2);
+    // The parent is deleted: the helpers cite nothing, so they are in a fold on every page.
+    const gone = thread.getByTestId("thread-more").first();
+    await gone.click();
+    await page.getByTestId("thread-delete").click();
+    await page.getByTestId("thread-delete").click();
+    await expect(page.getByTestId("threads-strays")).toContainText("Started by agents · 2");
+    await expect(page.getByTestId("thread").first()).toBeHidden();
+    await page.getByTestId("threads-strays").locator("summary").first().click();
+    await expect(page.getByTestId("thread").first().getByTestId("thread-started-by")).toHaveText("Started by Cursor Agent");
+    expect(await threadsOf(page, dir)).toHaveLength(2);
+    await page.goto(`/#shows/${slug}/direct/${E01[3]}`);
+    await expect(page.getByTestId("threads-strays")).toContainText("Started by agents · 2");
+    expect(errors).toEqual([]);
+  });
+
+  test("Stop one helper, Stop on the parent stops all, a helper that failed, the list from another shot, Stop all", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-team-stop-${Date.now()}`);
+    const states = async () => Object.values((await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).turns).map((one: any) => one.state).sort();
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    const thread = await team(page, "Go slow on the lamp", "Go slow on the coat", "This one will crash");
+    const [lamp, coat, crash] = ["the lamp", "the coat", "will crash"].map((words) => thread.getByTestId("helper").filter({ hasText: words }));
+    const turn = thread.getByTestId("agent-turn").last();
+    // A helper that failed: its row, one line in the parent, and its error with Try again when it is open.
+    await expect(crash).toHaveAttribute("data-state", "failed");
+    await expect(thread.getByTestId("thread-handoff")).toHaveText(/Cursor AgentDid not finishThis one will crash/);
+    await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent could not answer in This one will crash");
+    await expect(turn).toContainText("Cursor Agent waits for 2 agents"); // it had the result, and waits again
+    await expect(page.getByTestId("agents-count")).toHaveText("1/4");
+    await crash.getByTestId("helper-open").click();
+    await expect(crash.getByTestId("agent-turn")).toContainText("could not answer: ");
+    await expect(crash.getByTestId("agent-retry")).toBeVisible();
+    await page.screenshot({ path: path.join(shots, "team_failed.png") });
+    // Closing the error keeps the state: the parent's thread has it.
+    await crash.getByTestId("agent-close").focus();
+    await page.keyboard.press("Enter");
+    await expect(crash.getByTestId("agent-turn")).toHaveCount(0);
+    await expect(crash.getByTestId("thread-reply")).toBeFocused();
+    await expect(crash).toHaveAttribute("data-state", "failed");
+    await crash.getByTestId("helper-open").click();
+    // Stop one helper: the focus stays on its row; the other one works on.
+    await lamp.getByTestId("helper-stop").focus();
+    await page.keyboard.press("Enter");
+    await expect(lamp).toHaveAttribute("data-state", "stopped");
+    await expect(lamp.getByTestId("helper-open")).toBeFocused();
+    await expect(coat).toHaveAttribute("data-state", "working");
+    await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent stopped in Go slow on the lamp");
+    // The list on the page of another shot: by keyboard to the helper's thread, open and with the focus.
+    await expect(turn).toContainText("Cursor Agent waits for 1 agent");
+    await page.goto(`/#shows/${slug}/direct/${E01[4]}`);
+    await framed(page);
+    await expect(page.getByTestId("thread")).toHaveCount(0);
+    await expect(page.getByTestId("agents-count")).toHaveText("2/4");
+    await page.getByTestId("agents-pill").focus();
+    await page.keyboard.press("Enter");
+    const rows = page.getByTestId("agents-row");
+    await expect(rows).toHaveCount(4);
+    await expect(rows.nth(0)).toContainText("Waiting for 1 agent");
+    await expect(rows.nth(0).getByTestId("agents-stop")).toHaveText("Stop all 2");
+    const [works, failed] = ["the coat", "will crash"].map((words) => rows.filter({ hasText: words }));
+    await expect(works).toContainText("Working · Looking at a frame");
+    await expect(works.getByTestId("agents-stop")).toHaveText("Stop");
+    await expect(failed).toContainText("Failed");
+    await expect(failed.getByTestId("agents-stop")).toHaveCount(0);
+    await expect(page.getByTestId("agents-stop-all")).toHaveCount(0); // one tree: "Stop all 2" is that button
+    await page.screenshot({ path: path.join(shots, "team_list.png") });
+    await works.getByTestId("agents-go").focus();
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`${E01[0]}$`));
+    await expect(coat.getByTestId("helper-open")).toBeFocused();
+    await expect(coat.getByTestId("helper-open")).toHaveAttribute("aria-expanded", "true");
+    await expect(coat).toBeInViewport();
+    await expect(coat.getByTestId("agent-turn")).toHaveCount(0); // its row has the state and Stop
+    // Stop on the parent stops what it started too, and says so.
+    await turn.getByTestId("agent-stop").focus();
+    await page.keyboard.press("Enter");
+    await expect(turn).toContainText("You stopped Cursor Agent.");
+    await expect(turn.getByTestId("agent-close")).toBeFocused();
+    await expect(coat).toHaveAttribute("data-state", "stopped");
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    expect(await states()).toEqual(["stopped", "stopped", "stopped"]);
+    // Stop all, in the list: two notes and one helper; the focus goes to the composer when the list goes.
+    await team(page, "Go slow on the door");
+    await note(page, "Go slow on this one");
+    await expect(page.getByTestId("agents-count")).toHaveText("0/3");
+    await page.getByTestId("agents-pill").click();
+    await page.getByTestId("agents-stop-all").focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    await expect(page.getByTestId("agent-menu")).toBeFocused();
+    expect(errors).toEqual([]);
+  });
+
+  test("the list goes to a thread in another episode, open and with the focus", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-team-episodes-${Date.now()}`);
+    // A second episode: a copy of the first one.
+    for (const part of ["episodes", "takes"]) {
+      cpSync(path.join(dir, part, "e01"), path.join(dir, part, "e02"), { recursive: true });
+      for (const file of readdirSync(path.join(dir, part, "e02"), { recursive: true, encoding: "utf8" }).filter((name) => name.endsWith(".yaml"))) {
+        const at = path.join(dir, part, "e02", file);
+        writeFileSync(at, readFileSync(at, "utf8").replace(/\be01\b/g, "e02"));
+      }
+    }
+    const season = path.join(dir, "seasons", "01.yaml");
+    writeFileSync(season, readFileSync(season, "utf8").replace("[e01]", "[e01, e02]"));
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    const there = E01[1].replace("e01", "e02");
+    await work(page, dir, { parts: ["Go slow on the path ", { cite: 1 }], cites: [{ take: `${there}/v2`, kind: "video", time: 1, until: 1.04 }] });
+    await expect(page.getByTestId("agents-count")).toHaveText("0/1");
+    await expect(page.getByTestId("thread")).toHaveCount(0);
+    await page.getByTestId("agents-pill").click();
+    await page.getByTestId("agents-go").click();
+    await expect(page).toHaveURL(new RegExp(`${there}$`));
+    const thread = page.getByTestId("thread");
+    await expect(thread).toContainText("Go slow on the path");
+    await expect(thread).toBeFocused();
+    await thread.getByTestId("agent-stop").click();
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("a helper that cites another shot: alone there with a way to its parent; an agent outside the show; a helper of a helper", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-team-tree-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    // The steps are for the fake agent: a helper that cites the next shot, and has its own helper.
+    const deep = `!${JSON.stringify({ tool: "start", to: "cursor_agent", text: "Go slow on the glass" })}`;
+    const take = `${E01[1]}/v2`;
+    const step = JSON.stringify({ tool: "start", to: "cursor_agent", text: `Match the light in [1]\n${deep}`, cites: [{ take, time: 1 }] });
+    await note(page, `Compare the light\n!${step}`);
+    const thread = page.getByTestId("thread").first();
+    const helper = thread.getByTestId("helper").first();
+    await expect(helper).toContainText("Waiting for 1 agent");
+    await helper.getByTestId("helper-open").click();
+    await expect(helper.getByTestId("helper")).toContainText("Go slow on the glass");
+    await expect(page.getByTestId("agents-count")).toHaveText("0/3");
+    await page.screenshot({ path: path.join(shots, "team_levels.png") });
+    // On the other shot the helper stands alone, with its own helper; its parent is one press away.
+    await page.getByTestId("direct-next").click();
+    await framed(page);
+    await expect(thread.getByTestId("thread-started-by").first()).toContainText("Started by Cursor Agent in Compare the light");
+    await expect(thread.getByTestId("helper")).toHaveCount(1);
+    await expect(thread.getByTestId("agent-stop")).toHaveText("Stop all 2");
+    await thread.getByTestId("thread-up").click();
+    await expect(page).toHaveURL(new RegExp(`${E01[0]}$`));
+    await expect(thread).toBeFocused();
+    await expect(thread).toContainText("Compare the light");
+    await thread.getByTestId("agent-stop").last().click();
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    // A thread of an agent outside the show's threads, and it cites nothing: in the fold, and the list opens it.
+    await work(page, dir, { text: "Go slow on the sound" }, "Codex");
+    await expect(page.getByTestId("agents-count")).toHaveText("0/1");
+    const strays = page.getByTestId("threads-strays");
+    await expect(strays).toContainText("Started by agents · 1");
+    await page.getByTestId("agents-pill").click();
+    await page.getByTestId("agents-go").click();
+    await expect(strays.getByTestId("thread")).toBeFocused();
+    await expect(strays.getByTestId("thread-started-by")).toHaveText("Started by Codex");
+    await strays.getByTestId("agent-stop").click();
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test.describe("phones", () => {
+    test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+    test("390 px, both themes: the rows, a level below, the list and Stop; 44 px targets and no sideways scroll", async ({ page }) => {
+      test.setTimeout(120_000);
+      const { errors, tidewatch } = await boot(page);
+      const { slug } = await lampOilShow(tidewatch, `lamp-oil-team-phone-${Date.now()}`);
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await framed(page);
+      const big = async (part: Locator, what: string) => expect(await part.evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), what).toBeGreaterThanOrEqual(44);
+      for (const theme of ["", "graphite"]) {
+        const shot = (name: string) => page.screenshot({ path: path.join(shots, `team_phone_${name}${theme && "_" + theme}.png`) });
+        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.removeItem("vinci-theme")), theme);
+        await page.reload();
+        await framed(page);
+        const deep = JSON.stringify({ tool: "start", to: "cursor_agent", text: "Go slow on the glass in the lamp" });
+        await page.getByTestId("composer-text").fill(`Compare the light of these shots\n!${JSON.stringify({ tool: "start", to: "cursor_agent", text: `Match the light of the next shot\n!${deep}` })}`);
+        await page.getByTestId("composer-send").tap();
+        const thread = page.getByTestId("thread").first();
+        const helper = thread.getByTestId("helper").first();
+        await expect(helper).toContainText("Waiting for 1 agent");
+        await helper.getByTestId("helper-open").tap();
+        const inner = helper.getByTestId("helper");
+        await inner.getByTestId("helper-open").tap();
+        await expect(inner.getByTestId("thread-reply")).toBeVisible();
+        for (const id of ["helper-open", "helper-stop", "agent-stop"]) await big(thread.getByTestId(id).first(), id);
+        await big(helper.locator("summary").first(), "a folded line");
+        expect(await inner.getByTestId("helper-open").evaluate((el) => el.clientWidth)).toBeGreaterThan(180); // two levels stay readable
+        await noSideways(page, 390);
+        await helper.scrollIntoViewIfNeeded();
+        await shot("levels");
+        await page.getByTestId("agents-pill").tap();
+        await expect(page.getByRole("menu")).toBeInViewport({ ratio: 1 });
+        for (const id of ["agents-pill", "agents-go", "agents-stop"]) await big(page.getByTestId(id).first(), id);
+        await noSideways(page, 390);
+        await shot("list");
+        await page.getByTestId("agents-stop").first().tap();
+        await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+        await expect(thread.getByTestId("agent-turn").last()).toContainText("You stopped");
+        await shot("stopped");
+      }
       await page.evaluate(() => localStorage.removeItem("vinci-theme"));
       expect(errors).toEqual([]);
     });

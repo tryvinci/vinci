@@ -4,7 +4,8 @@ A thread is one file, ``threads/<id>.yaml`` in the show folder, so it moves with
 into a ``.volf``. ``load`` never reads the folder, so a thread never changes a hash, a stale flag, a
 take, an approval or the cut. A message cites frames of takes: each citation has a number in its
 thread (``[1]`` in the text) and at most one mark (a box, an arrow or a point) on its picture. A
-citation keeps the take's asset ID, so it never moves to another picture.
+citation keeps the take's asset ID, so it never moves to another picture. A number is never used
+again in its thread, also after a delete: ``last_cite`` keeps the highest one (old files lack it).
 
 The daemon routes and the MCP tools run in one process, so one lock covers every writer. A file that
 is hand-edited into a wrong shape is skipped with a warning: it never stops the list.
@@ -31,6 +32,8 @@ from vinci_olf.project import EXTS, OlfError, Project, read, seconds, write
 log = logging.getLogger(__name__)
 THREAD, MESSAGE = re.compile(r"th-[0-9a-f]{12}"), re.compile(r"m-[0-9a-f]{12}")
 ROLES = ("director", "agent")
+STARTER = ("thread", "agent")  # the fields of started_by
+EVENTS = ("done", "failed", "stopped")  # how the work of a thread ended
 MAX_THREADS, MAX_MESSAGES, MAX_CITES, MAX_PARTS = 500, 200, 20, 100  # per show, thread, message
 MAX_TEXT, MAX_TITLE, MAX_NAME, MAX_ID = 4000, 60, 40, 200  # characters
 MAX_BYTES = 2_000_000  # a larger thread file is not written, and not read
@@ -67,8 +70,9 @@ def threads(
             (the take has another file than the one cited).
 
     Returns:
-        Each thread with ``waiting`` (its last message is the director's), and each message with
-        ``text`` (its parts, with ``[n]`` for a citation).
+        Each thread with ``waiting`` (its last message is the director's) and ``next_cite`` (the
+        number that its next citation gets), and each message with ``text`` (its parts, with
+        ``[n]`` for a citation).
     """
     here = folder(root)
     files = sorted(here.glob("th-*.yaml")) if here.is_dir() else []
@@ -80,6 +84,7 @@ def threads(
     takes = p.of_kind("take") if p else None
     for row in rows:
         row["waiting"] = row["messages"][-1]["by"]["role"] == "director"
+        row["next_cite"] = _top(row) + 1
         for message in row["messages"]:
             message["text"] = _text(message["parts"])
             for cite in message["cites"] if takes is not None else ():
@@ -100,22 +105,31 @@ def post(
     episode: Any = "",
     replaces: Any = "",
     key: str = "",
+    started_by: dict[str, str] | None = None,
+    event: str = "",
 ) -> dict[str, Any]:
     """Add a message: to ``thread``, else in a new thread. A settled thread opens again.
 
     Args:
         p: The show.
-        by: ``{"role": "director" | "agent", "name": ...}``.
+        by: ``{"role": "director" | "agent", "name": ...}``. An agent that writes from another
+            thread adds ``thread``, that thread's ID ("" for an agent outside the show's threads).
         thread: A thread ID; empty starts a new thread.
         text: The words, when ``parts`` is not given.
         parts: Text and ``{"cite": k}`` (the k-th of ``cites``), in order.
         cites: Checked citations (``check_cite``, or an agent's frame); they get the thread's
             next numbers.
         episode: Where a new thread starts (for the Studio's lists; not a tie).
-        replaces: An agent message of this thread that this one corrects: it stays in the file
-            with ``replaced_by`` and its numbers (a number is never used again).
+        replaces: A message of the same role in this thread that this one corrects (an agent
+            never corrects the director's words, nor the director an agent's): it stays in the
+            file with ``replaced_by`` and its numbers (a number is never used again). When the
+            thread's title is still its first words, it follows the correction.
         key: The new message's ID, made by the sender. When the show already has it, nothing is
             written and the answer is that message: a send whose answer was lost can come again.
+        started_by: The thread (``thread``, or "") and the agent (``agent``) that start this new
+            thread. Without it, the director or an agent of an older version started it.
+        event: How the work in ``by``'s thread ended: done, failed or stopped. Such a message never
+            opens a settled thread again.
 
     Returns:
         ``{"thread": ..., "message": ...}``; the message has its numbered citations.
@@ -124,6 +138,7 @@ def post(
         OlfError: A wrong ID or field, a limit, or a thread file that does not open.
     """
     role, name = by.get("role"), _words(by.get("name"), MAX_NAME, "agent")
+    sender = {"thread": by["thread"]} if role == "agent" and "thread" in by else {}
     if role not in ROLES:
         raise OlfError("by.role must be director or agent")
     if len(cites) > MAX_CITES:
@@ -162,24 +177,30 @@ def post(
             thread = _new("th-", lambda key: (here / f"{key}.yaml").exists())
             path, data = here / f"{thread}.yaml", {"id": thread, "title": "", "created": _now()}
             data |= {"settled_at": None, "episode": episode, "messages": []}
+            data |= {"started_by": started_by} if started_by else {}
+        if event and data["settled_at"]:
+            raise OlfError(f"{thread} is settled")
         old = _find(data, replaces) if replaces else None
-        if replaces and (old is None or old["by"]["role"] != "agent" or old.get("replaced_by")):
+        if replaces and (old is None or old["by"]["role"] != role or old.get("replaced_by")):
             raise OlfError(
-                f"no agent message {replaces} in {thread} to correct: leave out replaces"
+                f"no {role} message {replaces} in {thread} to correct: leave out replaces"
             )
         if len(data["messages"]) >= MAX_MESSAGES:
             raise OlfError(f"{thread} has {MAX_MESSAGES} messages: start a new thread")
-        first = max((c["n"] for m in data["messages"] for c in m["cites"]), default=0) + 1
+        first = _top(data) + 1
         numbered = [{"n": n} | cite for n, cite in enumerate(cites, first)]
         key = key or _new("m-", lambda new: _find(data, new) is not None)
         message: dict[str, Any] = {"id": key}
-        message |= {"by": {"role": role, "name": name}, "created": _now(), "hidden": False}
+        message |= {"by": {"role": role, "name": name} | sender, "created": _now(), "hidden": False}
+        message |= {"event": event} if event else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
-        if old is not None:
-            old["replaced_by"] = message["id"]
         data["messages"].append(message)
+        data["last_cite"] = first - 1 + len(numbered)
         data["settled_at"] = None  # a new message opens a settled thread again
         data["title"] = data["title"] or _title(message)
+        if old is not None:
+            old["replaced_by"] = message["id"]
+            _retitle(data, old)
         _save(path, data)
     log.info(
         "thread %s: message %s by %s %s, %d citations%s",
@@ -216,6 +237,64 @@ def hide(root: Path | str, thread: str, message: str, hidden: bool) -> dict[str,
         row["hidden"] = bool(hidden)
 
     return _change(root, thread, apply)
+
+
+def rename(root: Path | str, thread: str, title: Any) -> dict[str, Any]:
+    """Give a thread the director's title (one line, at most 60 characters); empty: its first words.
+
+    Raises:
+        OlfError: No such thread, or a title that is too long.
+    """
+    words = _words(title, MAX_TITLE, "title")
+    data = _change(root, thread, lambda data: data.update(title=words or _title(_head(data))))
+    log.info("thread %s: renamed (%d characters)", thread, len(data["title"]))
+    return data
+
+
+def delete(
+    root: Path | str, thread: str, message: Any = "", last: Any = ""
+) -> dict[str, Any] | None:
+    """Delete a director's message for good, with the older versions that it replaced; with no
+    ``message``, the whole thread with every answer. A thread with no message left goes too.
+
+    Args:
+        root: The show folder.
+        thread: The thread.
+        message: The message, or "" for the whole thread.
+        last: The newest message that the person saw: a newer one is not deleted unseen.
+
+    Returns:
+        The thread, or None when its file is gone.
+
+    Raises:
+        OlfError: No such thread, no director message ``message`` in it (an agent's answer goes
+            only with its thread), or a message came after ``last``.
+    """
+    with _LOCK:
+        path = _path(root, thread)
+        data = _read(path)
+        if data is None:
+            raise OlfError(f"no thread {thread} in this show (or threads/{thread}.yaml is damaged)")
+        row = _find(data, message) if message and isinstance(message, str) else None
+        if message and (row is None or row["by"]["role"] != "director"):
+            raise OlfError(f"no director message {_words(message, MAX_ID, 'message')} in {thread}")
+        if last and data["messages"][-1]["id"] != last:
+            raise OlfError("A new message came in this note. Read it, then delete again.")
+        gone = {message}
+        while more := {r["id"] for r in data["messages"] if r.get("replaced_by") in gone} - gone:
+            gone |= more  # the older versions, each replaced by the next
+        data["last_cite"] = _top(data)  # its numbers are never used again
+        data["messages"] = [r for r in data["messages"] if row and r["id"] not in gone]
+        if data["messages"]:
+            _retitle(data, row)
+            _save(path, data)
+        else:
+            path.unlink(missing_ok=True)
+    left = bool(data["messages"])
+    log.info(
+        "thread %s: deleted %s", thread, f"{len(gone)} versions of {message}" if left else "it"
+    )
+    return data if left else None
 
 
 def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
@@ -275,6 +354,23 @@ def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
     return out
 
 
+def check_cites(p: Project, cites: list[Any], replaces: str = "") -> list[dict[str, Any]]:
+    """Check the citations of a message (``check_cite``). A correction keeps a citation of the
+    message that it ``replaces`` as it is, also when its take has another file now or is gone."""
+
+    def given(cite: dict[str, Any]) -> dict[str, Any]:
+        skip = ("n", "shot", "duration", "gone", "changed")  # what the engine adds itself
+        return {k: v for k, v in cite.items() if k not in skip and v is not None}
+
+    rows = threads(p.root) if replaces else []
+    old = [cite for row in rows for cite in (_find(row, replaces) or {"cites": []})["cites"]]
+    done = []
+    for n, cite in enumerate(cites, 1):
+        kept = next((c for c in old if isinstance(cite, dict) and given(c) == given(cite)), None)
+        done.append({k: v for k, v in kept.items() if k != "n"} if kept else check_cite(p, cite, n))
+    return done
+
+
 def _cut(value: Any, n: int) -> dict[str, Any]:
     """Where in a cut the director saw the frame: for display only, the anchor is the take."""
     clip = value.get("clip") if isinstance(value, dict) else None
@@ -293,7 +389,7 @@ def _change(root: Path | str, thread: str, apply: Any) -> dict[str, Any]:
             raise OlfError(f"no thread {thread} in this show (or threads/{thread}.yaml is damaged)")
         apply(data)
         _save(path, data)
-    log.info("thread %s: settled_at=%s", thread, data["settled_at"])
+    log.info("thread %s: changed, settled_at=%s", thread, data["settled_at"])
     return data
 
 
@@ -349,9 +445,17 @@ def _whole(data: Any, stem: str) -> bool:
             and all(isinstance(data[key], str) for key in ("title", "created"))
             and isinstance(data["settled_at"], str | None)
             and isinstance(data.get("episode", ""), str)
+            and type(data.get("last_cite", 0)) is int  # not True, which Python counts as 1
+            and all(isinstance(data.get("started_by", {}).get(k, ""), str) for k in STARTER)
             and isinstance(messages, list)
             and 0 < len(messages) <= MAX_MESSAGES
             and all(_whole_message(row) for row in messages)
+            # A correction comes after its note, so following replaced_by always ends.
+            and not any(
+                row.get("replaced_by") == other["id"]
+                for n, row in enumerate(messages)
+                for other in messages[: n + 1]
+            )
         )
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OlfError):
         return False
@@ -363,6 +467,8 @@ def _whole_message(row: dict[str, Any]) -> bool:
         MESSAGE.fullmatch(row["id"])
         and row["by"]["role"] in ROLES
         and isinstance(row["by"]["name"], str)
+        and re.fullmatch(rf"({THREAD.pattern})?", row["by"].get("thread", ""))  # it is in prompts
+        and row.get("event", "done") in EVENTS
         and isinstance(row["created"], str)
         and isinstance(row["hidden"], bool)
         and isinstance(row.get("replaced_by", ""), str)
@@ -433,6 +539,26 @@ def _title(message: dict[str, Any]) -> str:
     shot = message["cites"][0]["shot"] if message["cites"] else ""
     title = words or label or (f"Note on {shot}" if shot else "Note")
     return title if len(title) <= MAX_TITLE else title[: MAX_TITLE - 1].rstrip() + "…"
+
+
+def _top(data: dict[str, Any]) -> int:
+    """The highest citation number that the thread ever gave (``last_cite``, or its messages)."""
+    numbers: list[int] = [c["n"] for m in data["messages"] for c in m["cites"]]
+    return max([int(data.get("last_cite", 0)), *numbers])
+
+
+def _head(data: dict[str, Any]) -> dict[str, Any]:
+    """The first message of a thread as it reads now: its last correction."""
+    row: dict[str, Any] = data["messages"][0]
+    while row.get("replaced_by") and (newer := _find(data, row["replaced_by"])):
+        row = newer
+    return row
+
+
+def _retitle(data: dict[str, Any], old: dict[str, Any] | None) -> None:
+    """A title that is still the first words of ``old`` (corrected, deleted) follows the thread."""
+    if old is not None and data["title"] == _title(old):
+        data["title"] = _title(_head(data))
 
 
 def _find(data: dict[str, Any], message: str) -> dict[str, Any] | None:

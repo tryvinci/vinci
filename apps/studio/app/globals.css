@@ -602,6 +602,8 @@ label { display: block; font-size: 11px; color: var(--mute); margin: 0 0 4px; le
 /* Connect an agent (COREPRODUC-777): each setup is a copyable block; a long address wraps, no side scroll. */
 .connect > .agent-connect { margin: 18px 0; }
 .agent-row { display: grid; gap: 6px; }
+.next-note-switch { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--ink); cursor: pointer; }
+.next-note-switch input { width: 16px; height: 16px; margin: 0; accent-color: var(--teal); }
 .agent-snippet {
   margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md);
   background: var(--bg); font: 12px/1.45 var(--font-mono); color: var(--ink);

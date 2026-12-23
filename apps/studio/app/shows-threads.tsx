@@ -1,9 +1,10 @@
 "use client";
 
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { type OlfCite, type OlfCut, type OlfDraftCite, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, citeTokens, clockText, draftParts, nextCite, noteLive, noteStart, takeName, threadNotes, updatedText } from "../lib/shows";
+import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, nextCite, noteLive, noteSpan, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText } from "../lib/shows";
 import { message, olf, send, useOlfRoute } from "./shows-api";
 import type { Picked } from "./shows-marks";
+import { useNextNote } from "./shows-predict";
 import { useMenuEscape } from "./ui/focus";
 import "./shows-direction.css";
 
@@ -17,6 +18,7 @@ import "./shows-direction.css";
 
 const POLL_MS = 3000;
 const [MAX_CITES, MAX_TEXT] = [20, 4000]; // as in vinci_olf.threads
+const AGENT_KEY = "vinci-shows-agent"; // the agent this computer chose last ("" is No agent)
 
 /** The threads of the open show, and what the page does with them. */
 export type Threads = {
@@ -28,9 +30,43 @@ export type Threads = {
   error: string;
   hide: (thread: string, messages: string[], hidden: boolean) => Promise<void>;
   settle: (thread: string, settled: boolean) => Promise<void>;
-  /** Post a message (`POST /olf/threads`); throws the engine's words when it is refused. */
-  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; episode: string; id: string }) => Promise<{ thread: string }>;
+  /** A title of the director's; "" gives the thread its first words again. */
+  rename: (thread: string, title: string) => Promise<void>;
+  /** Delete one of the director's messages for good (with its older versions), or with no message the whole thread. Refused when a message came after `last`. */
+  remove: (thread: string, message: string, last: string) => Promise<void>;
+  /** Post a message (`POST /olf/threads`), or a correction of one (`replaces`); throws the engine's words when it is refused. */
+  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; episode: string; id: string; replaces?: string }) => Promise<{ thread: string; message: Pick<OlfMessage, "id" | "cites"> }>;
+  /** The person's agent CLIs on this computer (COREPRODUC-861); none on a host or an older daemon, which have no `/olf/agents`. */
+  agents: OlfAgent[];
+  /** The agent's turn of each thread that has one: it works, or it ended badly. */
+  turns: Record<string, OlfTurn>;
+  /** A start that the daemon refused (another agent works there, 8 work now), by thread: a failed line of its own. */
+  refused: Record<string, OlfTurn>;
+  /** The last start or end of a turn, for a screen reader (never a step). */
+  news: string;
+  /** The agent this computer chose last ("" is No agent), and a new choice. */
+  remembered: string;
+  remember: (agent: string) => void;
+  /** Start the agent in a thread (the note is saved already); a refusal shows in the thread. */
+  start: (thread: string, agent: OlfAgent) => Promise<void>;
+  /** Stop the turn that works, or `close` the line of one that stopped or failed (it never stops a turn); false when the daemon did not answer. */
+  stop: (thread: string, close?: boolean) => Promise<boolean>;
+  /** Close the line of a refused start. */
+  dismiss: (thread: string) => void;
+  /** The agent whose adapter the person was asked about, and the install's state. */
+  setup: { agent: OlfAgent; installing: boolean; error: string } | null;
+  ask: (agent: OlfAgent | null) => void;
+  /** Install the adapter (the person pressed Install): the agent when it is ready, else null. */
+  install: () => Promise<OlfAgent | null>;
+  /** Which thread started which (COREPRODUC-898). */
+  tree: ThreadTree;
+  /** The thread to open and focus in the list ("" none), and how to go to one: `shot` is the page that has it, when this page does not. */
+  goal: string;
+  goTo: (thread: string, shot?: string) => void;
 };
+
+/** The thread that the person goes to on another page: a page of another episode mounts again and starts with it. */
+let going = "";
 
 /**
  * Read a show's threads every few seconds while the page is on screen. A read that brings nothing
@@ -39,10 +75,25 @@ export type Threads = {
  * Args:
  *   show: The open show.
  *   onRefresh: Load the show again (a message names a take that this page does not have yet): false when it did not load.
+ *   onShot: Open the page of a shot (the thread that the person goes to is there).
  */
-export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>): Threads {
+export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onShot: (shot: string) => void): Threads {
   const on = useOlfRoute("/olf/threads");
+  const agentsOn = useOlfRoute("/olf/agents") && on && !show.read_only;
   const [rows, setRows] = useState<OlfThread[]>([]);
+  const [served, setServed] = useState<Record<string, OlfTurn>>({}); // the daemon's turns
+  const [refused, setRefused] = useState<Record<string, OlfTurn>>({}); // starts the daemon refused: they show as a failed turn
+  const [agents, setAgents] = useState<OlfAgent[]>([]);
+  const [remembered, setRemembered] = useState(() => {
+    try {
+      return window.localStorage.getItem(AGENT_KEY) || "";
+    } catch {
+      return ""; // no storage: No agent
+    }
+  });
+  const [setup, setSetup] = useState<Threads["setup"]>(null);
+  const [news, setNews] = useState("");
+  const [read, setRead] = useState(false); // the first read is done: the turns it brings are no news
   const [error, setError] = useState("");
   const asked = useRef(new Set<string>()); // takes this page already loaded the show for
   const run = useRef(0);
@@ -53,9 +104,11 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>): Th
   const load = useCallback(async () => {
     const mine = ++run.current;
     try {
-      const { threads } = await olf<{ threads: OlfThread[] }>(`/threads?path=${encodeURIComponent(path)}`);
+      const { threads, turns = {} } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn> }>(`/threads?path=${encodeURIComponent(path)}`);
       if (mine !== run.current) return; // a newer read owns the list
       setRows((old) => (JSON.stringify(old) === JSON.stringify(threads) ? old : threads));
+      setServed((old) => (JSON.stringify(old) === JSON.stringify(turns) ? old : turns));
+      setRead(true);
       if (Date.now() - failed.current > 10_000) setError(""); // the connection is back, and the person had time to read it
       const takes = threads.flatMap((thread) => thread.messages.flatMap((row) => row.cites.map((cite) => cite.take)));
       const fresh = [...new Set(takes)].filter((take) => !now.current.show.takes[take] && !asked.current.has(take));
@@ -79,12 +132,88 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>): Th
       document.removeEventListener("visibilitychange", tick);
     };
   }, [on, load]);
-  /** One PATCH /olf/threads (or several); a failure shows above the list until the next good read. */
-  const patch = async (bodies: Record<string, unknown>[]) => {
+  useEffect(() => {
+    if (!agentsOn) return;
+    olf<{ agents: OlfAgent[] }>("/agents").then(
+      ({ agents }) => (setAgents(agents), console.info("[shows] agents on this computer", agents.map((one) => `${one.id}${one.ready ? "" : " (needs setup)"}`))),
+      (err) => console.warn("[shows] could not list the agents", { error: message(err) }),
+    );
+  }, [agentsOn]);
+  const tree = useMemo(() => threadTree(rows), [rows]);
+  const [goal, setGoal] = useState(() => going); // the page of another episode is a new one: it goes on to the thread
+  useEffect(() => void (going = ""), []);
+  /** The thread that a helper works for; "" for the director's threads, also a helper's that the director wrote in. */
+  const boss = (thread: string) => {
+    const row = rows.find((one) => one.id === thread);
+    return row?.messages.some((one) => one.by.role === "director") ? "" : row?.started_by?.thread || ""; // also one that was deleted
+  };
+  const titled = (thread: string) => {
+    const row = rows.find((one) => one.id === thread);
+    return row ? titleOf(row) : ""; // "": it was deleted
+  };
+  const turnsKey = JSON.stringify(served);
+  const before = useRef<Record<string, OlfTurn> | null>(null); // null: the first read, which is no news
+  useEffect(() => {
+    if (!read) return;
+    const now = JSON.parse(turnsKey) as Record<string, OlfTurn>;
+    const words = before.current ? turnNews(before.current, now, titled, boss) : "";
+    before.current = now;
+    if (words) setNews(words);
+  }, [turnsKey, read]); // eslint-disable-line react-hooks/exhaustive-deps -- the titles of this moment are enough
+  const start: Threads["start"] = async (thread, one) => {
+    setRefused(({ [thread]: _, ...rest }) => rest);
+    try {
+      const { turn } = await olf<{ turn: OlfTurn }>("/threads/agent", send("POST", { path, thread, agent: one.id }));
+      run.current += 1; // a read that left before the start must not take the turn away again
+      setServed((old) => ({ ...old, [thread]: turn }));
+      console.info("[shows] agent turn started", { thread, agent: one.id, state: turn.state });
+    } catch (err) {
+      setRefused((old) => ({ ...old, [thread]: { agent: one.id, name: one.name, state: "failed", step: "", error: message(err) } }));
+      setNews(`${one.name} did not start in ${titled(thread) || "a note"}: ${message(err)}`);
+      console.warn("[shows] the agent did not start", { thread, agent: one.id, error: message(err) });
+    }
+    void load();
+  };
+  const stop: Threads["stop"] = async (thread, close = false) => {
+    let done = true;
+    try {
+      await olf("/threads/agent", send("POST", { path, thread, [close ? "close" : "stop"]: true }));
+      console.info("[shows] agent turn stopped or closed", { thread, close });
+    } catch (err) {
+      failed.current = Date.now();
+      setError(message(err));
+      console.warn("[shows] could not stop the agent", { thread, error: message(err) });
+      done = false;
+    }
+    await load();
+    return done;
+  };
+  const install = async () => {
+    if (!setup || setup.installing) return null;
+    const { agent } = setup;
+    setSetup({ agent, installing: true, error: "" });
+    console.info("[shows] installing an agent adapter", { agent: agent.id, package: agent.package });
+    try {
+      const { agents: rows } = await olf<{ agents: OlfAgent[] }>("/agents/install", send("POST", { agent: agent.id }));
+      setAgents(rows);
+      const ready = rows.find((row) => row.id === agent.id && row.ready) || null;
+      if (!ready) throw new Error(`${agent.name} is still not ready. Try again.`);
+      setSetup(null);
+      setNews(`${agent.name} is ready.`);
+      console.info("[shows] agent adapter installed", { agent: agent.id });
+      return ready;
+    } catch (err) {
+      setSetup({ agent, installing: false, error: message(err) });
+      console.warn("[shows] the agent adapter did not install", { agent: agent.id, error: message(err) });
+      return null;
+    }
+  };
+  /** One PATCH or DELETE /olf/threads (or several); a failure shows above the list until the next good read. */
+  const patch = async (bodies: Record<string, unknown>[], method = "PATCH") => {
     setError("");
     try {
-      for (const body of bodies) await olf("/threads", send("PATCH", { path, ...body }));
-      console.info("[shows] thread changed", bodies);
+      for (const body of bodies) await olf("/threads", send(method, { path, ...body }));
+      console.info("[shows] thread changed", method, bodies);
     } catch (err) {
       failed.current = Date.now();
       setError(message(err));
@@ -93,8 +222,8 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>): Th
     await load();
   };
   const post: Threads["post"] = async (body) => {
-    const done = await olf<{ thread: string; message: { id: string } }>("/threads", send("POST", { path, ...body }));
-    console.info("[shows] note sent", { thread: done.thread, message: done.message.id, cites: body.cites.length });
+    const done = await olf<Awaited<ReturnType<Threads["post"]>>>("/threads", send("POST", { path, ...body }));
+    console.info("[shows] note sent", { thread: done.thread, message: done.message.id, cites: body.cites.length, replaces: body.replaces || null });
     await load();
     return done;
   };
@@ -106,17 +235,58 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>): Th
     error,
     hide: (thread, messages, hidden) => patch(messages.map((row) => ({ thread, message: row, hidden }))),
     settle: (thread, settled) => patch([{ thread, settled }]),
+    rename: (thread, title) => patch([{ thread, title }]),
+    remove: (thread, message, last) => patch([{ thread, message, last }], "DELETE"),
     post,
+    agents: agentsOn ? agents : [],
+    turns: on ? served : {},
+    refused: on ? refused : {},
+    news,
+    remembered,
+    remember: (agent) => {
+      setRemembered(agent);
+      try {
+        window.localStorage.setItem(AGENT_KEY, agent);
+      } catch {
+        // no storage: the choice lives while the page does
+      }
+      console.info("[shows] agent chosen", { agent: agent || "none" });
+    },
+    start,
+    stop,
+    dismiss: (thread) => setRefused(({ [thread]: _, ...rest }) => rest),
+    setup,
+    ask: (agent) => setSetup((old) => (old?.installing ? old : agent && { agent, installing: false, error: "" })), // an install in flight is not cancelled
+    install,
+    tree,
+    goal,
+    goTo: (thread, shot) => {
+      going = shot ? thread : "";
+      setGoal(thread);
+      if (!thread) return;
+      console.info("[shows] going to a thread", { thread, shot: shot || "this page" });
+      if (shot) onShot(shot);
+    },
   };
 }
 
 /**
  * What the composer holds: the thread it answers ("" starts one), the words, and the citations. `id` is
  * the message's ID once it was sent, until the draft changes: a second Send of the same draft (its answer
- * was lost, or the page was left) writes no second message.
+ * was lost, or the page was left) writes no second message. `replaces` is the director's message that
+ * the draft corrects; the page's own draft then waits in `held`, and comes back after Send or ×. `agent` is
+ * the person's choice in the agent menu for this draft ("" No agent); unset, the composer offers its default.
  */
-type Draft = { thread: string; text: string; cites: OlfDraftCite[]; first: number; id: string };
+type Draft = { thread: string; text: string; cites: OlfDraftCite[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string };
 const EMPTY: Draft = { thread: "", text: "", cites: [], first: 1, id: "" };
+
+/** The draft after `old` was sent: the one that waited, with the numbers from `next` when it answers the same thread. */
+function afterSend(old: Draft, next: number): Draft {
+  const { held } = old;
+  if (!held) return { ...EMPTY, thread: old.thread, agent: old.agent }; // "No agent" in a thread stays for the next reply there
+  if (held.thread !== old.thread || !held.cites.length) return held;
+  return { ...held, first: next, text: citeTokens(held.text, held.first, held.cites.length, (place) => next + place - 1) };
+}
 
 /** The composer of one page, from `useDraft`. */
 export type Composer = ReturnType<typeof useDraft>;
@@ -145,6 +315,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   const box = useRef<HTMLTextAreaElement>(null);
   const cursor = useRef<[number, number] | null>(null); // where the cursor was when the text field lost the focus
   const caret = useRef<number | null>(null);
+  const undo = useRef<{ before: Draft; after: string; at: number } | null>(null); // the last chip that Backspace or Delete took
   useEffect(() => {
     try {
       if (draft.text || draft.cites.length || draft.thread) window.sessionStorage.setItem(key, JSON.stringify(draft));
@@ -162,60 +333,154 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   const sent = Boolean(draft.id) && threads.some((thread) => thread.messages.some((row) => row.id === draft.id));
   useEffect(() => {
     if (!sent || busy) return; // the show has this draft: its answer was lost, or it came on another page
-    setDraft((old) => ({ ...EMPTY, thread: old.thread }));
+    setDraft((old) => afterSend(old, nextCite(threads.find((thread) => thread.id === old.thread))));
     setFailed("");
-  }, [sent, busy]);
+  }, [sent, busy]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the show gets this draft
   /** Change the draft; not during a send, which clears it. */
-  const change = (next: Partial<Draft>) => void (sending.current || setDraft({ ...draft, ...next, id: "" }));
+  const change = (next: Partial<Draft>) => {
+    undo.current = null;
+    if (!sending.current) setDraft({ ...draft, ...next, id: "" });
+  };
   const target = threads.find((thread) => thread.id === draft.thread);
+  // The note was corrected or deleted in another window: there is nothing to correct, and the words stay.
+  const orphan = Boolean(draft.replaces && target) && !sent && !busy && !target?.messages.some((row) => row.id === draft.replaces && !row.replaced_by);
+  useEffect(() => {
+    if (!orphan) return;
+    setDraft((old) => ({ ...old, replaces: undefined, id: "" }));
+    setFailed("This note was changed or deleted in another window. Your words are now a reply.");
+    console.warn("[shows] the edited note is gone: the draft is a reply now");
+  }, [orphan]);
+  /** True, and says so, when a correction has words that were not sent: it must not get lost for another note. */
+  const unsent = () => {
+    const row = draft.replaces ? target?.messages.find((one) => one.id === draft.replaces) : undefined;
+    const old = row && editDraft(row, draft.first);
+    if (!old || (old.text === draft.text && JSON.stringify(old.cites) === JSON.stringify(draft.cites))) return false;
+    setFailed("Send your correction first, or press × to stop it.");
+    window.setTimeout(() => box.current?.focus(), 0);
+    return true;
+  };
   // A reply's citations get the thread's next numbers. They are fixed when the first one is added: an
   // agent's marks that arrive while the director writes then do not renumber the text under the cursor.
   const first = draft.cites.length ? draft.first : nextCite(target);
-  /** Cite a frame: the chip, and `[n]` at the cursor (or at the end, when the field never had the focus). */
-  const add = (cite: OlfDraftCite, focus: boolean) => {
-    if (sending.current) return;
-    if (draft.cites.length >= MAX_CITES) return setFailed(`A note has at most ${MAX_CITES} citations.`);
+  /**
+   * Cite a frame, or each clip of a range in one step: the chips, and `[n]` at the cursor (or at the end,
+   * when the field never had the focus). All of them or none: false when the note has no room for them.
+   */
+  const add = (cite: OlfDraftCite | OlfDraftCite[], focus: boolean): boolean => {
+    const list = Array.isArray(cite) ? cite : [cite];
+    if (sending.current || !list.length) return false;
+    const fail = (words: string) => (setFailed(words), console.warn("[shows] citation refused", { words, cites: list.length }), false);
+    if (draft.cites.length + list.length > MAX_CITES) return fail(`A note has at most ${MAX_CITES} citations${list.length > 1 ? `: this range needs ${list.length}` : ""}.`);
     const el = box.current;
     const [start, end] = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : cursor.current || [draft.text.length, draft.text.length];
     const [before, after] = [draft.text.slice(0, start), draft.text.slice(end)];
-    const token = `${before && !/\s$/.test(before) ? " " : ""}[${first + draft.cites.length}]${/^\s/.test(after) ? "" : " "}`;
-    if (before.length + token.length + after.length > MAX_TEXT) return setFailed(`A note has at most ${MAX_TEXT} characters.`);
+    const tokens = list.map((_, i) => `[${first + draft.cites.length + i}]`).join(" ");
+    const token = `${before && !/\s$/.test(before) ? " " : ""}${tokens}${/^\s/.test(after) ? "" : " "}`;
+    if (before.length + token.length + after.length > MAX_TEXT) return fail(`A note has at most ${MAX_TEXT} characters.`);
     caret.current = before.length + token.length;
     setFailed("");
-    change({ first, text: before + token + after, cites: [...draft.cites, cite] });
-    console.info("[shows] cited a frame", { take: cite.take, time: cite.time, point: Boolean(cite.mark) });
+    change({ first, text: before + token + after, cites: [...draft.cites, ...list] });
+    console.info("[shows] cited", list.map((one) => ({ take: one.take, time: one.time, end: one.end ?? null, mark: one.mark?.kind || "" })));
     if (focus) el?.focus({ preventScroll: true });
+    return true;
+  };
+  /**
+   * A key at a chip in the text (`chipKey`): the caret steps over it, or Backspace and Delete take its
+   * `[n]` (and its citation, when no other `[n]` of it is left) in one step that Undo gives back.
+   * True when the key did that, so the browser must not.
+   */
+  const chip = (key: string): boolean => {
+    const el = box.current;
+    if (!el || sending.current || el.selectionStart !== el.selectionEnd) return false;
+    const at = el.selectionStart;
+    const step = chipKey(draft.text, first, draft.cites.length, at, key);
+    if (!step) return false;
+    if (step.text === draft.text) {
+      el.setSelectionRange(step.caret, step.caret);
+      return true;
+    }
+    caret.current = step.caret;
+    const before = draft;
+    change({ first, text: step.text, cites: step.place ? draft.cites.filter((_, i) => i + 1 !== step.place) : draft.cites });
+    undo.current = { before, after: step.text, at };
+    console.info("[shows] removed a citation chip", { place: step.place, key });
+    return true;
+  };
+  /** Undo right after a chip went: the chip and its citation come back. False: the browser's own undo. */
+  const undoChip = (): boolean => {
+    const last = undo.current;
+    if (!last || last.after !== draft.text || sending.current) return false;
+    undo.current = null;
+    caret.current = last.at;
+    setDraft({ ...last.before, id: "" });
+    return true;
   };
   /** Remove one citation: its `[n]` goes, and the later numbers move down by one. */
   const remove = (place: number) => {
     const to = (other: number) => (other === place ? null : first + other - (other > place ? 2 : 1));
     change({ text: citeTokens(draft.text, first, draft.cites.length, to).trimStart(), cites: draft.cites.filter((_, i) => i + 1 !== place) });
   };
-  /** Answer another thread ("": a new thread); the numbers in the text follow. */
+  /** Answer another thread ("": a new thread); the numbers in the text follow. An edit stops: the page's draft answers. */
   const answer = (thread: string) => {
+    if (sending.current || unsent()) return;
+    const base = draft.replaces ? draft.held || EMPTY : draft;
+    const from = base.cites.length ? base.first : nextCite(threads.find((row) => row.id === base.thread));
     const next = nextCite(threads.find((row) => row.id === thread));
-    change({ thread, first: next, text: citeTokens(draft.text, first, draft.cites.length, (place) => next + place - 1) });
+    undo.current = null;
+    setDraft({ ...base, thread, first: next, text: citeTokens(base.text, from, base.cites.length, (place) => next + place - 1), id: "", agent: undefined }); // the thread's own agent is offered
     window.setTimeout(() => box.current?.focus(), 0);
   };
   /**
+   * Correct one of the director's messages: its words and citations go in the composer, with the
+   * thread's next numbers (a number is never used again). The page's draft waits in `held`.
+   * Null stops the edit, and the page's draft comes back.
+   */
+  const edit = (thread: OlfThread | null, row?: OlfMessage) => {
+    if (sending.current || (row && row.id !== draft.replaces && unsent())) return;
+    const held = draft.replaces ? draft.held : draft;
+    undo.current = null;
+    setFailed("");
+    if (!thread || !row) {
+      setDraft(held || EMPTY);
+      console.info("[shows] stopped editing a note");
+    } else {
+      const next = nextCite(thread);
+      const { text, cites } = editDraft(row, next);
+      caret.current = text.length;
+      setDraft({ ...EMPTY, thread: thread.id, replaces: row.id, text, cites, first: next, held });
+      console.info("[shows] editing a note", { thread: thread.id, message: row.id, cites: cites.length });
+    }
+    window.setTimeout(() => box.current?.focus(), 0);
+  };
+  /** The agent that Send starts ("" none): the person's choice for this draft, else the thread's last one, else the remembered one. */
+  const agentOf = (threads: Threads) => draft.agent ?? offeredAgent(threads.agents, target, threads.turns[draft.thread], threads.remembered);
+  /** Choose the agent of this draft; it changes no words, so a send again is still the same message. */
+  const choose = (agent: string) => setDraft((old) => ({ ...old, agent }));
+  /**
    * Send the draft. A new thread with no citation cites the frame on screen (`here`), so the note is
    * on this page. A refused send keeps the words and the chips, and says why; so does a new note on a
-   * take with no picture, because no page would list a thread that cites nothing.
+   * take with no picture, because no page would list a thread that cites nothing. With an agent chosen,
+   * the saved note then starts its turn (COREPRODUC-861): once for each message, and never on a
+   * reload; a refused start leaves the note saved and shows in the thread.
    */
-  const submit = async (post: Threads["post"], episode: string, here: () => OlfDraftCite | null) => {
+  const submit = async (threads: Threads, episode: string, here: () => OlfDraftCite | null) => {
     if (sending.current || (!draft.text.trim() && !draft.cites.length)) return;
-    const own = draft.cites.length || draft.thread ? null : here();
-    if (!own && !draft.cites.length && !draft.thread) return setFailed("There is no picture here to point at. Open a take that has its file.");
+    // A correction that cites nothing in a thread where nothing else cites keeps the thread on this page.
+    const bare = !draft.thread || (draft.replaces && !target?.started_by && !target?.messages.some((row) => row.id !== draft.replaces && !row.replaced_by && row.cites.length));
+    const own = draft.cites.length || !bare ? null : here();
+    if (!own && !draft.cites.length && bare) return setFailed("There is no picture here to point at. Open a take that has its file.");
     const cites = own ? [own] : draft.cites;
     const id = draft.id || `m-${[...crypto.getRandomValues(new Uint8Array(6))].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
     setDraft({ ...draft, id });
+    const pick = threads.agents.find((one) => one.ready && one.id === agentOf(threads));
     sending.current = true;
     setBusy(true);
     setFailed("");
     try {
-      await post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, episode, id });
-      setDraft({ ...EMPTY, thread: draft.thread });
+      const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, episode, id, ...(draft.replaces ? { replaces: draft.replaces } : {}) });
+      setDraft(afterSend(draft, Math.max(nextCite(target) - 1, ...done.message.cites.map((one) => one.n)) + 1));
       cursor.current = null;
+      if (pick) void threads.start(done.thread, pick);
     } catch (err) {
       setFailed(message(err));
       console.warn("[shows] the note was not sent", { error: message(err) });
@@ -224,11 +489,20 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
       setBusy(false);
     }
   };
-  return { draft, change, target, first, failed, busy, box, cursor, add, remove, answer, submit };
+  return { draft, change, target, first, failed, busy, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
 }
 
+/** A message as it reads now: its last correction, which shows in its place. */
+function latest(thread: OlfThread, row: OlfMessage): OlfMessage {
+  const newer = row.replaced_by && thread.messages.find((one) => one.id === row.replaced_by);
+  return newer ? latest(thread, newer) : row;
+}
+
+/** The newest message of a thread that the page shows: a delete takes no newer one with it. */
+const newest = (thread: OlfThread) => thread.messages[thread.messages.length - 1].id;
+
 /** A thread's title without its citation numbers ("Warmer [1]" reads "Warmer"). */
-function titleOf(thread: OlfThread): string {
+function titleOf(thread: Pick<OlfThread, "title">): string {
   return thread.title.replace(/\s*\[\d+\]/g, "").trim() || "Note";
 }
 
@@ -240,13 +514,67 @@ function citeWords(show: OlfShow, cite: Pick<OlfCite, "take" | "output">, place:
   return place;
 }
 
+/** The styles that place text in the text field: the chip layer copies them, so each `[n]` sits on its characters. */
+const PLACE = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variant-ligatures", "line-height", "letter-spacing", "word-spacing", "tab-size", "text-indent", "text-transform", "text-rendering", "white-space", "overflow-wrap", "word-break", "padding-top", "padding-left", "padding-bottom", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
+
 /**
- * The composer: a row of chips (one for each citation, with ×), the text field and Send. `[n]` in
- * the text is a citation; ⌘ Enter or Ctrl Enter sends.
+ * The composer: a row of chips (one for each citation: a press shows its frame, × removes it), the text
+ * field and Send. The field stays a native `<textarea>` (undo, spelling, input methods and screen readers
+ * work in it): its own text is clear, and a layer behind it draws the same text with a chip on each `[n]`
+ * of a citation. A chip acts as one character (`chipKey`, `chipCaret`). ⌘ Enter or Ctrl Enter sends.
  */
-export function ComposerBox({ show, composer, chip, onSend }: { show: OlfShow; composer: Composer; chip: (cite: OlfDraftCite) => string; onSend: () => void }) {
+export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
   const { draft, change, target, first, failed, busy, box, cursor } = composer;
   const empty = !draft.text.trim() && !draft.cites.length;
+  const spans = citeSpans(draft.text, first, draft.cites.length);
+  const layer = useRef<HTMLDivElement>(null);
+  const now = useRef(composer);
+  now.current = composer;
+  // The layer follows the field's styles and size (a resize, a scrollbar), and its scroll on every change.
+  const scroll = () => void (layer.current && box.current && ((layer.current.scrollTop = box.current.scrollTop), (layer.current.scrollLeft = box.current.scrollLeft)));
+  useLayoutEffect(scroll);
+  useEffect(() => {
+    const [el, back] = [box.current, layer.current];
+    if (!el || !back) return;
+    const place = () => {
+      const css = getComputedStyle(el);
+      for (const key of PLACE) back.style.setProperty(key, css.getPropertyValue(key));
+      const bar = el.offsetWidth - el.clientWidth - parseFloat(css.borderLeftWidth) - parseFloat(css.borderRightWidth);
+      back.style.paddingRight = `${parseFloat(css.paddingRight) + bar}px`; // a scrollbar takes width from the text
+      scroll();
+    };
+    // Backspace and Delete come as `beforeinput` from every keyboard (a phone's sends no key name); so does Undo from a menu.
+    const input = (event: InputEvent) => {
+      if (!event.cancelable) return; // the browser does its own edit: one of us, not both
+      const key = { deleteContentBackward: "Backspace", deleteContentForward: "Delete" }[event.inputType];
+      if (key ? now.current.chip(key) : event.inputType === "historyUndo" && now.current.undoChip()) event.preventDefault();
+    };
+    const watch = new ResizeObserver(place);
+    watch.observe(el);
+    el.addEventListener("scroll", scroll);
+    el.addEventListener("beforeinput", input);
+    return () => {
+      watch.disconnect();
+      el.removeEventListener("scroll", scroll);
+      el.removeEventListener("beforeinput", input);
+    };
+  }, [box]); // eslint-disable-line react-hooks/exhaustive-deps -- scroll reads the refs
+  const pieces: ReactNode[] = [];
+  let at = 0;
+  for (const span of spans) {
+    pieces.push(
+      draft.text.slice(at, span.start),
+      <span key={span.start} className="olf-chip-token">
+        <span>[</span>
+        {draft.text.slice(span.start + 1, span.end - 1)}
+        <span>]</span>
+      </span>,
+    );
+    at = span.end;
+  }
+  pieces.push(`${draft.text.slice(at)}\u200b`); // a last empty line has a height too
+  const label = draft.replaces ? "Edit your note" : target ? `Reply to ${titleOf(target)}` : draft.thread ? "Reply" : "New note";
+  const next = useNextNote(draft.replaces ? undefined : target?.next, draft, busy, box, (text) => change({ text }));
   return (
     <form
       className="olf-composer"
@@ -255,8 +583,19 @@ export function ComposerBox({ show, composer, chip, onSend }: { show: OlfShow; c
         onSend();
       }}
       data-testid="composer"
+      data-editing={draft.replaces || undefined}
     >
-      {draft.thread ? ( // also when the thread is gone: × is the way back to a new note
+      {draft.replaces ? (
+        <p className="olf-composer-to olf-small-text" data-testid="composer-editing">
+          <span>
+            <b>Edit your note</b>
+            {target ? ` in ${titleOf(target)}` : ""}
+          </span>
+          <button type="button" className="olf-x" aria-label="Stop editing" onClick={() => composer.edit(null)} data-testid="composer-stop">
+            <span aria-hidden>×</span>
+          </button>
+        </p>
+      ) : draft.thread ? ( // also when the thread is gone: × is the way back to a new note
         <p className="olf-composer-to olf-small-text">
           <span>
             Reply to <b>{target ? titleOf(target) : "a note"}</b>
@@ -270,8 +609,10 @@ export function ComposerBox({ show, composer, chip, onSend }: { show: OlfShow; c
         <ul className="olf-cite-row" aria-label="Citations">
           {draft.cites.map((cite, i) => (
             <li key={`${i}-${cite.take}-${cite.time}`} className="olf-cite is-draft" data-testid="composer-cite">
-              <i>{first + i}</i>
-              <span>{citeWords(show, cite, chip(cite))}</span>
+              <button type="button" className="olf-cite-go" aria-label={`Show citation ${first + i}: ${citeWords(show, cite, chip(cite))}`} onClick={() => onCite?.(cite)} data-testid="composer-cite-go">
+                <i>{first + i}</i>
+                <span>{citeWords(show, cite, chip(cite))}</span>
+              </button>
               <button type="button" className="olf-x" aria-label={`Remove citation ${first + i}`} onClick={() => composer.remove(i + 1)} data-testid="composer-remove">
                 <span aria-hidden>×</span>
               </button>
@@ -279,28 +620,46 @@ export function ComposerBox({ show, composer, chip, onSend }: { show: OlfShow; c
           ))}
         </ul>
       ) : null}
-      <textarea
-        ref={box}
-        className="olf-input olf-composer-text"
-        rows={3}
-        maxLength={MAX_TEXT}
-        value={draft.text}
-        readOnly={busy} // a send in flight clears the field: no words typed meanwhile are lost
-        aria-label={target ? `Reply to ${titleOf(target)}` : draft.thread ? "Reply" : "New note"}
-        placeholder={draft.thread ? "Write a reply" : "Write a note about this take"}
-        onChange={(event) => change({ text: event.target.value })}
-        onBlur={(event) => void (cursor.current = [event.target.selectionStart, event.target.selectionEnd])}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-          event.preventDefault();
-          onSend();
-        }}
-        data-testid="composer-text"
-      />
+      <div className="olf-composer-field">
+        <div ref={layer} className="olf-composer-chips" aria-hidden data-testid="composer-chips">
+          {pieces}
+        </div>
+        <textarea
+          ref={box}
+          className={`olf-input olf-composer-text${next.text ? " is-next" : ""}`}
+          rows={3}
+          maxLength={MAX_TEXT}
+          value={draft.text}
+          readOnly={busy} // a send in flight clears the field: no words typed meanwhile are lost
+          aria-label={label}
+          placeholder={next.text || (draft.replaces ? "Correct your note" : draft.thread ? "Write a reply" : "Write a note about this take")}
+          onChange={(event) => change({ text: event.target.value })}
+          onBlur={(event) => void (cursor.current = [event.target.selectionStart, event.target.selectionEnd])}
+          onSelect={(event) => {
+            // A press or a tap in a chip puts the caret beside it; a selection takes the whole chip.
+            const el = event.currentTarget;
+            const [start, end] = [el.selectionStart, el.selectionEnd];
+            const next = start === end ? [chipCaret(spans, start), chipCaret(spans, start)] : [chipCaret(spans, start, "start"), chipCaret(spans, end, "end")];
+            if (next[0] !== start || next[1] !== end) el.setSelectionRange(next[0], next[1], el.selectionDirection);
+          }}
+          onKeyDown={(event) => {
+            if (next.onKey(event)) return;
+            const plain = !(event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing);
+            if (plain && (event.key === "ArrowLeft" || event.key === "ArrowRight") && composer.chip(event.key)) return event.preventDefault();
+            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+            event.preventDefault();
+            onSend();
+          }}
+          data-testid="composer-text"
+        />
+        {next.hint}
+      </div>
+      <AgentSetup threads={threads} composer={composer} />
       <div className="olf-composer-foot">
         <span className="muted olf-small-text">
-          <span className="olf-key-hint">C cites the frame. </span>A press on the paused picture pins a point.
+          <span className="olf-key-hint">C cites the frame, R a range. </span>A press on the paused picture pins a point, a drag draws a box.
         </span>
+        {threads.agents.length ? <AgentMenu threads={threads} composer={composer} /> : null}
         <button type="submit" className="run olf-small" aria-disabled={busy || empty} data-testid="composer-send">
           {busy ? "Sending…" : "Send"}
         </button>
@@ -312,30 +671,434 @@ export function ComposerBox({ show, composer, chip, onSend }: { show: OlfShow; c
   );
 }
 
-/** The ⋯ menu of a thread: Settle or Reopen, and Hide marks or Show marks. */
-function ThreadMenu({ thread, threads, readOnly }: { thread: OlfThread; threads: Threads; readOnly: boolean }) {
+/** Wait until the list shows a change, then focus the thread's ⋯ (when the thread is gone: the first thread's, else the text field). */
+async function refocus(thread: string, gone: boolean) {
+  for (let tries = 0; tries < 60; tries += 1) {
+    const more = document.querySelector<HTMLElement>(`[data-thread="${thread}"] [data-testid="thread-more"]`);
+    if (gone !== Boolean(more)) return (more || document.querySelector<HTMLElement>('[data-testid="thread-more"]') || document.querySelector<HTMLElement>('[data-testid="composer-text"]'))?.focus();
+    await new Promise((done) => window.setTimeout(done, 16));
+  }
+  document.querySelector<HTMLElement>(`[data-thread="${thread}"] [data-testid="thread-more"]`)?.focus(); // the engine refused the change
+}
+
+/**
+ * A ⋯ button and its menu: the arrows move in it; Escape and a press outside close it. `close` closes
+ * it and gives the focus back to ⋯.
+ */
+function More({ label, testId, children, trigger, className = "olf-x", menu = label, pop = "" }: { label: string; testId: string; children: (close: () => void) => ReactNode; trigger?: ReactNode; className?: string; menu?: string; pop?: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  useMenuEscape(root, close);
+  const shut = useCallback(() => setOpen(false), []);
+  useMenuEscape(root, shut);
   useEffect(() => {
     if (!open) return;
-    root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // A list short enough not to scroll lets the menu out (else it cut the menu off); in a list that
+    // scrolls, a menu with no room below opens upward, so the list does not scroll to it.
+    const [menu, list] = [root.current?.querySelector<HTMLElement>(".float-menu"), root.current?.closest<HTMLElement>("ul:not(.olf-helpers)")];
+    if (menu) menu.style.display = "none"; // the open menu adds to the list's scroll height: measure without it
+    const short = !!list && list.scrollHeight <= list.clientHeight + 1;
+    if (menu) menu.style.display = "";
+    if (short) list.style.overflow = "visible";
+    // A menu in no list (the agent menu) keeps inside the window: on a phone it opens upward near the bottom.
+    const box = !list ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : short ? null : list.getBoundingClientRect();
+    const low = menu?.getBoundingClientRect();
+    if (menu && low && box && low.bottom > box.bottom && low.top - box.top > box.bottom - low.top) menu.dataset.up = "1";
+    (root.current?.querySelector<HTMLElement>('[aria-checked="true"]') || root.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus(); // a choice opens on the chosen one
     const away = (event: PointerEvent) => void (root.current?.contains(event.target as Node) || setOpen(false));
     document.addEventListener("pointerdown", away);
-    return () => document.removeEventListener("pointerdown", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      if (short) list.style.overflow = "";
+    };
   }, [open]);
+  const close = () => {
+    setOpen(false);
+    root.current?.querySelector<HTMLElement>("button")?.focus();
+  };
+  return (
+    <span className={`float-pop olf-thread-more ${pop}`} ref={root}>
+      <button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} data-testid={testId}>
+        {trigger || <span aria-hidden>⋯</span>}
+      </button>
+      {open ? (
+        <div
+          className="float-menu"
+          role="menu"
+          aria-label={menu}
+          onKeyDown={(event) => {
+            const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
+            const at = items.indexOf(document.activeElement as HTMLElement);
+            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+            if (!step) return;
+            event.preventDefault();
+            items[(at + step + items.length) % items.length]?.focus();
+          }}
+        >
+          {children(close)}
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * The agent menu in the composer's footer (COREPRODUC-861): No agent first, then the agent CLIs of this
+ * computer. A choice is remembered on this computer. An agent that needs its adapter is not chosen: it
+ * asks first, in the composer (`AgentSetup`), and nothing installs before Install.
+ */
+function AgentMenu({ threads, composer }: { threads: Threads; composer: Composer }) {
+  const chosen = composer.agentOf(threads);
+  const name = threads.agents.find((one) => one.id === chosen)?.name || "No agent";
+  const pick = (one: OlfAgent | null) => {
+    if (one && !one.ready) {
+      threads.ask(one);
+      console.info("[shows] agent needs its adapter: asking first", { agent: one.id, package: one.package });
+      return window.setTimeout(() => document.querySelector<HTMLElement>('[data-testid="agent-install"]')?.focus(), 0);
+    }
+    threads.ask(null);
+    composer.choose(one?.id || "");
+    threads.remember(one?.id || "");
+  };
+  return (
+    <More
+      label={`Agent: ${name}`}
+      menu="Agent that answers"
+      testId="agent-menu"
+      className="ghost olf-small olf-agent-btn"
+      pop="olf-agent-pick"
+      trigger={
+        <>
+          <span className="muted">Agent</span>
+          <span data-testid="agent-chosen">{name}</span>
+        </>
+      }
+    >
+      {(close) =>
+        [null, ...threads.agents].map((one) => (
+          <button
+            key={one?.id || "none"}
+            type="button"
+            role="menuitemradio"
+            aria-checked={(one?.id || "") === chosen}
+            className={(one?.id || "") === chosen ? "on" : undefined}
+            onClick={() => (close(), pick(one))}
+            data-testid="agent-option"
+            data-agent={one?.id || ""}
+          >
+            <span>{one?.name || "No agent"}</span>
+            {one && !one.ready ? <span className="muted">Set up</span> : null}
+          </button>
+        ))
+      }
+    </More>
+  );
+}
+
+/**
+ * The question before an agent's adapter installs, in the composer: which npm package at which version,
+ * and that it runs the person's own agent with their sign-in and plan. Install shows its progress, then
+ * the error (Try again), or chooses the agent. Cancel and the end give the focus back to the menu.
+ */
+function AgentSetup({ threads, composer }: { threads: Threads; composer: Composer }) {
+  if (!threads.setup) return null;
+  const { agent, installing, error } = threads.setup;
+  const [pkg, version] = packageParts(agent.package);
+  const back = () => window.setTimeout(() => document.querySelector<HTMLElement>('[data-testid="agent-menu"]')?.focus(), 0);
+  const install = async () => {
+    const ready = await threads.install();
+    if (!ready) return;
+    composer.choose(ready.id);
+    threads.remember(ready.id);
+    back();
+  };
+  return (
+    <div className="olf-agent-setup" role="group" aria-label={`Set up ${agent.name}`} aria-busy={installing} data-testid="agent-setup">
+      <p>
+        <b>{agent.name}</b> needs its adapter to answer here.
+      </p>
+      <p className="muted olf-small-text">
+        Install the npm package <code>{pkg}</code>, version <code>{version || "?"}</code>, on this computer. It runs your own {agent.name}, with your own sign-in and plan.
+      </p>
+      {installing ? (
+        <p className="olf-agent-progress olf-small-text" role="status" data-testid="agent-installing">
+          <span className="olf-turn-dot" aria-hidden />
+          Installing. This can take a few minutes.
+        </p>
+      ) : null}
+      {error ? (
+        <p className="olf-error" role="alert" data-testid="agent-setup-error">
+          {error}
+        </p>
+      ) : null}
+      <div className="olf-agent-setup-actions">
+        {/* One button through the install: the focus stays on it. */}
+        <button type="button" className="run olf-small" aria-disabled={installing} onClick={() => void (installing || install())} data-testid="agent-install">
+          {installing ? "Installing…" : error ? "Try again" : "Install"}
+        </button>
+        {installing ? null : (
+          <button type="button" className="ghost olf-small" onClick={() => (threads.ask(null), back())} data-testid="agent-cancel">
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Keep the focus when an update takes away the control that has it: `find` gives the one that takes it
+ * (from the control that went), so the focus never falls to the page.
+ */
+function useKeptFocus(root: RefObject<HTMLElement | null>, find: (was: Element) => HTMLElement | null | undefined) {
+  const held = useRef<Element | null>(null);
+  held.current = root.current?.contains(document.activeElement) ? document.activeElement : null; // before this change lands
+  useLayoutEffect(() => {
+    if (held.current && (!document.activeElement || document.activeElement === document.body)) find(held.current)?.focus();
+  });
+}
+
+/** What a Stop button says. With helpers it stops them too, so it says how many ("Stop all 3") and a screen reader hears who. */
+function stopWords(turn: OlfTurn, where = ""): { words: string; label?: string } {
+  const more = turn.helpers?.length || 0;
+  const label = `Stop ${turn.name}${where && ` in ${where}`}`;
+  if (more) return { words: `Stop all ${more + 1}`, label: `${label} and the ${agentCount(more)} that work${more === 1 ? "s" : ""} for it` };
+  return { words: "Stop", label: where ? label : undefined };
+}
+
+/** Stop beside an agent's row: it says "Stopping…" until the agent ends and the button goes. */
+function StopButton({ words, label, onStop, role, testId }: { words: string; label?: string; onStop: () => Promise<boolean>; role?: string; testId: string }) {
+  const [stopping, setStopping] = useState(false);
+  return (
+    <button type="button" role={role} className="ghost olf-small" aria-label={stopping ? undefined : label} aria-disabled={stopping} onClick={() => void (stopping || (setStopping(true), onStop().then(setStopping)))} data-testid={testId}>
+      {stopping ? "Stopping…" : words}
+    </button>
+  );
+}
+
+/** An agent in one row: its name and its thread, then its state with the step (or what it waits for). */
+function AgentWords({ name, title, state, turn, settled }: { name: string; title: string; state: AgentState; turn?: OlfTurn; settled?: boolean }) {
+  const more = state === "waiting" ? ` for ${turn?.helpers ? agentCount(turn.helpers.length) : "other agents"}` : state === "working" ? ` · ${turn?.step || "Starting"}` : "";
+  return (
+    <>
+      <span className="olf-turn-dot" data-state={state} aria-hidden />
+      <span className="olf-helper-words">
+        <span>
+          <b>{name}</b> {title}
+        </span>
+        <span className="olf-helper-state">
+          <span className={state === "failed" ? "olf-turn-error" : undefined}>{AGENT_LABELS[state]}</span>
+          {more}
+          {settled ? " · Settled" : ""}
+        </span>
+      </span>
+    </>
+  );
+}
+
+/**
+ * A thread that an agent started, in the thread of that agent (COREPRODUC-898): one row with the agent,
+ * the title, the state and Stop while it works. A press opens the whole thread below it (`children`).
+ */
+function HelperRow({ thread, threads, open, onToggle, children }: { thread: OlfThread; threads: Threads; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const root = useRef<HTMLLIElement>(null);
+  useKeptFocus(root, () => root.current?.querySelector<HTMLElement>("button"));
+  const turn = threads.turns[thread.id];
+  const up = threads.tree.above.get(thread.id);
+  const state = agentState(thread, turn, up);
+  return (
+    <li ref={root} className="olf-helper" data-thread={thread.id} data-state={state} data-settled={thread.settled_at ? "1" : undefined} data-testid="helper">
+      <div className="olf-helper-row olf-small-text">
+        <button type="button" className="olf-helper-open" aria-expanded={open} onClick={onToggle} data-testid="helper-open">
+          <AgentWords name={agentName(thread, turn, up)} title={titleOf(thread)} state={state} turn={turn} settled={Boolean(thread.settled_at)} />
+          <span className="olf-helper-turn" aria-hidden>
+            ›
+          </span>
+        </button>
+        {turn && turnLive(turn) ? <StopButton {...stopWords(turn, titleOf(thread))} onStop={() => threads.stop(thread.id)} testId="helper-stop" /> : null}
+      </div>
+      {open ? <div className="olf-helper-body">{children}</div> : null}
+    </li>
+  );
+}
+
+/**
+ * The agents at work in this show, above the composer (COREPRODUC-898): "2/3" says that 2 of the 3
+ * agents of this work have ended. The menu lists each one with its thread, its state and Stop; a press
+ * goes to the thread, also on the page of another shot (`visible`: this page has it).
+ */
+function AgentsPill({ show, threads, visible }: { show: OlfShow; threads: Threads; visible: (thread: string) => boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  useKeptFocus(root, (was) => {
+    const row = was.closest<HTMLElement>("[data-agent-row]")?.dataset.agentRow;
+    const next = (row && root.current?.querySelector<HTMLElement>(`[data-agent-row="${row}"] button`)) || root.current?.querySelector<HTMLElement>("button");
+    return next || document.querySelector<HTMLElement>('[data-testid="agent-menu"]') || document.querySelector<HTMLElement>('[data-testid="composer-text"]');
+  });
+  const { tree, turns } = threads;
+  const rows = agentTeam(threads.threads, tree, turns);
+  if (!rows.length) return null;
+  const live = rows.filter((row) => turnLive(row.turn));
+  const ended = rows.length - live.length;
+  const tops = live.filter((row) => !live.some((other) => other.turn?.helpers?.includes(row.id))); // Stop on these stops all
+  return (
+    <div ref={root} className="olf-agents">
+      <More
+        label={`Agents: ${ended} of ${rows.length} ended`}
+        menu="Agents at work"
+        testId="agents-pill"
+        className="ghost olf-small olf-agents-btn"
+        pop="olf-agents-pick"
+        trigger={
+          <>
+            <span className="olf-turn-dot" aria-hidden />
+            <span className="muted">Agents</span>
+            <span data-testid="agents-count">
+              {ended}/{rows.length}
+            </span>
+          </>
+        }
+      >
+        {(close) => (
+          <>
+            {rows.map(({ id, thread, turn, level }) => {
+              const title = thread ? titleOf(thread) : "a deleted note";
+              const shot = thread && threadShot(show, tree, thread);
+              const off = !visible(id) && !shot;
+              return (
+                <div key={id} role="none" className="olf-helper-row olf-small-text" style={{ paddingLeft: level * 14 }} data-agent-row={id} data-testid="agents-row">
+                  <button type="button" role="menuitem" className="olf-helper-open" aria-disabled={off} title={off ? "This thread is on no page." : undefined} onClick={() => void (off || (close(), threads.goTo(id, visible(id) ? "" : shot)))} data-testid="agents-go">
+                    <AgentWords name={agentName(thread, turn, tree.above.get(id))} title={title} state={agentState(thread, turn, tree.above.get(id))} turn={turn} />
+                  </button>
+                  {turn && turnLive(turn) ? <StopButton {...stopWords(turn, title)} role="menuitem" onStop={() => threads.stop(id)} testId="agents-stop" /> : null}
+                </div>
+              );
+            })}
+            {tops.length > 1 ? <StopButton words="Stop all" label={`Stop all: ${agentCount(live.length)}`} role="menuitem" onStop={async () => (await Promise.all(tops.map((row) => threads.stop(row.id)))).every(Boolean)} testId="agents-stop-all" /> : null}
+          </>
+        )}
+      </More>
+    </div>
+  );
+}
+
+const EVENT_WORDS = { done: "Finished", failed: "Did not finish", stopped: "Stopped" };
+
+/**
+ * A message from another thread (COREPRODUC-898): a task, a word between agents, or how the work there
+ * ended. One quiet line, so it never looks like the director's note; a press opens the words. The end of
+ * a thread opens what its agent said (the message itself has only "Finished."), and is no button when
+ * it said nothing.
+ */
+function Handoff({ row, task, threads, words }: { row: OlfMessage; task: boolean; threads: Threads; words: (row: OlfMessage) => ReactNode }) {
+  const from = threads.threads.find((one) => one.id === row.by.thread);
+  const said = row.event ? agentAnswer(from, row.created) : row;
+  const what = row.event ? EVENT_WORDS[row.event] : task ? "Task" : "Message";
+  const line = (
+    <>
+      <b>{row.by.name || "Agent"}</b>
+      <span className={row.event === "failed" ? "olf-turn-error" : undefined}>{what}</span>
+      <span className="olf-handoff-from">{task ? "" : from ? titleOf(from) : ""}</span>
+      <span>{updatedText(row.created)}</span>
+    </>
+  );
+  const props = { className: "olf-handoff olf-small-text", "data-message": row.id, "data-event": row.event || (task ? "task" : "message"), "data-testid": "thread-handoff" };
+  if (!said) return <div {...props}><div className="olf-handoff-line">{line}</div></div>;
+  return (
+    <details {...props}>
+      <summary className="olf-handoff-line">{line}</summary>
+      {words(said)}
+    </details>
+  );
+}
+
+/**
+ * The agent's line in a thread (COREPRODUC-861), as T3 Code shows work in progress: a quiet row with its
+ * step and Stop while it works, or the number of agents that it waits for (Stop then stops them too, and
+ * says so); its error with Try again and × when it failed (or did not start: `refused`); a short line
+ * with × when it was stopped. A screen reader hears the start and the end from the panel's status line,
+ * never each step. When the line held the focus and its button goes (the turn ended, or ×), the focus
+ * goes to × or to Reply, not to the page.
+ */
+function TurnLine({ thread, turn, refused, threads }: { thread: string; turn?: OlfTurn; refused?: boolean; threads: Threads }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [stopping, setStopping] = useState(false);
+  const live = turnLive(turn);
+  if (stopping && !live) setStopping(false);
+  useKeptFocus(root, () => {
+    const home = document.querySelector(`[data-thread="${thread}"]`);
+    // Not a button of a helper's thread that is open inside this one.
+    return [...(home?.querySelectorAll<HTMLElement>('[data-testid="agent-close"], [data-testid="thread-reply"]') || [])].find((one) => one.closest("[data-thread]") === home);
+  });
+  if (!turn) return null;
+  const again = threads.agents.find((one) => one.id === turn.agent && one.ready);
+  const helpers = turn.helpers?.length || 0;
+  const stop = stopWords(turn);
+  return (
+    <div ref={root} className="olf-turn olf-small-text" data-state={refused ? "refused" : turn.state} data-testid={refused ? "agent-refused" : "agent-turn"}>
+      {live ? <span className="olf-turn-dot" data-state={turn.state} aria-hidden /> : null}
+      <span className="olf-turn-text">
+        {turn.state === "waiting" ? (
+          <>
+            <b>{turn.name}</b> waits for {helpers ? agentCount(helpers) : "other agents"}
+          </>
+        ) : live ? (
+          <>
+            <b>{turn.name}</b> is working<span className="muted" data-testid="agent-step"> · {turn.step || "Starting"}</span>
+          </>
+        ) : turn.state === "stopped" ? (
+          turn.error ? ( // not the person: the agent that started it, or a limit
+            <>
+              <b>{turn.name}</b> stopped: {turn.error}
+            </>
+          ) : (
+            <>
+              You stopped <b>{turn.name}</b>.
+            </>
+          )
+        ) : (
+          <>
+            <b>{turn.name}</b> {refused ? "did not start" : "could not answer"}: <span className="olf-turn-error">{turn.error || "it ended with no reason"}</span>
+          </>
+        )}
+      </span>
+      {/* Stop and Try again are one button in one place, so the focus stays on it from one to the other. */}
+      {live ? (
+        <button type="button" className="ghost olf-small" aria-label={stopping ? undefined : stop.label} aria-disabled={stopping} onClick={() => void (stopping || (setStopping(true), threads.stop(thread).then(setStopping)))} data-testid="agent-stop">
+          {stopping ? "Stopping…" : stop.words}
+        </button>
+      ) : turn.state === "failed" && again ? (
+        <button type="button" className="ghost olf-small" onClick={() => void threads.start(thread, again)} data-testid="agent-retry">
+          Try again
+        </button>
+      ) : null}
+      {live ? null : (
+        <button type="button" className="olf-x" aria-label={`Close the line of ${turn.name}`} onClick={() => (refused ? threads.dismiss(thread) : void threads.stop(thread, true))} data-testid="agent-close">
+          <span aria-hidden>×</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** A menu item that asks once more in place, as Delete on a show card: the first press arms it, the second runs it. */
+function Armed({ label, sure, testId, onRun }: { label: string; sure: string; testId: string; onRun: () => void }) {
+  const [armed, setArmed] = useState(false);
+  return (
+    <button type="button" role="menuitem" className={armed ? "olf-danger" : undefined} onClick={() => (armed ? onRun() : setArmed(true))} onBlur={() => setArmed(false)} data-armed={armed || undefined} data-testid={testId}>
+      {armed ? sure : label}
+    </button>
+  );
+}
+
+/** The ⋯ menu of a thread: Settle or Reopen, Hide marks or Show marks, Rename, and Delete note. */
+function ThreadMenu({ thread, threads, readOnly, onRename, onGone }: { thread: OlfThread; threads: Threads; readOnly: boolean; onRename: () => void; onGone: () => void }) {
   const marked = thread.messages.filter((row) => !row.replaced_by && row.cites.some((cite) => cite.mark));
   const hidden = marked.length > 0 && marked.every((row) => row.hidden);
   if (readOnly) return null;
   /**
-   * Run a change, then give the focus back to this thread's ⋯. Settle and Reopen move the thread (into
-   * Settled, which can be closed: then its summary), so the focus waits until the list shows the move.
+   * Run a change with the focus on this thread's ⋯. Settle and Reopen move the thread (into Settled,
+   * which can be closed: then its summary), so the focus waits until the list shows the move.
    */
   const run = async (change: Promise<void>, settled?: boolean) => {
-    setOpen(false);
-    const mine = root.current?.querySelector<HTMLElement>("button");
-    if (settled === undefined) mine?.focus();
     await change;
     for (let tries = 0; settled !== undefined && tries < 60; tries += 1) {
       const row = document.querySelector<HTMLElement>(`[data-thread="${thread.id}"]`);
@@ -347,33 +1110,114 @@ function ThreadMenu({ thread, threads, readOnly }: { thread: OlfThread; threads:
     }
   };
   return (
-    <span className="float-pop olf-thread-more" ref={root}>
-      <button type="button" className="olf-x" aria-label={`More for ${titleOf(thread)}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="thread-more">
-        <span aria-hidden>⋯</span>
-      </button>
-      {open ? (
-        <div
-          className="float-menu"
-          role="menu"
-          aria-label={titleOf(thread)}
-          onKeyDown={(event) => {
-            const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-            const at = items.indexOf(document.activeElement as HTMLElement);
-            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-            if (!step) return;
-            event.preventDefault();
-            items[(at + step + items.length) % items.length]?.focus();
-          }}
-        >
-          <button type="button" role="menuitem" onClick={() => void run(threads.settle(thread.id, !thread.settled_at), !thread.settled_at)} data-testid="thread-settle">
+    <More label={`More for ${titleOf(thread)}`} testId="thread-more">
+      {(close) => (
+        <>
+          <button type="button" role="menuitem" onClick={() => (close(), void run(threads.settle(thread.id, !thread.settled_at), !thread.settled_at))} data-testid="thread-settle">
             {thread.settled_at ? "Reopen" : "Settle"}
           </button>
           {marked.length ? (
-            <button type="button" role="menuitem" onClick={() => void run(threads.hide(thread.id, marked.filter((row) => row.hidden !== !hidden).map((row) => row.id), !hidden))} data-testid="thread-hide">
+            <button type="button" role="menuitem" onClick={() => (close(), void run(threads.hide(thread.id, marked.filter((row) => row.hidden !== !hidden).map((row) => row.id), !hidden)))} data-testid="thread-hide">
               {hidden ? "Show marks" : "Hide marks"}
             </button>
           ) : null}
-        </div>
+          <button type="button" role="menuitem" onClick={() => (close(), onRename())} data-testid="thread-rename">
+            Rename
+          </button>
+          <Armed
+            label="Delete note"
+            sure={thread.messages.filter((row) => !row.replaced_by).length > 1 ? "Delete note and answers" : "Delete for good"}
+            testId="thread-delete"
+            onRun={() => {
+              close();
+              onGone();
+              void threads.remove(thread.id, "", newest(thread)).then(() => refocus(thread.id, true));
+            }}
+          />
+        </>
+      )}
+    </More>
+  );
+}
+
+/**
+ * The ⋯ menu of one of the director's own messages: Edit (in the composer) and Delete. A thread whose
+ * other messages cite nothing would be on no page after the delete, so Delete then takes the whole thread;
+ * not one that an agent started: that one shows without a citation.
+ */
+function MessageMenu({ thread, row, threads, onEdit }: { thread: OlfThread; row: OlfMessage; threads: Threads; onEdit: (thread: OlfThread | null, row?: OlfMessage) => void }) {
+  const rest = thread.messages.filter((one) => one.id !== row.id && !one.replaced_by);
+  const whole = !thread.started_by && !rest.some((one) => one.cites.length); // its thread goes with it
+  return (
+    <More label={`More for your note, ${updatedText(row.created)}`} testId="message-more">
+      {(close) => (
+        <>
+          <button type="button" role="menuitem" onClick={() => (close(), onEdit(thread, row))} data-testid="message-edit">
+            Edit
+          </button>
+          <Armed
+            label="Delete"
+            sure={whole && rest.length ? "Delete with the answers" : "Delete for good"}
+            testId="message-delete"
+            onRun={() => {
+              close();
+              onEdit(null); // an edit of this message has nothing left to correct
+              void threads.remove(thread.id, whole ? "" : row.id, whole ? newest(thread) : "").then(() => refocus(thread.id, whole));
+            }}
+          />
+        </>
+      )}
+    </More>
+  );
+}
+
+/** A thread's title, or the field that renames it: Enter or leaving the field saves, Escape stops. */
+function ThreadTitle({ thread, threads, renaming, onDone }: { thread: OlfThread; threads: Threads; renaming: boolean; onDone: () => void }) {
+  const done = useRef(false); // Enter and the blur after it save once
+  if (!renaming) return <b className="olf-thread-title">{titleOf(thread)}</b>;
+  const finish = (save: boolean, value: string) => {
+    if (done.current) return;
+    done.current = true;
+    onDone();
+    const change = save && value.trim() !== titleOf(thread) ? threads.rename(thread.id, value.trim()) : Promise.resolve();
+    void change.then(() => refocus(thread.id, false));
+  };
+  return (
+    <input
+      className="olf-input olf-thread-rename"
+      defaultValue={titleOf(thread)}
+      maxLength={60} // as vinci_olf.threads.MAX_TITLE
+      aria-label="Note title"
+      enterKeyHint="done"
+      autoFocus
+      onFocus={(event) => {
+        done.current = false;
+        event.currentTarget.select();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation(); // Escape here closes no menu and leaves no page
+        finish(event.key === "Enter", event.currentTarget.value);
+      }}
+      onBlur={(event) => finish(true, event.currentTarget.value)}
+      data-testid="thread-title-input"
+    />
+  );
+}
+
+/** "Started by Cursor Agent", with a way to the thread of that agent (`up`) when it is not around this one. */
+function StartedBy({ thread, up, onUp }: { thread: OlfThread; up?: OlfThread; onUp?: () => void }) {
+  return (
+    <span className="olf-started olf-small-text" data-testid="thread-started-by">
+      Started by {thread.started_by?.agent || "an agent"}
+      {up ? (
+        <>
+          {" in "}
+          <button type="button" className="olf-link" onClick={onUp} data-testid="thread-up">
+            {titleOf(up)}
+          </button>
+        </>
       ) : null}
     </span>
   );
@@ -382,6 +1226,9 @@ function ThreadMenu({ thread, threads, readOnly }: { thread: OlfThread; threads:
 /**
  * The threads of this page beside the viewer (below it on a narrow page), the newest first, with the
  * composer above them. A chip of a message goes to its frame; settled threads wait folded at the end.
+ * A thread that an agent started is a row in that agent's thread, on each page that shows it. It stands
+ * alone where only the thread itself is on the page. One that would be on no page (its parent is
+ * deleted, or an agent outside the show started it, and it cites nothing) is in a fold on every page.
  */
 export function ThreadPanel({
   show,
@@ -393,6 +1240,8 @@ export function ThreadPanel({
   heading,
   composer,
   onReply,
+  editing,
+  onEdit,
   onMark,
 }: {
   show: OlfShow;
@@ -409,17 +1258,52 @@ export function ThreadPanel({
   /** The composer and Reply, unless the page cannot write (a read-only sample). */
   composer: ReactNode;
   onReply?: (thread: string) => void;
+  /** The director's message that the composer corrects now, and how to start or stop (null) an edit. */
+  editing?: string;
+  onEdit?: (thread: OlfThread | null, row?: OlfMessage) => void;
   onMark: (note: OlfNote, n: number, at: number) => void;
 }) {
+  const [renaming, setRenaming] = useState(""); // the thread whose title is a field now
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set()); // the helpers' threads that are open
+  const { tree, goal, goTo } = threads;
+  const listed = new Set(list.map((thread) => thread.id));
+  const tops = list.filter((thread) => !threadsAbove(tree, thread.id).some((up) => listed.has(up.id)));
+  const strays = threads.threads.filter((thread) => thread.started_by && !tree.above.has(thread.id) && !thread.messages.some((row) => row.cites.length));
+  const alone = new Set([...tops, ...strays].map((thread) => thread.id)); // these are no row in another thread
+  /** The threads from the one in the list down to `thread`; empty when this page does not have it. */
+  const way = (thread: string) => {
+    const path = [thread, ...threadsAbove(tree, thread).map((up) => up.id)];
+    const top = path.findIndex((id) => alone.has(id));
+    return top < 0 ? [] : path.slice(0, top + 1);
+  };
+  const path = goal ? way(goal).join(" ") : "";
+  useEffect(() => {
+    if (!path) return;
+    const [id] = path.split(" ");
+    setUnfolded((old) => new Set([...old, ...path.split(" ")]));
+    goTo("");
+    void (async () => {
+      // After this change is on the page, and after the page of a new shot gave the focus to its viewer.
+      for (let tries = 0; tries < 60; tries += 1) {
+        await new Promise((done) => window.setTimeout(done, 16));
+        const home = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
+        if (!home) continue;
+        for (let fold = home.closest("details"); fold; fold = fold.parentElement?.closest("details") || null) fold.open = true;
+        (home.querySelector<HTMLElement>(":scope > .olf-helper-row > button") || home).focus({ preventScroll: true });
+        return home.scrollIntoView({ block: "nearest" });
+      }
+    })();
+  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each goal
   if (!threads.on || (!list.length && !onReply)) return null;
   const readOnly = !onReply;
   /** One citation: its number, and where it goes (or why it cannot go there). */
   const chip = (row: OlfMessage, cite: OlfCite) => {
     const note = notes.find((one) => one.message === row.id && one.take === cite.take && one.time === cite.time && one.end === cite.end);
     const view = note ? cut(note) : null;
-    const at = note && view ? noteStart(view, note) : null;
-    const length = cite.end === null ? 0 : cite.end - cite.time;
-    const time = cite.kind === "keyframe" || at === null ? "" : ` · ${clockText(at)}${length ? `–${clockText(at + length)}` : ""}`;
+    const span = note && view ? noteSpan(view, note) : null;
+    const at = span && span[0];
+    const last = span && cite.end !== null ? span[1] - (cite.until - cite.end) : 0; // the start of its last frame
+    const time = cite.kind === "keyframe" || at === null ? "" : ` · ${clockText(at)}${last > at ? `–${clockText(last)}` : ""}`;
     const place = `${heading ? `${heading(cite.shot)} · ` : ""}${takeName(cite.take)}${time}`;
     const words = citeWords(show, cite, at === null && note ? `${place} · not in this viewer` : place);
     const why = !note ? "" : !view ? "This take is not in this viewer." : at === null ? "The cut trims this part of the take off." : "";
@@ -446,63 +1330,138 @@ export function ThreadPanel({
       </button>
     );
   };
-  const item = (thread: OlfThread) => (
-    <li key={thread.id} className="olf-thread" data-thread={thread.id} data-settled={thread.settled_at ? "1" : undefined} data-testid="thread">
-      <div className="olf-note-head">
-        <b className="olf-thread-title">{titleOf(thread)}</b>
-        {thread.settled_at ? <span className="olf-pill">Settled</span> : null}
-        <span className="olf-grow" />
-        <ThreadMenu thread={thread} threads={threads} readOnly={readOnly} />
-      </div>
-      {thread.messages
-        .filter((row) => !row.replaced_by)
-        .map((row) => {
-          const cited = new Set(row.parts.flatMap((part) => (typeof part === "string" ? [] : [part.cite])));
-          const loose = row.cites.filter((cite) => !cited.has(cite.n)); // an agent's marks are not in its words
+  /** The words of a message with its chips, then the chips of its loose citations (an agent's marks are not in its words). */
+  const words = (row: OlfMessage) => {
+    const cited = new Set(row.parts.flatMap((part) => (typeof part === "string" ? [] : [part.cite])));
+    const loose = row.cites.filter((cite) => !cited.has(cite.n));
+    return (
+      <>
+        {row.parts.length ? (
+          <p className="olf-message-text">
+            {/* Text nodes, never HTML: a message is the person's or an agent's words. */}
+            {row.parts.map((part, i) => {
+              const cite = typeof part === "string" ? undefined : row.cites.find((one) => one.n === part.cite);
+              return <span key={i}>{typeof part === "string" ? part : cite ? chip(row, cite) : `[${part.cite}]`}</span>;
+            })}
+          </p>
+        ) : null}
+        {loose.length ? <span className="olf-cite-list">{loose.map((cite) => chip(row, cite))}</span> : null}
+      </>
+    );
+  };
+  /** The threads that a thread's agents started, as rows; a press opens one below its row. */
+  const helpers = (rows: readonly OlfThread[]) =>
+    rows.length ? (
+      <ul className="olf-helpers" aria-label="Threads that this agent started">
+        {rows.map((kid) => (
+          <HelperRow
+            key={kid.id}
+            thread={kid}
+            threads={threads}
+            open={unfolded.has(kid.id)}
+            onToggle={() => setUnfolded((old) => new Set(old.has(kid.id) ? [...old].filter((id) => id !== kid.id) : [...old, kid.id]))}
+          >
+            {body(kid, true)}
+          </HelperRow>
+        ))}
+      </ul>
+    ) : null;
+  /** A thread: its head, its messages with the threads that started between them, the agent's line and Reply. `row`: below its row, which has the title and Stop. */
+  const body = (thread: OlfThread, row = false): ReactNode => {
+    const firsts = thread.messages.filter((one) => !thread.messages.some((other) => other.replaced_by === one.id)); // first versions, in order
+    const kids = (tree.kids.get(thread.id) || []).filter((kid) => !alone.has(kid.id));
+    // The message that a row follows. In the same second (`created` has whole seconds), an agent's words come after the helper that it started: a helper that fails at once is above its result.
+    const after = (kid: OlfThread) => Math.max(firsts.filter((one) => one.created < kid.created || (one.created === kid.created && one.by.role === "director")).length - 1, 0);
+    const up = tree.above.get(thread.id);
+    const turn = threads.turns[thread.id];
+    return (
+      <>
+        <div className="olf-note-head">
+          {row && renaming !== thread.id ? null : <ThreadTitle thread={thread} threads={threads} renaming={renaming === thread.id} onDone={() => setRenaming("")} />}
+          {thread.settled_at && !row ? <span className="olf-pill">Settled</span> : null}
+          {row && renaming !== thread.id ? <StartedBy thread={thread} /> : null}
+          <span className="olf-grow" />
+          <ThreadMenu thread={thread} threads={threads} readOnly={readOnly} onRename={() => setRenaming(thread.id)} onGone={() => void (thread.messages.some((one) => one.id === editing) && onEdit?.(null))} />
+        </div>
+        {!row && thread.started_by ? <StartedBy thread={thread} up={up} onUp={() => up && goTo(up.id, way(up.id).length ? "" : threadShot(show, tree, up))} /> : null}
+        {firsts.map((first, i) => {
+          const one = latest(thread, first);
           return (
-            <div key={row.id} className="olf-message" data-message={row.id} data-testid="thread-message">
-              <p className="olf-message-by olf-small-text">
-                <b>{row.by.name || (row.by.role === "director" ? "Director" : "Agent")}</b>
-                {row.by.name ? <span className="muted">{row.by.role === "director" ? "Director" : "Agent"}</span> : null}
-                <span className="muted">{updatedText(row.created)}</span>
-                {row.hidden ? <span className="muted">· marks hidden</span> : null}
-              </p>
-              {row.parts.length ? (
-                <p className="olf-message-text">
-                  {/* Text nodes, never HTML: a message is the person's or an agent's words. */}
-                  {row.parts.map((part, i) => {
-                    const cite = typeof part === "string" ? undefined : row.cites.find((one) => one.n === part.cite);
-                    return <span key={i}>{typeof part === "string" ? part : cite ? chip(row, cite) : `[${part.cite}]`}</span>;
-                  })}
-                </p>
-              ) : null}
-              {loose.length ? <span className="olf-cite-list">{loose.map((cite) => chip(row, cite))}</span> : null}
-            </div>
+            <Fragment key={one.id}>
+              {one.by.thread === undefined ? message(thread, one) : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={words} />}
+              {helpers(kids.filter((kid) => after(kid) === i))}
+            </Fragment>
           );
         })}
-      {readOnly ? null : (
-        <button type="button" className="ghost olf-small olf-thread-reply" onClick={() => onReply?.(thread.id)} data-testid="thread-reply">
-          Reply
-        </button>
-      )}
+        {row && turnLive(turn) ? null : <TurnLine thread={thread.id} turn={turn} threads={threads} />}
+        <TurnLine thread={thread.id} turn={threads.refused[thread.id]} refused threads={threads} />
+        {readOnly ? null : (
+          <button type="button" className="ghost olf-small olf-thread-reply" onClick={() => onReply?.(thread.id)} data-testid="thread-reply">
+            Reply
+          </button>
+        )}
+      </>
+    );
+  };
+  /** A message of the director, or of the thread's own agent. */
+  const message = (thread: OlfThread, row: OlfMessage) => (
+    <div className="olf-message" data-message={row.id} data-editing={editing === row.id || undefined} data-testid="thread-message">
+      <div className="olf-message-by olf-small-text">
+        <b>{row.by.name || (row.by.role === "director" ? "Director" : "Agent")}</b>
+        {row.by.name ? <span className="muted">{row.by.role === "director" ? "Director" : "Agent"}</span> : null}
+        <span className="muted">{updatedText(row.created)}</span>
+        {row.hidden ? <span className="muted">· marks hidden</span> : null}
+        {thread.messages.some((one) => one.replaced_by === row.id) ? <span className="muted">· edited</span> : null}
+        {editing === row.id ? <span className="olf-pill">Editing</span> : null}
+        {onEdit && row.by.role === "director" ? (
+          <>
+            <span className="olf-grow" />
+            <MessageMenu
+              thread={thread}
+              row={row}
+              threads={threads}
+              onEdit={(one, message) => {
+                if (!one && editing !== row.id) return; // Delete stops only the edit of this message
+                onEdit(one, message);
+              }}
+            />
+          </>
+        ) : null}
+      </div>
+      {words(row)}
+    </div>
+  );
+  const item = (thread: OlfThread) => (
+    <li key={thread.id} className="olf-thread" tabIndex={-1} data-thread={thread.id} data-settled={thread.settled_at ? "1" : undefined} data-testid="thread">
+      {body(thread)}
     </li>
   );
-  const open = list.filter((thread) => !thread.settled_at);
-  const settled = list.filter((thread) => thread.settled_at);
+  const open = tops.filter((thread) => !thread.settled_at);
+  const settled = tops.filter((thread) => thread.settled_at);
   return (
     <section className="olf-notes olf-threads" aria-label="Notes" data-testid="threads">
       <h2>Notes</h2>
+      <p className="sr-only" role="status" data-testid="agent-news">
+        {threads.news}
+      </p>
       {threads.error ? (
         <p className="olf-error" role="alert">
           {threads.error}
         </p>
       ) : null}
+      {readOnly ? null : <AgentsPill show={show} threads={threads} visible={(thread) => way(thread).length > 0} />}
       {composer}
       {open.length ? <ul>{open.map(item)}</ul> : !settled.length ? <p className="muted olf-small-text" data-testid="threads-empty">No notes on this take yet.</p> : null}
       {settled.length ? (
         <details className="olf-settled" data-testid="threads-settled">
           <summary>Settled · {settled.length}</summary>
           <ul>{settled.map(item)}</ul>
+        </details>
+      ) : null}
+      {strays.length ? (
+        <details className="olf-settled" data-testid="threads-strays">
+          <summary>Started by agents · {strays.length}</summary>
+          <ul>{strays.map(item)}</ul>
         </details>
       ) : null}
     </section>

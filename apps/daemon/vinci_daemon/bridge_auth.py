@@ -11,9 +11,10 @@ from starlette.responses import JSONResponse, Response
 
 
 def _open_paths() -> frozenset[str]:
+    # /mcp/thread checks a token of its own (olf_agents): an agent never gets the bridge token.
     if os.environ.get("VINCI_DESKTOP") == "1":
-        return frozenset({"/healthz"})
-    return frozenset({"/healthz", "/handshake", "/providers/oauth/callback"})
+        return frozenset({"/healthz", "/mcp/thread"})
+    return frozenset({"/healthz", "/handshake", "/providers/oauth/callback", "/mcp/thread"})
 
 
 class BridgeAuthMiddleware(BaseHTTPMiddleware):

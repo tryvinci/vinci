@@ -18,13 +18,18 @@ import {
   clipAt,
   clockText,
   cutTake,
+  draftStart,
+  episodeOf,
   episodeShots,
   fileUrl,
   framingShort,
   mediaMissing,
   neighbors,
   noteCovers,
+  noteSpan,
   noteStart,
+  rangeAt,
+  rangeParts,
   reviewState,
   reviewTakes,
   shotLabel,
@@ -179,7 +184,7 @@ export function DirectView({
   onCopy?: () => void;
 }) {
   const ids = episodeShots(episode);
-  const agent = useThreads(show, onRefresh);
+  const agent = useThreads(show, onRefresh, (shot) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || episode.id, at: shot }));
   const go = (next: string) => onRoute({ view: "direct", episode: episode.id, at: next });
   // To the editor: its page has no focus target of its own, so its heading takes the focus.
   const leave = (route: ShowRoute) => {
@@ -666,20 +671,25 @@ function TakeViewer({
         onTake(note.take);
       }}
     >
-      {({ over, onPin, cite: citeButton }) => (
-        <Player show={show} cut={one} clock={clock} label={label} recover={{ label: "Open editor", run: onEditor }} over={over} onPin={onPin} actions={<>{citeButton}{actions}</>} between={between} />
+      {({ over, onPin, range, cite: citeButton }) => (
+        <Player show={show} cut={one} clock={clock} label={label} recover={{ label: "Open editor", run: onEditor }} over={over} onPin={onPin} range={range} actions={<>{citeButton}{actions}</>} between={between} />
       )}
     </Marked>
   );
 }
 
-/** What a viewer page draws in its player: the marks, a pin on a press, and Cite this frame. */
-type MarkedView = { over: (take: string, offset: number) => ReactNode; onPin?: (x: number, y: number, focus: boolean) => void; cite: ReactNode };
+/** What a viewer page draws in its player: the marks, a pin or a box on the picture, the range on the timeline, and the cite buttons. */
+type MarkedView = { over: (take: string, offset: number) => ReactNode; onPin?: Parameters<typeof Player>[0]["onPin"]; range?: Parameters<typeof Player>[0]["range"]; cite: ReactNode };
+
+/** A mark of the director (a point or a box). */
+type DraftMark = NonNullable<OlfDraftCite["mark"]>;
 
 /**
  * A viewer with its threads and the composer beside it: it keeps the mark that the person picked, and
- * cites the frame on screen (Cite this frame, `C`, or a press on the paused picture for a point).
- * A host (no thread routes) and a read-only sample write nothing, so they get no composer.
+ * cites the frame on screen (Cite this frame, `C`, a press on the paused picture for a point, a drag
+ * for a box) or a range (**Range**, `R`: a band on the timeline, then Cite range). A range of the full
+ * cut is one citation for each clip in it. A host (no thread routes) and a read-only sample write
+ * nothing, so they get no composer and none of these controls.
  */
 function Marked({
   agent,
@@ -718,6 +728,23 @@ function Marked({
   const viewer = () => root.current?.querySelector<HTMLElement>("[data-viewer]");
   const writable = agent.on && !show.read_only;
   const composer = useDraft(show.path, place, agent.threads);
+  const fps = view.format.fps || 24;
+  // The open range, in the viewer's frames, the frame before it (× goes back there) and its mark.
+  const [range, setRange] = useState<{ from: number; to: number; back: number; mark?: DraftMark; size?: [number, number] } | null>(null);
+  const [viewed, setViewed] = useState(""); // another take or cut on screen closes the range
+  // Not the duration: the first agent note on a take gives its real length, and the range stays open.
+  const here = view.clips.map((clip) => `${clip.take} ${clip.start} ${clip.in}`).join(" ");
+  if (viewed !== here) {
+    setViewed(here);
+    if (range) setRange(null);
+  }
+  const ranged = writable && view.clips.some((clip) => clip.kind === "video"); // a keyframe has no range
+  const [replay, setReplay] = useState<{ take: string; from: number; to: number } | null>(null); // a range chip: play it once it is on screen
+  useEffect(() => {
+    if (!replay || !view.clips.some((clip) => clip.take === replay.take) || Math.abs(clock.time - replay.from) > 1e-3) return;
+    setReplay(null);
+    clock.playTo(replay.to);
+  });
   // A number or a note with the focus can go away (its range ends, the agent corrects it): the viewer takes the focus.
   // Only these: the shot page moves the focus of its own controls (Approve, then Try again).
   const held = useRef<Element | null>(null);
@@ -750,40 +777,154 @@ function Marked({
   };
   const cite = (focus: boolean, mark?: OlfDraftCite["mark"]) => {
     const one = frame(mark);
-    if (one) composer.add(one, focus);
+    if (one) composer.add([one], focus);
     else console.warn("[shows] no picture to cite here", { time: clock.time });
   };
-  const latest = useRef(cite);
-  latest.current = cite;
-  // C cites the frame from anywhere on the page, but never while the person types in a field.
+  /** Open a range at the playhead (paused): one second, as `rangeAt`; its start handle takes the focus. */
+  const openRange = (focus: boolean) => {
+    if (!ranged || range) return;
+    clock.setPlaying(false);
+    const [from, to] = rangeAt(view, clock.time);
+    setRange({ from, to, back: clock.time });
+    clock.setTime(from / fps);
+    console.info("[shows] range opened", { from: from / fps, to: to / fps });
+    if (focus) window.setTimeout(() => root.current?.querySelector<HTMLElement>('[data-testid="range-start"]')?.focus({ preventScroll: true }), 0);
+  };
+  /** Close the range; `back`: the frame from before it is on screen again. Range then has the focus, unless the composer took it. */
+  const closeRange = (back: boolean) => {
+    if (!range) return;
+    setRange(null);
+    if (back) {
+      clock.setPlaying(false);
+      clock.setTime(range.back);
+    }
+    window.setTimeout(() => {
+      const now = document.activeElement;
+      if (!now || now === document.body || !now.isConnected) root.current?.querySelector<HTMLElement>('[data-testid="cite-range-open"]')?.focus({ preventScroll: true });
+    }, 0);
+  };
+  /** Cite the open range: one citation for each clip in it, with the range's mark; nothing when the composer refuses them. */
+  const citeRange = (focus: boolean) => {
+    if (!range) return;
+    clock.setPlaying(false);
+    const parts = rangeParts(view, range.from / fps, range.to / fps).filter((part) => show.takes[part.clip.take]?.output && !part.clip.missing);
+    if (!parts.length) return console.warn("[shows] no picture to cite in this range", { from: range.from / fps, to: range.to / fps });
+    const size = range.size || pictureOf(root.current).size;
+    const cites = parts.map(({ clip, at, time, end, until }): OlfDraftCite => ({
+      take: clip.take,
+      output: show.takes[clip.take].output as string,
+      kind: clip.kind === "keyframe" ? "keyframe" : "video",
+      time,
+      end,
+      until,
+      ...(size[0] && size[1] ? { size } : {}),
+      ...(full ? { cut: { episode: view.episode, clip: clip.index, time: at } } : {}),
+      ...(range.mark ? { mark: range.mark } : {}),
+    }));
+    if (composer.add(cites, focus)) closeRange(false);
+  };
+  /** A citation of a range plays from `at` through its last frame, then stops there. */
+  const replayRange = (note: OlfNote, shown: OlfCut, at: number) => {
+    const span = note.end != null && note.kind === "video" ? noteSpan(shown, note) : null;
+    if (span) setReplay({ take: note.take, from: at, to: Math.max(at, span[1] - 1 / fps) });
+  };
+  /** Show a draft citation's frame in the viewer: a press on its chip above the text field. A range plays. */
+  const goCite = (one: OlfDraftCite) => {
+    const note = { ...one, id: "draft" } as unknown as OlfNote;
+    const shown = cut(note);
+    const start = shown && draftStart(shown, one);
+    if (!shown || start === null) return console.info("[shows] this citation is not in this viewer", { take: one.take });
+    setPicked(null);
+    onGo(note, start);
+    replayRange(note, shown, start);
+  };
+  const latest = useRef({ cite, citeRange, openRange, range });
+  latest.current = { cite, citeRange, openRange, range };
+  // C cites the frame (or the open range) and R opens a range, from anywhere on the page, but never while the person types in a field.
   useEffect(() => {
     if (!writable) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "c" || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.defaultPrevented) return;
+      const key = event.key.toLowerCase();
+      if ((key !== "c" && key !== "r") || event.metaKey || event.ctrlKey || event.altKey || event.repeat || event.defaultPrevented) return;
       if ((event.target as HTMLElement).closest?.("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
       event.preventDefault();
-      latest.current(true);
+      const now = latest.current;
+      if (key === "r") now.openRange(true);
+      else if (now.range) now.citeRange(true);
+      else now.cite(true);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [writable]);
+  const inRange = Boolean(range) && clock.time + NUDGE >= (range?.from ?? 0) / fps && clock.time + NUDGE < (range?.to ?? 0) / fps;
   const over = (take: string, offset: number) => {
-    // The points of the draft show on their frame until it is sent.
+    // The mark of the open range shows on each of its frames; a new drag or press replaces it.
     const first = composer.first;
+    if (range?.mark && inRange) {
+      const mark = { ...range.mark, label: "", n: first + composer.draft.cites.length };
+      return <MarkLayer note={{ id: "draft", marks: [mark], size: range.size || [16, 9] } as unknown as OlfNote} picked={null} onPick={() => undefined} />;
+    }
+    // The marks of the draft show on their frames until it is sent.
     const pins = composer.draft.cites.flatMap((one, i) => (one.mark && noteCovers(one, take, offset) ? [{ ...one.mark, label: "", n: first + i }] : []));
     const size = composer.draft.cites.find((one) => one.take === take)?.size || [16, 9];
     if (pins.length) return <MarkLayer note={{ id: "draft", marks: pins, size } as unknown as OlfNote} picked={null} onPick={() => undefined} />;
     const note = shownNote(notes, picked, take, offset);
     return note ? <MarkLayer note={note} picked={picked} onPick={setPicked} /> : null;
   };
-  const citeButton = writable ? (
-    <button type="button" className="ghost olf-cite-frame" aria-label="Cite this frame" aria-keyshortcuts="C" title="Cite this frame in your note (C)" onClick={(event) => cite((event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch")} data-testid="cite-frame">
-      Cite<span className="olf-wide-only"> this frame</span>
-    </button>
-  ) : null;
+  const keyed = (event: { nativeEvent: Event }) => (event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch"; // a touch opens no keyboard
+  const citeButton = !writable ? null : range ? (
+    <>
+      <button type="button" className="ghost" aria-label="Play range" title="Play the range, then stop at its end" onClick={() => (clock.setTime(range.from / fps), clock.playTo((range.to - 1) / fps))} data-testid="range-play">
+        Play range
+      </button>
+      <code className="muted olf-small-text" data-testid="range-length">
+        {((range.to - range.from) / fps).toFixed(1)} s
+      </code>
+      <button type="button" className="ghost olf-cite-frame" aria-label="Cite range" aria-keyshortcuts="C" title="Cite this range in your note (C)" onClick={(event) => citeRange(keyed(event))} data-testid="range-cite">
+        Cite range
+      </button>
+      <button type="button" className="olf-x" aria-label="Close the range" aria-keyshortcuts="Escape" title="Close the range (Escape)" onClick={() => closeRange(true)} data-testid="range-cancel">
+        <span aria-hidden>×</span>
+      </button>
+    </>
+  ) : (
+    <>
+      <button type="button" className="ghost olf-cite-frame" aria-label="Cite this frame" aria-keyshortcuts="C" title="Cite this frame in your note (C)" onClick={(event) => cite(keyed(event))} data-testid="cite-frame">
+        Cite<span className="olf-wide-only"> this frame</span>
+      </button>
+      {ranged ? (
+        <button type="button" className="ghost" aria-label="Cite a range" aria-keyshortcuts="R" title="Choose a range of the video to cite (R)" onClick={(event) => openRange(keyed(event))} data-testid="cite-range-open">
+          Range
+        </button>
+      ) : null}
+    </>
+  );
+  /** A point or a box on the picture: on a frame of the open range it is the range's mark, else a citation of the frame on screen. */
+  const onPin = (mark: DraftMark, focus: boolean) => {
+    if (!range || !inRange) return cite(focus, mark);
+    setRange({ ...range, mark, size: pictureOf(root.current).size });
+    console.info("[shows] range mark", { kind: mark.kind });
+  };
   return (
-    <div className="olf-marked" ref={root} onFocus={(event) => void (held.current = event.target.closest(".olf-marks, .olf-notes") && event.target)} onBlur={() => void (held.current = null)}>
-      {children({ over, onPin: writable ? (x, y, focus) => cite(focus, { kind: "point", x, y }) : undefined, cite: citeButton })}
+    <div
+      className="olf-marked"
+      ref={root}
+      onFocus={(event) => void (held.current = event.target.closest(".olf-marks, .olf-notes") && event.target)}
+      onBlur={() => void (held.current = null)}
+      onKeyDown={(event) => {
+        // Escape closes the range before the page takes it (back to the grid); fields keep their own.
+        if (event.key !== "Escape" || !range || (event.target as HTMLElement).closest("input, textarea, select, [contenteditable], [role=dialog], [role=menu]")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeRange(true);
+      }}
+    >
+      {children({
+        over,
+        onPin: writable ? onPin : undefined,
+        range: range ? { from: range.from, to: range.to, onChange: (from, to) => setRange({ ...range, from, to }) } : undefined,
+        cite: citeButton,
+      })}
       <ThreadPanel
         show={show}
         threads={agent}
@@ -797,15 +938,25 @@ function Marked({
             <ComposerBox
               show={show}
               composer={composer}
-              chip={(one) => `${one.cut && heading ? `${heading(one.take.slice(0, one.take.lastIndexOf("/")))} · ` : ""}${takeName(one.take)}${one.kind === "video" ? ` · ${clockText(one.cut ? one.cut.time : one.time)}` : ""}${one.mark ? " · point" : ""}`}
-              onSend={() => void composer.submit(agent.post, view.episode, () => frame())}
+              threads={agent}
+              chip={(one) => {
+                const shown = cut({ ...one, id: "draft" } as unknown as OlfNote);
+                const start = (shown && draftStart(shown, one)) ?? one.time;
+                const time = one.kind === "video" ? ` · ${clockText(start)}${one.end != null ? `–${clockText(start + one.end - one.time)}` : ""}` : "";
+                return `${one.cut && heading ? `${heading(one.take.slice(0, one.take.lastIndexOf("/")))} · ` : ""}${takeName(one.take)}${time}${one.mark ? ` · ${one.mark.kind}` : ""}`;
+              }}
+              onSend={() => void composer.submit(agent, view.episode, () => frame())}
+              onCite={goCite}
             />
           ) : null
         }
         onReply={writable ? composer.answer : undefined}
+        editing={composer.draft.replaces}
+        onEdit={writable ? composer.edit : undefined}
         onMark={(note, n, at) => {
           setPicked({ note: note.id, n });
           onGo(note, at);
+          replayRange(note, cut(note) || view, at);
           viewer()?.scrollIntoView({ block: "nearest" }); // on a phone the notes are below the picture
         }}
       />
@@ -876,7 +1027,7 @@ function DirectCut({
             clock.setTime(at);
           }}
         >
-          {({ over, onPin, cite }) => <Player show={show} cut={cut} clock={clock} label={`${episode.id.toUpperCase()} · Full cut`} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} over={over} onPin={onPin} actions={cite} />}
+          {({ over, onPin, range, cite }) => <Player show={show} cut={cut} clock={clock} label={`${episode.id.toUpperCase()} · Full cut`} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} over={over} onPin={onPin} range={range} actions={cite} />}
         </Marked>
       ) : (
         <div className="olf-direct-empty" data-testid="direct-cut-empty">

@@ -29,7 +29,25 @@
 .olf-settled > ul { max-height: calc(var(--pic-h) - 80px); min-height: 0; }
 .olf-composer { display: grid; gap: 6px; }
 .olf-composer .olf-composer-text { min-height: 72px; resize: vertical; font: 13.5px/1.5 var(--font-ui, inherit); }
-.olf-composer-text[readonly] { cursor: progress; opacity: 0.7; }
+.olf-composer-text[readonly] { cursor: progress; }
+/* Chips in the text: the field's own text is clear, and a layer behind it draws the same text (same
+   font, padding, wrapping and scroll: shows-threads.tsx copies them) with a chip on each [n]. The caret
+   and the selection stay on the field's own characters. */
+.olf-composer-field { position: relative; display: grid; border-radius: 12px; background: var(--field); }
+.olf-composer-field .olf-composer-text { position: relative; background: transparent; color: transparent; caret-color: var(--ink); }
+.olf-composer-field .olf-composer-text::selection { background: rgb(45 212 191 / 0.32); color: transparent; }
+.olf-composer-field .olf-composer-text::placeholder { color: var(--mute); }
+.olf-composer-chips { position: absolute; inset: 0; box-sizing: border-box; overflow: hidden; border: 0 solid transparent; color: var(--ink); pointer-events: none; }
+.olf-composer-field:has([readonly]) .olf-composer-chips { opacity: 0.7; }
+/* As the number box of a chip (.olf-cite i); no padding, border or weight: those would move the text. */
+.olf-chip-token { border-radius: 4px; background: #fff; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.75), 0 0 0 2px #fff; color: #0b1210; }
+.olf-chip-token > span { color: rgb(11 18 16 / 0.35); }
+@media (forced-colors: active) { .olf-composer-chips { display: none; } .olf-composer-field .olf-composer-text { color: CanvasText; } }
+/* A predicted note: grey as a placeholder, a long one makes the field grow, and its hint sits in the last row. */
+.olf-composer .olf-composer-text.is-next { field-sizing: content; min-height: calc(3lh + 20px); max-height: none; padding-bottom: 30px; }
+.olf-next-use { justify-self: end; position: relative; z-index: 1; height: 20px; margin: -28px 8px 8px 0; padding: 0; border: 0; background: none; line-height: 18px; }
+.olf-next-use:hover kbd { color: var(--ink); }
+.olf-touch-only { display: none; }
 .olf-composer-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .olf-composer-foot .run { margin-left: auto; }
 .olf-composer-foot .run[aria-disabled="true"] { opacity: 0.55; cursor: default; }
@@ -47,29 +65,123 @@ button.olf-cite[aria-pressed="true"] { border-color: var(--teal); background: va
 button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-cite i { flex: none; min-width: 18px; padding: 0 4px; border: 1px solid rgb(0 0 0 / 0.75); border-radius: 4px; background: #fff; color: #0b1210; font: 600 11px/16px var(--font-ui, inherit); font-style: normal; text-align: center; }
 .olf-cite .olf-x { padding: 2px 6px; font-size: 15px; }
+/* A chip of the draft: a press shows its frame. */
+.olf-cite-go { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.olf-cite-go:hover > span { text-decoration: underline; }
 .olf-cite-label { color: var(--dim); }
 .olf-cite-list { display: flex; flex-wrap: wrap; gap: 4px; }
 .olf-thread { align-content: start; }
 .olf-thread-title { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.olf-notes .olf-thread > .olf-note-head { flex-wrap: nowrap; } /* a long title wraps by itself; ⋯ stays at its right */
+.olf-thread > .olf-note-head > :not(.olf-thread-title, .olf-grow, input) { flex: none; }
 .olf-thread[data-settled] .olf-thread-title { color: var(--dim); }
 .olf-thread-more { flex: none; }
 .olf-thread-more .float-menu { right: 0; left: auto; min-width: 150px; }
+.olf-thread-more .float-menu[data-up] { top: auto; bottom: calc(100% + 6px); }
+.olf-thread-more .float-menu .olf-danger { color: var(--danger); }
+.olf-thread-rename { flex: 1 1 160px; min-width: 0; padding: 4px 8px; font: 600 13.5px var(--font-ui, inherit); }
+.olf-message[data-editing] { border-radius: 8px; outline: 1px dashed var(--teal); outline-offset: 4px; }
 .olf-thread-reply { justify-self: start; }
 .olf-message { display: grid; gap: 4px; min-width: 0; }
 .olf-message + .olf-message { padding-top: 8px; border-top: 1px solid var(--line); }
-.olf-message-by { display: flex; flex-wrap: wrap; gap: 2px 8px; }
+.olf-message-by { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .olf-notes .olf-message-text { white-space: pre-wrap; }
 .olf-settled > summary { width: fit-content; padding: 4px 0; color: var(--dim); font-size: 13px; cursor: pointer; }
 .olf-settled[open] > summary { margin-bottom: 8px; }
-@media (max-width: 760px) { .olf-threads > ul, .olf-settled > ul { max-height: none; } }
+@media (max-width: 760px) { .olf-notes.olf-threads > ul, .olf-notes .olf-settled > ul { max-height: none; overflow: visible; } } /* a menu never scrolls the list */
 /* A narrow viewer (a 600 px player beside the notes, or a phone) says "Cite", so Approve stays on the control row. */
 .olf-direct .olf-player { container: olf-player / inline-size; }
-@container olf-player (max-width: 760px) { .olf-wide-only { display: none; } .olf-direct .olf-cut-transport { gap: 8px; } }
+/* It also hides the frame number (as a phone does), so Range fits beside Cite and Approve; `data-time` keeps the exact time. */
+@container olf-player (max-width: 760px) { .olf-wide-only, .olf-direct .olf-frame-no { display: none; } .olf-direct .olf-cut-transport { gap: 8px; } }
 @media (forced-colors: active) { button.olf-cite[aria-pressed="true"] { outline: 2px solid Highlight; } }
 /* Touch: a citation chip in the text keeps its line height; its target grows to 44 px around it. */
 @media (pointer: coarse) {
   .olf-key-hint { display: none; } /* a phone has no C key */
+  .olf-touch-only { display: inline; }
+  .olf-composer .olf-composer-text.is-next { padding-right: 72px; padding-bottom: 9px; }
+  .olf-direct .olf-notes .olf-next-use { height: 44px; min-width: 60px; margin: -48px 4px 4px 0; color: var(--teal); }
   .olf-direct .olf-notes button.olf-cite { min-width: 0; min-height: 0; }
   button.olf-cite::after { content: ""; position: absolute; inset: -11px -2px; }
   .olf-direct .olf-notes .olf-cite .olf-x { min-width: 44px; min-height: 44px; }
+  .olf-cite-go { min-height: 44px; }
+  .olf-direct .olf-notes .olf-message-by .olf-x { min-width: 44px; min-height: 44px; margin: -11px 0; }
 }
+/* Cite a range and draw a box (COREPRODUC-897): a band over the ruler and the video track with a handle
+   at each end, and the box while it is drawn (white on a dark edge, as the marks). */
+.olf-range { position: absolute; inset: 0; grid-column: 2; grid-row: 1 / 3; pointer-events: none; }
+.olf-timeline:has(> .olf-range) { overflow-x: clip; } /* a handle's target at an end never widens the page */
+.olf-range-fill { position: absolute; top: 0; bottom: 0; border: 1px solid var(--teal); border-radius: 6px; background: color-mix(in srgb, var(--teal) 16%, transparent); }
+.olf-range-handle { position: absolute; top: -4px; bottom: -4px; width: 24px; margin-left: -12px; pointer-events: auto; cursor: ew-resize; touch-action: none; }
+.olf-range-handle::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--teal); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35); }
+.olf-range-handle:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; border-radius: 4px; }
+.olf-draw { position: absolute; border: 2px solid #fff; box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.75), inset 0 0 0 1.5px rgb(0 0 0 / 0.75); }
+/* A drag on the picture draws a box: it selects no text, and a swipe up or down still scrolls the page. */
+.olf-direct .olf-player-pic { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+@media (pointer: coarse) { .olf-range-handle { width: 44px; margin-left: -22px; } }
+@media (forced-colors: active) { .olf-range-fill, .olf-draw { border-color: Highlight; } .olf-range-handle::before { background: Highlight; } }
+/* The person's agent (COREPRODUC-861): its menu in the composer's footer, the question before its
+   adapter installs, and its line in a thread (quiet while it works, as in T3 Code). */
+.olf-composer-foot .olf-agent-pick { margin-left: auto; }
+.olf-composer-foot .olf-agent-pick + .run { margin-left: 0; }
+.olf-agent-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; }
+.olf-agent-btn .muted { font-size: inherit; }
+.olf-agent-btn > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-agent-pick .float-menu { min-width: 210px; }
+.olf-agent-pick .float-menu button { align-items: center; white-space: nowrap; }
+.olf-agent-setup { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.olf-agent-setup p { margin: 0; }
+.olf-agent-setup code { font: 12px var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+.olf-agent-setup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.olf-agent-setup-actions .run[aria-disabled="true"] { opacity: 0.7; cursor: progress; }
+.olf-agent-progress { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--dim); }
+.olf-turn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; color: var(--dim); }
+.olf-turn-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
+.olf-turn b { color: var(--ink); font-weight: 500; }
+.olf-turn-error { color: var(--danger); }
+.olf-turn .ghost[aria-disabled="true"] { opacity: 0.6; cursor: progress; }
+.olf-turn-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--teal); animation: olf-turn-pulse 1.4s ease-in-out infinite; }
+@keyframes olf-turn-pulse { 50% { opacity: 0.25; } }
+@media (prefers-reduced-motion: reduce) { .olf-turn-dot { animation: none; } }
+/* Agents that work with other threads (COREPRODUC-898): a started thread is a row in its parent's
+   thread, a message between threads is one quiet line, and the pill above the composer lists who works. */
+.olf-turn-dot[data-state="waiting"] { border: 2px solid var(--teal); background: none; animation: none; }
+.olf-turn-dot:is([data-state="done"], [data-state="stopped"], [data-state="none"]) { background: var(--mute); animation: none; }
+.olf-turn-dot[data-state="failed"] { background: var(--danger); animation: none; }
+.olf-notes .olf-helpers { gap: 4px; max-height: none; overflow: visible; }
+.olf-notes .olf-helper { gap: 0; min-width: 0; padding: 0; border: 0; border-radius: 0; }
+.olf-helper-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.olf-helper-row > .ghost { flex: none; }
+.olf-helper-open { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; padding: 6px 8px; border: 0; border-radius: 8px; background: var(--hover); color: var(--dim); font: inherit; text-align: left; cursor: pointer; }
+.olf-helper-open:hover:not([aria-disabled="true"]) { background: var(--raised); }
+.olf-helper-open[aria-disabled="true"] { cursor: default; }
+.olf-helper-open b { color: var(--ink); font-weight: 500; }
+.olf-helper-words { display: grid; flex: 1; min-width: 0; }
+.olf-helper-words > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-helper-words > span:first-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; white-space: normal; } /* two lines: a narrow row still says which one it is */
+.olf-helper-turn { flex: none; font-size: 15px; line-height: 1; transition: transform 0.15s; }
+[aria-expanded="true"] > .olf-helper-turn { transform: rotate(90deg); }
+/* The open thread sits on a line under its row: two levels still leave 300 px on a phone. */
+.olf-helper-body { display: grid; gap: 8px; min-width: 0; margin: 2px 0 6px 11px; padding: 6px 0 2px 12px; border-left: 1px solid var(--line); }
+.olf-started { min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
+.olf-started .olf-link { min-width: 0; font-size: inherit; text-align: left; }
+.olf-handoff { min-width: 0; color: var(--dim); }
+.olf-handoff-line { display: flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; list-style: none; }
+.olf-handoff-line::-webkit-details-marker { display: none; }
+summary.olf-handoff-line { border-radius: 6px; cursor: pointer; }
+summary.olf-handoff-line::after { content: "›"; flex: none; margin-left: auto; font-size: 15px; line-height: 1; transition: transform 0.15s; }
+details[open] > summary.olf-handoff-line::after { transform: rotate(90deg); }
+summary.olf-handoff-line:hover { color: var(--ink); }
+.olf-handoff b { font-weight: 500; }
+.olf-handoff-from { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.olf-handoff > .olf-message-text { padding: 4px 0 4px 10px; border-left: 1px solid var(--line); }
+.olf-agents { display: flex; }
+.olf-agents-btn { display: inline-flex; align-items: center; gap: 6px; }
+.olf-agents-btn .muted { font-size: inherit; }
+.olf-agents-pick .float-menu { left: 0; right: auto; width: min(400px, calc(100vw - 48px)); max-height: min(60vh, 460px); overflow-y: auto; }
+.olf-agents-pick .float-menu .olf-helper-open { flex: 1; justify-content: flex-start; background: none; color: var(--dim); font-size: 12px; }
+.olf-agents-pick .float-menu .olf-helper-open:hover:not([aria-disabled="true"]) { background: var(--hover); }
+.olf-agents-pick .float-menu .ghost { align-items: center; justify-content: center; border: 1px solid var(--line); font-size: 12px; }
+.olf-agents-pick .float-menu > .ghost { justify-self: end; margin-top: 4px; }
+@media (pointer: coarse) { summary.olf-handoff-line { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .olf-helper-turn, summary.olf-handoff-line::after { transition: none; } }
+@media (forced-colors: active) { .olf-turn-dot { background: CanvasText; } .olf-turn-dot[data-state="waiting"] { border-color: CanvasText; background: none; } }

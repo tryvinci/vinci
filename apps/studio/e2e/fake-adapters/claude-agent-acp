@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for Claude Code's ACP adapter: the fake agent, which predicts the next note when asked.
+exec "$(dirname "$0")/../fake-cli/cursor-agent" acp

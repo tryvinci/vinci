@@ -52,7 +52,8 @@ TOOL_NAMES = (
     "vinci.presets_list",
     "vinci.adapts_run",
     "vinci.batch_status",
-    *olf_tools.NAMES,  # the OLF movie engine, when vinci-olf is installed
+    # The OLF movie engine, when vinci-olf is installed. TEAM is for agents in review threads only.
+    *(name for name in olf_tools.NAMES if name not in olf_tools.TEAM),
 )
 
 _TOOL_DESCRIPTIONS = {
@@ -148,10 +149,10 @@ _ARGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
 }
 
 
-def tool_schemas() -> list[dict[str, Any]]:
+def tool_schemas(names: tuple[str, ...] = TOOL_NAMES) -> list[dict[str, Any]]:
     """The ``tools/list`` rows: each tool with a described JSON Schema of its arguments."""
     tools: list[dict[str, Any]] = []
-    for name in TOOL_NAMES:
+    for name in names:
         if name in olf_tools.NAMES:
             schema = olf_tools.schema(name)
         else:
@@ -181,10 +182,10 @@ def call_tool(
         ]
     )
     args = redact_mapping(arguments, extra_values=secrets)
-    if name not in TOOL_NAMES:
-        raise KeyError(name)
     if name in olf_tools.NAMES:
         return olf_tools.call(engine, name, args)
+    if name not in TOOL_NAMES:
+        raise KeyError(name)
     if name == "vinci.models_list":
         return {"models": engine.models()}
     if name == "vinci.skills_search":
@@ -412,7 +413,7 @@ def _tools_call(
     fault, not as a tool result the agent reads and acts on.
     """
     name, arguments = params.get("name"), params.get("arguments") or {}
-    if name not in TOOL_NAMES:
+    if name not in (*TOOL_NAMES, *olf_tools.NAMES):
         return {
             "jsonrpc": "2.0",
             "id": rpc_id,
