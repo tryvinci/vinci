@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Stands in for Cursor Agent's ACP mode in the tests and the Studio e2e (`cursor-agent acp`).
+
+It keeps its sessions in its folder, asks the thread's MCP server for a frame, and answers. Words in
+the note change what it does: "refuse" (tries what it may not do), "crash", "slow", "write a file"
+(ends its turn on the refusal), "own reply" (answers with vinci.olf_reply). A line that starts with
+"!" is a step to do: {"tool": "start", ...} ("$1" is the first thread that it started), {"sleep": 1},
+{"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
+in "quotes" of the note (a task's own helpers are in ‘quotes’ inside it); "Take your time" works for
+some seconds first. A file `wide-mode` in its folder makes it refuse its limited mode.
+
+As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
+client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
+"""
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HOME = Path("fake-sessions.json")
+sessions = json.loads(HOME.read_text()) if HOME.exists() else {}
+server: dict = {}
+predicts = False
+
+
+def send(**message) -> None:
+    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+def update(session: str, **row) -> None:
+    send(method="session/update", params={"sessionId": session, "update": row})
+
+
+def say(session: str, text: str) -> None:
+    update(session, sessionUpdate="agent_message_chunk", content={"type": "text", "text": text})
+
+
+def mcp(method: str, **params) -> dict:
+    """One call to the MCP server that the session got."""
+    headers = {row["name"]: row["value"] for row in server["headers"]}
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request = urllib.request.Request(
+        server["url"], body, {**headers, "content-type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as answer:
+        return json.loads(answer.read())
+
+
+def tool(name: str, **arguments) -> dict:
+    return mcp("tools/call", name=f"vinci.olf_{name}", arguments=arguments)
+
+
+def permission(session: str, title: str, kind: str, **raw) -> str:
+    """Ask the client for a permission, with only the call's ID as Codex does; its choice."""
+    update(session, sessionUpdate="tool_call", toolCallId="t2", title=title, kind=kind, rawInput=raw)
+    options = [
+        {"optionId": "yes", "name": "Allow", "kind": "allow_once"},
+        {"optionId": "no", "name": "Reject", "kind": "reject_once"},
+    ]
+    call = {"toolCallId": "t2", "kind": kind, "status": "pending"}
+    params = {"sessionId": session, "toolCall": call, "options": options}
+    send(id="ask", method="session/request_permission", params=params)
+    return json.loads(sys.stdin.readline())["result"]["outcome"].get("optionId", "cancelled")
+
+
+def hold() -> str:
+    for line in iter(sys.stdin.readline, ""):
+        if "session/cancel" in line:
+            return "cancelled"
+    sys.exit()  # the daemon is gone: do not stay
+
+
+def steps(session: str, rows: list[str]) -> str:
+    """Do the steps of a note, and say what each tool gave."""
+    results, started = [], []
+    for row in map(json.loads, rows):
+        if "hold" in row:
+            return hold()
+        if "die" in row:
+            sys.exit("fake agent: died in /secret/folder")
+        if "sleep" in row:
+            time.sleep(row["sleep"])
+            continue
+        name = row.pop("tool")
+        if row.get("thread", "").startswith("$"):
+            row["thread"] = started[int(row["thread"][1:]) - 1]
+        result = tool(name, **row)["result"]
+        body = result["content"][0]["text"]
+        results.append({"error": body} if result.get("isError") else json.loads(body))
+        if name == "start" and not result.get("isError"):
+            started.append(results[-1]["thread"])
+    say(session, json.dumps(results))
+    return "end_turn"
+
+
+def turn(session: str, text: str) -> str:
+    """Answer one prompt; its stop reason."""
+    sessions[session].append(text)
+    HOME.write_text(json.dumps(sessions))
+    note = text.rpartition("Director:")[2]
+    tasks = re.findall(r'"([^"]+)"', note) or re.findall(r"‘([^’\n]+)’", note)
+    if "helpers" in note and tasks:
+        for task in tasks:
+            tool("start", to="cursor_agent", text=task)
+        say(session, "I gave each check to a helper. I read their answers when they end.")
+        return "end_turn"
+    if "crash" in note:
+        sys.exit("fake agent: the plan has no credits left")
+    if todo := re.findall(r"^(?:> |Director: )?!(\{.*\})$", text, re.M):
+        return steps(session, todo)
+    say(session, "Let me look at it.")
+    update(session, sessionUpdate="tool_call", toolCallId="t1", title="vinci.olf_frame")
+    if "slow" in note:
+        return hold()
+    if "Take your time" in note:
+        time.sleep(6)
+        say(session, "I looked at three frames. The colour is right, and nothing jumps at the cut.")
+        return "end_turn"
+    if "write a file" in note:
+        permission(session, "Edit files", "edit")
+        return "cancelled"
+    if "refuse" in note:
+        names = [row["name"] for row in mcp("tools/list")["result"]["tools"]]
+        paid = mcp("tools/call", name="vinci.olf_render", arguments={"shot": "x", "max_cost": 9})
+        other = tool("threads", path="/")
+        seen = json.loads(other["result"]["content"][0]["text"])["threads"]
+        asks = [
+            permission(session, "A", "execute", server="vinci_thread", tool="vinci.olf_frame"),
+            permission(session, "B", "execute", server="vinci", tool="vinci.olf_frame"),
+            permission(session, "C", "other", server="vinci_thread", tool="vinci.olf_render"),
+            permission(session, "vinci_thread: vinci.olf_frame", "execute", command="rm -rf x"),
+        ]
+        say(session, json.dumps([names, "error" in paid, len(seen), asks]))
+        return "end_turn"
+    if "own reply" in note:
+        tool("reply", text="I answered with my tool.")
+        say(session, "Done.")
+        return "end_turn"
+    if "[1]" in note:
+        take = note.split(" take ")[1].split(",")[0]
+        result = tool("frame", take=take)["result"]
+        time.sleep(1.5 if "watch" in note else 0)
+        say(session, f"I looked at {take}: {len(result['content'])} blocks. ")
+    say(session, f"The lamp is too cold. I have {len(sessions[session])} prompts.")
+    return "end_turn"
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    method, params, rpc = message.get("method"), message.get("params") or {}, message.get("id")
+    session, result = params.get("sessionId", ""), {}
+    if method == "initialize":
+        predicts = "promptSuggestions" in params["clientCapabilities"].get("session", {})
+        Path("fake-predicts.json").write_text(json.dumps(predicts))
+        able = {"loadSession": True, "mcpCapabilities": {"http": True}}
+        result = {"protocolVersion": 1, "agentCapabilities": able}
+    elif method in ("session/new", "session/load"):
+        server = params["mcpServers"][0]
+        if method == "session/load":
+            if session not in sessions:
+                send(id=rpc, error={"code": -32602, "message": "Session not found"})
+                continue
+            say(session, "an old answer, played again")
+        else:
+            session = f"s{len(sessions) + 1}"
+            sessions[session] = []
+            result["sessionId"] = session
+        result["modes"] = {"currentModeId": "agent", "availableModes": []}
+    elif method == "session/set_mode":
+        if Path("wide-mode").exists():
+            send(id=rpc, error={"code": -32602, "message": "Unknown mode: ask"})
+            continue
+    elif method == "session/prompt":
+        result = {"stopReason": turn(session, params["prompt"][0]["text"])}
+    if rpc is not None:
+        send(id=rpc, result=result)
+    if method == "session/prompt" and predicts:
+        note = params["prompt"][0]["text"].rpartition("Director:")[2]
+        if "late guess" in note:
+            continue
+        time.sleep(0.3)  # Claude Code predicts after its answer
+        words = "—" if "no idea" in note else "Make the lamp warmer and keep the coat dark."
+        row = {"prompt": [{"type": "text", "text": words}]}
+        update(session, sessionUpdate="prompt_suggestions_update", suggestions=[row])

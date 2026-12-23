@@ -76,10 +76,30 @@ NAMES = [
     "noteLive",
     "noteCovers",
     "noteStart",
+    "draftStart",
+    "noteSpan",
+    "rangeAt",
+    "rangeParts",
     "threadNotes",
     "nextCite",
     "draftParts",
     "citeTokens",
+    "citeSpans",
+    "chipCaret",
+    "chipKey",
+    "editDraft",
+    "turnLive",
+    "packageParts",
+    "offeredAgent",
+    "turnNews",
+    "threadTree",
+    "threadsAbove",
+    "threadShot",
+    "agentAnswer",
+    "agentCount",
+    "agentName",
+    "agentState",
+    "agentTeam",
 ]
 SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
@@ -632,6 +652,10 @@ const clip = (take, start, more) => ({ take, start, in: 0, length: 5, transition
 const cut = { clips: [clip("x", 0), clip(id, 5, { in: 0.5, length: 2 }), clip("y", 7)] };
 eq(noteStart(cut, note), 5.5, "the trim counts");
 eq(noteStart(cut, { ...note, time: 3, until: 3.042 }), null, "trimmed off");
+const put = (time) => draftStart({ ...cut, format: { fps: 24 } }, { ...note, cut: { episode: "e", clip: 0, time } });
+eq(put(5.5), 5.5, "a draft goes to its place in the cut");
+eq(put(9), 5.5, "the cut changed: to the frame, not to the old time");
+eq(draftStart({ ...cut, format: { fps: 24 } }, { ...note, time: 3, until: 3.042, cut: { episode: "e", clip: 0, time: 5.5 } }), null, "trimmed off now");
 eq(noteStart(cut, { ...note, time: 2.5, until: 2.542 }), null, "the clip's end is the next clip");
 eq(noteStart(cut, { ...note, time: 0.458333, until: 0.5 }), null, "the trim starts on the next frame");
 eq(noteStart(cut, { ...note, time: 0.48, until: 0.521 }), 5, "the frame that is on screen at the trim");
@@ -643,6 +667,42 @@ eq(noteStart(fade, { ...note, time: 0, until: 2 }), 5, "a range opens after the 
 eq(noteStart(fade, { ...note, time: 0.25, until: 0.292 }), 4.75, "a frame that is only in the fade");
 eq(noteStart(fade, { ...note, time: 4.75, until: 4.792 }), null, "the next clip covers it");
 eq(noteStart({ clips: [] }, note), null, "not in the cut");
+"""
+    )
+
+
+def test_a_range_is_whole_frames_and_one_citation_for_each_clip() -> None:
+    """Range opens one second at the playhead; a range of a cut cites each clip's part of its take."""
+    _run(
+        """
+const fmt = { resolution: "1920x1080", fps: 24 };
+eq(rangeAt({ duration: 6, format: fmt }, 1.2), [28, 52], "one second from the frame on screen");
+eq(rangeAt({ duration: 6, format: fmt }, 5.9), [120, 144], "near the end it moves back");
+eq(rangeAt({ duration: 0.5, format: fmt }, 0.3), [0, 12], "a short take: all of it");
+eq(rangeAt({ duration: 6, format: fmt }, 1 / 24 - 1e-6), [1, 25], "the frame that the viewer shows");
+const clip = (index, take, start, more) => ({ index, take, kind: "video", start, in: 0, length: 5, transition: "cut", ...more });
+const one = { format: fmt, clips: [clip(0, "a", 0)] };
+eq(rangeParts(one, 1, 2).map(({ time, end, until }) => [time, end, until]), [[1, 47 / 24, 2]], "end is the last frame, until the frame after it");
+eq(rangeParts(one, 1, 1 + 1 / 24).map(({ end, until }) => [end, until]), [[null, 25 / 24]], "one frame has no end");
+const cut = { format: fmt, clips: [clip(0, "a", 0, { in: 2, length: 3 }), clip(1, "b", 3, { in: 0.5, length: 4, transition: "fade" }), clip(2, "c", 7, { kind: "keyframe" })] };
+const parts = rangeParts(cut, 2, 7.5);
+eq(parts.map((part) => [part.clip.take, part.at]), [["a", 2], ["b", 3], ["c", 7]], "each clip in order");
+eq([parts[0].time, parts[0].end, parts[0].until], [4, 4 + 23 / 24, 5], "the trim counts");
+eq([parts[1].time, parts[1].until], [0.5, 4.5], "the clip that comes in owns its time");
+eq([parts[2].time, parts[2].end, parts[2].until], [0, null, 0.001], "a keyframe is its one picture");
+const faded = { format: fmt, clips: [clip(0, "a", 0), clip(1, "b", 4.5, { transition: "fade" })] };
+eq(rangeParts(faded, 4, 5).map((part) => [part.clip.take, part.time, part.until]), [["a", 4, 4.5], ["b", 0, 0.5]], "in a fade the later clip wins");
+eq(rangeParts(cut, 12, 13), [], "after the cut");
+const odd = (length) => ({ format: fmt, clips: [clip(0, "a", 0, { length })] });
+eq(rangeParts(odd(151 / 30), 4, 121 / 24).map(({ end, until }) => [end, until]), [[5, 121 / 24]], "a take that ends inside a frame: the last frame on screen counts");
+const pal = { format: { ...fmt, fps: 25 }, clips: [clip(0, "a", 0), clip(1, "b", 4.5, { transition: "fade" })] };
+eq(rangeParts(pal, 4.48, 4.52).map((part) => part.clip.take), ["a"], "a clip that starts inside a frame: one frame is one citation");
+eq(rangeParts(pal, 4.48, 4.56).map((part) => [part.clip.take, part.at, part.time]), [["a", 4.48, 4.48], ["b", 4.52, 0]], "b starts with the next frame");
+const note = { take: "b", kind: "video", time: 1, until: 2 };
+eq(noteSpan(cut, note), [3.5, 4.5], "a range: its first second and the second after its last frame");
+eq(noteSpan(cut, { ...note, time: 4, until: 5 }), [6.5, 7], "the next clip ends it");
+eq(noteSpan(cut, { ...note, take: "x" }), null, "not in the cut");
+eq(noteStart(cut, note), 3.5, "noteStart is its first second");
 """
     )
 
@@ -692,5 +752,190 @@ const drop = (text, place, first, count) => citeTokens(text, first, count, (othe
 eq(drop("The lamp [1] is cold, and here [2] [3] ", 1, 1, 3), "The lamp is cold, and here [1] [2] ", "remove the first: the rest move down");
 eq(drop("[4] a [5] b [6] and [9]", 2, 4, 3), "[4] a b [5] and [9]", "a reply's numbers; a number that is no chip stays");
 eq(citeTokens("[1] and [2]", 1, 2, (place) => 6 + place), "[7] and [8]", "a draft that moves to another thread");
+"""
+    )
+
+
+def test_chips_act_as_one_character() -> None:
+    """COREPRODUC-897: a citation's [n] in the composer is a chip: the caret never stops in it."""
+    _run(
+        """
+eq(nextCite({ next_cite: 9, messages: [{ cites: [{ n: 2 }] }] }), 9, "the engine's number: a deleted message's numbers stay used");
+eq(citeSpans("a [1] b [7] [2]", 1, 2), [{ start: 2, end: 5, place: 1 }, { start: 12, end: 15, place: 2 }], "only the draft's citations; [7] is text");
+eq(citeSpans("[12] x", 12, 1), [{ start: 0, end: 4, place: 1 }], "two digits");
+const spans = citeSpans("ab [1] c", 1, 1);
+eq([2, 3, 4, 5, 6, 7].map((at) => chipCaret(spans, at)), [2, 3, 3, 6, 6, 7], "a press inside goes to the nearer side");
+eq([chipCaret(spans, 4, "start"), chipCaret(spans, 4, "end")], [3, 6], "a selection takes the whole chip");
+eq(chipKey("ab [1] c", 1, 1, 6, "ArrowLeft"), { text: "ab [1] c", caret: 3, place: null }, "← steps over");
+eq(chipKey("ab [1] c", 1, 1, 3, "ArrowRight"), { text: "ab [1] c", caret: 6, place: null }, "→ steps over");
+eq(chipKey("ab [1] c", 1, 1, 7, "ArrowLeft"), null, "a plain character is the browser's");
+eq(chipKey("ab [1] c", 1, 1, 6, "Backspace"), { text: "ab  c", caret: 3, place: 1 }, "Backspace after it takes it and its citation");
+eq(chipKey("ab [1] c", 1, 1, 3, "Delete"), { text: "ab  c", caret: 3, place: 1 }, "Delete before it");
+eq(chipKey("ab [1] c", 1, 1, 3, "Backspace"), null, "Backspace before it is the browser's");
+eq(chipKey("[1] [2] [3]", 1, 3, 3, "Backspace"), { text: " [1] [2]", caret: 0, place: 1 }, "the later numbers move down");
+eq(chipKey("[2] [1] [2]", 1, 2, 3, "Backspace"), { text: " [1] [2]", caret: 0, place: null }, "another [2] is left: the citation stays");
+eq(chipKey("[5] x [6]", 5, 2, 9, "Backspace"), { text: "[5] x ", caret: 6, place: 2 }, "a reply's numbers");
+eq(chipKey("[1] x [7]", 1, 1, 9, "Backspace"), null, "[7] is no chip");
+const nine = Array.from({ length: 10 }, (_, i) => `[${i + 1}]`).join("");
+eq(chipKey(nine, 1, 10, 3, "Backspace").text, "[1][2][3][4][5][6][7][8][9]", "[10] becomes [9]");
+eq(chipKey("[10] [1]", 1, 10, 8, "Backspace"), { text: "[9] ", caret: 4, place: 1 }, "a shorter number before the caret moves it");
+"""
+    )
+
+
+def test_an_edit_gets_the_threads_next_numbers() -> None:
+    """COREPRODUC-897: Edit puts a message back in the composer, with new numbers and each field it was sent with."""
+    _run(
+        """
+const cite = (n, more) => ({ n, shot: "e01/s01/sh010", take: "e01/s01/sh010/v1", output: "asset/a", kind: "video", time: 1, end: null, until: 1.04, duration: 5, size: [1920, 1080], ...more });
+const message = { id: "m-1", parts: ["Warmer ", { cite: 4 }, " and ", { cite: 2 }, "."], cites: [cite(2, { mark: { kind: "point", x: 0.5, y: 0.5, label: "" } }), cite(4, { cut: { episode: "e01", clip: 0, time: 1 }, gone: true })] };
+const { text, cites } = editDraft(message, 7);
+eq(text, "Warmer [8] and [7].", "the thread's next numbers, in the order of the citations");
+eq(cites, [
+  { take: "e01/s01/sh010/v1", output: "asset/a", kind: "video", time: 1, end: null, until: 1.04, size: [1920, 1080], mark: { kind: "point", x: 0.5, y: 0.5, label: "" } },
+  { take: "e01/s01/sh010/v1", output: "asset/a", kind: "video", time: 1, end: null, until: 1.04, size: [1920, 1080], cut: { episode: "e01", clip: 0, time: 1 } },
+], "each field as it was sent, less what the engine adds");
+eq(editDraft({ id: "m-2", parts: ["Just words"], cites: [] }, 3), { text: "Just words", cites: [] }, "no citation");
+"""
+    )
+
+
+def test_the_composer_offers_the_agent_that_answered_last() -> None:
+    """COREPRODUC-861: a reply offers the thread's last agent, else the one this computer remembers; never one that needs setup."""
+    _run(
+        """
+const agents = [
+  { id: "claude_code", name: "Claude Code", ready: false, package: "@agentclientprotocol/claude-agent-acp@0.119.2" },
+  { id: "cursor_agent", name: "Cursor Agent", ready: true, package: "" },
+  { id: "opencode", name: "OpenCode", ready: true, package: "" },
+];
+const by = (role, name) => ({ id: "m-" + name, by: { role, name }, parts: [], cites: [] });
+const thread = { id: "th-1", messages: [by("agent", "OpenCode"), by("director", ""), by("agent", "Claude"), by("director", "")] };
+eq(offeredAgent(agents, undefined, undefined, ""), "", "a new person: No agent");
+eq(offeredAgent(agents, undefined, undefined, "cursor_agent"), "cursor_agent", "a new note: the remembered one");
+eq(offeredAgent(agents, undefined, undefined, "claude_code"), "", "never one that needs its adapter");
+eq(offeredAgent(agents, undefined, undefined, "gone"), "", "an agent that is not on this computer");
+eq(offeredAgent(agents, thread, undefined, "cursor_agent"), "opencode", "the newest answer by an agent of this computer ('Claude' is an MCP name)");
+const turn = { agent: "cursor_agent", name: "Cursor Agent", state: "failed", step: "", error: "x" };
+eq(offeredAgent(agents, thread, turn, ""), "cursor_agent", "the thread's turn is newer than its answers");
+eq(offeredAgent(agents, { id: "th-2", messages: [by("director", "")] }, undefined, "opencode"), "opencode", "no answer yet: the remembered one");
+eq(packageParts("@agentclientprotocol/codex-acp@2.17.0"), ["@agentclientprotocol/codex-acp", "2.17.0"], "a scoped package");
+eq(packageParts("left-pad"), ["left-pad", ""], "no version");
+"""
+    )
+
+
+def test_a_screen_reader_hears_a_start_and_an_end() -> None:
+    """COREPRODUC-861: the start and the end of a turn are news; a new step is not."""
+    _run(
+        """
+const t = (state, step = "", error = "") => ({ agent: "cursor_agent", name: "Cursor Agent", state, step, error });
+const title = (id) => id === "th-1" ? "Warmer" : "Door";
+eq(turnLive(t("starting")) && turnLive(t("working")) && !turnLive(t("failed")) && !turnLive(undefined), true, "live states");
+eq(turnNews({}, { "th-1": t("starting") }, title), "Cursor Agent is working in Warmer.", "a start");
+eq(turnNews({ "th-1": t("starting") }, { "th-1": t("working", "Looking at a frame") }, title), "", "a step is no news");
+eq(turnNews({ "th-1": t("working", "a") }, { "th-1": t("working", "b") }, title), "", "another step neither");
+eq(turnNews({ "th-1": t("working") }, {}, title), "Cursor Agent answered in Warmer.", "a good end leaves the list");
+eq(turnNews({ "th-1": t("working") }, { "th-1": t("stopped") }, title), "Cursor Agent stopped in Warmer.", "stopped");
+eq(turnNews({ "th-2": t("working") }, { "th-2": t("failed", "", "no credits") }, title), "Cursor Agent could not answer in Door: no credits", "failed");
+eq(turnNews({ "th-2": t("failed", "", "no credits") }, { "th-2": t("failed", "", "no credits") }, title), "", "the same failure once");
+eq(turnNews({ "th-1": t("stopped") }, {}, title), "", "closing a stopped turn is no news");
+eq(turnNews({}, { "th-1": t("working"), "th-2": t("starting") }, title), "Cursor Agent is working in Warmer. Cursor Agent is working in Door.", "two threads");
+"""
+    )
+
+
+TEAM = """
+let clock = 0;
+const at = () => "2026-12-23T10:00:" + String(clock++).padStart(2, "0") + "Z";
+const says = (role, name, extra = {}) => ({ id: "m-" + clock, by: { role, name, ...(extra.from ? { thread: extra.from } : {}) }, created: extra.at || at(), parts: [], cites: (extra.shots || []).map((shot) => ({ shot })), ...(extra.event ? { event: extra.event } : {}) });
+const thread = (id, up, messages, created) => ({ id, created: created || at(), messages, ...(up === undefined ? {} : { started_by: { thread: up, agent: "Cursor Agent" } }) });
+const turn = (state, helpers) => ({ agent: "cursor_agent", name: "Cursor Agent", state, step: "", error: "", ...(helpers ? { helpers } : {}) });
+const ids = (rows) => rows.map((row) => row.id);
+"""
+
+
+def test_threads_that_agents_started_make_a_tree() -> None:
+    """COREPRODUC-898: each started thread is under its starter; one with no starter in the show, or in a loop, stands alone."""
+    _run(
+        TEAM
+        + """
+const top = thread("th-1", undefined, [says("director", "", { shots: ["gone", "e02/s03/sh015"] })]);
+const [b, a] = [thread("th-b", "th-1", [], "2026-12-23T11:00:00Z"), thread("th-a", "th-1", [], "2026-12-23T11:00:00Z")];
+const deep = thread("th-3", "th-b", [says("agent", "Cursor Agent", { from: "th-b" })]);
+const [orphan, outside] = [thread("th-4", "th-deleted", []), thread("th-5", "", [])];
+const [x, y, self] = [thread("th-x", "th-y", []), thread("th-y", "th-x", []), thread("th-z", "th-z", [])];
+const tree = threadTree([deep, b, a, top, orphan, outside, x, y, self]);
+eq(ids(tree.kids.get("th-1")), ["th-a", "th-b"], "the same second: by ID, in each order of the list");
+eq(ids(threadsAbove(tree, "th-3")), ["th-b", "th-1"], "two levels, the nearer first");
+eq([orphan, outside, x, y, self, top].some((one) => tree.above.has(one.id)), false, "a deleted starter, an agent outside the show, and a loop");
+const open = { episodes: [{ id: "e02", scenes: [{ shots: ["e02/s03/sh015"] }] }] };
+eq(threadShot(open, tree, deep), "e02/s03/sh015", "the shot of the nearest thread above that cites one of the show");
+eq(threadShot(open, tree, orphan), undefined, "no page of a shot has it");
+"""
+    )
+
+
+def test_the_state_of_a_thread_that_an_agent_started() -> None:
+    """COREPRODUC-898: the turn tells the state; without one, the newer of its result above and its own words."""
+    _run(
+        TEAM
+        + """
+const kid = thread("th-2", "th-1", [says("agent", "Cursor Agent", { from: "th-1" })]);
+const above = (...rows) => thread("th-1", undefined, rows);
+eq(["starting", "working", "waiting", "failed", "stopped"].map((state) => agentState(kid, turn(state))), ["working", "working", "waiting", "failed", "stopped"], "a turn");
+eq([turnLive(turn("waiting")), agentCount(1), agentCount(2)], [true, "1 agent", "2 agents"], "one that waits is live");
+eq(agentState(kid, undefined, above()), "none", "a task is not the words of its own agent");
+eq(agentName(kid, undefined, above()), "Agent", "nothing says who works there");
+const failed = above(says("agent", "OpenCode", { from: "th-2", event: "failed" }), says("agent", "Other", { from: "th-9", event: "done" }));
+eq([agentState(kid, undefined, failed), agentName(kid, undefined, failed)], ["failed", "OpenCode"], "its closed failure stays a failure, with its name");
+eq(agentAnswer(kid), undefined, "a task is no answer");
+kid.messages.push(says("agent", "OpenCode"));
+eq(agentState(kid, undefined, failed), "done", "it answered after that");
+const [until, answer] = [kid.messages[1].created, kid.messages[1].id];
+kid.messages.push(says("director", ""));
+eq([agentAnswer(kid), agentAnswer(kid, until)?.id], [undefined, answer], "the answer that its starter got, also after a later note");
+eq(offeredAgent([{ id: "opencode", name: "OpenCode", ready: true }, { id: "cursor_agent", name: "Cursor Agent", ready: true }], kid, undefined, ""), "opencode", "a reply goes to the agent of the thread, not to the one that wrote the task");
+"""
+    )
+
+
+def test_the_agents_at_work_and_how_many_have_ended() -> None:
+    """COREPRODUC-898: the list above the composer has the present work: all that the director's last note started, and nothing older."""
+    _run(
+        TEAM
+        + """
+const old = thread("th-old", "th-1", [], "2026-12-23T09:00:00Z");
+const top = thread("th-1", undefined, [says("director", "", { at: "2026-12-23T09:30:00Z" })], "2026-12-23T08:00:00Z");
+const [a, b, deep, other] = [thread("th-a", "th-1", []), thread("th-b", "th-1", []), thread("th-c", "th-b", []), thread("th-9", undefined, [])];
+const all = [top, old, a, b, deep, other];
+const tree = threadTree(all);
+const team = (turns) => agentTeam(all, tree, turns).map((row) => row.id + ":" + row.level);
+eq(team({}), [], "nothing works");
+eq(team({ "th-9": turn("failed") }), [], "an ended turn alone is no work");
+eq(team({ "th-1": turn("waiting"), "th-a": turn("working") }), ["th-1:0", "th-a:1", "th-b:1", "th-c:2"], "the ended ones stay, and the ones of an earlier note do not");
+eq(team({ "th-1": turn("waiting"), "th-old": turn("working") }).includes("th-old:1"), true, "an earlier one that works again is there");
+eq(team({ "th-b": turn("waiting"), "th-c": turn("working"), "th-9": turn("working") }), ["th-b:0", "th-c:1", "th-9:0"], "two separate pieces of work");
+eq(team({ "th-gone": turn("working") }), ["th-gone:0"], "a deleted thread whose agent works");
+"""
+    )
+
+
+def test_a_screen_reader_does_not_hear_each_helper() -> None:
+    """COREPRODUC-898: a helper is news only when it failed, or was stopped alone."""
+    _run(
+        TEAM
+        + """
+const news = (before, after) => turnNews(before, after, (id) => id, (id) => (id === "th-2" ? "th-1" : ""));
+const busy = { "th-1": turn("waiting"), "th-2": turn("working") };
+eq(news({ "th-1": turn("working") }, busy), "", "its start, and the start of the wait");
+eq(news(busy, { "th-1": turn("working") }), "", "its good end");
+eq(news(busy, { "th-1": turn("waiting"), "th-2": { ...turn("failed"), error: "no credits" } }), "Cursor Agent could not answer in th-2: no credits", "a failure");
+eq(news(busy, { "th-1": turn("waiting"), "th-2": turn("stopped") }), "Cursor Agent stopped in th-2.", "stopped alone");
+eq(news(busy, { "th-1": turn("stopped"), "th-2": turn("stopped") }), "Cursor Agent stopped in th-1.", "stopped with its starter: one line");
+const gone = (before, after, ...ids) => turnNews(before, after, (id) => (ids.includes(id) ? "" : id), (id) => (id === "th-2" ? "th-1" : ""));
+eq(gone({ "th-1": turn("working") }, {}, "th-1"), "", "a deleted thread did not answer");
+eq(gone(busy, { "th-2": turn("stopped") }, "th-1"), "", "stopped because its starter was deleted: no line for each helper");
+eq(gone(busy, { "th-2": { ...turn("failed"), error: "no credits" } }, "th-1"), "Cursor Agent could not answer in th-2: no credits", "a failure still");
 """
     )

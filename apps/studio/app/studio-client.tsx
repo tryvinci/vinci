@@ -188,6 +188,7 @@ const AdaptsPanel = dynamic(() => import("./adapts-panel").then((m) => m.AdaptsP
 const AssetsPage = dynamic(() => import("./assets-page").then((m) => m.AssetsPage), { ssr: false });
 const EffectShell = dynamic(() => import("./effect-shell").then((m) => m.EffectShell), { ssr: false }); // with effects-shell.css
 const HostAccount = dynamic(() => import("./host-account").then((m) => m.HostAccount), { ssr: false });
+const NextNoteSetting = dynamic(() => import("./shows-predict").then((m) => m.NextNoteSetting), { ssr: false });
 const HostKeys = dynamic(() => import("./host-keys").then((m) => m.HostKeys), { ssr: false });
 const LibraryPage = dynamic(() => import("./library-page").then((m) => m.LibraryPage), { ssr: false });
 const VideoPage = dynamic(() => import("./video-page").then((m) => m.VideoPage), { ssr: false });
@@ -4494,6 +4495,7 @@ export function StudioClient() {
       <div className="keys connect">
         <h2>Agents</h2>
         <AgentConnect hosted={Boolean(doctor.host)} />
+        {doctor.host ? null : <NextNoteSetting />}
       </div>
     );
   } else if (page === "appearance") {

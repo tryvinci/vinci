@@ -300,6 +300,191 @@ def test_concurrent_posts_lose_nothing(client: TestClient, path: str) -> None:
     assert sorted(numbers) == list(range(1, 17))  # each number once
 
 
+def change(client: TestClient, path: str, method: str, **body: Any) -> dict[str, Any]:
+    """PATCH or DELETE ``/olf/threads`` as the Studio does: the answer, or the refusal."""
+    answer = client.request(method, "/olf/threads", json={"path": path} | body)
+    return answer.json() if answer.status_code == 200 else {"error": answer.json()["detail"]}
+
+
+def test_the_director_corrects_only_own_words(client: TestClient, call: Call, path: str) -> None:
+    """COREPRODUC-897: a director's message can be corrected; each role corrects only its own."""
+    cite = {"take": f"{SHOT}/v1", "time": 0.5}
+    note = director(client, path, parts=["Warm ", {"cite": 1}], cites=[cite])
+    thread, first = note["thread"], note["message"]["id"]
+    answer = call("reply", thread=thread, text="Done.", agent="Claude")
+    fixed = director(client, path, parts=["Warmer ", {"cite": 1}], cites=[cite], replaces=first)
+    assert fixed["thread"] == thread and fixed["message"]["text"] == "Warmer [2]"  # a new number
+    (row,) = listed(client, path)
+    assert row["title"] == "Warmer [2]"  # the first words follow their correction
+    assert [m.get("replaced_by") for m in row["messages"]] == [fixed["message"]["id"], None, None]
+    again = director(client, path, text="x", replaces=first)
+    assert "no director message" in again["error"]  # a corrected message is corrected once
+    agents = director(client, path, text="x", replaces=answer["message"]["id"])
+    assert "no director message" in agents["error"]  # never an agent's words
+    mine = call("annotate", shot=SHOT, marks=[BOX], replaces=fixed["message"]["id"])
+    assert "no agent message" in mine["error"]  # and an agent never the director's
+    change(client, path, "PATCH", thread=thread, title="Lamp")
+    director(client, path, text="Warmest", replaces=fixed["message"]["id"])
+    assert listed(client, path)[0]["title"] == "Lamp"  # a title of the director's stays
+
+
+def test_a_correction_keeps_the_citation_of_a_changed_take(client: TestClient, path: str) -> None:
+    """The take has another file now, or is gone: the words can still be corrected, and only the
+    citation as it was is accepted."""
+    cite = {"take": f"{SHOT}/v1", "time": 0.5, "end": 0.6, "until": 0.65}
+    note = director(client, path, parts=["Warm ", {"cite": 1}], cites=[cite])
+    old = {
+        k: v for k, v in note["message"]["cites"][0].items() if k not in ("n", "shot", "duration")
+    }
+    take = next(Path(path).rglob("v1.yaml"))
+    text = take.read_text()
+    output = next(line for line in text.splitlines() if line.startswith("output"))
+    take.write_text(text.replace(output, "output: https://example.com/new.mp4"))
+    refused = director(client, path, text="[1]", parts=[{"cite": 1}], cites=[old])
+    assert "another file now" in refused["error"]  # a new note must cite what is there
+    fixed = director(
+        client, path, parts=["Warmer ", {"cite": 1}], cites=[old], replaces=note["message"]["id"]
+    )
+    assert fixed["message"]["cites"] == [note["message"]["cites"][0] | {"n": 2}]
+    moved = director(
+        client, path, text="x", cites=[old | {"time": 0.1}], replaces=fixed["message"]["id"]
+    )
+    assert "another file now" in moved["error"]
+    take.unlink()
+    assert "error" not in director(
+        client, path, text="x", cites=[old], replaces=fixed["message"]["id"]
+    )
+
+
+def test_a_delete_takes_no_unseen_answer(client: TestClient, call: Call, path: str) -> None:
+    note = director(client, path, text="Too cold")
+    seen = {"thread": note["thread"], "last": note["message"]["id"]}
+    answer = call("reply", thread=note["thread"], text="Fixed.")
+    assert "A new message came" in change(client, path, "DELETE", **seen)["error"]
+    assert len(listed(client, path)[0]["messages"]) == 2
+    seen["last"] = answer["message"]["id"]
+    assert change(client, path, "DELETE", **seen) == {"thread": None}
+
+
+def test_a_loop_of_corrections_is_skipped(client: TestClient, path: str) -> None:
+    """It held the lock for ever, so every later write to threads waited."""
+    note = director(client, path, text="One")
+    thread, first = note["thread"], note["message"]["id"]
+    second = director(client, path, text="Two", replaces=first)["message"]["id"]
+    file = Path(path) / "threads" / f"{thread}.yaml"
+    good = file.read_text()
+    assert good.count(f"replaced_by: {second}") == 1
+    file.write_text(good.replace(f"replaced_by: {second}", f"replaced_by: {first}"))  # itself
+    assert listed(client, path) == []
+    assert "no thread" in change(client, path, "PATCH", thread=thread, title="")["error"]
+    row = f"- id: {second}"
+    assert good.count(row) == 1
+    file.write_text(good.replace(row, f"{row}\n  replaced_by: {first}"))  # each other
+    assert listed(client, path) == []
+
+
+def test_delete_a_message_or_a_thread(client: TestClient, call: Call, path: str) -> None:
+    """COREPRODUC-897: Delete takes a message (and its older versions) or the whole thread out of
+    the file for good. A citation number is never used again."""
+    cite = {"take": f"{SHOT}/v1", "time": 0.5}
+    note = director(client, path, parts=["One ", {"cite": 1}], cites=[cite])
+    thread, first = note["thread"], note["message"]["id"]
+    second = director(client, path, thread=thread, parts=["Two ", {"cite": 1}], cites=[cite])
+    fixed = director(client, path, text="Two!", cites=[cite], replaces=second["message"]["id"])
+    answer = call("reply", thread=thread, text="Seen.")
+    assert listed(client, path)[0]["next_cite"] == 4
+    done = change(client, path, "DELETE", thread=thread, message=fixed["message"]["id"])
+    assert [m["id"] for m in done["thread"]["messages"]] == [first, answer["message"]["id"]]
+    (row,) = listed(client, path)  # both versions of the second message are gone
+    assert [m["text"] for m in row["messages"]] == ["One [1]", "Seen."]
+    assert row["next_cite"] == 4 and row["title"] == "One [1]"
+    assert (
+        director(client, path, thread=thread, text="[1]", parts=[{"cite": 1}], cites=[cite])[
+            "message"
+        ]["text"]
+        == "[4]"
+    )
+    refused = change(client, path, "DELETE", thread=thread, message=answer["message"]["id"])
+    assert "no director message" in refused["error"]  # an answer goes only with its thread
+    assert (
+        "no director message gone"
+        in change(client, path, "DELETE", thread=thread, message="gone")["error"]
+    )
+    change(client, path, "DELETE", thread=thread, message=first)
+    assert listed(client, path)[0]["title"] == "Seen."  # the first words of the first one left
+    assert change(client, path, "DELETE", thread=thread) == {"thread": None}  # with the answer
+    assert listed(client, path) == [] and not (Path(path) / "threads" / f"{thread}.yaml").exists()
+    assert "no thread" in change(client, path, "DELETE", thread=thread)["error"]
+    lone = director(client, path, text="Alone")
+    assert change(client, path, "DELETE", thread=lone["thread"], message=lone["message"]["id"]) == {
+        "thread": None
+    }  # no message left: the file goes too
+    assert listed(client, path) == []
+
+
+def test_an_old_thread_file_without_last_cite(client: TestClient, path: str) -> None:
+    cite = {"take": f"{SHOT}/v1", "time": 0.5}
+    thread = director(client, path, text="[1]", parts=[{"cite": 1}], cites=[cite])["thread"]
+    file = Path(path) / "threads" / f"{thread}.yaml"
+    file.write_text("\n".join(x for x in file.read_text().splitlines() if "last_cite" not in x))
+    assert "last_cite" not in file.read_text() and listed(client, path)[0]["next_cite"] == 2
+    assert (
+        director(client, path, thread=thread, text="x", cites=[cite])["message"]["cites"][0]["n"]
+        == 2
+    )
+
+
+def test_rename_a_thread(client: TestClient, path: str) -> None:
+    thread = director(client, path, text="The lamp is too cold")["thread"]
+    done = change(client, path, "PATCH", thread=thread, title="  Lamp\n colour ")
+    assert (
+        done["thread"]["title"] == "Lamp colour"
+        and listed(client, path)[0]["title"] == "Lamp colour"
+    )
+    assert "at most 60" in change(client, path, "PATCH", thread=thread, title="x" * 61)["error"]
+    assert change(client, path, "PATCH", thread=thread, title="")["thread"]["title"] == (
+        "The lamp is too cold"
+    )  # empty: its first words again
+    assert "not a thread ID" in change(client, path, "PATCH", thread="../x", title="x")["error"]
+
+
+def test_changes_while_an_agent_writes(client: TestClient, path: str) -> None:
+    """Rename and Delete run while an agent posts to the same thread: one lock keeps each write."""
+    note = director(client, path, text="Start")
+    thread = note["thread"]
+    mine = [
+        director(client, path, thread=thread, text=f"Mine {n}")["message"]["id"] for n in range(6)
+    ]
+    p = load(path)
+    v1 = engine_threads.check_cite(p, {"take": f"{SHOT}/v1", "time": 0.5}, 1)
+    errors: list[Exception] = []
+
+    def run(job: Callable[[], Any]) -> None:
+        try:
+            job()
+        except Exception as exc:  # noqa: BLE001 - the test lists them
+            errors.append(exc)
+
+    by = {"role": "agent", "name": "Claude"}
+    jobs: list[Callable[[], Any]] = [
+        lambda n=n: engine_threads.post(p, by=by, thread=thread, text=f"Reply {n}", cites=[v1])
+        for n in range(8)
+    ]
+    jobs += [lambda m=m: engine_threads.delete(path, thread, m) for m in mine]
+    jobs += [lambda n=n: engine_threads.rename(path, thread, f"Title {n}") for n in range(4)]
+    random.Random(2).shuffle(jobs)
+    workers = [threading.Thread(target=run, args=(job,)) for job in jobs]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    assert errors == []
+    (row,) = listed(client, path)
+    texts = sorted(m["text"] for m in row["messages"])
+    assert texts == sorted(["Start", *(f"Reply {n}" for n in range(8))])
+    assert row["title"].startswith("Title ") and row["next_cite"] == 9
+
+
 def test_frame_draws_director_marks(client: TestClient, call: Call, path: str) -> None:
     plain = call("frame", shot=SHOT, time=0.5, marks=True)["picture"].convert("L")
     point = {"kind": "point", "x": 0.5, "y": 0.5}
@@ -419,7 +604,11 @@ def test_a_later_message_cites_too(client: TestClient, path: str) -> None:
 
 def test_the_same_send_twice_is_one_message(client: TestClient, path: str) -> None:
     """A page sends again when the answer was lost: the message's own ID stops a second copy."""
-    note = {"text": "Warmer", "cites": [{"take": f"{SHOT}/v1", "time": 0.5}], "id": "m-0123456789ab"}
+    note = {
+        "text": "Warmer",
+        "cites": [{"take": f"{SHOT}/v1", "time": 0.5}],
+        "id": "m-0123456789ab",
+    }
     first = director(client, path, **note)
     assert first["message"]["id"] == note["id"] and director(client, path, **note) == first
     reply = {"thread": first["thread"], "text": "And here", "id": "m-0123456789ac"}

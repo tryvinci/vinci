@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from vinci_daemon import projects
+from vinci_daemon import olf_agents, olf_predict, projects
 
 if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
     raise ImportError("vinci_olf is not installed")
@@ -47,7 +47,8 @@ def _load_olf() -> None:
     global render_cue, cut_view, use_approved, set_clip, set_select, set_take, explain, keep_take
     global export, pack, unpack, EXTS, read, c2pa_available, record_parked_runs, render, run_one
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
-    global preview, split_with_model, check_cite, hide_message, post_message, settle, read_threads
+    global preview, split_with_model, check_cites, hide_message, post_message, settle, read_threads
+    global rename_thread, delete_thread
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
@@ -89,9 +90,11 @@ def _load_olf() -> None:
     from vinci_olf.render import record_parked_runs, render, run_one
     from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
     from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
-    from vinci_olf.threads import check_cite, settle
+    from vinci_olf.threads import check_cites, settle
+    from vinci_olf.threads import delete as delete_thread
     from vinci_olf.threads import hide as hide_message
     from vinci_olf.threads import post as post_message
+    from vinci_olf.threads import rename as rename_thread
     from vinci_olf.threads import threads as read_threads
 
     _olf_loaded = True
@@ -174,16 +177,28 @@ class ThreadPost(BaseModel):
     cites: list[Any] = []
     episode: str = ""
     id: str = ""  # the message's ID, made by the page: the same send twice writes one message
+    replaces: str = ""  # the director's own message that this one corrects
 
 
 class ThreadPatch(BaseModel):
-    """Settle or open a thread again (``settled``), or hide a message's marks (``message``)."""
+    """Settle or open a thread again (``settled``), hide a message's marks (``message``), or
+    rename it (``title``; empty: its first words)."""
 
     path: str
     thread: str
     settled: bool | None = None
     message: str | None = None
     hidden: bool | None = None
+    title: str | None = None
+
+
+class ThreadDelete(BaseModel):
+    """Delete a director's message (``message``), or the whole thread."""
+
+    path: str
+    thread: str
+    message: str = ""
+    last: str = ""  # the newest message on the page: a newer one is not deleted unseen
 
 
 class SelectBody(BaseModel):
@@ -892,35 +907,51 @@ def review_threads(path: str, open_only: bool = Query(False, alias="open")) -> d
     """The review threads of a show, the newest message first (``vinci_olf.threads``).
 
     The review view asks every few seconds, so this reads only ``threads/`` and never the show.
+    ``turns`` says which thread has an agent at work (or one that failed): ``olf_agents``. A thread
+    with ``next`` has a predicted next note (``olf_predict``).
     """
-    return {"threads": _olf(lambda: read_threads(path, open_only=open_only))}
+    rows = _olf(lambda: read_threads(path, open_only=open_only))
+    return {"threads": olf_predict.add(path, rows), "turns": olf_agents.turns(path)}
 
 
 @router.post("/threads")
 def post_thread(body: ThreadPost) -> dict[str, Any]:
     """Post the director's message. Each citation is checked against its take file only."""
     p = _project(body.path)
-    cites = _olf(lambda: [check_cite(p, cite, n) for n, cite in enumerate(body.cites, 1)])
+    cites = _olf(lambda: check_cites(p, body.cites, body.replaces))
     fields = {
         "thread": body.thread,
         "text": body.text,
         "parts": body.parts,
         "episode": body.episode,
         "key": body.id,
+        "replaces": body.replaces,
     }
     return _olf(lambda: post_message(p, by={"role": "director", "name": ""}, cites=cites, **fields))
 
 
 @router.patch("/threads")
 def change_thread(body: ThreadPatch) -> dict[str, Any]:
-    """Settle a thread or open it again, or hide or show the marks of one message."""
+    """Settle a thread or open it again, hide or show the marks of one message, or rename it."""
+    if body.title is not None:
+        return {"thread": _olf(lambda: rename_thread(body.path, body.thread, body.title))}
     if body.message is not None and body.hidden is not None:
         return {
             "thread": _olf(lambda: hide_message(body.path, body.thread, body.message, body.hidden))
         }
     if body.settled is None:
-        raise HTTPException(status_code=400, detail="give settled, or message and hidden")
+        raise HTTPException(status_code=400, detail="give settled, title, or message and hidden")
     return {"thread": _olf(lambda: settle(body.path, body.thread, bool(body.settled)))}
+
+
+@router.delete("/threads")
+def remove_thread(body: ThreadDelete) -> dict[str, Any]:
+    """Delete a director's message for good, or the whole thread: ``thread`` is null when its file
+    is gone. Only the director can: no agent tool deletes."""
+    row = _olf(lambda: delete_thread(body.path, body.thread, body.message, body.last))
+    if row is None:
+        olf_agents.forget(body.path, body.thread)
+    return {"thread": row}
 
 
 @router.patch("/select")

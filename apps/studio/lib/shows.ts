@@ -1114,11 +1114,20 @@ export type OlfThread = {
   settled_at: string | null;
   /** The director wrote last. */
   waiting: boolean;
+  /** The number of the thread's next citation: the engine keeps it, also after a delete. */
+  next_cite?: number;
+  /** The agent that started this thread, and its thread ("" for an agent outside the threads); none: the director did. */
+  started_by?: { thread: string; agent: string };
   messages: OlfMessage[];
+  /** The next note that the agent predicts after its answer (`lib/shows-predict.ts`). */
+  next?: { after: string; text: string };
 };
 
-/** One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation. */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string }; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[] };
+/**
+ * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
+ * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
+ */
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[] };
 
 /** A citation in the composer, as `POST /olf/threads` checks it (`vinci_olf.threads.check_cite`). */
 export type OlfDraftCite = {
@@ -1129,14 +1138,217 @@ export type OlfDraftCite = {
   time: number;
   until: number;
   size?: [number, number];
+  /** A range: the start of its last frame (`until` is then the start of the frame after it); none for one frame. */
+  end?: number | null;
   /** Where in the cut the director saw it (display only: the anchor is the take). */
   cut?: { episode: string; clip: number; time: number };
-  mark?: { kind: "point"; x: number; y: number };
+  mark?: { kind: "point"; x: number; y: number } | { kind: "box"; x: number; y: number; w: number; h: number };
 };
 
-/** The number that the next citation of a thread gets (numbers are never used again). */
+/** An agent CLI on this computer that can answer in a thread (`GET /olf/agents`); `ready` false: its npm adapter (`package`, `name@version`) is not installed yet. */
+export type OlfAgent = { id: string; name: string; ready: boolean; package: string };
+
+/**
+ * An agent's turn in a thread (`turns` of `GET /olf/threads`). A turn that ends well leaves this list:
+ * its answer is a message. `waiting`: no agent runs, the threads in `helpers` work for it and wake it.
+ * `helpers`: the threads that work for this turn now, directly or not: Stop ends them too.
+ */
+export type OlfTurn = { agent: string; name: string; state: "starting" | "working" | "waiting" | "stopped" | "failed"; step: string; error: string; helpers?: string[] };
+
+/** True while the work of a turn is not over (it can be stopped), also while it waits for other agents. */
+export const turnLive = (turn: OlfTurn | undefined): boolean => turn?.state === "starting" || turn?.state === "working" || turn?.state === "waiting";
+
+/** How the threads that agents started belong together (COREPRODUC-898): the thread above each one, and the ones that each started, the oldest first. */
+export type ThreadTree = { above: Map<string, OlfThread>; kids: Map<string, OlfThread[]> };
+
+/** The tree of a show's threads (`started_by`). A deleted parent is no parent, nor is one in a loop (a file that a person changed). */
+export function threadTree(threads: readonly OlfThread[]): ThreadTree {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const starter = (thread: OlfThread) => byId.get(thread.started_by?.thread || "");
+  const tree: ThreadTree = { above: new Map(), kids: new Map() };
+  // By ID in the same second (`created` has whole seconds): the list's own order changes with each message, and rows must not swap.
+  for (const thread of [...threads].sort((a, b) => a.created.localeCompare(b.created) || a.id.localeCompare(b.id))) {
+    const up = starter(thread);
+    const seen = new Set<string>();
+    let one = up;
+    while (one && one !== thread && !seen.has(one.id)) {
+      seen.add(one.id);
+      one = starter(one);
+    }
+    if (!up || one === thread) continue;
+    tree.above.set(thread.id, up);
+    tree.kids.set(up.id, [...(tree.kids.get(up.id) || []), thread]);
+  }
+  return tree;
+}
+
+/** The threads above one: the thread that started it, then the one that started that, and so on. */
+export function threadsAbove(tree: ThreadTree, id: string): OlfThread[] {
+  const rows: OlfThread[] = [];
+  for (let up = tree.above.get(id); up; up = tree.above.get(up.id)) rows.push(up);
+  return rows;
+}
+
+/** True for a message by the agent of its own thread: not a task, a message or a result from another thread. */
+const ownWords = (row: OlfMessage): boolean => row.by.role === "agent" && row.by.thread === undefined;
+
+/** What a thread's agent said last, up to a time, when nobody wrote there after it (`olf_team.answer`): the result that its parent got. */
+export function agentAnswer(thread: OlfThread | undefined, until = "~"): OlfMessage | undefined {
+  const last = thread?.messages.filter((row) => !row.event && row.created <= until).pop();
+  return last && ownWords(last) ? last : undefined;
+}
+
+export type AgentState = "working" | "waiting" | "done" | "failed" | "stopped" | "none";
+export const AGENT_LABELS: Record<AgentState, string> = { working: "Working", waiting: "Waiting", done: "Done", failed: "Failed", stopped: "Stopped", none: "No answer" };
+
+/** The last result of a thread in the thread that started it. */
+const toldAbove = (thread: OlfThread | undefined, above: OlfThread | undefined): OlfMessage | undefined =>
+  above?.messages.filter((row) => row.event && row.by.thread === thread?.id).pop();
+
+/** The name of the agent that works in a thread: its turn's, else that of its own last words, else (it failed before it said a word) that of its result. */
+export const agentName = (thread: OlfThread | undefined, turn: OlfTurn | undefined, above?: OlfThread): string =>
+  turn?.name || thread?.messages.filter(ownWords).pop()?.by.name || toldAbove(thread, above)?.by.name || "Agent";
+
+/**
+ * How the work in a thread stands. Without a turn (it ended well, its line was closed, the daemon
+ * started again), the newer one tells it: the result in the thread above, or the agent's own words.
+ */
+export function agentState(thread: OlfThread | undefined, turn: OlfTurn | undefined, above?: OlfThread): AgentState {
+  if (turn) return turn.state === "starting" ? "working" : turn.state;
+  const own = thread?.messages.filter(ownWords).pop();
+  const told = toldAbove(thread, above);
+  if (told?.event && !(own && own.created > told.created)) return told.event;
+  return own ? "done" : "none";
+}
+
+/** "1 agent", "2 agents". */
+export const agentCount = (n: number): string => `${n} ${n === 1 ? "agent" : "agents"}`;
+
+/** One agent of the list above the composer; no `thread`: it was deleted, and its agent still works. */
+export type AgentRow = { id: string; thread?: OlfThread; turn?: OlfTurn; level: number };
+
+/**
+ * The agents of the work that goes on in a show: each one that works or waits with nobody at work
+ * above it, and below it the threads that agents started since the director's last note there (the
+ * ones that ended too, so the count goes up to the total). Empty when nothing works.
+ */
+export function agentTeam(threads: readonly OlfThread[], tree: ThreadTree, turns: Record<string, OlfTurn>): AgentRow[] {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const kids = (id: string) => tree.kids.get(id) || [];
+  const works = (id: string): boolean => turnLive(turns[id]) || kids(id).some((kid) => works(kid.id));
+  const rows: AgentRow[] = [];
+  const add = (id: string, level: number, since: string) => {
+    rows.push({ id, thread: byId.get(id), turn: turns[id], level });
+    for (const kid of kids(id)) if (kid.created >= since || works(kid.id)) add(kid.id, level + 1, since);
+  };
+  for (const id of Object.keys(turns)) {
+    if (!turnLive(turns[id]) || threadsAbove(tree, id).some((up) => turnLive(turns[up.id]))) continue;
+    add(id, 0, byId.get(id)?.messages.filter((row) => row.by.role === "director").pop()?.created || "");
+  }
+  return rows;
+}
+
+/** The shot that shows a thread: the first one that it cites, else that the nearest thread above it cites. None: no page of a shot has it. */
+export function threadShot(show: OlfShow, tree: ThreadTree, thread: OlfThread): string | undefined {
+  for (const one of [thread, ...threadsAbove(tree, thread.id)]) {
+    const shot = one.messages.flatMap((row) => row.cites).find((cite) => episodeOf(show, cite.shot))?.shot;
+    if (shot) return shot;
+  }
+  return undefined;
+}
+
+/** An npm spec in two parts: "@scope/name@1.2.3" gives ["@scope/name", "1.2.3"]. */
+export function packageParts(spec: string): [string, string] {
+  const at = spec.lastIndexOf("@");
+  return at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, ""];
+}
+
+/**
+ * The agent that the composer offers ("" is No agent): in a thread, the one that answered there last
+ * (its turn, else the newest message by an agent of this computer), else the one this computer remembers.
+ * Only an agent that is ready counts: one that needs its adapter is never started by a default.
+ */
+export function offeredAgent(agents: readonly OlfAgent[], thread: OlfThread | undefined, turn: OlfTurn | undefined, remembered: string): string {
+  const ready = agents.filter((agent) => agent.ready);
+  if (turn && ready.some((agent) => agent.id === turn.agent)) return turn.agent;
+  const names = new Map(ready.map((agent) => [agent.name, agent.id]));
+  const last = [...(thread?.messages || [])].reverse().find((row) => ownWords(row) && names.has(row.by.name)); // not an agent of another thread
+  if (last) return names.get(last.by.name) || "";
+  return ready.some((agent) => agent.id === remembered) ? remembered : "";
+}
+
+/**
+ * What a screen reader hears when turns change: a start and an end, never a step. Each line names the
+ * agent and the thread (`title`; "" for a deleted thread, which is no news). A helper (`boss` gives the thread it works for, else "") is news only
+ * when it failed, or when it was stopped alone (its boss was not stopped or deleted too): its good end
+ * is in its boss's answer.
+ */
+export function turnNews(before: Record<string, OlfTurn>, after: Record<string, OlfTurn>, title: (thread: string) => string, boss: (thread: string) => string = () => ""): string {
+  const lines: string[] = [];
+  for (const thread of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const [was, now] = [before[thread], after[thread]];
+    const name = title(thread);
+    const where = `in ${name}`;
+    const up = boss(thread);
+    if (!name || (up && now?.state !== "failed" && (now?.state !== "stopped" || after[up]?.state === "stopped" || !title(up)))) continue;
+    if (!turnLive(was) && turnLive(now)) lines.push(`${now.name} is working ${where}.`);
+    else if (turnLive(was) && !now) lines.push(`${was.name} answered ${where}.`);
+    else if (turnLive(was) && now?.state === "stopped") lines.push(`${now.name} stopped ${where}.`);
+    else if (now?.state === "failed" && (turnLive(was) || !was || was.error !== now.error)) lines.push(`${now.name} could not answer ${where}: ${now.error}`);
+  }
+  return lines.join(" ");
+}
+
+/** The number that the next citation of a thread gets (numbers are never used again, also after a delete). */
 export function nextCite(thread: OlfThread | undefined): number {
-  return Math.max(0, ...(thread?.messages.flatMap((message) => message.cites.map((cite) => cite.n)) || [])) + 1;
+  return thread?.next_cite || Math.max(0, ...(thread?.messages.flatMap((message) => message.cites.map((cite) => cite.n)) || [])) + 1;
+}
+
+/** Where the composer's text has a token `[n]` of one of its `count` citations (numbered from `first`). */
+export type CiteSpan = { start: number; end: number; place: number };
+export function citeSpans(text: string, first: number, count: number): CiteSpan[] {
+  return [...text.matchAll(/\[(\d+)\]/g)].flatMap((match) => {
+    const place = Number(match[1]) - first + 1;
+    return place >= 1 && place <= count ? [{ start: match.index, end: match.index + match[0].length, place }] : [];
+  });
+}
+
+/**
+ * A place beside a chip, never in it: a press or a tap inside `[n]` goes to its nearer side, or to
+ * `side` (the end of a selection that takes the whole chip).
+ */
+export function chipCaret(spans: readonly CiteSpan[], at: number, side?: "start" | "end"): number {
+  const span = spans.find((one) => at > one.start && at < one.end);
+  return !span ? at : side ? span[side] : at - span.start <= span.end - at ? span.start : span.end;
+}
+
+/**
+ * What a key does at a chip of the composer: a chip acts as one character. ← and → step over it;
+ * Backspace after it or Delete before it removes its `[n]`, and its citation when no other `[n]` of it
+ * is left (the later numbers then move down by one). Null: the key is the browser's own.
+ */
+export function chipKey(text: string, first: number, count: number, at: number, key: string): { text: string; caret: number; place: number | null } | null {
+  const spans = citeSpans(text, first, count);
+  const side = key === "ArrowLeft" || key === "Backspace" ? "end" : "start";
+  const span = spans.find((one) => one[side] === at);
+  if (!span || !["ArrowLeft", "ArrowRight", "Backspace", "Delete"].includes(key)) return null;
+  if (key.startsWith("Arrow")) return { text, caret: key === "ArrowLeft" ? span.start : span.end, place: null };
+  const [before, after] = [text.slice(0, span.start), text.slice(span.end)];
+  if (citeSpans(before + after, first, count).some((one) => one.place === span.place)) return { text: before + after, caret: span.start, place: null };
+  const down = (part: string) => citeTokens(part, first, count, (other) => first + other - (other > span.place ? 2 : 1));
+  return { text: down(before) + down(after), caret: down(before).length, place: span.place };
+}
+
+/**
+ * A director's message as the composer's draft, to correct it: its words with `[n]` for each citation
+ * (renumbered from `first`, the thread's next number), and its citations as they were sent.
+ */
+export function editDraft(message: OlfMessage, first: number): { text: string; cites: OlfDraftCite[] } {
+  const place = (n: number) => message.cites.findIndex((cite) => cite.n === n);
+  const text = message.parts.map((part) => (typeof part === "string" ? part : `[${first + place(part.cite)}]`)).join("");
+  // Each field as the engine keeps it (a range, a place in the cut, a point), less what it adds itself.
+  const cites = message.cites.map((cite) => Object.fromEntries(Object.entries(cite).filter(([key]) => !["n", "shot", "duration", "gone", "changed"].includes(key))) as unknown as OlfDraftCite);
+  return { text, cites };
 }
 
 /**
@@ -1218,6 +1430,15 @@ export function noteCovers(note: Pick<OlfNote, "take" | "kind" | "time" | "until
  * range that starts in a fade opens after it, where its picture is clear.
  */
 export function noteStart(cut: OlfCut, note: OlfNote): number | null {
+  return noteSpan(cut, note)?.[0] ?? null;
+}
+
+/**
+ * Where a note's marks show on a cut's timeline: the second they first show (as `noteStart`) and the
+ * second after its last frame in that clip, or null when the cut plays no part of them. A range chip
+ * plays this span.
+ */
+export function noteSpan(cut: OlfCut, note: Pick<OlfNote, "take" | "kind" | "time" | "until">): [number, number] | null {
   for (const [i, clip] of cut.clips.entries()) {
     if (clip.take !== note.take) continue;
     const next = cut.clips[i + 1];
@@ -1225,7 +1446,58 @@ export function noteStart(cut: OlfCut, note: OlfNote): number | null {
     const [first, last] = note.kind === "keyframe" ? [clip.in, end] : [Math.max(note.time, clip.in), Math.min(note.until, end)];
     if (last - first < 2 * NUDGE) continue;
     const clear = clip.in + (clip.transition === "fade" && i ? FADE : 0);
-    return clip.start + (clear < last - 2 * NUDGE ? Math.max(first, clear) : first) - clip.in;
+    return [clip.start + (clear < last - 2 * NUDGE ? Math.max(first, clear) : first) - clip.in, clip.start + last - clip.in];
   }
   return null;
+}
+
+/**
+ * Where a draft citation shows in the viewer: the place in the cut where the director cited it (a cut
+ * can play a take twice) while that place still shows this frame, else as `noteStart`. Null: nowhere.
+ */
+export function draftStart(cut: OlfCut, cite: OlfDraftCite): number | null {
+  const at = cite.cut?.time ?? -1;
+  const fps = cut.format.fps || 24;
+  const same = cut.clips.some((clip) => clip.take === cite.take && at >= clip.start - NUDGE && at < clip.start + clip.length && (cite.kind === "keyframe" || Math.abs(clip.in + at - clip.start - cite.time) < 1 / fps));
+  return same ? at : noteStart(cut, cite as unknown as OlfNote);
+}
+
+/**
+ * The range that **Range** opens: whole frames from the frame at `seconds`, one second long (the
+ * whole cut when it is shorter), moved back when the cut ends sooner.
+ *
+ * Returns:
+ *   The first frame and the frame after the last one, counted in the cut's frames.
+ */
+export function rangeAt(cut: OlfCut, seconds: number): [number, number] {
+  const fps = cut.format.fps || 24;
+  const frames = Math.max(Math.round(cut.duration * fps), 1);
+  const length = Math.min(Math.round(fps), frames);
+  const first = Math.min(Math.max(Math.floor((seconds + NUDGE) * fps), 0), frames - length);
+  return [first, first + length];
+}
+
+/**
+ * The part of each clip that a range of a cut plays, in order: one citation each, as the engine keeps
+ * a range (`time` and `end` the starts of its first and last frame in the take, `until` the start of
+ * the frame after it; `end` is null for one frame). The trims count, and in a fade the clip that comes
+ * in owns the time, as in `noteStart`. A keyframe clip is its one picture.
+ *
+ * Args:
+ *   cut: What the viewer plays (a cut, or a take as a cut of one clip).
+ *   from: The cut's second where the range starts (a frame's start).
+ *   to: The cut's second after its last frame.
+ */
+export function rangeParts(cut: OlfCut, from: number, to: number): { clip: OlfClip; at: number; time: number; end: number | null; until: number }[] {
+  const fps = cut.format.fps || 24;
+  return cut.clips.flatMap((clip, i) => {
+    const next = cut.clips[i + 1];
+    const [start, stop] = [Math.max(from, clip.start), Math.min(to, clip.start + clip.length, next ? next.start : Infinity)];
+    // The cut's frames that show this clip: a clip can start or stop inside a frame, and that frame is of the clip at its start.
+    const [a, b] = [start, stop].map((seconds) => Math.ceil((seconds - NUDGE) * fps));
+    if (b <= a) return [];
+    if (clip.kind === "keyframe") return [{ clip, at: a / fps, time: 0, end: null, until: 0.001 }];
+    const [first, last] = [a, b - 1].map((n) => Math.floor((clip.in + n / fps - clip.start + NUDGE) * fps)); // the take's frames that the viewer shows there
+    return [{ clip, at: a / fps, time: first / fps, end: last > first ? last / fps : null, until: (last + 1) / fps }];
+  });
 }

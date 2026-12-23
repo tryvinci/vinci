@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -230,7 +231,8 @@ def _studio_html(mtime_ns: int) -> str:
 
 
 def _has_active_work(eng: Any) -> bool:
-    """True while a job or run is queued or running (COREPRODUC-843).
+    """True while a job or run is queued or running, or an agent works in a review thread
+    (COREPRODUC-843, 898).
 
     One indexed ``LIMIT 1`` query on the store's tables, not a scan of every run, so ``/healthz``
     and the idle-exit watch can ask often. A store without SQL tables (a test fake) lists jobs.
@@ -238,8 +240,11 @@ def _has_active_work(eng: Any) -> bool:
     Args:
         eng: The daemon engine.
     Returns:
-        True when any job or run is in flight.
+        True when any job, run or agent is in flight.
     """
+    agents = sys.modules.get("vinci_daemon.olf_agents")  # loaded only when vinci_olf is installed
+    if agents and any(turn.busy for turn in list(agents._TURNS.values())):
+        return True
     store = eng.store
     conn, lock = getattr(store, "_conn", None), getattr(store, "_lock", None)
     if conn is None or lock is None:
@@ -343,7 +348,11 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
             port = int(os.environ.get("VINCI_DAEMON_PORT", str(DAEMON_PORT)))
             nonce = os.environ.get("VINCI_READY_NONCE", os.environ.get("VINCI_LAUNCH_NONCE", ""))
             emit_ready(port, nonce)
+        if app.state.olf_recover:  # agents that worked when the last daemon ended
+            app.state.olf_recover(Path(eng.config.home))
         yield
+        if agents := sys.modules.get("vinci_daemon.olf_agents"):  # only when vinci_olf is installed
+            await run_in_threadpool(agents.shut_down)
         if heartbeat is not None:
             heartbeat.stop()
         if journal is not None and journal_token is not None:
@@ -353,6 +362,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
 
     app = FastAPI(title="vinci-daemon", version="0.1.0", lifespan=lifespan)
     app.state.engine = eng
+    app.state.olf_recover = None
     app.state.sheets_client = sheets_client
     app.state.persistence = persistence
     app.state.journal = journal
@@ -1366,11 +1376,15 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
     app.include_router(projects.router)  # Studio projects (COREPRODUC-702)
 
     try:  # OLF movie engine (Studio Shows page); off when vinci-olf is not installed
+        from vinci_daemon.olf_agents import router as olf_agents_router
         from vinci_daemon.olf_routes import router as olf_router
+        from vinci_daemon.olf_team import recover as olf_recover
     except ImportError:
         logging.getLogger("vinci.olf").info("olf routes off: vinci_olf is not installed")
     else:
+        app.state.olf_recover = olf_recover
         app.include_router(olf_router)
+        app.include_router(olf_agents_router)
     return app
 
 

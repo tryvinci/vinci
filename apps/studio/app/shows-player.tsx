@@ -6,6 +6,7 @@ import {
   type OlfClip,
   type OlfCueRow,
   type OlfCut,
+  type OlfDraftCite,
   type OlfShow,
   clipAt,
   clipLabel,
@@ -35,6 +36,8 @@ export type Clock = {
   setPlaying: (on: boolean) => void;
   loading: boolean;
   stage: RefObject<HTMLDivElement | null>;
+  /** Play until this second, then pause there (Play range, a range chip); a pause or a seek clears it. */
+  playTo: (stop: number) => void;
 };
 
 /**
@@ -45,9 +48,21 @@ export type Clock = {
  *   duration: The length of the cut in seconds.
  */
 export function useClock(duration: number): Clock {
-  const [time, setTime] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [time, setAt] = useState(0);
+  const [playing, setOn] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [stop, setStop] = useState<number | null>(null);
+  // A pause clears the stop in the same step, so a play that is asked for after it keeps its own stop.
+  const setPlaying = (on: boolean) => {
+    setOn(on);
+    if (!on) setStop(null);
+  };
+  // A seek clears it too: the play goes on from the new place, not back to the end of a range.
+  const setTime: Clock["setTime"] = (at) => {
+    setAt(at);
+    setStop(null);
+  };
+  const end = Math.min(stop ?? duration, duration);
   const stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!playing || !duration) return;
@@ -58,16 +73,23 @@ export function useClock(duration: number): Clock {
       last = now;
       const held = [...(stage.current?.querySelectorAll<HTMLVideoElement>("video.olf-cut-layer") || [])].some(stalled);
       setLoading(held);
-      if (!held) setTime((at) => Math.min(at + step, duration));
+      if (!held) setAt((at) => Math.min(at + step, end));
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, duration]);
+  }, [playing, duration, end]);
   useEffect(() => {
-    if (playing && time >= duration) setPlaying(false);
-  }, [playing, time, duration]);
-  return { time, setTime, playing, setPlaying, loading, stage };
+    if (playing && time >= end) {
+      setOn(false);
+      setStop(null);
+    }
+  }, [playing, time, end]);
+  const playTo = (at: number) => {
+    setStop(at);
+    setOn(true);
+  };
+  return { time, setTime, playing, setPlaying, loading, stage, playTo };
 }
 
 /** Keys of the viewer stay off form fields, buttons, menus, dialogs and the notes: those keep their own keys. */
@@ -103,9 +125,12 @@ function toggle(clock: Clock, duration: number) {
  *   between: A row between the transport and the timeline (the director view's take strip).
  *   recover: A way out for a stale, missing or failed clip (the director view opens the shot).
  *   over: Drawn over the picture, for the take and its second under the playhead (agent marks).
- *   onPin: A press on the paused picture pins a point there (fractions of the picture from its top
- *     left; `focus`: not a touch, so the composer can take the focus without a phone's keyboard).
- *     A press on a picture that plays still only stops it. Unset: a press plays and pauses.
+ *   onPin: A press on the paused picture pins a point there, and a drag draws a box (fractions of
+ *     the picture from its top left; `focus`: not a touch, so the composer can take the focus without
+ *     a phone's keyboard). A press on a picture that plays still only stops it. Unset: a press plays
+ *     and pauses.
+ *   range: A range on the timeline (Cite a range), in the cut's frames: a band over the ruler and the
+ *     video track with two handles. A handle shows its frame (the start, or the last frame).
  */
 export function Player({
   show,
@@ -120,6 +145,7 @@ export function Player({
   recover,
   over,
   onPin,
+  range,
   label,
 }: {
   show: OlfShow;
@@ -133,7 +159,8 @@ export function Player({
   between?: ReactNode;
   recover?: { label: string; run: (clip: OlfClip) => void };
   over?: (take: string, offset: number) => ReactNode;
-  onPin?: (x: number, y: number, focus: boolean) => void;
+  onPin?: (mark: Mark, focus: boolean) => void;
+  range?: { from: number; to: number; onChange: (from: number, to: number) => void };
   /** The viewer's name for assistive technology (`Viewer · Shot 03`). */
   label?: string;
 }) {
@@ -199,6 +226,11 @@ export function Player({
     setTime((now) => Math.min(Math.max(now + seconds, 0), duration));
   };
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && drawing.current?.on) {
+      stopDrawing(); // the page keeps its own Escape
+      event.preventDefault();
+      return event.stopPropagation();
+    }
     if (!ownKeys(event)) return;
     if (event.key === " ") toggle(clock, duration);
     else if (event.key === "ArrowLeft" || event.key === "ArrowRight") step((event.key === "ArrowLeft" ? -1 : 1) * (event.shiftKey ? 1 : frame));
@@ -208,25 +240,97 @@ export function Player({
     event.preventDefault();
     event.stopPropagation(); // the grid around the viewer must not move its focus too
   };
-  /** The press's place on the picture itself; a press on the bars around it (`object-fit: contain`) pins nothing. */
-  const pin = (event: MouseEvent<HTMLDivElement>) => {
-    const { layer, size } = pictureOf(event.currentTarget);
-    if (!layer || !onPin) return;
+  /**
+   * The pointer's place on the picture itself (fractions from its top left) and the picture's pixels.
+   * Null on the bars around it (`object-fit: contain`), unless `clamp` keeps it on the picture's edge.
+   */
+  const spot = (event: { clientX: number; clientY: number }, clamp = false) => {
+    const { layer, size } = pictureOf(pic.current);
+    if (!layer) return null;
     const box = layer.getBoundingClientRect();
     const [wide, high] = size[0] && size[1] ? size : [box.width, box.height];
     const scale = Math.min(box.width / wide, box.height / high);
-    const x = (event.clientX - box.left - box.width / 2) / (wide * scale) + 0.5;
-    const y = (event.clientY - box.top - box.height / 2) / (high * scale) + 0.5;
-    if (Math.min(x, y) >= 0 && Math.max(x, y) <= 1) onPin(x, y, (event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch");
+    const fit = (value: number) => (clamp ? Math.min(Math.max(value, 0), 1) : value);
+    const x = fit((event.clientX - box.left - box.width / 2) / (wide * scale) + 0.5);
+    const y = fit((event.clientY - box.top - box.height / 2) / (high * scale) + 0.5);
+    return Math.min(x, y) >= 0 && Math.max(x, y) <= 1 ? { x, y, size: [wide, high] as [number, number] } : null;
+  };
+  /** A press on the picture pins a point there; a press on the bars around it pins nothing. */
+  const pin = (event: MouseEvent<HTMLDivElement>) => {
+    const at = spot(event);
+    if (at && onPin) onPin({ kind: "point", x: at.x, y: at.y }, (event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch");
+  };
+  // A drag of 6 px or more on the paused picture draws a box (live in `drawn`). On touch it must start
+  // sideways: a swipe up or down scrolls the page (`touch-action: pan-y`). The click after a drag does nothing.
+  const drawing = useRef<{ id: number; x: number; y: number; from: { x: number; y: number }; on: boolean; touch: boolean; box?: Box } | null>(null);
+  const [drawn, setDrawn] = useState<Box | null>(null);
+  const dragged = useRef(false);
+  const stopDrawing = () => {
+    if (drawing.current?.on) {
+      console.info("[shows] box drawing cancelled");
+      dragged.current = true; // the click of its release pins nothing
+    }
+    drawing.current = null;
+    setDrawn(null);
+  };
+  const draw = {
+    onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
+      dragged.current = false;
+      if (!onPin || playing || event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
+      const from = spot(event);
+      if (!from) return;
+      drawing.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from, on: false, touch: event.pointerType !== "mouse" };
+      if (event.pointerType !== "mouse") return;
+      event.preventDefault(); // no text selection; the keys stay on the viewer
+      pic.current?.focus({ preventScroll: true });
+    },
+    onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      const now = drawing.current;
+      if (!now || now.id !== event.pointerId) return;
+      const [dx, dy] = [event.clientX - now.x, event.clientY - now.y];
+      if (!now.on) {
+        if (Math.hypot(dx, dy) < 6) return;
+        if (now.touch && Math.abs(dy) > Math.abs(dx)) return void (drawing.current = null); // the page scrolls
+        now.on = true;
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      const to = spot(event, true);
+      if (!to) return stopDrawing();
+      now.box = { x: Math.min(now.from.x, to.x), y: Math.min(now.from.y, to.y), w: Math.abs(to.x - now.from.x), h: Math.abs(to.y - now.from.y), size: to.size };
+      setDrawn(now.box);
+    },
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      const now = drawing.current;
+      if (!now || now.id !== event.pointerId) return;
+      drawing.current = null;
+      setDrawn(null);
+      if (!now.on || !now.box || !onPin) return;
+      dragged.current = true;
+      const { x, y, w, h } = now.box;
+      // A box under 1 % of the picture on a side is a point, at the press.
+      onPin(w < 0.01 || h < 0.01 ? { kind: "point", ...now.from } : { kind: "box", x, y, w, h }, !now.touch);
+    },
+    onPointerCancel: stopDrawing,
   };
   const here = at?.clip;
   return (
     <div className="olf-player" onKeyDown={onKey} data-testid="player">
       <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} ref={clock.stage}>
         {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses (or pins a point: `onPin`). */}
-        <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1" onClick={(event) => (onPin && !playing ? pin(event) : toggle(clock, duration))} data-testid="player-picture">
+        <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1"
+          {...draw}
+          onClick={(event) => (dragged.current ? void (dragged.current = false) : onPin && !playing ? pin(event) : toggle(clock, duration))}
+          data-testid="player-picture"
+        >
           <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound className="olf-cut-wide" testId="cut-preview" />
           {over && at && !(fade && playing) && !at.clip.missing ? over(at.clip.take, at.offset) : null}
+          {drawn ? (
+            <div className="olf-marks" data-testid="draw-box">
+              <div style={{ aspectRatio: `${drawn.size[0]} / ${drawn.size[1]}`, width: `min(100cqw, 100cqh * ${drawn.size[0] / drawn.size[1]})` }}>
+                <span className="olf-draw" style={{ left: `${drawn.x * 100}%`, top: `${drawn.y * 100}%`, width: `${drawn.w * 100}%`, height: `${drawn.h * 100}%` }} />
+              </div>
+            </div>
+          ) : null}
           {recover && here && (here.stale || here.missing) ? (
             <span className="olf-player-flag" data-testid="player-flag">
               <span className={`olf-pill${here.missing ? " status-rejected" : " is-stale"}`}>{here.missing ? "missing media" : "stale"}</span>
@@ -354,10 +458,78 @@ export function Player({
             <span className="olf-lane-note">No music cues yet</span>
           )}
         </div>
+        {range ? <RangeBand range={range} duration={duration} fps={cut.format.fps || 24} clock={clock} /> : null}
         <div className="olf-playhead-lane" aria-hidden>
           <span className="olf-playhead" style={{ left: pct(time) }} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A director's mark from the picture: a point, or a box (fractions of the picture from its top left). */
+type Mark = NonNullable<OlfDraftCite["mark"]>;
+/** A box while it is drawn, with the picture's pixels for its shape. */
+type Box = { x: number; y: number; w: number; h: number; size: [number, number] };
+
+/**
+ * A range on the timeline: a band over the ruler and the video track, and a handle at each end. A
+ * handle is a slider (← → one frame, `Shift` one second, Home and End its limits) and takes a drag of
+ * a mouse, a touch or a pen; the handles never cross, and values are whole frames. The picture shows
+ * the frame of the handle that moves: the first frame, or the last one.
+ */
+function RangeBand({ range, duration, fps, clock }: { range: NonNullable<Parameters<typeof Player>[0]["range"]>; duration: number; fps: number; clock: Clock }) {
+  const frames = Math.max(Math.round(duration * fps), 1);
+  const band = useRef<HTMLDivElement>(null);
+  const pct = (frame: number) => `${(frame / frames) * 100}%`;
+  /** Move one handle (0: the start, 1: the end) to a frame, inside its limits. */
+  const move = (side: number, frame: number) => {
+    const [from, to] = side ? [range.from, Math.min(Math.max(frame, range.from + 1), frames)] : [Math.min(Math.max(frame, 0), range.to - 1), range.to];
+    clock.setPlaying(false);
+    clock.setTime((side ? to - 1 : from) / fps);
+    if (from !== range.from || to !== range.to) range.onChange(from, to);
+  };
+  return (
+    <div className="olf-range" ref={band} data-testid="range-band">
+      <span className="olf-range-fill" style={{ left: pct(range.from), width: pct(range.to - range.from) }} />
+      {[0, 1].map((side) => {
+        const value = side ? range.to : range.from;
+        const [min, max] = side ? [range.from + 1, frames] : [0, range.to - 1];
+        const second = Math.round(fps);
+        return (
+          <span
+            key={side}
+            role="slider"
+            tabIndex={0}
+            className="olf-range-handle"
+            style={{ left: pct(value) }}
+            aria-label={side ? "End of the range" : "Start of the range"}
+            aria-orientation="horizontal"
+            aria-valuemin={min}
+            aria-valuemax={max}
+            aria-valuenow={value}
+            aria-valuetext={clockText(value / fps)}
+            onKeyDown={(event) => {
+              const steps: Record<string, number> = { ArrowLeft: value - (event.shiftKey ? second : 1), ArrowRight: value + (event.shiftKey ? second : 1), Home: min, End: max };
+              if (!(event.key in steps)) return;
+              event.preventDefault();
+              event.stopPropagation(); // the viewer's own arrows move the playhead
+              move(side, steps[event.key]);
+            }}
+            onPointerDown={(event) => {
+              event.preventDefault(); // no text selection, and no scroll on touch
+              event.currentTarget.setPointerCapture(event.pointerId);
+              event.currentTarget.focus({ preventScroll: true });
+            }}
+            onPointerMove={(event) => {
+              const box = band.current?.getBoundingClientRect();
+              if (!box || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+              move(side, Math.round(((event.clientX - box.left) / box.width) * frames));
+            }}
+            data-testid={side ? "range-end" : "range-start"}
+          />
+        );
+      })}
     </div>
   );
 }

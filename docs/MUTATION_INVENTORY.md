@@ -34,7 +34,10 @@ Paths that change durable application state or accept work that must survive abr
 | `/olf/sample` | POST | none (copies a show into `$VINCI_HOME/shows`) | no | project files, not journaled |
 | `/olf/render` | POST | runtime run + project files | outputs | **409 while the journal is on** (not journaled yet, COREPRODUC-545) |
 | `/olf/batch` | POST | runtime runs + project files (one render per job) | outputs | **409 while the journal is on** (not journaled yet, COREPRODUC-545) |
-| `/olf/threads` | POST, PATCH | `threads/<id>.yaml` in the show folder (a director's message, Settle, Hide marks; `vinci.olf_annotate` and `vinci.olf_reply` add agent messages) | no | review threads: project files, not daemon state, so not journaled |
+| `/olf/threads` | POST, PATCH, DELETE | `threads/<id>.yaml` in the show folder (a director's message or its correction, Settle, Hide marks, Rename; DELETE removes a director message or the whole thread, and the file when no message is left; `vinci.olf_annotate` and `vinci.olf_reply` add agent messages; `vinci.olf_start` and `vinci.olf_send` add messages and threads of agents) | no | review threads: project files, not daemon state, so not journaled |
+| `/olf/threads/agent`, `/olf/agents/install` | POST | none: `agents/` in the home (session IDs, `turns.json`, work folders, adapters) | no | starts the person's own agent, or installs its adapter; the answer goes to `threads/<id>.yaml` |
+| `/olf/agents` | PATCH | `agents/settings.json` in the home (`suggest`) | no | a setting of the person's agents, not journaled |
+| `/mcp/thread` | POST | none | no | the show tools of one agent turn; its own token. `vinci.olf_start`, `olf_send` and `olf_stop` start or stop the person's own agents in other threads; `/mcp` refuses them |
 | `/olf/take` | PATCH | project file (take status, approved_at, notes) | no | user's folder, not journaled |
 | `/olf/shot` | PATCH, POST | project file (shot fields; a new inline shot) | no | user's folder, not journaled |
 | `/olf/scene`, `/olf/episode` | POST | new scene or episode files, plus the list that names them | no | user's folder, not journaled |

@@ -30,6 +30,7 @@ Local and hosted differ in one argument: `max_cost` here is **USD**; the hosted 
 | `vinci.olf_annotate` | Numbered boxes and arrows on a frame or a range, as a message in a review thread (`thread`, or a new one); `GET /olf/threads` gives them to the Studio. Returns the marked frame |
 | `vinci.olf_threads` | The review threads of a show: the director's notes and the agents' answers (`vinci_olf.threads`) |
 | `vinci.olf_reply` | An answer with text only in a review thread |
+| `vinci.olf_agents`, `vinci.olf_start`, `vinci.olf_send`, `vinci.olf_wait`, `vinci.olf_stop` | Start, message, wait for and stop agents in review threads. Not on `/mcp`: only an agent that answers in a review thread has them (`olf_tools.HOST`, `vinci_daemon.olf_team`) |
 
 `vinci mcp print-config` prints a client config whose URL is the daemon `/mcp` endpoint.
 
