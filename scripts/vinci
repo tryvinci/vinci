@@ -5,6 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ -d "$ROOT/.venv/bin" ]]; then
   export PATH="$ROOT/.venv/bin:$PATH"
 fi
+# A release download has the skills here, not beside the installed packages (scripts/build-release.sh).
+export VINCI_SKILLS_ROOT="${VINCI_SKILLS_ROOT:-$ROOT/skills}"
 CLI="$ROOT/apps/cli/dist/index.js"
 # Rebuild when missing or older than its source, so a pull or an edit never runs a stale CLI.
 if [[ ! -f "$CLI" || "$ROOT/apps/cli/src/index.ts" -nt "$CLI" ]]; then
