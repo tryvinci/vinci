@@ -4,9 +4,12 @@ import { useEffect, useState } from "react";
 import {
   type OlfCut,
   type OlfExport,
+  type OlfGrade,
   type OlfPlan,
   type OlfShow,
+  clipAt,
   clipLabel,
+  clipStart,
   clockText,
   fileUrl,
   hasApprovedTakes,
@@ -15,9 +18,12 @@ import {
   spendText,
   takeName,
 } from "../lib/shows";
+import { gradeText } from "../lib/shows-grade";
 import { message, olf, send } from "./shows-api";
+import { GradeLine, GradePanel, useGrading } from "./shows-grade";
 import { Confirm, CutPending, Field, OlfOnly, StalePill, usePick } from "./shows-parts";
 import { Player, useClock } from "./shows-player";
+import { useCutSounds } from "./shows-sounds";
 
 type ClipFields = Record<string, string | number | null>;
 
@@ -52,6 +58,9 @@ export function CutView({
   onRetry,
   onUseApproved,
   onClip,
+  onGrade,
+  copying,
+  onCopy,
   onExport,
   onCueAdded,
 }: {
@@ -66,6 +75,11 @@ export function CutView({
   onRetry: () => void;
   onUseApproved: () => void;
   onClip: (index: number, fields: ClipFields) => Promise<unknown>;
+  /** Save one clip's color; "" or why it failed (`useGrading`). */
+  onGrade: (index: number, grade: OlfGrade | null) => Promise<string>;
+  /** Make a copy of a host's read-only sample, and whether it runs. */
+  copying: boolean;
+  onCopy?: () => void;
   onExport: (aspects: string[], subtitles: boolean, c2pa: boolean, otio: boolean, sound: boolean) => void;
   /** A cue was rendered and placed: reload the cut. */
   onCueAdded: (text: string) => void;
@@ -85,6 +99,7 @@ export function CutView({
   }, [job]);
   const duration = cut?.duration || 0;
   const clock = useClock(duration);
+  const { captions } = useCutSounds(show, cut); // the subtitles at the times that the export gives them
   const time = clock.time;
 
   // The Audio menu shows a pick while it saves (a hook, so before the returns below).
@@ -94,6 +109,12 @@ export function CutView({
     (v) => clip && onClip(clip.index, { audio: v === "own" ? null : "separate" }),
     `${show.path} ${cut?.episode} ${clip?.index}`, // a pick shows only on its own clip
   );
+  const grading = useGrading(cut, onGrade, (row) => clipLabel(row).shot);
+  // After a refused save the clip can have another place: the selection stays on the clip that the panel colors.
+  const moved = grading.clip?.index;
+  useEffect(() => {
+    if (moved !== undefined) setSelected(moved);
+  }, [moved]);
   if (!cut) return <CutPending error={error} onRetry={onRetry} />;
   const approvedOff = hasApprovedTakes(show, show.episodes.find((row) => row.id === cut.episode))
     ? ""
@@ -121,6 +142,8 @@ export function CutView({
   const sel = cut.clips[selected] || cut.clips[0];
   const [width, height] = cut.format.resolution.split("x");
   const speech = sel.dialogue_take;
+  const away = clipAt(cut, Math.min(time, Math.max(duration - 0.001, 0)))?.clip.index !== sel.index;
+  const showClip = () => clock.setTime(clipStart(sel));
   const silent = sound ? silentClips(cut) : []; // with no sound, a missing dialogue take stops nothing
   const commit = (key: "in" | "out", text: string) => {
     const value = Number.parseFloat(text);
@@ -132,12 +155,17 @@ export function CutView({
       <div className="olf-cut-main">
         <Player
           show={show}
-          cut={cut}
+          cut={grading.cut || cut}
           clock={clock}
           subtitles={subtitles}
+          captions={captions}
           selected={sel.index}
-          onSelect={setSelected}
+          onSelect={(index) => {
+            if (index !== sel.index) grading.close(false); // an unsaved color stays with no clip
+            setSelected(index);
+          }}
           tall
+          between={<GradeLine grading={grading} />}
           actions={
             <>
               <button type="button" className="ghost" disabled={Boolean(busy || approvedOff)} title={approvedOff || undefined} onClick={onUseApproved} data-testid="cut-use-approved">
@@ -225,6 +253,29 @@ export function CutView({
               </option>
             </select>
           </Field>
+          {grading.on ? (
+            <Field label="Color and light">
+              <button
+                type="button"
+                className="ghost olf-grade-open"
+                aria-expanded={grading.opened}
+                aria-disabled={sel.missing}
+                aria-label={`Color and light: ${gradeText(sel.grade) || "none"}`}
+                title={sel.missing ? "This clip has no file" : undefined}
+                onClick={() => {
+                  if (sel.missing) return;
+                  if (away) showClip();
+                  grading.open(sel);
+                }}
+                data-testid="cut-grade"
+              >
+                {gradeText(sel.grade) || "None"}
+              </button>
+            </Field>
+          ) : null}
+          {grading.opened ? (
+            <GradePanel grading={grading} name={`${clipLabel(sel).shot} · clip ${sel.index + 1} of ${cut.clips.length}`} away={away} onShow={showClip} readOnly={show.read_only} copying={copying} onCopy={onCopy} />
+          ) : null}
         </section>
 
         <section className="olf-cut-block" data-testid="cut-export">

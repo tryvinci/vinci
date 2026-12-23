@@ -1357,7 +1357,10 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
             result = handle_rpc(eng, message, operation_id=durable_op)
             return result or {}
 
-        return with_journal_ack(
+        # Bug fixed (first occurrence, 2026-12-23 code read, 0 reports, COREPRODUC-861): a tool ran
+        # on the event loop, so the daemon answered nobody else until it ended (a frame, a render).
+        return await run_in_threadpool(
+            with_journal_ack,
             request,
             method="POST",
             path="/mcp",
@@ -1379,12 +1382,14 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         from vinci_daemon.olf_agents import router as olf_agents_router
         from vinci_daemon.olf_routes import router as olf_router
         from vinci_daemon.olf_team import recover as olf_recover
+        from vinci_daemon.olf_view import router as olf_view_router
     except ImportError:
         logging.getLogger("vinci.olf").info("olf routes off: vinci_olf is not installed")
     else:
         app.state.olf_recover = olf_recover
         app.include_router(olf_router)
         app.include_router(olf_agents_router)
+        app.include_router(olf_view_router)
     return app
 
 

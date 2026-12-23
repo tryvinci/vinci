@@ -37,6 +37,7 @@ from vinci_olf.project import (
     read,
     seconds,
     sheets_of,
+    swapped,
     write,
 )
 from vinci_olf.resolve import MOTION, resolve
@@ -412,7 +413,7 @@ def set_shot(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
         doc.path, lines, lambda data: all(_node(data, shot_id).get(k) == v for k, v in want.items())
     )
     doc.data = _node(read(doc.path), shot_id)
-    log.info("shot %s: %s", shot_id, want)
+    log.info("shot %s: %s (%s)", shot_id, want, p.rel(doc.path))
     return want
 
 
@@ -946,9 +947,9 @@ def set_layout(p: Project, shot_id: str, layout: dict[str, Any]) -> dict[str, An
 
 def _save_image(image: Any, target: Path, **opts: Any) -> None:
     """Write an image in the format its file name asks for (``.png``, ``.jpg``, ``.webp``)."""
-    target.parent.mkdir(parents=True, exist_ok=True)
     fmt = {".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}.get(target.suffix.lower(), "PNG")
-    (image.convert("RGB") if fmt == "JPEG" else image).save(target, fmt, **opts)
+    with swapped(target) as draft:
+        (image.convert("RGB") if fmt == "JPEG" else image).save(draft, fmt, **opts)
 
 
 def replace_sheet(p: Project, char_id: str, data: str, *, sheet: str | None = None) -> str:
@@ -1478,10 +1479,10 @@ def add_reference_video(p: Project, shot_id: str, data: str, *, raw: bool = Fals
             raise OlfError(f"the reference video does not play: {str(exc)[-200:]}") from exc
         if not 2 <= seconds <= 30:  # Seedance takes 2 to 30 s of reference video
             raise OlfError(f"a reference video must be 2 to 30 s long, not {seconds:.1f} s")
-        target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_file():  # the old clip goes with its lock entry
             p.drop_from_lock(p.rel(target))
-        shutil.copyfile(out, target)
+        with swapped(target) as draft:
+            shutil.copyfile(out, draft)
     asset = _set_control(p, doc, shot_id, "reference_video", target, "video/mp4", license_)
     log.info("shot %s: reference video %s (%.2f s)", shot_id, p.rel(target), seconds)
     return asset

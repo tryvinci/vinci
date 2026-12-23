@@ -31,11 +31,13 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     headers,
     redirect: "manual",
   };
-  if (req.method !== "GET" && req.method !== "HEAD") {
+  const read = req.method === "GET" || req.method === "HEAD";
+  if (!read) {
     init.body = req.body;
     init.duplex = "half";
   }
-  const upstream = await fetch(target, init);
+  // The daemon closes an idle connection after a few seconds. A read that met that moment asks once more; a write never does.
+  const upstream = await fetch(target, init).catch((err) => (read ? fetch(target, init) : Promise.reject(err)));
   const outHeaders = new Headers();
   upstream.headers.forEach((value, key) => {
     const lower = key.toLowerCase();
@@ -49,8 +51,9 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     statusText: upstream.statusText,
     headers: outHeaders,
   });
-  } catch {
-    return NextResponse.json({ detail: "proxy unavailable" }, { status: 503 });
+  } catch (err) {
+    console.warn("[proxy] the daemon does not answer", { path: req.nextUrl.pathname, error: String((err as Error)?.cause || err) });
+    return NextResponse.json({ detail: "Vinci does not answer. Check that it runs, then try again." }, { status: 503 });
   }
 }
 

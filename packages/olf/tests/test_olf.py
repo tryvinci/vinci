@@ -2815,3 +2815,37 @@ def test_a_stopped_write_keeps_the_old_file(
         write({"id": "kf1", "status": "new"}, take)
     assert read(take) == {"id": "kf1", "status": "ok"}
     assert [f.name for f in take.parent.iterdir()] == ["kf1.yaml"]
+
+def test_a_change_of_one_clip_keeps_the_comments_of_the_cut(
+    show: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A color that the director took from an agent deleted them (review 2026-12-23)."""
+    from vinci_olf.edit import set_clip
+    from vinci_olf.render import render
+
+    root, shot = show, "e02/s03/sh014"
+    take = f"{shot}/kf1"
+    render(load(root), shot, kind="keyframe", engine=_demo_engine(tmp_path, monkeypatch))
+    path = root / "episodes/e02/episode.yaml"
+    rest = path.read_text(encoding="utf-8").split("\ncut:")[0].rstrip("\n") + "\n"
+    cut = f"""cut:  # locked on Monday
+  # opening: do not touch
+  - {{ take: {take}, in: 0.0s }}  # {{hold}}
+  - {{take: {take}, grade: {{warmth: 5}}, transition: fade}} # the fade is for the bell
+"""
+    path.write_text(rest + cut, encoding="utf-8")
+    set_clip(load(root), "e02", 1, grade={"warmth": 20, "contrast": 10})
+    now = path.read_text(encoding="utf-8")
+    assert load(root).docs["e02"].data["cut"][1]["grade"] == {"warmth": 20, "contrast": 10}
+    line = f"  - {{ take: {take}, transition: fade, grade: {{ warmth: 20, contrast: 10 }} }}"
+    assert now == rest + "".join(cut.splitlines(keepends=True)[:3]) + line + (
+        " # the fade is for the bell\n"
+    )
+    # A cut in another style still takes the change.
+    path.write_text(f"{rest}cut:\n  - take: {take}\n    transition: fade\n", encoding="utf-8")
+    set_clip(load(root), "e02", 0, grade={"warmth": 20})
+    assert load(root).docs["e02"].data["cut"] == [
+        {"take": take, "transition": "fade", "grade": {"warmth": 20}}
+    ]

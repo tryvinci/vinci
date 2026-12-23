@@ -8,6 +8,7 @@ A project is a folder on this computer; every file the routes read or write stay
 from __future__ import annotations
 
 import importlib.util
+import io
 import logging
 import math
 import shutil
@@ -15,15 +16,16 @@ import tempfile
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, BinaryIO, TypeVar
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from vinci_daemon import olf_agents, olf_predict, projects
+from vinci_daemon import olf_activity, olf_agents, olf_predict, projects
 
 if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
     raise ImportError("vinci_olf is not installed")
@@ -44,11 +46,12 @@ def _load_olf() -> None:
     global add_storyboard, apply_template, clone_voice, delete_item, new_show, read_source
     global replace_sheet, set_entry, set_reference, set_scene_cast, set_shot, set_shot_direction
     global set_variant, set_voice, write_source, render_batch, MAX_SECONDS, add_cue, place_cue
-    global render_cue, cut_view, use_approved, set_clip, set_select, set_take, explain, keep_take
-    global export, pack, unpack, EXTS, read, c2pa_available, record_parked_runs, render, run_one
+    global render_cue, change_cut, cut_view, set_select, set_take, explain, keep_take
+    global export, pack, unpack, EXTS, c2pa_available, record_parked_runs, render, run_one
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
     global preview, split_with_model, check_cites, hide_message, post_message, settle, read_threads
-    global rename_thread, delete_thread
+    global rename_thread, delete_thread, check_files, parsed, confirm_take, confirm_entry
+    global use_entry, stamp, sound_view
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
@@ -80,17 +83,21 @@ def _load_olf() -> None:
     )
     from vinci_olf.batch import render_batch
     from vinci_olf.cues import MAX_SECONDS, add_cue, place_cue, render_cue
-    from vinci_olf.cut import cut_view, use_approved
-    from vinci_olf.edit import set_clip, set_select, set_take
+    from vinci_olf.cut import change_cut, cut_view
+    from vinci_olf.edit import set_select, set_take
     from vinci_olf.explain import explain, keep_take
     from vinci_olf.export import export
     from vinci_olf.package import pack, unpack
-    from vinci_olf.project import EXTS, read
+    from vinci_olf.project import EXTS, parsed, stamp
     from vinci_olf.provenance import available as c2pa_available
+    from vinci_olf.recast import confirm as confirm_entry
+    from vinci_olf.recast import use as use_entry
     from vinci_olf.render import record_parked_runs, render, run_one
+    from vinci_olf.retake import confirm as confirm_take
     from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
     from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
-    from vinci_olf.threads import check_cites, settle
+    from vinci_olf.sounds import sound_view
+    from vinci_olf.threads import check_cites, check_files, settle
     from vinci_olf.threads import delete as delete_thread
     from vinci_olf.threads import hide as hide_message
     from vinci_olf.threads import post as post_message
@@ -143,6 +150,37 @@ class RenderBody(BaseModel):
     dry_run: bool = False
 
 
+class RetakeBody(BaseModel):
+    """The director's answer to a proposed take: its price (``dry_run``), or the render."""
+
+    path: str
+    thread: str
+    message: str  # the message with the proposal
+    model: str | None = None  # the director's pick; None: the model of the take in the film
+    keyframe_model: str | None = None
+    # The total that the person saw; a higher plan stops.
+    max_total: float | None = Field(None, ge=0, allow_inf_nan=False)
+    dry_run: bool = False
+
+
+class RecastBody(RetakeBody):
+    """The director's answer to a proposed bible entry: the price of its shots, or the renders."""
+
+    shots: list[str] | None = None  # None: each shot that has no new take
+    attempt: int | None = None  # from the dry run: one attempt renders once
+
+
+class UseRecastBody(BaseModel):
+    """Put the new takes of a proposed bible entry in the film, or (``undo``) take them out."""
+
+    path: str
+    thread: str
+    message: str
+    revisions: dict[str, str]  # episode: the revision of its cut that the person saw
+    shots: list[str] | None = None  # None: each shot that can change
+    undo: bool = False
+
+
 class BatchBody(BaseModel):
     """Re-render stale takes (``stale``) or animate approved keyframes (``animate``)."""
 
@@ -178,6 +216,7 @@ class ThreadPost(BaseModel):
     episode: str = ""
     id: str = ""  # the message's ID, made by the page: the same send twice writes one message
     replaces: str = ""  # the director's own message that this one corrects
+    files: list[Any] = []  # {"id", "name"}: files uploaded with POST /assets first
 
 
 class ThreadPatch(BaseModel):
@@ -208,13 +247,15 @@ class SelectBody(BaseModel):
 
 
 class CutBody(BaseModel):
-    """Write the cut from approved takes, or change one clip (in, out, transition, audio)."""
+    """Put the approved takes in the cut, or change one clip (in, out, transition, audio, grade,
+    or another take of its shot). ``revision``: the one of the cut the caller changed."""
 
     path: str
     episode: str
     use_approved: bool = False
     clip: int | None = None
-    fields: dict[str, str | float | None] = {}
+    fields: dict[str, str | float | dict[str, Any] | None] = {}
+    revision: str | None = None
 
 
 class ExportBody(BaseModel):
@@ -468,11 +509,12 @@ def _no_journal(engine: Any, dry_run: bool) -> None:
 
 
 def _olf(fn: Callable[[], T]) -> T:
-    """Run an engine call; a project problem becomes HTTP 400 with the engine's message."""
+    """Run an engine call; a project problem becomes HTTP 400 (409: made on an old view of the
+    cut) with the engine's message."""
     try:
         return fn()
     except OlfError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
 @router.get("/shows")
@@ -483,6 +525,13 @@ def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, 
     ``title`` names it. A show in another folder still opens by its path. With ``project``:
     only that Studio project's shows.
     """
+    rows = _shows(request, project)
+    log.info("olf: %d shows in %s", len(rows), Path(request.app.state.engine.config.home))
+    return {"shows": rows}
+
+
+def _shows(request: Request, project: str) -> list[dict[str, str]]:
+    """The rows of ``GET /olf/shows``. A manifest is parsed again only when it changed."""
     engine = request.app.state.engine
     if project:
         projects.store(engine).get(project)  # 404 for an unknown project
@@ -492,10 +541,6 @@ def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, 
     found = (m for ext in reversed(EXTS) for m in home.glob(f"*/project{ext}") if m.is_file())
     manifests = {m.parent: m for m in found}
     for manifest in manifests.values():  # project.yaml wins over .yml and .json, as in load()
-        try:
-            title = (read(manifest) or {}).get("title")
-        except Exception:  # noqa: BLE001 - a broken manifest still lists, by its folder name
-            title = None
         if not inside(projects.show_key(manifest.parent)):
             continue
         changed = max(manifest.stat().st_mtime, manifest.parent.stat().st_mtime)
@@ -503,13 +548,24 @@ def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, 
             {
                 # Resolved, as /project reports it: a URL slug's key hashes it (COREPRODUC-698).
                 "path": str(manifest.parent.resolve()),
-                "title": str(title or manifest.parent.name),
+                "title": _show_title(manifest),
                 "updated_at": datetime.fromtimestamp(changed, UTC).isoformat(),
             }
         )
     rows.sort(key=lambda row: row["updated_at"], reverse=True)
-    log.info("olf: %d shows in %s", len(rows), Path(request.app.state.engine.config.home))
-    return {"shows": rows}
+    return rows
+
+
+def _show_title(manifest: Path) -> str:
+    """A show's title; its folder name when it has none, or when the manifest is broken."""
+    try:
+        title = (parsed(manifest) or {}).get("title")
+    except Exception:  # noqa: BLE001 - a broken manifest still lists
+        title = None
+    return str(title or manifest.parent.name)
+
+
+SAMPLE_MARK = "bible/props/fox-mask/fox-mask.yaml"  # a file that only the sample show has
 
 
 class SampleBody(BaseModel):
@@ -521,7 +577,9 @@ def open_sample(request: Request, body: SampleBody | None = None) -> dict[str, s
     """Copy the tidewatch sample show into ``$VINCI_HOME/shows`` (once) and return its folder.
 
     My work keeps ``shows/tidewatch``; a named project gets its own copy, ``tidewatch-<id8>``, so
-    the sample opened in one project never shows up as another project's (CodeRabbit on #682).
+    the sample opened in one project never shows up as another project's (CodeRabbit on #682). When
+    another show has that folder (a New show with the title Tidewatch), the sample gets
+    ``tidewatch-2``: it was not copied, and its link opened nothing (COREPRODUC-915).
     """
     engine = request.app.state.engine
     project_id = projects.stamp(engine, body.project_id if body else None)
@@ -532,11 +590,16 @@ def open_sample(request: Request, body: SampleBody | None = None) -> dict[str, s
         )
     named = project_id and project_id != projects.DEFAULT_ID
     folder = f"tidewatch-{project_id[:8]}" if named else "tidewatch"
-    dest = Path(engine.config.home) / "shows" / folder
-    if not (dest / "project.yaml").is_file():
+    ours = projects.member(engine, "show", project_id or projects.DEFAULT_ID)
+    for n in count(1):
+        dest = Path(engine.config.home) / "shows" / (folder if n == 1 else f"{folder}-{n}")
+        free = not (dest / "project.yaml").is_file()
+        if free or (ours(projects.show_key(dest)) and (dest / SAMPLE_MARK).is_file()):
+            break
+    if free:
         shutil.copytree(source, dest, dirs_exist_ok=True)
         log.info("olf: copied the sample show to %s", dest)
-    projects.store(engine).link("show", projects.show_key(dest), project_id)
+        projects.store(engine).link("show", projects.show_key(dest), project_id, fresh=True)
     return {"path": str(dest)}
 
 
@@ -744,11 +807,16 @@ def new_cue(body: CueBody, request: Request) -> dict[str, Any]:
 
 @router.get("/project")
 def project(path: str, request: Request) -> dict[str, Any]:
-    """The show; approved renders that finished first write their takes (COREPRODUC-804)."""
+    """The show; approved renders that finished first write their takes (COREPRODUC-804).
+
+    ``stamp`` says which files this is (``GET /olf/threads`` has the one of now).
+    """
+    now = stamp(path)  # before the load: a write during it shows as a change
     p = _project(path)
     if record_parked_runs(request.app.state.engine, p.root):
+        now = stamp(path)
         p = _project(path)
-    return _olf(lambda: summary(p))
+    return _olf(lambda: summary(p)) | {"stamp": now}
 
 
 @router.get("/shot")
@@ -856,6 +924,46 @@ def render_shot(body: RenderBody, request: Request) -> dict[str, Any]:
     return _olf(lambda: render(p, body.shot, engine=eng, **opts))
 
 
+@router.post("/retake")
+def retake_shot(body: RetakeBody, request: Request) -> dict[str, Any]:
+    """The price of a take that an agent proposed in a review thread, or its render at that price.
+
+    Only the director comes here: no MCP tool calls it, and the token of a thread's agent does not
+    open it. The film keeps its take until ``PATCH /olf/cut`` (``vinci_olf.retake.confirm``).
+    """
+    eng = request.app.state.engine
+    _no_journal(eng, body.dry_run)
+    p = _project(body.path)
+    log.info("olf: retake %s dry_run=%s in %s", body.message, body.dry_run, p.root)
+    opts = body.model_dump(exclude={"path", "thread", "message"})
+    return _olf(lambda: confirm_take(p, body.thread, body.message, engine=eng, **opts))
+
+
+@router.post("/recast")
+def recast(body: RecastBody, request: Request) -> dict[str, Any]:
+    """Every shot that a proposed bible entry changes, with its price, or their renders.
+
+    Only the director comes here, as in ``POST /olf/retake`` (``vinci_olf.recast.confirm``).
+    """
+    eng = request.app.state.engine
+    _no_journal(eng, body.dry_run)
+    p = _project(body.path)
+    log.info("olf: recast %s dry_run=%s in %s", body.message, body.dry_run, p.root)
+    opts = body.model_dump(exclude={"path", "thread", "message"})
+    return _olf(lambda: confirm_entry(p, body.thread, body.message, engine=eng, **opts))
+
+
+@router.post("/recast/use")
+def use_recast(body: UseRecastBody, request: Request) -> dict[str, Any]:
+    """Put the new takes in the film, or take them out again (``vinci_olf.recast.use``)."""
+    opts = body.model_dump(exclude={"path", "thread", "message"})
+    eng = request.app.state.engine
+    with _project_lock(body.path):  # it writes the cut too
+        p = _project(body.path)
+        log.info("olf: recast %s use undo=%s in %s", body.message, body.undo, p.root)
+        return _olf(lambda: use_entry(p, body.thread, body.message, engine=eng, **opts))
+
+
 @router.post("/batch")
 def batch_render(body: BatchBody, request: Request) -> dict[str, Any]:
     """Plan an episode batch with one price, then run it shot after shot (``render_batch``)."""
@@ -903,22 +1011,53 @@ def review_take(body: TakeBody) -> dict[str, Any]:
 
 
 @router.get("/threads")
-def review_threads(path: str, open_only: bool = Query(False, alias="open")) -> dict[str, Any]:
+def review_threads(
+    path: str, request: Request, open_only: bool = Query(False, alias="open")
+) -> dict[str, Any]:
     """The review threads of a show, the newest message first (``vinci_olf.threads``).
 
-    The review view asks every few seconds, so this reads only ``threads/`` and never the show.
+    The review view asks every few seconds, so this reads only ``threads/`` and never loads the
+    show. A proposal adds the files that say how it stands, each parsed only when it changed.
     ``turns`` says which thread has an agent at work (or one that failed): ``olf_agents``. A thread
-    with ``next`` has a predicted next note (``olf_predict``).
+    with ``next`` has a predicted next note (``olf_predict``). A ``stamp`` other than the one of the
+    loaded show (``GET /olf/project``) says that a take or a shot changed: an approval in another
+    window (COREPRODUC-874).
     """
-    rows = _olf(lambda: read_threads(path, open_only=open_only))
-    return {"threads": olf_predict.add(path, rows), "turns": olf_agents.turns(path)}
+    rows = _olf(lambda: read_threads(path, open_only=open_only, engine=request.app.state.engine))
+    turns = olf_agents.turns(path)
+    return {"threads": olf_predict.add(path, rows), "turns": turns, "stamp": stamp(path)}
+
+
+@router.get("/activity")
+def activity(request: Request, project: str = "", path: str = "") -> dict[str, Any]:
+    """The review threads of every show of ``GET /olf/shows``, short (``olf_activity.rows``).
+
+    ``path`` adds the open show when that list does not have it (a show in another folder). The
+    panel asks every few seconds: no show is loaded, and a file is read only when it changed.
+    """
+    shows = _shows(request, project)
+    if path and (key := projects.show_key(path)) not in {show["path"] for show in shows}:
+        manifest = next((m for ext in EXTS if (m := Path(key) / f"project{ext}").is_file()), None)
+        if manifest:  # else the open show was moved or deleted: the others still list
+            shows.append({"path": key, "title": _show_title(manifest)})
+    return olf_activity.rows(shows, request.app.state.engine)
 
 
 @router.post("/threads")
-def post_thread(body: ThreadPost) -> dict[str, Any]:
-    """Post the director's message. Each citation is checked against its take file only."""
+def post_thread(body: ThreadPost, request: Request) -> dict[str, Any]:
+    """Post the director's message. Each citation is checked against its take file only. Attached
+    files are copied from the daemon's assets into the show, so they move with it."""
     p = _project(body.path)
     cites = _olf(lambda: check_cites(p, body.cites, body.replaces))
+    cas = request.app.state.engine.cas
+
+    def upload(digest: str) -> BinaryIO | None:
+        if not cas.exists(digest):
+            return None
+        # A remote store has no ``open``.
+        return cas.open(digest) if hasattr(cas, "open") else io.BytesIO(cas.get(digest))
+
+    files = _olf(lambda: check_files(p, body.files, upload, body.replaces))
     fields = {
         "thread": body.thread,
         "text": body.text,
@@ -926,6 +1065,7 @@ def post_thread(body: ThreadPost) -> dict[str, Any]:
         "episode": body.episode,
         "key": body.id,
         "replaces": body.replaces,
+        "files": files,
     }
     return _olf(lambda: post_message(p, by={"role": "director", "name": ""}, cites=cites, **fields))
 
@@ -1307,21 +1447,41 @@ def get_cut(path: str, episode: str) -> dict[str, Any]:
     return _olf(lambda: cut_view(p, episode)) | {"c2pa": c2pa_available()}
 
 
+@router.get("/sounds")
+def get_sounds(path: str, episode: str = "", take: str = "") -> dict[str, Any]:
+    """The sounds of an episode's cut, or of one take, at their real times, and the subtitles of the
+    cut (``vinci_olf.sounds.sound_view``). Not a part of ``GET /cut``: the first call for a file
+    decodes it, so the viewer asks after the film is on screen."""
+    p = _project(path)
+    return _olf(lambda: sound_view(p, episode=episode, take=take))
+
+
 @router.patch("/cut")
 def patch_cut(body: CutBody) -> dict[str, Any]:
-    p = _project(body.path)
-    if body.use_approved:
-        _olf(lambda: use_approved(p, body.episode))
-    elif body.clip is not None:
-        _olf(lambda: set_clip(p, body.episode, body.clip, **body.fields))
+    """Change the cut and answer with the new one, plus ``notes`` for the director."""
+    with _project_lock(body.path):  # or two changes of one revision both pass, and one is lost
+        p = _project(body.path)
+        view = _olf(
+            lambda: change_cut(
+                p,
+                body.episode,
+                approved=body.use_approved,
+                clip=body.clip,
+                fields=body.fields,
+                seen=body.revision,
+            )
+        )
     log.info(
-        "olf: cut %s use_approved=%s clip=%s %s",
+        "olf: cut %s use_approved=%s clip=%s %s revision %s -> %s notes=%s",
         body.episode,
         body.use_approved,
         body.clip,
         body.fields,
+        body.revision,
+        view["revision"],
+        view["notes"],
     )
-    return _olf(lambda: cut_view(_project(body.path), body.episode))
+    return view
 
 
 @router.post("/export")
@@ -1418,9 +1578,18 @@ def import_show(request: Request, file: UploadFile, project_id: str = Form("")) 
 
 @router.get("/file")
 def project_file(path: str, rel: str) -> FileResponse:
-    """Serve a media file from inside the project folder (images, video, audio only)."""
-    p = _project(path)
+    """Serve a media file from inside the project folder (images, video, audio only).
+
+    It reads no other file of the show: a page asks for many pictures at once, and to parse the show
+    for each one kept all connections of the browser busy for seconds.
+    """
+    from vinci_olf.project import find
+
+    p = Project(Path(path).expanduser().resolve())
+    if find(p.root / "project") is None:
+        raise HTTPException(status_code=404, detail=f"{p.root}: this is not an OLF project")
     target = _olf(lambda: p.inside(p.root / rel))
     if target.suffix.lower() not in MEDIA or not target.is_file():
         raise HTTPException(status_code=404, detail="no such media file in this project")
-    return FileResponse(target)
+    # A show can come from somebody else: the browser takes the type from the name, not the bytes.
+    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})

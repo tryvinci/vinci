@@ -30,6 +30,7 @@ import {
   framingShort,
   levelLabel,
   shortHash,
+  mediaMissing,
   shownKeyframe,
   spendText,
   takeName,
@@ -212,6 +213,8 @@ export function ShotView({
   // An audio take plays over the shot's picture: the chosen video, else the keyframe it shows.
   const audioTake = take?.kind === "audio" ? take : null;
   const picture = audioTake ? pickedVideo || videos[0] || chosen || shownKeyframe(show, id) : take;
+  /** The URL of a take's file; "" for one that the engine reports missing, which is never asked for (COREPRODUC-882). */
+  const src = (row?: OlfTake) => (row?.file && !mediaMissing(show, row) ? fileUrl(show.path, row.file) : "");
   const comparing = compare && step === "keyframe" && strip.length > 1; // the Keyframe step's strip is its keyframes
   const approvedVideo = videos.some((row) => row.status === "approved"); // Next shot and Open Cut wait for one
   const layoutShown = !comparing && !picture?.file && Boolean(shot.storyboard); // the preview shows the 3D layout
@@ -578,7 +581,7 @@ export function ShotView({
                 {strip.map((row) => (
                   <figure key={row.id} className={`olf-compare-item${take?.id === row.id ? " on" : ""}${shot.select?.keyframe === takeName(row.id) ? " chosen" : ""}`}>
                     <button type="button" className="olf-compare-media" onClick={() => setCurrent(row.id)} aria-label={`Show ${takeName(row.id)}`}>
-                      {row.file ? <img src={fileUrl(show.path, row.file)} alt="" /> : null}
+                      {src(row) ? <img src={src(row)} alt="" /> : <span className="muted">No file for {takeName(row.id)}</span>}
                     </button>
                     <figcaption>
                       <code>{takeName(row.id)}</code>
@@ -593,17 +596,19 @@ export function ShotView({
               </div>
             ) : (
               <div className="olf-preview" data-testid="shot-preview">
-              {picture?.file && picture.kind === "video" ? (
+              {picture?.file && !src(picture) ? (
+                <span className="olf-preview-ph" data-testid="shot-missing">No file for {takeName(picture.id)}</span>
+              ) : picture?.file && picture.kind === "video" ? (
                 <video
                   key={picture.id}
                   ref={audioTake ? setPictureVideo : setMedia}
-                  src={fileUrl(show.path, picture.file)}
+                  src={src(picture)}
                   muted={Boolean(audioTake)}
                   loop
                   playsInline
                 />
               ) : picture?.file ? (
-                <img src={fileUrl(show.path, picture.file)} alt="" />
+                <img src={src(picture)} alt="" />
               ) : shot.storyboard ? (
                 // The 3D pin frame from the stage: the layout the next keyframe follows, not the flat pills.
                 <>
@@ -621,8 +626,8 @@ export function ShotView({
                   <span>{audioTake ? "Dialogue only: no picture yet." : step === "video" ? "No video yet: render it from the chosen keyframe." : "No keyframe yet. Draw one: it gives the shot its look."}</span>
                 </span>
               )}
-              {audioTake?.file ? (
-                <audio key={audioTake.id} ref={setMedia} src={fileUrl(show.path, audioTake.file)} data-testid="take-audio" />
+              {audioTake && src(audioTake) ? (
+                <audio key={audioTake.id} ref={setMedia} src={src(audioTake)} data-testid="take-audio" />
               ) : null}
               {media && (audioTake || picture?.kind === "video") ? <PlayBar media={media} /> : null}
               </div>
@@ -661,9 +666,9 @@ export function ShotView({
                       data-take={row.id}
                     >
                       <span className="olf-strip-media">
-                        {row.file && row.kind === "keyframe" ? <img src={fileUrl(show.path, row.file)} alt="" /> : null}
-                        {row.file && row.kind === "video" ? (
-                          <video src={fileUrl(show.path, row.file)} muted playsInline preload="metadata" />
+                        {src(row) && row.kind === "keyframe" ? <img src={src(row)} alt="" /> : null}
+                        {src(row) && row.kind === "video" ? (
+                          <video src={src(row)} muted playsInline preload="metadata" />
                         ) : null}
                         {row.kind === "audio" ? <span className="olf-strip-len">{row.duration || "audio"}</span> : null}
                         <code>{takeName(row.id)}</code>

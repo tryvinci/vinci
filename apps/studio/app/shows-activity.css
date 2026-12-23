@@ -1,0 +1,71 @@
+/* The Activity panel (shows-activity.tsx, COREPRODUC-864): a column at the right of the open screen and the
+   episode grid, over the page elsewhere, and the whole screen of a phone. */
+.olf-activity-wrap { position: relative; flex: 1; display: flex; min-width: 0; height: 100%; min-height: 0; }
+.olf-activity-wrap > .shows-page { min-width: 0; }
+.olf-activity { flex: none; width: 340px; height: 100%; min-height: 0; border-left: 1px solid var(--line); }
+.olf-activity[data-over] { position: absolute; z-index: 30; inset: 0 0 0 auto; background: var(--panel); box-shadow: -12px 0 32px rgb(0 0 0 / 0.25); }
+.olf-activity-in { display: flex; flex-direction: column; height: 100%; padding: 10px 0 0; }
+.olf-activity-in > header { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px 0 6px; }
+.olf-activity-in > .olf-input { flex: none; width: auto; margin: 8px 14px 6px; padding: 7px 12px; font-family: inherit; font-size: 13px; }
+.olf-activity-in > .olf-error { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 8px 14px; line-height: 1.45; }
+.olf-activity-in > .olf-error button { color: var(--ink); }
+.olf-activity-none { margin: 0; padding: 16px 14px; font-size: 13px; line-height: 1.5; }
+.olf-activity-late { padding: 8px 14px; border-top: 1px solid var(--line); }
+/* The scope reads as the panel's title. */
+.olf-activity-scopes { min-width: 0; }
+.olf-activity-scope { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 5px 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 14px; }
+.olf-activity-scope:hover, .olf-activity-scope[aria-expanded="true"] { background: var(--hover); }
+.olf-activity-scope b { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.olf-activity-scope::after { content: "›"; flex: none; color: var(--dim); font-size: 15px; line-height: 1; transform: rotate(90deg); }
+.olf-activity-scopes .float-menu { left: 0; right: auto; width: 280px; max-height: min(60vh, 460px); overflow-y: auto; }
+.olf-activity-scopes .float-menu button { overflow-wrap: anywhere; }
+.olf-activity-scopes [data-level="1"] { padding-left: 22px; }
+.olf-activity-scopes [data-level="2"] { padding-left: 36px; }
+/* One scroller; the settled notes wait at its end. */
+.olf-activity-list { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0 6px 10px; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.olf-activity-list > li { flex: none; }
+.olf-activity-list > [data-group="settled"]:last-child { margin-top: auto; }
+.olf-activity-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.olf-activity-head:hover { background: var(--hover); }
+.olf-activity-head .muted { flex: 1; font-size: 12px; font-weight: 500; }
+.olf-activity-row { position: relative; border-radius: 8px; }
+.olf-activity-row:is(:hover, :focus-within) { background: var(--hover); }
+.olf-activity-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; width: 100%; min-height: 50px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 12px; line-height: 17px; text-align: left; align-content: center; cursor: pointer; }
+.olf-activity-open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-activity-open b { color: var(--ink); font-size: 13.5px; font-weight: 500; line-height: 19px; }
+[data-state="settled"] .olf-activity-open b { color: var(--dim); }
+.olf-activity-open time { color: var(--mute); text-align: right; }
+.olf-activity-state { display: inline-flex; align-items: center; gap: 6px; }
+.olf-activity-state[data-why="failed"] { color: var(--danger); }
+.olf-activity-said { grid-column: 1 / -1; color: var(--mute); }
+/* The menu takes the place of the age, as the row tools of T3 Code. */
+.olf-activity-row > .olf-thread-more { position: absolute; top: 5px; right: 4px; opacity: 0; }
+.olf-activity-row > .olf-thread-more:is(:focus-within, :has([aria-expanded="true"])), .olf-activity-row:hover > .olf-thread-more { z-index: 1; opacity: 1; }
+.olf-activity-row:is(:hover, :has(> .olf-thread-more:focus-within)) time { visibility: hidden; }
+.olf-activity-row > .olf-thread-rename { width: 100%; margin: 8px 0; }
+.olf-activity-row:has(> .olf-thread-rename) > .olf-thread-more { display: none; }
+.olf-activity-btn { display: inline-flex; align-items: center; gap: 6px; }
+.olf-activity-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--teal-soft); color: var(--teal); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+@media (max-width: 960px) { .olf-activity:not(.olf-activity-cover) { width: 300px; } }
+/* The button takes room from the show's name in the top bar: the file name and the word go first, then the
+   show gets its own row, as shows.css does from 960 px. */
+@media (max-width: 1620px) { .top-actions:has(> .olf-activity-btn) .top-file { display: none; } }
+@media (max-width: 1340px) { .olf-activity-word { display: none; } }
+@media (min-width: 961px) and (max-width: 1240px) {
+  .top:has(.top-crumb):has(.olf-activity-btn) { height: auto; min-height: 52px; flex-wrap: wrap; gap: 6px 8px; padding: 6px 16px 8px; }
+  .top:has(.top-shows > .top-crumb):has(.olf-activity-btn) .top-lead { display: contents; }
+  .top:has(.top-shows > .top-crumb):has(.olf-activity-btn) .top-meta { margin-left: auto; }
+  .top:has(.olf-activity-btn) .top-shows:has(> .top-crumb) { order: 2; flex: 1 0 100%; max-width: 100%; padding: 6px 0 0; border-top: 1px solid var(--line); }
+}
+@media (min-width: 761px) and (max-width: 1340px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 8px; } }
+@media (min-width: 761px) and (max-width: 800px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 5px; } }
+@media (min-width: 761px) and (max-width: 1060px) { .top-actions:has(> .olf-activity-btn) .shows-health.ok { display: none; } }
+.olf-activity-cover { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); border: 0; background: var(--bg); color: var(--ink); outline: none; }
+.olf-activity-cover::backdrop { background: var(--bg); }
+@media (pointer: coarse) {
+  .olf-activity-in button, .olf-activity-btn { min-width: 44px; min-height: 44px; }
+  .olf-activity-in > .olf-input { min-height: 44px; font-size: 16px; } /* 16 px: iOS does not zoom in on the field */
+  .olf-activity-open { min-height: 58px; padding-right: 46px; }
+  .olf-activity-row > .olf-thread-more { top: 7px; right: 0; opacity: 1; }
+  .olf-activity-row:hover time { visibility: visible; }
+}

@@ -162,6 +162,8 @@ export type OlfShow = {
   renders?: { run_id: string; shot: string; kind: RenderKind }[];
   /** A host's sample (`sample:lamp-oil`): read-only, always the current version. Make a copy to change it. */
   read_only?: boolean;
+  /** Which files this is: `GET /olf/threads` gives another one after a take or a shot changed (COREPRODUC-874). */
+  stamp?: string;
 };
 /** A row of `GET /olf/shows`: the open screen lists the daemon's (or the host's) shows. */
 export type OlfShowRow = { path: string; title: string; updated_at?: string };
@@ -180,7 +182,7 @@ export type OlfModels = { choices: OlfChoice[]; auto: { model: string; amount: n
  */
 export type OlfOwnStep = { node?: string; model?: string; amount: number; currency: string };
 export type OlfPlan = {
-  plan?: { node: string; model: string; amount: number; currency?: string; capability?: string; extensions?: string[] }[];
+  plan?: { node: string; model: string; amount: number; currency?: string; capability?: string; extensions?: string[]; /** How many shots it is for. */ count?: number }[];
   choices?: OlfChoice[];
   total?: number;
   /** Live models with no flat price (per-token billing): they need a confirm, like a paid total. */
@@ -274,6 +276,8 @@ export type OlfShotDetail = {
   plans: { video: OlfPlan; keyframe: OlfPlan; audio?: OlfPlan };
 };
 export type ShotState = "error" | "empty" | "fresh" | "stale";
+/** The color of one clip: whole numbers from -100 to 100. A field that is not there is 0 (`vinci_olf.grade`). */
+export type OlfGrade = { warmth?: number; brightness?: number; contrast?: number; saturation?: number };
 /** One clip of the cut on the timeline (vinci_olf.cut.cut_view). */
 export type OlfClip = {
   index: number;
@@ -290,6 +294,10 @@ export type OlfClip = {
   audio: "own" | "separate";
   /** The shot's chosen dialogue take (`select.audio`), which plays when `audio` is `separate`. */
   dialogue_take: { take: string; file: string | null; length: number; status?: string; stale?: boolean | null } | null;
+  /** The color grade, or null. An older host sends neither this nor `matrix`. */
+  grade?: OlfGrade | null;
+  /** The grade as the export applies it, or null: 3 rows (red, green, blue) of red, green, blue, offset, on sRGB values from 0 to 1. */
+  matrix?: number[] | null;
   stale: boolean | null;
   missing: boolean;
   dialogue: { speaker?: string; line?: string; delivery?: string }[];
@@ -298,6 +306,10 @@ export type OlfCut = {
   episode: string;
   file: string;
   format: { resolution: string; fps: number };
+  /** Names this state of the clips: `PATCH /olf/cut` with an old one answers 409. */
+  revision?: string;
+  /** After a change: what the director may have to look at, in sentences. */
+  notes?: string[];
   clips: OlfClip[];
   duration: number;
   stale: number;
@@ -797,6 +809,11 @@ export function upcomingVideos(cut: OlfCut, seconds: number, count = 2): string[
 
 export const FADE = 0.5; // seconds a fade overlaps the clip before it (vinci_olf.cut.FADE)
 
+/** The first second in the cut that shows only this clip (after its fade in). */
+export function clipStart(clip: OlfClip): number {
+  return clip.start + (clip.transition === "fade" ? FADE : 0);
+}
+
 /**
  * The fade under the playhead: the clip before, the clip that fades in, each with its offset
  * in its take, and how far the fade is (`mix`, 0 to 1). `null` outside a fade.
@@ -826,7 +843,7 @@ export function fadeAt(
  *   room: The ruler's width in px; the mark before the end drops when its label would touch the end's.
  */
 export function timelineTicks(duration: number, room = Infinity): number[] {
-  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((size) => duration / size <= 8) || 600;
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300].find((size) => duration / size <= (room < Infinity ? Math.max(8, room / 160) : 8)) || 600; // a longer ruler has more labels
   const marks: number[] = [];
   for (let at = 0; at < duration - step * 0.4; at += step) marks.push(at);
   // On a narrow ruler (`room` px), the mark before the end drops only when its label would touch the end's.
@@ -871,8 +888,11 @@ export type ShowRoute =
   | { view: "shot"; shot: string }
   | { view: "bible"; entry: string }
   | { view: "issues" }
-  /** Director review (flag-gated): the episode grid (`at` ""), its full cut ("cut"), or one shot (its ID). */
-  | { view: "direct"; episode: string; at: string };
+  /**
+   * Director review (flag-gated): the episode grid (`at` ""), its full cut ("cut"), one shot (its ID), or a
+   * review thread on its own page ("thread": it is in no episode, so its address names none).
+   */
+  | { view: "direct"; episode: string; at: string; /** The review thread to open there (a link from Activity). */ thread?: string };
 
 /**
  * The 8 characters that pick a show out in a URL: a host's show id (`show:<id>`), else a hash of the
@@ -901,8 +921,9 @@ export function routePart(route: ShowRoute): string {
   if (route.view === "shot") return `shot/${route.shot}`;
   if (route.view === "bible") return `bible/${route.entry}`;
   if (route.view === "issues") return "issues";
+  if (route.view === "direct" && route.at === "thread") return `direct/thread/${route.thread}`;
   // A shot ID starts with its episode, so `direct/e01/s01/sh010` names the episode and the shot.
-  if (route.view === "direct") return route.at.includes("/") ? `direct/${route.at}` : ["direct", route.episode, route.at].filter(Boolean).join("/");
+  if (route.view === "direct") return ["direct", ...(route.at.includes("/") ? [route.at] : [route.episode, route.at]), route.thread].filter(Boolean).join("/");
   return `${route.view}/${route.episode}`;
 }
 
@@ -913,7 +934,11 @@ export function partRoute(part: string): ShowRoute | null {
   if (view === "issues") return { view: "issues" };
   // `direct` alone: the page picks the active or first episode.
   // A place the show may not have (`direct/e01/zzz`) stays in the route, so the page can say it is unknown.
-  if (view === "direct") return { view, episode: rest[0] || "", at: rest.length > 2 ? arg : rest[1] || "" };
+  if (view === "direct") {
+    const thread = /^th-[0-9a-f]{12}$/.test(rest[rest.length - 1] || "") ? rest.pop() : undefined; // `direct/e01/cut/th-3f9a1c2b7d10`
+    if (rest[0] === "thread") return { view, episode: "", at: thread ? "thread" : "", ...(thread ? { thread } : {}) }; // `direct/thread/th-3f9a1c2b7d10`
+    return { view, episode: rest[0] || "", at: rest.length > 2 ? rest.join("/") : rest[1] || "", ...(thread ? { thread } : {}) };
+  }
   if (!arg) return null;
   if (view === "storyboard" || view === "shots" || view === "cut") return { view, episode: arg };
   if (view === "shot") return { view: "shot", shot: arg };
@@ -1099,10 +1124,21 @@ export type OlfNote = {
   settled: boolean;
   created: string;
   marks: OlfMark[];
+  /** The note points at this sound, not at the picture; `n`: its citation's number, `cut`: where the director heard it. */
+  sound?: OlfSoundRef;
+  n?: number;
+  cut?: OlfDraftCite["cut"];
 };
 
+/**
+ * A cited sound (`vinci_olf.sounds.cited`, COREPRODUC-867): a spoken line, a line with no voice yet
+ * (`missing`), the own sound of a clip, music or an effect. `from` and `to`: the whole line, in seconds of
+ * the take's file. The client gives `kind` and `line`; the engine writes the rest.
+ */
+export type OlfSoundRef = { kind: "voice" | "missing" | "clip" | "music" | "sfx"; line?: number; speaker?: string; name?: string; words?: string; from?: number; to?: number };
+
 /** A citation of a message: a frame or range of a take, its number in the thread and at most one mark. */
-export type OlfCite = Pick<OlfNote, "shot" | "take" | "kind" | "time" | "end" | "until" | "duration" | "output"> & { n: number; size?: [number, number]; mark?: Omit<OlfMark, "n"> };
+export type OlfCite = Pick<OlfNote, "shot" | "take" | "kind" | "time" | "end" | "until" | "duration" | "output" | "sound" | "cut"> & { n: number; size?: [number, number]; mark?: Omit<OlfMark, "n"> };
 
 /** A review thread as `GET /olf/threads` gives it, the newest message first. Settled is the director's word for done. */
 export type OlfThread = {
@@ -1126,8 +1162,82 @@ export type OlfThread = {
 /**
  * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
  * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
+ * `interim`: other agents still worked for its writer, so it is not the last answer (COREPRODUC-902).
  */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[] };
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; files?: OlfFile[]; proposal?: OlfProposal };
+
+/**
+ * A color grade that an agent proposes for one clip of a cut (`vinci_olf.proposal`, COREPRODUC-906).
+ * `clip` names the clip as the agent saw it: its take, the take's file, and which play of the take it is
+ * (`nth` `of`). `state`, `at` (the clip's place and the cut's revision now; null when stale) and `current`
+ * (no newer proposal in the thread is for this clip) come from the cut on each read.
+ */
+export type OlfGradeProposal = ProposedClip & {
+  kind?: undefined;
+  grade: OlfGrade | null;
+  before: OlfGrade | null;
+  state: "open" | "in_film" | "stale";
+};
+
+/** What an agent proposes for one clip of a cut: the same fields for a color and for a new take. */
+type ProposedClip = {
+  episode: string;
+  clip: { index: number; take: string; output: string; nth: number; of: number; in: number; out: number };
+  revision: string;
+  at: { clip: number; revision: string } | null;
+  current: boolean;
+};
+
+/**
+ * A new take of the clip's shot that an agent proposes (`vinci_olf.retake`, COREPRODUC-910): the shot's
+ * directions that change, as its file has them (null: the shot says nothing there). `new_take` is the take
+ * that its render made. `why`: what the render waits for, or why it failed; `run`: the run to approve on
+ * the Cost page. `current`: no newer proposal in the thread is for this shot.
+ */
+export type OlfTakeProposal = ProposedClip & {
+  kind: "take";
+  changes: OlfDirections;
+  before: OlfDirections;
+  new_keyframe?: true;
+  state: "open" | "rendering" | "ready" | "in_film" | "failed" | "stale";
+  new_take: string | null;
+  why: string;
+  run?: string;
+};
+
+/**
+ * A changed bible entry that an agent proposes, with a new take of each shot that uses it (`vinci_olf.recast`,
+ * COREPRODUC-912): the new words by field, and the ones from before. `pictures`: the reference pictures that
+ * are drawn again. `shots`: what would render when it was proposed; `clips`: how often the film shows each one.
+ * `renders`: each shot that the director confirmed, with `old`, the take that it plays or played, and `clip`,
+ * the place of its first clip. `revisions`: the cut of each episode now, for Use in film.
+ */
+export type OlfEntryProposal = {
+  kind: "entry";
+  entry: string;
+  changes: Record<string, string | string[]>;
+  before: Record<string, string | string[]>;
+  pictures?: string[];
+  shots: string[];
+  state: OlfTakeProposal["state"];
+  current: boolean;
+  why: string;
+  run?: string;
+  clips: Record<string, number>;
+  renders: { shot: string; state: "waiting" | "rendering" | "ready" | "in_film" | "failed"; new_take: string | null; clips: number; clip: number | null; old: string | null; why: string; run?: string }[];
+  revisions: Record<string, string>;
+};
+
+/** Directions of a shot by field (`vinci_olf.proposal.FIELDS`). */
+export type OlfDirections = Record<string, string | number | string[] | number[] | null>;
+
+export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal;
+
+/**
+ * A file of a message (`vinci_olf.attachments`, COREPRODUC-865): `id` is `asset/<sha256>`. `file` is its
+ * place in the show, "" when the show lost it; a file of the draft has none yet (it is an upload).
+ */
+export type OlfFile = { id: string; name: string; type: string; size: number; file?: string };
 
 /** A citation in the composer, as `POST /olf/threads` checks it (`vinci_olf.threads.check_cite`). */
 export type OlfDraftCite = {
@@ -1143,6 +1253,8 @@ export type OlfDraftCite = {
   /** Where in the cut the director saw it (display only: the anchor is the take). */
   cut?: { episode: string; clip: number; time: number };
   mark?: { kind: "point"; x: number; y: number } | { kind: "box"; x: number; y: number; w: number; h: number };
+  /** The citation points at this sound of the take (then it has no mark). */
+  sound?: OlfSoundRef;
 };
 
 /** An agent CLI on this computer that can answer in a thread (`GET /olf/agents`); `ready` false: its npm adapter (`package`, `name@version`) is not installed yet. */
@@ -1224,7 +1336,40 @@ export function agentState(thread: OlfThread | undefined, turn: OlfTurn | undefi
   const own = thread?.messages.filter(ownWords).pop();
   const told = toldAbove(thread, above);
   if (told?.event && !(own && own.created > told.created)) return told.event;
-  return own ? "done" : "none";
+  return own && !own.interim ? "done" : "none"; // interim: it stopped before its last answer
+}
+
+/** What came before the newest words of an agent, folded in one row: `id` is its first message, `label` its time at work. */
+export type WorkFold = { id: string; hidden: ReadonlySet<string>; label: string };
+
+/**
+ * The work to fold in a thread (COREPRODUC-902), as T3 Code does ("Worked for 14s"): for each note, what
+ * its agent said while others worked for it, and their good ends, once it says something newer. A long
+ * message stays when the newest words are only a short sign-off (T3 Code's sizes): it is the answer.
+ * A proposed color stays too: its card is what the director decides on.
+ *
+ * Args:
+ *   rows: The messages in order, each correction in the place of its first version.
+ */
+export function workFolds(rows: readonly OlfMessage[]): WorkFold[] {
+  const parts: OlfMessage[][] = []; // a note, or a message from another thread, and all that follows it
+  for (const row of rows) {
+    if (parts.length && (ownWords(row) || row.event)) parts[parts.length - 1].push(row);
+    else parts.push([row]);
+  }
+  return parts.flatMap((part) => {
+    const end = part.map(ownWords).lastIndexOf(true);
+    const last = part[end]?.text.length;
+    const stays = (row: OlfMessage) => last <= 260 && row.text.length >= Math.max(180, 1.5 * last);
+    const hidden = part.slice(0, Math.max(end, 0)).filter((row) => (row.interim ? !row.proposal && !stays(row) : row.event === "done"));
+    if (!hidden.some((row) => row.interim)) return [];
+    // The time at work, without the wait from an agent's words to the result that wakes it.
+    const time = (row: OlfMessage) => Date.parse(row.created) / 1000;
+    const gaps = part.slice(1, end + 1).map((row, i) => (row.event && ownWords(part[i]) ? 0 : time(row) - time(part[i])));
+    const secs = Math.max(1, Math.round(gaps.reduce((sum, gap) => sum + gap, 0)) || 0);
+    const label = `Worked for ${secs < 60 ? "" : `${Math.floor(secs / 60)}m `}${secs % 60}s`;
+    return [{ id: hidden[0].id, hidden: new Set(hidden.map((row) => row.id)), label }];
+  });
 }
 
 /** "1 agent", "2 agents". */
@@ -1396,16 +1541,16 @@ export function threadNotes(threads: readonly OlfThread[]): OlfNote[] {
       .flatMap((message) => {
         const pictures = new Map<string, OlfCite[]>();
         for (const cite of message.cites) {
-          const key = `${cite.take} ${cite.time} ${cite.end}`; // one picture: the same frame or range
+          const key = `${cite.take} ${cite.time} ${cite.end} ${cite.sound ? cite.n : ""}`; // one picture: the same frame or range
           pictures.set(key, [...(pictures.get(key) || []), cite]);
         }
         return [...pictures.values()].map((cites, i): OlfNote => {
-          const { shot, take, kind, time, end, until, duration, output, size } = cites[0];
+          const { shot, take, kind, time, end, until, duration, output, size, sound, cut, n } = cites[0];
           const by = message.by.name || (message.by.role === "director" ? "Director" : "Agent");
           const marks = cites.flatMap((cite) => (cite.mark ? [{ ...cite.mark, n: cite.n } as OlfMark] : []));
           const id = i ? `${message.id}-${i}` : message.id;
           const settled = Boolean(thread.settled_at);
-          return { id, thread: thread.id, message: message.id, by, text: message.text, shot, take, kind, time, end, until, duration, output, size: size || [16, 9], hidden: message.hidden, settled, created: message.created, marks };
+          return { id, thread: thread.id, message: message.id, by, text: message.text, shot, take, kind, time, end, until, duration, output, size: size || [16, 9], hidden: message.hidden, settled, created: message.created, marks, ...(sound ? { sound, n, cut } : {}) };
         });
       }),
   );
@@ -1424,9 +1569,9 @@ export function noteLive(show: OlfShow, note: OlfNote): boolean {
  */
 export const NUDGE = 1e-5;
 
-/** True when a note is on the picture at `offset` seconds in `take`. A keyframe has one picture. */
-export function noteCovers(note: Pick<OlfNote, "take" | "kind" | "time" | "until">, take: string, offset: number): boolean {
-  if (note.take !== take) return false;
+/** True when a note is on the picture at `offset` seconds in `take`. A keyframe has one picture, and a cited sound has none. */
+export function noteCovers(note: Pick<OlfNote, "take" | "kind" | "time" | "until" | "sound">, take: string, offset: number): boolean {
+  if (note.take !== take || note.sound) return false;
   if (note.kind === "keyframe") return true;
   return offset + NUDGE >= note.time && offset + NUDGE < note.until;
 }

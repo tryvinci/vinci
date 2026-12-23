@@ -16,11 +16,13 @@ from typing import Any
 from vinci_olf import provenance
 from vinci_olf.cut import FADE, cut_view
 from vinci_olf.otio import timeline
-from vinci_olf.project import OlfError, Project
+from vinci_olf.project import OlfError, Project, swapped
+from vinci_olf.sounds import line_times
 
 log = logging.getLogger(__name__)
 # 9:16 is a center crop of the episode frame (vinci_media.reframe_9x16), at 1080 x 1920 for X.
 ASPECTS: dict[str, tuple[int, int] | None] = {"16:9": None, "9:16": (1080, 1920)}
+LEAD, SHORTEST = 0.1, 1.0  # a subtitle: seconds before its voice, and the least time on screen
 NO_DERIVATIVES = re.compile(r"\bnd\b|no[-_ ]?deriv", re.IGNORECASE)
 
 
@@ -57,11 +59,26 @@ def check_licenses(p: Project, view: dict[str, Any]) -> list[str]:
 
 
 def cues(
-    view: dict[str, Any], names: dict[str, str] | None = None
+    view: dict[str, Any],
+    names: dict[str, str] | None = None,
+    times: dict[int, list[tuple[float, float]]] | None = None,
 ) -> list[tuple[float, float, str]]:
-    """Subtitles from shot dialogue: each line of a clip gets an equal share of the clip's time,
-    in order (SPEC.md, Subtitles). With ``names`` (speaker ID -> name), each line starts with its
-    speaker's name, as a no-sound export needs: no voice says who speaks."""
+    """Subtitles from shot dialogue (SPEC.md, Subtitles).
+
+    Bug fixed (COREPRODUC-868, first occurrence 2026-12-17, found in the Lamp Oil sample, 0 user
+    reports): each line had an equal share of its clip also when the voice take had other times, so
+    in shot 10 a subtitle came 1.3 s after its voice.
+
+    Args:
+        view: The cut (``cut_view``).
+        names: Speaker ID -> name: each line then starts with its speaker's name, as an export with
+            no sound needs, because no voice says who speaks.
+        times: Clip index -> the seconds in the cut where each line of the clip is heard
+            (``sounds.line_times``). Its subtitle starts ``LEAD`` before the voice and stays until
+            the voice stops, at least ``SHORTEST``, but never into the next line or past the clip.
+            A line whose voice starts after the clip ends has no subtitle. A clip that is not there
+            gives each of its lines an equal share of its time.
+    """
     out: list[tuple[float, float, str]] = []
     for clip in view["clips"]:
         lines = [
@@ -71,11 +88,19 @@ def cues(
             for line in clip["dialogue"]
             if line.get("line")
         ]
+        start, end = clip["start"], clip["start"] + clip["length"]
+        heard = (times or {}).get(clip["index"]) or []
+        if lines and len(heard) == len(lines):
+            before = [start, *(b for _, b in heard)]  # the lead never covers the voice before it
+            starts = [max(a - LEAD, was) for (a, _), was in zip(heard, before, strict=False)]
+            starts.append(end)
+            for n, text in enumerate(lines):
+                stop = min(max(heard[n][1], starts[n] + SHORTEST), starts[n + 1], end)
+                if stop > starts[n]:
+                    out.append((starts[n], stop, text))
+            continue
         step = clip["length"] / len(lines) if lines else 0.0
-        out += [
-            (clip["start"] + i * step, clip["start"] + (i + 1) * step, text)
-            for i, text in enumerate(lines)
-        ]
+        out += [(start + i * step, start + (i + 1) * step, text) for i, text in enumerate(lines)]
     return out
 
 
@@ -108,9 +133,10 @@ def export(
 
     Each clip is trimmed and brought to the project format (``defaults.resolution`` and
     ``defaults.fps``), with its sound: the take's own, or (``audio: separate``) the shot's
-    chosen dialogue take from the start of the clip. The clips are joined (a cut, or a fade),
-    and each aspect gets its file with the subtitles burned in. The subtitles are also written
-    as ``<episode>.srt``. Music and SFX from the audio list are mixed in (COREPRODUC-551).
+    chosen dialogue take from the start of the clip, and with its color grade. The clips are
+    joined (a cut, or a fade), and each aspect gets its file with the subtitles burned in. The
+    subtitles are also written as ``<episode>.srt``. Music and SFX from the audio list are mixed
+    in (COREPRODUC-551).
 
     Args:
         p: The loaded project.
@@ -122,7 +148,8 @@ def export(
             cut's own sound), and the music and the SFX of the audio list (COREPRODUC-544).
         home: The Vinci home that keeps the local C2PA signer. Default: ``$VINCI_HOME``.
         sound: False: the files have no audio stream (no take sound, dialogue, music or SFX);
-            the lines are only subtitles. Stems need sound, so ``otio`` then writes none.
+            the lines are only subtitles, each with an equal share of its clip. Stems need sound,
+            so ``otio`` then writes none.
 
     Returns:
         ``{"files": [project-relative paths], "duration": s, "clips": n, "subtitles": n}``.
@@ -178,7 +205,9 @@ def export(
     out.mkdir(parents=True, exist_ok=True)
     # With no sound, a subtitle names its speaker (the first name), as the mock render does.
     first = {k: str(d.data.get("name") or k).split()[0] for k, d in p.of_kind("character").items()}
-    cue_list = cues(view, None if sound else first) if subtitles else []
+    cue_list: list[tuple[float, float, str]] = []
+    if subtitles:  # they follow the voice, when a voice is heard and its times are known
+        cue_list = cues(view, None, line_times(p, view)) if sound else cues(view, first)
     files: list[str] = []
     with tempfile.TemporaryDirectory(prefix="olf-export-") as raw:
         tmp = Path(raw)
@@ -196,6 +225,7 @@ def export(
                 audio=p.inside(p.root / clip["dialogue_take"]["file"])
                 if sound and clip["audio"] == "separate"
                 else None,
+                matrix=clip["matrix"],
             )
             for i, clip in enumerate(view["clips"])
         ]
@@ -203,8 +233,10 @@ def export(
             parts, [clip["transition"] for clip in view["clips"]], tmp / "cut.mp4", fade=FADE
         )
         if otio and sound:  # stems for an editor: the cut's own sound, then each kind of cue alone
-            stems = out / "stems"
-            files.append(p.rel(extract_audio(joined, stems / f"{episode_id}-dialogue.wav")))
+            stem = out / "stems" / f"{episode_id}-dialogue.wav"
+            with swapped(stem) as draft:
+                extract_audio(joined, draft)
+            files.append(p.rel(stem))
             for kind in ("music", "sfx"):
                 rows = [
                     r | {"file": p.inside(p.root / r["file"])}
@@ -212,7 +244,9 @@ def export(
                     if r["kind"] == kind
                 ]
                 if rows:
-                    stem = stem_cues(rows, view["duration"], stems / f"{episode_id}-{kind}.wav")
+                    stem = out / "stems" / f"{episode_id}-{kind}.wav"
+                    with swapped(stem) as draft:
+                        stem_cues(rows, view["duration"], draft)
                     files.append(p.rel(stem))
         if sound and view["audio"]:  # music and SFX over the cut, ducked under the dialogue
             joined = mix_cues(
@@ -231,9 +265,10 @@ def export(
                 else reframe_9x16(joined, tmp / "vertical.mp4", *size)
             )
             target = out / f"{episode_id}-{aspect.replace(':', 'x')}.mp4"
-            burn_cues(frame, target, cue_list, width=size[0], height=size[1], sound=sound)
-            if c2pa:  # last: the manifest hashes the finished file
-                provenance.sign(target, provenance.manifest(p, view, target.name), home)
+            with swapped(target) as draft:
+                burn_cues(frame, draft, cue_list, width=size[0], height=size[1], sound=sound)
+                if c2pa:  # last: the manifest hashes the finished file
+                    provenance.sign(draft, provenance.manifest(p, view, target.name), home)
             files.append(p.rel(target))
     if otio:  # take files are project-relative; the export folder is exports/<episode>/
         doc = timeline(view, rate=fps, base="../..")

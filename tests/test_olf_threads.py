@@ -659,7 +659,7 @@ def test_a_file_that_does_not_say_its_length(
 
 def test_limits(client: TestClient, call: Call, path: str, monkeypatch: pytest.MonkeyPatch) -> None:
     assert "at most 4000" in director(client, path, text="x" * 4001)["error"]
-    assert "needs text or a citation" in director(client, path, text=" \n ")["error"]
+    assert "needs text, a citation or a file" in director(client, path, text=" \n ")["error"]
     cite = {"take": f"{SHOT}/v1", "time": 0.5}
     assert "at most 20" in director(client, path, text="x", cites=[cite] * 21)["error"]
     assert "each part" in director(client, path, parts=[{"cite": 2}], cites=[cite])["error"]

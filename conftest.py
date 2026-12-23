@@ -13,6 +13,8 @@ def _no_agent_clis(
     """
     none = tmp_path_factory.getbasetemp() / "no-agent-clis"
     monkeypatch.setenv("VINCI_AGENT_CLI_PATH", str(none))
+    # No test writes in the person's own ~/.vinci (the sound cache did).
+    monkeypatch.setenv("VINCI_HOME", str(tmp_path_factory.getbasetemp() / "home"))
     # No test reads a provider's live model list over the network (COREPRODUC-827); a test of
     # live rows sets it to 1 and fakes the list.
     monkeypatch.setenv("VINCI_LIVE_MODELS", "0")

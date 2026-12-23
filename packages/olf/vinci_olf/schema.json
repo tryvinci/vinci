@@ -26,6 +26,7 @@
         { "type": "object", "additionalProperties": { "$ref": "#/$defs/refTree" } }
       ]
     },
+    "gradeValue": { "type": "integer", "minimum": -100, "maximum": 100 },
     "duration": {
       "description": "Seconds (4s, 0.2s, 4) or seconds+frames (3+12: a frame is 1/24 s, frames 0 to 23).",
       "anyOf": [
@@ -522,7 +523,18 @@
               "in": { "$ref": "#/$defs/duration" },
               "out": { "$ref": "#/$defs/duration" },
               "transition": { "enum": ["cut", "fade"] },
-              "audio": { "description": "Which sound plays: the take's own (default) or the shot's select.audio dialogue take.", "enum": ["own", "separate"] }
+              "audio": { "description": "Which sound plays: the take's own (default) or the shot's select.audio dialogue take.", "enum": ["own", "separate"] },
+              "grade": {
+                "description": "The color of this clip only: whole numbers from -100 to 100, 0 is no change.",
+                "type": "object",
+                "properties": {
+                  "warmth": { "$ref": "#/$defs/gradeValue" },
+                  "brightness": { "$ref": "#/$defs/gradeValue" },
+                  "contrast": { "$ref": "#/$defs/gradeValue" },
+                  "saturation": { "$ref": "#/$defs/gradeValue" }
+                },
+                "additionalProperties": false
+              }
             },
             "additionalProperties": false
           }

@@ -14,6 +14,7 @@ import math
 import mimetypes
 import os
 import re
+import subprocess
 import tempfile
 import threading
 from datetime import UTC, datetime
@@ -580,6 +581,7 @@ def render(
     max_total: float | None = None,
     dry_run: bool = False,
     engine: Any = None,
+    retake: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Plan a shot render, show its price, and (unless ``dry_run``) run it and write the takes.
 
@@ -605,6 +607,9 @@ def render(
             that changed after the confirm cannot spend more than was approved.
         dry_run: Return the plan and price only. Nothing is staged, run or written.
         engine: A ``vinci_runtime.engine.Engine``. Default: the one for ``$VINCI_HOME``.
+        retake: The proposal that this render is for (``vinci_olf.retake.confirm``,
+            ``vinci_olf.recast.confirm``): its ``operation`` names the run, and the record of the
+            take writes its ``changes``.
 
     Returns:
         ``{"plan": [{"node", "model", "amount", "extensions"}], "total": USD, "unpriced",
@@ -662,16 +667,20 @@ def render(
         }
         nodes.append(node | {"params": params})
     shape = {"id": f"olf:{shot_id}", "version": "0.1.0", "edges": job["edges"]}
+    asked = {
+        "workflow": WorkflowSpec.model_validate(
+            shape | {"preference": job["preference"], "nodes": nodes}
+        ),
+        "preference": job["preference"],
+        "max_cost": job["max_cost"],
+    }
     try:
-        run = engine.start_run(
-            None,
-            {},
-            workflow=WorkflowSpec.model_validate(
-                shape | {"preference": job["preference"], "nodes": nodes}
-            ),
-            preference=job["preference"],
-            max_cost=job["max_cost"],
-        )
+        if retake is None:
+            run = engine.start_run(None, {}, **asked)
+        else:  # the run has the job before it starts, so a restart after it still records the take
+            job["retake"] = retake
+            olf = {"path": str(p.root.resolve()), "job": job}
+            run = _start(engine, retake["operation"], olf, **asked)
     except Exception as exc:  # a removed ElevenLabs voice: name the character (COREPRODUC-797)
         if why := voice_refused(job, str(exc)):
             raise OlfError(why) from exc
@@ -685,8 +694,20 @@ def render(
             raise OlfError(why)
         raise OlfError(f"run {run.get('id')} is {run.get('state')}: {reason}")
     log.info("render %s: run %s completed", shot_id, run.get("id"))
+    if retake is not None:  # once, also when a show load records it first
+        record_parked(engine, str(run["id"]))
+        result["takes"] = engine.store.get_run(str(run["id"]))["olf"].get("takes") or []
+        return result
     result["takes"] = record_render(p, job | {"run": run["id"]}, *_collect(engine, run, nodes))
     return result
+
+
+def _start(engine: Any, operation: str, olf: dict[str, Any], **asked: Any) -> dict[str, Any]:
+    """Run a workflow once for an operation ID. The run holds ``olf`` before a model is asked."""
+    run = engine.accept_run(None, {}, operation_id=operation, **asked)
+    engine.store.put_run(str(run["id"]), run | {"olf": olf}, run["state"])
+    started: dict[str, Any] = engine.dispatch_run(str(run["id"]))
+    return started
 
 
 def _collect(
@@ -709,6 +730,9 @@ def _collect(
             if receipt is not None
             else {}
         )
+    ours = ((run.get("olf") or {}).get("job") or {}).get("retake") or {}
+    for row in (ours.get("pictures") or {}).values():  # of a changed bible entry (recast.py)
+        outputs[row["new"]] = engine.cas.get(row["new"])
     return outputs, receipts
 
 
@@ -717,7 +741,8 @@ _RECORDING = threading.RLock()
 
 
 def record_parked(engine: Any, run_id: str) -> list[str]:
-    """Write the takes of a Shows render that waited for approval, once (COREPRODUC-804).
+    """Write the takes of a Shows render that waited for approval, or of a proposed take, once
+    (COREPRODUC-804, 910).
 
     ``render`` keeps the job on a run that stops at ``awaiting_approval`` (``run["olf"]``:
     ``path``, ``job``). When that run completes after Approve, this writes its takes with
@@ -1129,7 +1154,12 @@ def plan_render(
         "view": view,
         "refs": refs,
         # Reference files this plan hashed: the record locks them if they are still the same.
-        "ref_files": {a: p.rel(p.files[a[6:]]) for a in refs if a[6:] in p.files},
+        "ref_files": {
+            a: p.rel(p.files[a[6:]])
+            for a in refs
+            # Not a picture that waits in the runtime's store: recast.write_entry locks that one.
+            if a[6:] in p.files and p.files[a[6:]].is_relative_to(p.root)
+        },
         "ids": ids,
     }
     return result, job
@@ -1144,10 +1174,12 @@ def run_one(
     max_total: float | None = None,
     dry_run: bool = False,
     engine: Any = None,
+    own: tuple[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Plan one model call, check its price, then (unless ``dry_run``) run it, as a render does.
 
     Text steps (``t2t``) and music and SFX cues use it; a shot render has its own workflow.
+    ``own``: the operation ID of the run and what it holds as ``olf`` (``_start``).
 
     Returns:
         ``{"plan": [{"node", "model", "amount", "capability"}], "total", "unpriced", "output",
@@ -1197,12 +1229,9 @@ def run_one(
         extra = f" ({spec.id} has no flat price)" if unpriced else ""
         raise OlfError(f"this costs ${amount:.2f}{extra}. Run again with --yes to spend it")
     node["model_id"] = spec.id  # run the model that was priced
-    run = engine.start_run(
-        None,
-        {},
-        workflow=WorkflowSpec.model_validate(shape | {"nodes": [node]}),
-        preference=shape["preference"],
-    )
+    asked: dict[str, Any] = {"workflow": WorkflowSpec.model_validate(shape | {"nodes": [node]})}
+    asked["preference"] = shape["preference"]
+    run = _start(engine, *own, **asked) if own else engine.start_run(None, {}, **asked)
     if run.get("state") != "completed":
         reason = run.get("awaiting_reason") or run.get("error") or "unknown"
         raise OlfError(f"run {run.get('id')} is {run.get('state')}: {reason}")
@@ -1468,7 +1497,11 @@ def _record_takes(
     groups = [("audio", nodes)] if speech else kinds
     for kind, group in groups:
         take_id = str(group[0]["params"]["olf_take"])  # each node names its take
-        blob = _speech([outputs[n["id"]] for n in group]) if speech else outputs[group[0]["id"]]
+        spans: list[list[float]] = []
+        if speech:
+            blob, spans = _speech([outputs[n["id"]] for n in group])
+        else:
+            blob = outputs[group[0]["id"]]
         digest = hashlib.sha256(blob).hexdigest()  # the CAS digest too: CAS keys are SHA-256
         mime = sniff_media_mime(blob) or "application/octet-stream"
         rel = Path("takes", f"{take_id}.{EXT.get(mime, 'bin')}")
@@ -1483,6 +1516,10 @@ def _record_takes(
         }
         if job.get("run"):  # the run that wrote it: its retry may write it again (_own_ids)
             take["extensions"] = {"x-vinci": {"run": str(job["run"])}}
+            if job.get("retake"):  # the message that proposed it (proposal.add_state)
+                take["extensions"]["x-vinci"]["proposal"] = job["retake"]["proposal"]
+        if len(spans) > 1:  # where each line is in the file (vinci_olf.sounds); in no hash
+            take.setdefault("extensions", {}).setdefault("x-vinci", {})["lines"] = spans
         inputs: dict[str, Any] = {"references": refs} if kind == "keyframe" and refs else {}
         frames: dict[str, str] = {}
         moved = group[0].get("type") == "media"  # an engine move, exact to the frame
@@ -1534,18 +1571,41 @@ def _record_takes(
         log.info("wrote take %s (%s, model %s)", take_id, rel, take["provenance"]["model"])
         written.append(take_id)
     p.add_to_lock(lock)
+    if ours := job.get("retake"):
+        from vinci_olf import recast, retake
+
+        if "entry" in ours:
+            recast.write_entry(p, ours, outputs)
+        else:
+            retake.write_changes(p, job["shot"], ours["changes"], ours["before"])
     return written
 
 
-def _speech(blobs: list[bytes]) -> bytes:
-    """Join the audio of each dialogue line, in order, into one WAV (``LINE_GAP`` s between)."""
+def _speech(blobs: list[bytes]) -> tuple[bytes, list[list[float]]]:
+    """Join the audio of each dialogue line, in order, into one WAV (``LINE_GAP`` s between).
+
+    Returns:
+        The WAV, and the start and the end of each line's file in it, in seconds.
+    """
     from vinci_media import join_audio
+
+    from vinci_olf.sounds import RATE, samples
 
     with tempfile.TemporaryDirectory(prefix="olf-audio-") as raw:
         parts = [Path(raw, f"line{i}") for i in range(len(blobs))]
         for part, blob in zip(parts, blobs, strict=True):
             part.write_bytes(blob)
-        return join_audio(parts, Path(raw, "dialogue.wav"), gap=LINE_GAP).read_bytes()
+        joined = join_audio(parts, Path(raw, "dialogue.wav"), gap=LINE_GAP).read_bytes()
+        spans, at = list[list[float]](), 0.0
+        try:
+            for part in parts if len(parts) > 1 else ():  # an MP3's own length is not exact
+                end = at + len(samples(part)) / RATE
+                spans.append([round(at, 3), round(end, 3)])
+                at = end + LINE_GAP
+        except (OSError, subprocess.SubprocessError) as exc:  # never lose a take that was paid
+            log.warning("no line times for this dialogue take: %s", exc)
+            spans = []
+        return joined, spans
 
 
 def _lock_entry(

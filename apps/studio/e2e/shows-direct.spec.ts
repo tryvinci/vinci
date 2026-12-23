@@ -66,6 +66,7 @@ async function boot(page: Page, flag = true): Promise<{ errors: string[]; tidewa
   await page.addInitScript((on) => {
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-guide-v1", "done");
+    localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
     if (on) localStorage.setItem("vinci-shows-direct-v1", "1");
     else localStorage.removeItem("vinci-shows-direct-v1");
   }, flag);
@@ -147,10 +148,13 @@ async function strayHover(page: Page): Promise<number> {
 
 /**
  * A touch drag along the video track, from a clip: the playhead follows every move (review round 3 of
- * #894: the clip's own touch capture ended the scrub after the first move). Returns the playheads.
+ * #894: the clip's own touch capture ended the scrub after the first move). In the director view the
+ * timeline is longer than the screen, so there the ruler scrubs (`ruler`). Returns the playheads.
  */
-async function touchScrub(page: Page): Promise<number[]> {
-  const lane = (await page.locator(".olf-lane-video").boundingBox())!;
+async function touchScrub(page: Page, ruler = false): Promise<number[]> {
+  const box = (await page.getByTestId("cut-timeline").boundingBox())!;
+  const lane = (await page.locator(ruler ? ".olf-ruler" : ".olf-lane-video").boundingBox())!;
+  lane.width = Math.min(lane.width, box.x + box.width - lane.x); // the part on screen
   const cdp = await page.context().newCDPSession(page);
   const y = lane.y + lane.height / 2;
   const seen: number[] = [];
@@ -306,6 +310,38 @@ const caretOf = (text: Locator) => text.evaluate((el: HTMLTextAreaElement) => [e
 const caretAt = (text: Locator, at: number, end = at) => text.evaluate((el: HTMLTextAreaElement, [a, b]) => (el.focus(), el.setSelectionRange(a, b)), [at, end]);
 /** The draft of a page as the session keeps it. */
 const draftOf = (page: Page, dir: string, place: string) => page.evaluate((key) => JSON.parse(sessionStorage.getItem(key) || "{}"), `vinci-shows-draft:${dir}:${place}`);
+/** Wait until no transition runs, for a screenshot. */
+const still = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity).map((one) => one.finished.catch(() => null))).then(() => undefined));
+
+/** A file for a note, as Playwright and `give` take it. */
+type Attached = { name: string; mimeType: string; buffer: Buffer };
+/** A picture of the sample, and a second of silence: files for a note. */
+const PICTURE = (dir: string, name = "coat reference.png"): Attached => ({ name, mimeType: "image/png", buffer: readFileSync(path.join(dir, "bible/characters/mira/sheet.png")) });
+const SOUND: Attached = (() => {
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + 16000, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  for (const [value, at] of [[1, 20], [1, 22], [2, 32], [16, 34]]) head.writeUInt16LE(value, at);
+  head.writeUInt32LE(8000, 24);
+  head.writeUInt32LE(16000, 28);
+  head.write("data", 36);
+  head.writeUInt32LE(16000, 40);
+  return { name: "rain.wav", mimeType: "audio/wav", buffer: Buffer.concat([head, Buffer.alloc(16000)]) };
+})();
+/** Paste or drop files on an element, as the browser does (`text`: what the clipboard also has). True: the page took them. */
+const give = (target: Locator, kind: "paste" | "drop" | "dragover", files: Attached[], text = "") =>
+  target.evaluate(
+    (el, { kind, files, text }) => {
+      const data = new DataTransfer();
+      for (const file of files) data.items.add(new File([Uint8Array.from(atob(file.base64), (c) => c.charCodeAt(0))], file.name, { type: file.mimeType }));
+      if (text) data.setData("text/plain", text);
+      const init = { bubbles: true, cancelable: true };
+      return !el.dispatchEvent(kind === "paste" ? new ClipboardEvent(kind, { ...init, clipboardData: data }) : new DragEvent(kind, { ...init, dataTransfer: data }));
+    },
+    { kind, text, files: files.map(({ name, mimeType, buffer }) => ({ name, mimeType, base64: buffer.toString("base64") })) },
+  );
 
 test.describe("Shows director view (COREPRODUC-850)", () => {
   test("flag off: a direct link opens the episode's Storyboard", async ({ page }) => {
@@ -445,7 +481,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const clips = page.getByTestId("cut-clip");
     await expect(clips).toHaveCount(10);
     expect(await clips.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-shot")))).toEqual(CUT);
-    await expect(page.getByTestId("cut-dialogue")).toHaveCount(4); // four clips play separate dialogue
+    await expect(page.locator('[data-testid="sound"][data-kind="voice"]')).toHaveCount(5); // the lines of four clips (shows-sounds.spec.ts)
     await expect(page.getByTestId("cut-time")).toHaveText("0:00.0 / 0:45.0");
     await expect(page.getByTestId("player-picture")).toBeFocused();
     await page.keyboard.press(" ");
@@ -459,8 +495,10 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("cut-time")).toHaveText("0:02.0 / 0:45.0");
     await page.keyboard.press("End");
     await expect(page.getByTestId("cut-time")).toHaveText("0:45.0 / 0:45.0");
-    // A click on a clip goes to its start: the 8th occurrence (Scene 3's first shot) starts at 23 s.
+    // A press on a clip goes to that moment, a key press to its start: the 8th occurrence (Scene 3's first shot) starts at 23 s.
     await clips.nth(7).click();
+    await expect(page.getByTestId("cut-time")).toHaveText("0:26.0 / 0:45.0");
+    await clips.nth(7).press("Enter");
     await expect(page.getByTestId("cut-time")).toHaveText("0:23.0 / 0:45.0");
     await expect(clips.nth(7)).toHaveClass(/\bon\b/);
     // A drag on the ruler scrubs: the playhead follows the pointer (to 10 % of the cut, then to 30 %).
@@ -474,7 +512,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("player-picture")).toBeFocused(); // the keys go on working after a scrub
     expect(await strayHover(page)).toBeLessThan(0.05);
     await expect(page.getByTestId("player-picture")).toBeFocused(); // a press on the video track keeps it too
-    await clips.nth(7).click();
+    await clips.nth(7).press("Enter");
     await expect(page.getByTestId("cut-time")).toHaveText("0:23.0 / 0:45.0");
     await framed(page);
     await page.screenshot({ path: path.join(shots, "direct_cut_1440.png") });
@@ -704,13 +742,18 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await card(page, E01[0]).click();
     await page.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v4"]`).click();
     const [slotNow, laneNow] = [await slot(), await lane()];
-    await page.route("**/vinci-api/olf/project?*", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "daemon busy" }) }), { times: 1 });
+    await page.route("**/vinci-api/olf/project?*", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "daemon busy" }) }));
     await approve.click();
     await expect(page.getByTestId("direct-alert")).toHaveText("Approved v4, but the show did not reload: daemon busy");
     await expect(page.getByTestId("direct-reload")).toBeFocused();
     await expect(approve).toHaveCount(0); // the page is old: Try again, not a second write
     expect([await slot(), await lane()]).toEqual([slotNow, laneNow]);
-    await page.getByTestId("direct-reload").click();
+    const again = page.waitForResponse((res) => res.url().includes("/olf/project?"));
+    await page.getByTestId("direct-reload").click(); // it fails again: the alert and the button stay
+    await again;
+    await expect(page.getByTestId("direct-alert")).toContainText("the show did not reload");
+    await page.unroute("**/vinci-api/olf/project?*"); // now a press, or the page's own next read, loads it
+    await page.getByTestId("direct-reload").click({ timeout: 1000 }).catch(() => undefined);
     await expect(page.getByTestId("direct-alert")).toHaveText("");
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved · cut unchanged");
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v4");
@@ -780,8 +823,11 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("shows-banner")).toBeVisible(); // the engine's error for the lost file
     await page.screenshot({ path: path.join(shots, "direct_grid_missing.png") });
 
-    // No cut: the shots in order, each with Open shot. Nothing builds a cut.
+    // No cut: the button opens the editor's Cut page, which can build it. A link to the full cut shows
+    // the shots in order, each with Open shot. Nothing builds a cut by itself.
     await page.getByTestId("direct-play-cut").click();
+    await expect(page).toHaveURL(/\/cut\/e02$/);
+    await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02/cut`);
     await expect(page.getByTestId("direct-cut-empty")).toBeVisible();
     await expect(page.getByTestId("direct-open-shot")).toHaveCount(3);
     await page.screenshot({ path: path.join(shots, "direct_cut_empty.png") });
@@ -1241,7 +1287,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("cut-clip")).toHaveCount(10);
     await framed(page);
     // Half a second before the second clip: a one-second range spans two clips.
-    await page.getByTestId("cut-clip").nth(1).click();
+    await page.getByTestId("cut-clip").nth(1).press("Enter"); // its start
     const second = await playhead(page);
     for (let i = 0; i < 12; i++) await page.getByTestId("player-picture").press("ArrowLeft");
     await page.getByTestId("cite-range-open").click();
@@ -1255,7 +1301,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     for (let i = 0; i < 17; i++) await page.getByTestId("player-picture").press("c"); // a citation moves the focus to the text
     await expect(page.getByTestId("composer-cite")).toHaveCount(19);
     await page.getByTestId("player-picture").press("End");
-    await page.getByTestId("cut-clip").nth(1).click();
+    await page.getByTestId("cut-clip").nth(1).press("Enter"); // its start
     for (let i = 0; i < 12; i++) await page.getByTestId("player-picture").press("ArrowLeft");
     await page.getByTestId("player-picture").press("r");
     await page.getByTestId("player-picture").press("c");
@@ -1688,6 +1734,175 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(errors.filter((line) => !/status of 400/.test(line))).toEqual([]); // 400: the delete that was refused
   });
 
+  test("files in a note: paper clip, paste, drop, remove, files only, reload, open, edit (COREPRODUC-865)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-files-${Date.now()}`);
+    const video: Attached = { name: "walk test.mp4", mimeType: "video/mp4", buffer: readFileSync(path.join(dir, "takes", E01[0], "v1.mp4")) };
+    const before = await (await page.request.get(`/vinci-api/olf/show?path=${encodeURIComponent(dir)}`)).json();
+    const logs: string[] = [];
+    page.on("console", (msg) => logs.push(msg.text()));
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    const box = page.getByTestId("composer");
+    const chips = box.getByTestId("note-file");
+    const text = page.getByTestId("composer-text");
+    const send = page.getByTestId("composer-send");
+    // The paper clip is the first control under the text; the same file can be chosen again.
+    const clip = page.getByTestId("composer-clip");
+    await expect(clip).toHaveAccessibleName("Add files");
+    const [left, right] = [(await clip.boundingBox())!, (await send.boundingBox())!];
+    expect(left.x).toBeLessThan(right.x);
+    expect(Math.abs(left.y + left.height / 2 - right.y - right.height / 2)).toBeLessThan(2); // in one row, one size
+    expect(left.height).toBeCloseTo(right.height, 0);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), clip.click()]);
+    expect(chooser.isMultiple()).toBe(true);
+    await chooser.setFiles([PICTURE(dir), SOUND]);
+    await expect(chips).toHaveCount(2);
+    await expect(chips.first()).toContainText(/coat reference\.png.*(KB|MB)/);
+    await expect.poll(() => chips.first().locator("img").evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    // A paste of text stays text (a Word copy also has a picture); a copy of files has only their names as text.
+    await text.fill("Match this coat. ");
+    expect(await give(text, "paste", [PICTURE(dir, "word.png")], "some words")).toBe(false);
+    expect(await give(text, "paste", [video], "walk test.mp4")).toBe(true);
+    await expect(chips).toHaveCount(3);
+    // A drop anywhere on the notes, with a line around them while the files are over them.
+    const notes = page.getByTestId("threads");
+    expect(await give(page.getByTestId("threads-empty"), "dragover", [])).toBe(false); // no files: not ours
+    expect(await give(page.getByTestId("threads-empty"), "dragover", [SOUND])).toBe(true);
+    await expect(notes).toHaveAttribute("data-dragged", "true");
+    await page.screenshot({ path: path.join(shots, "files_drag.png") });
+    expect(await give(page.getByTestId("threads-empty"), "drop", [{ ...PICTURE(dir, "door.png"), buffer: Buffer.concat([PICTURE(dir).buffer, Buffer.from("2")]) }])).toBe(true);
+    await expect(notes).not.toHaveAttribute("data-dragged", "true");
+    await expect(chips).toHaveCount(4);
+    // × takes one off, and the focus stays in the composer.
+    await chips.nth(3).getByTestId("file-remove").click();
+    await expect(chips).toHaveCount(3);
+    await expect(clip).toBeFocused();
+    // The draft has its files after a reload, and on the way back from another shot.
+    await page.reload();
+    await expect(chips).toHaveCount(3);
+    await page.getByTestId("direct-next").click();
+    await expect(chips).toHaveCount(0);
+    await page.getByTestId("direct-prev").click();
+    await expect(chips).toHaveCount(3);
+    await expect(text).toHaveValue("Match this coat. ");
+    await page.screenshot({ path: path.join(shots, "files_draft.png") });
+    await send.click();
+    const thread = page.getByTestId("thread").first();
+    const sent = thread.getByTestId("note-file");
+    await expect(sent).toHaveCount(3);
+    await expect(chips).toHaveCount(0);
+    await page.reload();
+    await expect(sent).toHaveCount(3);
+    await framed(page);
+    await page.screenshot({ path: path.join(shots, "files_sent.png") });
+    // A press opens the picture, the sound and the video over the page; Escape gives the focus back.
+    for (const [i, media] of [[0, "img"], [1, "audio"], [2, "video"]] as const) {
+      await sent.nth(i).getByTestId("file-open").click();
+      const view = page.getByRole("dialog", { name: ["coat reference.png", "rain.wav", "walk test.mp4"][i] });
+      await expect(view.locator(media)).toBeVisible();
+      if (media === "img") await expect.poll(() => view.locator("img").evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+      else await expect.poll(() => view.locator(media).evaluate((el) => (el as HTMLMediaElement).readyState)).toBeGreaterThan(0);
+      if (media === "audio") await page.screenshot({ path: path.join(shots, "files_sound.png") });
+      await page.keyboard.press("Escape");
+      await expect(view).toHaveCount(0);
+      await expect(sent.nth(i).getByTestId("file-open")).toBeFocused();
+    }
+    await expect(page).toHaveURL(new RegExp(`direct/${E01[0]}$`)); // Escape did not leave the page
+    // Edit has the files of the note; one goes and the words change.
+    await thread.getByTestId("message-more").click();
+    await page.getByTestId("message-edit").click();
+    await expect(chips).toHaveCount(3);
+    await chips.nth(1).getByTestId("file-remove").click();
+    await text.fill("Match this coat [1]");
+    await send.click();
+    await expect(thread).toContainText("· edited");
+    await expect(sent).toHaveCount(2);
+    // A note with files and no words, as a reply.
+    await thread.getByTestId("thread-reply").click();
+    await expect(send).toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("composer-files").setInputFiles(SOUND);
+    await expect(send).toHaveAttribute("aria-disabled", "false");
+    await send.click();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(2);
+    await expect(thread.getByTestId("thread-message").nth(1).getByTestId("note-file")).toContainText("rain.wav");
+    // The show has the bytes and the message has the ID; no take, state or price changed; no name in the log.
+    const [saved] = await threadsOf(page, dir);
+    const kept = saved.messages[2].files[0];
+    expect(kept).toEqual({ id: expect.stringMatching(/^asset\/[0-9a-f]{64}$/), name: "rain.wav", type: "audio/wav", size: SOUND.buffer.length, file: expect.stringMatching(/^threads\/files\//) });
+    expect(readFileSync(path.join(dir, kept.file)).equals(SOUND.buffer)).toBe(true);
+    expect(await (await page.request.get(`/vinci-api/olf/show?path=${encodeURIComponent(dir)}`)).json()).toEqual(before);
+    expect(logs.filter((line) => /coat|rain\.wav|walk test/.test(line))).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+
+  test("a file that a note does not take: its type, its size, its bytes, too many, a failed upload; the words stay (COREPRODUC-865)", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-refused-${Date.now()}`);
+    await page.route("**/vinci-api/doctor", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), limits: { upload_bytes: 40_000_000 } } });
+    });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await page.reload(); // the limit comes with the boot
+    await framed(page);
+    const chips = page.getByTestId("composer").getByTestId("note-file");
+    const text = page.getByTestId("composer-text");
+    const failed = page.getByTestId("composer-error");
+    const add = (...files: Attached[]) => page.getByTestId("composer-files").setInputFiles(files);
+    const uploads = count(page, "POST", "/../assets");
+    await text.fill("Keep these words");
+    // A wrong type beside a good one: the good one is there, the other says why.
+    await add({ name: "page.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") }, PICTURE(dir));
+    await expect(failed).toContainText("page.svg is not a picture, video or sound that a note takes: use PNG");
+    await expect(chips).toHaveCount(1);
+    await give(text, "drop", [{ name: "long.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(41_000_000) }]);
+    await expect(failed).toHaveText("long.mov is 41 MB; this server takes files up to 40 MB.");
+    await page.screenshot({ path: path.join(shots, "files_refused.png") });
+    expect(uploads()).toBe(0); // neither left the browser
+    // An upload that fails, and one that waits: Send says to wait, × stops it.
+    await page.route("**/vinci-api/assets", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) }), { times: 1 });
+    await add(SOUND);
+    await expect(failed).toHaveText("rain.wav was not added: disk full");
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    await page.route("**/vinci-api/assets", async (route) => (await held, route.continue()), { times: 1 });
+    await add(SOUND);
+    await expect(page.getByTestId("file-upload")).toContainText("rain.wavUploading…");
+    await page.screenshot({ path: path.join(shots, "files_uploading.png") });
+    await page.getByTestId("composer-send").click({ force: true });
+    await expect(failed).toContainText("Your files still upload.");
+    await page.getByTestId("file-upload").getByTestId("file-remove").click();
+    await expect(page.getByTestId("file-upload")).toHaveCount(0);
+    release();
+    await add(...["a", "b", "c", "d", "e", "f"].map((name, i) => ({ ...SOUND, name: `${name}.wav`, buffer: Buffer.concat([SOUND.buffer, Buffer.alloc(2 * i + 2)]) })));
+    await expect(failed).toHaveText("A note has at most 6 files.");
+    await expect(chips).toHaveCount(6);
+    await expect(page.getByTestId("composer")).not.toContainText("rain.wav"); // × held
+    // The engine reads the bytes: a page with the name of a picture is refused at Send, and nothing is lost.
+    for (let i = 0; i < 5; i++) await chips.last().getByTestId("file-remove").click();
+    await add({ name: "trick.png", mimeType: "image/png", buffer: Buffer.from("<!doctype html><script>1</script>") });
+    await expect(chips).toHaveCount(2);
+    const logs: string[] = [];
+    page.on("console", (msg) => logs.push(msg.text()));
+    await page.getByTestId("composer-send").click();
+    await expect(failed).toContainText("trick.png is not a picture, video or sound that a note takes");
+    expect(logs.join("\n")).not.toContain("trick");
+    await expect(text).toHaveValue("Keep these words");
+    await expect(chips).toHaveCount(2);
+    expect(await threadsOf(page, dir)).toEqual([]);
+    await chips.last().getByTestId("file-remove").click();
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread").getByTestId("note-file")).toHaveCount(1);
+    // The file is gone from the show: the note says so, and does not open it.
+    rmSync(path.join(dir, "threads/files"), { recursive: true });
+    await page.reload();
+    await expect(page.getByTestId("thread").getByTestId("note-file")).toContainText("Gone");
+    await expect(page.getByTestId("thread").getByTestId("file-open")).toHaveAttribute("aria-disabled", "true");
+  });
+
   test("a host without threads and a read-only sample: no composer, and the picture plays (COREPRODUC-851, 887)", async ({ page }) => {
     test.setTimeout(180_000);
     const { errors, tidewatch } = await boot(page);
@@ -1755,6 +1970,44 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
   test.describe("narrow and touch", () => {
     test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
+    test("files in a note on a phone: 44 px targets, long names, both themes (COREPRODUC-865)", async ({ page }) => {
+      test.setTimeout(180_000);
+      const { errors, tidewatch } = await boot(page);
+      const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-files-phone-${Date.now()}`);
+      await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+      await framed(page);
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByTestId("composer-clip").tap()]);
+      await chooser.setFiles([PICTURE(dir, "a very long name of a photo from the camera roll of a phone 2026-12-23.png"), SOUND]);
+      const chips = page.getByTestId("composer").getByTestId("note-file");
+      await expect(chips).toHaveCount(2);
+      await page.getByTestId("composer-text").fill("Match this coat");
+      expect((await page.getByTestId("composer-clip").boundingBox())!.y).toBeCloseTo((await page.getByTestId("composer-send").boundingBox())!.y, 0); // one row
+      for (const one of [page.getByTestId("composer-clip"), chips.first().getByTestId("file-open"), chips.first().getByTestId("file-remove")]) {
+        // The size without the press animation (scale 0.96) of the button that the finger just left.
+        expect(await one.evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight))).toBeGreaterThanOrEqual(44);
+      }
+      for (const theme of ["graphite", "paper"]) {
+        await page.evaluate((name) => (document.documentElement.dataset.theme = name), theme);
+        await page.getByTestId("composer").scrollIntoViewIfNeeded();
+        await still(page);
+        await page.screenshot({ path: path.join(shots, `files_draft_390_${theme}.png`) });
+        await noSideways(page, 390);
+      }
+      await page.getByTestId("composer-send").tap();
+      const sent = page.getByTestId("thread").getByTestId("note-file");
+      await expect(sent).toHaveCount(2);
+      await noSideways(page, 390);
+      await sent.first().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shots, "files_sent_390.png") });
+      await sent.first().getByTestId("file-open").tap();
+      await expect(page.getByRole("dialog").locator("img")).toBeVisible();
+      await still(page);
+      await page.screenshot({ path: path.join(shots, "files_open_390.png") });
+      await page.getByRole("button", { name: "Close", exact: true }).tap();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(errors).toEqual([]);
+    });
+
     test("390 and 320 px: two columns, visible touch controls, no sideways scroll", async ({ page }) => {
       test.setTimeout(180_000);
       const { errors, tidewatch } = await boot(page);
@@ -1778,12 +2031,12 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await card(page, E01[7]).tap(); // a Scene 2 still, outside the cut
       await expect(page).toHaveURL(new RegExp(`direct/${E01[7]}$`));
       await expect(page.getByTestId("direct-approve")).toHaveText("Approve Shot 08");
-      // A failed approve keeps the slot one line high, with Approve and Dismiss on screen (review round 4 of #894).
+      // A failed approve moves no button: its words are a line under them, with Approve and Dismiss on screen (review round 4 of #894, COREPRODUC-927).
       await page.route("**/vinci-api/olf/take", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) }), { times: 1 });
-      const slotBox = await page.getByTestId("direct-decide").boundingBox();
+      const approveBox = await page.getByTestId("direct-approve").boundingBox();
       await page.getByTestId("direct-approve").tap();
       await expect(page.getByTestId("direct-alert")).toContainText("disk full");
-      expect(await page.getByTestId("direct-decide").boundingBox()).toEqual(slotBox);
+      expect(await page.getByTestId("direct-approve").boundingBox()).toEqual(approveBox);
       for (const id of ["direct-approve", "direct-alert-dismiss"]) {
         const box = (await page.getByTestId(id).boundingBox())!;
         expect(box.x >= 0 && box.x + box.width <= 390 && box.y + box.height <= 844).toBe(true);
@@ -1803,7 +2056,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await page.getByTestId("direct-play-cut").tap();
       await expect(page.getByTestId("cut-clip")).toHaveCount(10);
       await noSideways(page, 320);
-      const scrubbed = await touchScrub(page);
+      const scrubbed = await touchScrub(page, true);
       expect(new Set(scrubbed).size).toBeGreaterThanOrEqual(4);
       expect(scrubbed).toEqual([...scrubbed].sort((a, b) => a - b));
       await framed(page);
@@ -1813,6 +2066,24 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await expect(page.getByTestId("cut-clip")).toHaveCount(10);
       expect(new Set(await touchScrub(page)).size).toBeGreaterThanOrEqual(4);
       expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]); // 500: the failed approve above
+    });
+
+    test("a scrub leaves no download behind: a clip that left the page stops its request (COREPRODUC-921)", async ({ page }) => {
+      const { errors, tidewatch } = await boot(page);
+      const { slug } = await lampOilShow(tidewatch);
+      await page.goto(`/#shows/${slug}/direct/e01/cut`);
+      await framed(page);
+      // The videos that leave the page: the browser goes on with their requests, unless somebody stops them.
+      await page.evaluate(() => {
+        const gone: HTMLVideoElement[] = ((window as any).gone = []);
+        new MutationObserver((rows) => rows.forEach((row) => row.removedNodes.forEach((node) => node instanceof HTMLVideoElement && gone.push(node)))).observe(document.body, { childList: true, subtree: true });
+      });
+      await touchScrub(page, true);
+      await framed(page);
+      const states = () => page.evaluate(() => (window as any).gone.map((video: HTMLVideoElement) => (video.isConnected ? "back" : video.networkState === HTMLMediaElement.NETWORK_EMPTY ? "stopped" : "loads")));
+      expect((await states()).length).toBeGreaterThan(0);
+      await expect.poll(states).not.toContain("loads");
+      expect(errors).toEqual([]);
     });
 
     test("phones: a range and a box by touch, a swipe up or down scrolls, 44 px handles, both themes (COREPRODUC-897)", async ({ page }) => {
@@ -1845,8 +2116,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await expect(page.getByTestId("composer-cite")).toHaveCount(1);
       await expect(page.getByTestId("composer-cite")).toContainText("· box");
       await expect(page.getByTestId("composer-text")).not.toBeFocused();
-      // No range: a sideways drag is a box on the frame, a tap a point.
-      await dragOn(page, [0.3, 0.3], [0.7, 0.5], true);
+      // No range: a sideways drag beside the first box is a box on the frame (in it, it moves that box), a tap a point.
+      await dragOn(page, [0.3, 0.7], [0.7, 0.8], true);
       await pinAt(page, 0.5, 0.5, true);
       await expect(page.getByTestId("composer-cite")).toHaveCount(3);
       await expect(page.getByTestId("composer-cite").nth(1)).toContainText("· box");
@@ -2089,6 +2360,25 @@ test.describe("the person's agent in a thread (COREPRODUC-861)", () => {
     expect(errors.filter((line) => !/status of 503/.test(line))).toEqual([]);
   });
 
+  test("the agent of the thread looks at the files of the note (COREPRODUC-865)", async ({ page }) => {
+    test.setTimeout(120_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-agent-files-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await chooseAgent(page, "cursor_agent");
+    const picture = PICTURE(dir);
+    await page.getByTestId("composer-files").setInputFiles(picture);
+    await expect(page.getByTestId("composer").getByTestId("note-file")).toHaveCount(1);
+    const id = createHash("sha256").update(picture.buffer).digest("hex").slice(0, 12);
+    await page.getByTestId("composer-text").fill(`!{"tool": "frame", "file": "asset/${id}"}`); // what the fake agent does
+    await page.getByTestId("composer-send").click();
+    const answer = page.getByTestId("thread").first().getByTestId("thread-message").nth(1);
+    await expect(answer).toContainText('"name": "coat reference.png"');
+    await expect(answer).toContainText('"type": "image/png"');
+    expect(errors).toEqual([]);
+  });
+
   test("a failed turn with Try again and ×, a refused start keeps the note, no menu on a host or with no agent", async ({ page }) => {
     test.setTimeout(240_000);
     const { errors, tidewatch } = await boot(page);
@@ -2293,7 +2583,9 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     await expect(turn).toContainText("Cursor Agent waits for");
     await expect(helpers).toHaveCount(2);
     await expect(page.getByTestId("agent-news")).toHaveText("");
-    // Each end is one line, never a message of the director; a press shows what the helper said.
+    // The last answer folds what came before it. Each end is one line in there, never a message of the director; a press shows what the helper said.
+    await expect(page.getByTestId("agents-pill")).toHaveCount(0, { timeout: 40_000 });
+    await thread.getByTestId("work-fold").click();
     const ends = thread.getByTestId("thread-handoff");
     await expect(ends).toHaveCount(2, { timeout: 40_000 });
     await expect(ends.first()).toContainText("Finished");
@@ -2345,6 +2637,45 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     expect(await threadsOf(page, dir)).toHaveLength(2);
     await page.goto(`/#shows/${slug}/direct/${E01[3]}`);
     await expect(page.getByTestId("threads-strays")).toContainText("Started by agents · 2");
+    expect(errors).toEqual([]);
+  });
+
+  test("words while a helper works are not final; the last answer folds them in one row (COREPRODUC-902)", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { slug } = await lampOilShow(tidewatch, `lamp-oil-interim-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    const thread = await team(page, "Is the wall right?", COAT);
+    const [fold, answers] = [thread.getByTestId("work-fold"), thread.getByTestId("thread-message").filter({ hasNotText: "Use helpers" })];
+    // The first helper ended and woke the agent: only its newest words show, and they say that they are not the end.
+    await expect(fold).toHaveText(/^Worked for \d+s/, { timeout: 30_000 });
+    await expect(thread.getByTestId("agent-turn")).toContainText("Cursor Agent waits for 1 agent");
+    await expect(answers).toHaveCount(1);
+    await expect(answers).toContainText("I have 2 prompts.");
+    await expect(answers).toContainText("not final");
+    await expect(page.getByTestId("agent-news")).toHaveText(/is working in/); // nothing is announced as done
+    await page.screenshot({ path: path.join(shots, "interim_waiting.png") });
+    // The end: one row, and the last answer as a normal message.
+    await expect(page.getByTestId("agent-news")).toHaveText(/answered in/, { timeout: 30_000 });
+    await expect(answers).toHaveCount(1);
+    await expect(answers).toContainText("I have 3 prompts.");
+    await expect(answers).not.toContainText("not final");
+    await expect(thread.getByTestId("thread-handoff")).toHaveCount(0);
+    await expect(thread.getByTestId("helper")).toHaveCount(2);
+    await page.screenshot({ path: path.join(shots, "interim_done.png") });
+    // Nothing is lost: a press shows all of it in its place, also after a reload.
+    await page.reload();
+    await expect(fold).toHaveAttribute("aria-expanded", "false");
+    await fold.focus();
+    await page.keyboard.press("Enter");
+    await expect(answers).toHaveCount(3);
+    await expect(answers.first()).toContainText("I gave each check to a helper.");
+    await expect(answers.filter({ hasText: "not final" })).toHaveCount(2);
+    await expect(thread.getByTestId("thread-handoff")).toHaveCount(2);
+    await page.screenshot({ path: path.join(shots, "interim_open.png") });
+    await page.keyboard.press("Enter");
+    await expect(answers).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 

@@ -97,6 +97,11 @@ def _png_rgba_rows(rows: list[bytes], width: int, height: int) -> bytes:
     )
 
 
+def _rgba(*color: float) -> bytes:
+    """One opaque pixel; a value above 255 stays 255."""
+    return bytes(min(255, int(c)) for c in color) + b"\xff"
+
+
 def png_scene(seed: str, width: int = MOCK_PNG_WIDTH, height: int = MOCK_PNG_HEIGHT) -> bytes:
     """Deterministic still. Default 16:9 960x540. Valid PNG, not scraped pixels."""
     digest = hashlib.sha256(seed.encode("utf-8")).digest()
@@ -107,27 +112,20 @@ def png_scene(seed: str, width: int = MOCK_PNG_WIDTH, height: int = MOCK_PNG_HEI
     horizon = int(height * 0.62)
     rows: list[bytes] = []
     for y in range(height):
-        line = bytearray(1 + width * 4)
-        t = y / max(height - 1, 1)
-        for x in range(width):
-            dx = x - sun_x
-            dy = y - sun_y
-            glow = max(0.0, 1.0 - (dx * dx + dy * dy) / (90.0 * 90.0))
-            if y < horizon:
-                r = int(sky[0] * (1 - t) + glow * 140)
-                g = int(sky[1] * (1 - t * 0.4) + glow * 90)
-                b = int(sky[2] + (1 - t) * 80 + glow * 40)
-            else:
-                shade = 0.55 + 0.45 * ((x + y) % 17) / 17
-                r = int(ground[0] * shade)
-                g = int(ground[1] * shade)
-                b = int(ground[2] * shade)
-            i = 1 + x * 4
-            line[i] = min(255, max(0, r))
-            line[i + 1] = min(255, max(0, g))
-            line[i + 2] = min(255, max(0, b))
-            line[i + 3] = 255
-        rows.append(bytes(line))
+        # A row is one color or a 17-pixel pattern; only the pixels in the sun's glow differ.
+        if y < horizon:
+            t = y / max(height - 1, 1)
+            red, green, blue = sky[0] * (1 - t), sky[1] * (1 - t * 0.4), sky[2] + (1 - t) * 80
+            line = bytearray(_rgba(red, green, blue) * width)
+            for x in range(max(0, sun_x - 90), min(width, sun_x + 91)):
+                glow = max(0.0, 1.0 - ((x - sun_x) ** 2 + (y - sun_y) ** 2) / (90.0 * 90.0))
+                lit = _rgba(red + glow * 140, green + glow * 90, blue + glow * 40)
+                line[x * 4 : x * 4 + 4] = lit
+        else:
+            shades = (0.55 + 0.45 * ((x + y) % 17) / 17 for x in range(17))
+            pattern = b"".join(_rgba(*(c * shade for c in ground)) for shade in shades)
+            line = bytearray((pattern * (width // 17 + 1))[: width * 4])
+        rows.append(b"\0" + line)
     return _png_rgba_rows(rows, width, height)
 
 

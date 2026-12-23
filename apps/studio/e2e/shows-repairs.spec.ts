@@ -1,0 +1,202 @@
+import { type Page, expect, test } from "@playwright/test";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { API, ask, lampOil, shots } from "./lamp-oil";
+
+/**
+ * What the final review of the director view found (COREPRODUC-927): Withdraw approval, one frame back
+ * from the end, a take without its file, an empty cut, a daemon that goes away, menus by keyboard, and
+ * the places where Approve must fit (a phone held sideways, 200 % zoom).
+ */
+
+const S1 = "e01/s01/sh010";
+const shot = (name: string) => path.join(shots, `repairs-${name}.png`);
+const inView = (page: Page, id: string) =>
+  page.getByTestId(id).evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return box.top >= 0 && box.left >= 0 && box.bottom <= window.innerHeight + 0.5 && box.right <= window.innerWidth + 0.5;
+  });
+/** Give a shot an older draft, so its page has a take strip and an Approve button. */
+function draft(dir: string, status = "draft") {
+  const v1 = path.join(dir, "takes", `${S1}/v1.yaml`);
+  writeFileSync(v1.replace("v1.yaml", "v9.yaml"), readFileSync(v1, "utf8").replace("sh010/v1", "sh010/v9").replace(/status: \w+/, `status: ${status}`).replace("2026-11-27", "2026-12-09"));
+}
+/** The daemon does not answer: the Studio's proxy says so. The route list can still come from the browser's cache. */
+const down = (page: Page, cached: boolean) =>
+  page.route("**/vinci-api/**", (route) => (cached && route.request().url().endsWith("/routes") ? route.fallback() : route.fulfill({ status: 503, json: { detail: "Vinci does not answer. Check that it runs, then try again." } })));
+const up = (page: Page) => page.unrouteAll({ behavior: "ignoreErrors" });
+const open = (page: Page, slug: string, place = "") => page.goto(`/#shows/${slug}/direct/${place || "e01"}`);
+
+test("Withdraw approval in the ⋯ menu: the take is a draft again, and Approve brings it back", async ({ page }) => {
+  const { dir, slug, errors } = await lampOil(page);
+  await open(page, slug, S1);
+  const more = page.getByTestId("viewer-more");
+  const withdraw = page.getByTestId("direct-withdraw");
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
+  // A failed one says so in the place of the decision, and the take stays approved.
+  await page.route("**/vinci-api/olf/take", (route) => route.fulfill({ status: 500, json: { detail: "disk full" } }), { times: 1 });
+  await more.click();
+  await withdraw.click();
+  await expect(page.getByTestId("direct-alert")).toHaveText("Could not withdraw the approval of v1 · s01/sh010: disk full");
+  await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
+  await page.getByTestId("direct-alert-dismiss").click();
+  await more.click();
+  await expect(withdraw).toHaveAttribute("aria-disabled", "false");
+  await page.screenshot({ path: shot("withdraw") });
+  await withdraw.click();
+  await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
+  await expect(more).toBeFocused();
+  const status = () => readFileSync(path.join(dir, "takes", `${S1}/v1.yaml`), "utf8").match(/^status: (\w+)/m)?.[1];
+  expect(status()).toBe("draft");
+  await more.click();
+  await expect(withdraw).toContainText("v1 is not approved");
+  await withdraw.click({ force: true }); // off: it says why, and does nothing
+  await page.keyboard.press("Escape");
+  await page.getByTestId("direct-approve").click();
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
+  expect(status()).toBe("approved");
+  expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]);
+});
+
+test("a menu by keyboard: End, Home, and Tab closes it", async ({ page }) => {
+  const { slug } = await lampOil(page);
+  await open(page, slug, S1);
+  await page.getByTestId("viewer-more").press("Enter");
+  await expect(page.getByTestId("grade-open")).toBeVisible(); // the cut is read
+  await page.keyboard.press("End");
+  await expect(page.getByTestId("direct-withdraw")).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(page.getByTestId("grade-open")).toBeFocused();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("direct-withdraw")).toHaveCount(0);
+});
+
+test("one frame back from the end is the frame before the last one", async ({ page }) => {
+  const { slug } = await lampOil(page);
+  await open(page, slug, S1);
+  const time = () => page.getByTestId("cut-time").getAttribute("data-time").then(Number);
+  await page.getByTestId("player-picture").press("End");
+  const end = await time();
+  await page.keyboard.press("ArrowLeft");
+  const one = await time();
+  expect(Math.round((end - one) * 24)).toBeGreaterThanOrEqual(1);
+  await page.keyboard.press("ArrowLeft");
+  expect((one - (await time())) * 24).toBeCloseTo(1, 1);
+});
+
+test("a take without its file has one message, and nothing to cite", async ({ page }) => {
+  const { dir, slug } = await lampOil(page);
+  const { takes } = await (await page.request.get(`${API}/project`, { params: { path: dir } })).json();
+  rmSync(path.join(dir, takes[`${S1}/v1`].file));
+  await open(page, slug, S1);
+  await expect(page.getByTestId("direct-decide")).toHaveText("This take has no file. Re-render it in the editor.");
+  expect(await page.getByTestId("direct-decide").locator(".muted").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true); // all its words
+  await expect(page.getByTestId("cite-frame")).toBeDisabled();
+  await page.screenshot({ path: shot("no-file") });
+});
+
+test("an episode with no cut offers to build it", async ({ page }) => {
+  const { dir, slug } = await lampOil(page);
+  const file = path.join(dir, "episodes/e01/episode.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/^cut:\n(?:[ -].*\n)+/m, ""));
+  await open(page, slug);
+  await expect(page.getByTestId("direct-play-cut")).toHaveText("Build the cut");
+  await page.getByTestId("direct-play-cut").click();
+  await expect(page).toHaveURL(/\/cut\/e01/); // the editor's Cut page has the button that builds it
+});
+
+test("the daemon goes away while an agent works: the notes say so until it is back", async ({ page }) => {
+  const { dir, slug } = await lampOil(page);
+  const thread = await ask(page, dir, `${S1}/v1`, "slow, please");
+  expect((await page.request.post(`${API}/threads/agent`, { data: { path: dir, thread, agent: "cursor_agent" } })).ok()).toBe(true);
+  await open(page, slug, S1);
+  const step = page.getByTestId("agent-step").first();
+  await expect(step).toBeVisible();
+  await down(page, true);
+  await expect(page.getByTestId("threads-error")).toContainText("Vinci does not answer");
+  await expect(step).toHaveText(" · Connection lost");
+  await page.screenshot({ path: shot("connection-lost") });
+  await up(page);
+  await expect(page.getByTestId("threads-error")).toHaveCount(0);
+  await expect(step).not.toContainText("Connection lost");
+  await page.request.delete(`${API}/threads/agent`, { data: { path: dir, thread } });
+});
+
+for (const cached of [true, false])
+  test(`a reload while the daemon is down keeps the place${cached ? " (the route list is in the cache)" : ""}`, async ({ page }) => {
+    const { slug } = await lampOil(page);
+    await open(page, slug, S1);
+    await expect(page.getByTestId("direct-approve").or(page.getByTestId("direct-done")).first()).toBeVisible();
+    await down(page, cached);
+    await page.reload();
+    await expect(page.getByText("This page continues when it is back")).toBeVisible();
+    await expect(page.getByTestId("shows-off")).toHaveCount(0);
+    await page.waitForTimeout(4000); // at least one more ask
+    await page.screenshot({ path: shot(`down${cached ? "-cached" : ""}`) });
+    expect(page.url()).toContain(`/direct/${S1}`);
+    await up(page);
+    await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
+    expect(page.url()).toContain(`/direct/${S1}`);
+    await expect(page.getByText("Vinci does not answer")).toHaveCount(0); // also in the top bar
+  });
+
+for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["phone-side-large", 932, 430, true], ["zoom-200", 640, 400, false], ["phone", 390, 844, true], ["phone-mid", 375, 667, true], ["phone-low", 360, 640, true], ["phone-small", 320, 640, true]] as const)
+  test.describe(name, () => {
+    test.use({ hasTouch: touch, isMobile: touch, viewport: { width, height } });
+    test("Approve and the takes fit the window", async ({ page }) => {
+      const { dir, slug } = await lampOil(page);
+      draft(dir);
+      await open(page, slug, S1);
+      await expect(page.getByTestId("direct-approve")).toBeVisible();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: shot(name) });
+      expect(await inView(page, "direct-approve")).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await page.getByTestId("direct-takes").evaluate((el) => window.innerHeight - el.getBoundingClientRect().top)).toBeGreaterThan(-20); // the strip starts there
+      if (!touch || height < 561) return;
+      // Touch, and not a low window: the buttons of the top bar are 44 px too.
+      for (const button of await page.locator(".top button:visible, .top a:visible").all()) {
+        const box = (await button.boundingBox())!;
+        expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.9);
+      }
+      // A long state is readable, also in its small place.
+      await page.getByTestId("direct-approve").tap();
+      const state = page.getByTestId("direct-shot-state");
+      await expect(state).toHaveText("Approved · cut unchanged");
+      expect(await state.evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: shot(`${name}-state`) });
+    });
+    if (width > 600) return;
+    test("a failed Approve covers no control, and Activity gives the focus back", async ({ page }) => {
+      const { dir, slug } = await lampOil(page);
+      draft(dir);
+      await open(page, slug, S1);
+      await page.route("**/vinci-api/olf/take", (route) => route.fulfill({ status: 500, json: { detail: "The disk is full, so the show file was not saved" } }));
+      const places = () => page.locator(".olf-cut-transport button:visible").evaluateAll((all) => all.filter((one) => one.dataset.testid !== "direct-alert-dismiss").map((one) => Math.round(one.getBoundingClientRect().top)));
+      await expect(page.getByTestId("direct-approve")).toBeVisible();
+      await page.waitForTimeout(500);
+      const before = await places();
+      await page.getByTestId("direct-approve").tap();
+      const alert = page.getByTestId("direct-alert");
+      await expect(alert).toContainText("disk is full");
+      await page.screenshot({ path: shot(`${name}-failed`) });
+      for (const id of ["direct-approve", "direct-alert", "direct-alert-dismiss"]) expect(await inView(page, id), id).toBe(true);
+      const on = await alert.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const buttons = [...document.querySelectorAll(".olf-cut-transport button, [role=slider]")].filter((one) => !el.contains(one) && !one.closest("[data-testid=direct-alert-dismiss]"));
+        return buttons.filter((one) => {
+          const at = one.getBoundingClientRect();
+          return at.width > 0 && at.left < box.right && at.right > box.left && at.top < box.bottom && at.bottom > box.top;
+        }).length;
+      });
+      expect(on).toBe(0);
+      expect(await places()).toEqual(before); // no button moves under the thumb
+      await page.getByTestId("direct-alert-dismiss").tap();
+      await page.getByTestId("activity-button").tap();
+      await expect(page.getByTestId("activity")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("activity")).toHaveCount(0);
+      await expect(page.getByTestId("activity-button")).toBeFocused();
+    });
+  });

@@ -6,7 +6,8 @@ the picture, and the take's asset ID, so a mark never shows on another picture (
 new file under the same take ID). ``frame`` draws the director's marks too.
 
 Threads are files in the show folder, so they travel with it; they never change a take's state, a
-hash or a price. Notes that an older build kept in ``$VINCI_HOME/olf-marks/`` are not read.
+hash or a price. ``try_grade`` shows a frame with a color grade and can propose that grade in a
+thread. Notes that an older build kept in ``$VINCI_HOME/olf-marks/`` are not read.
 """
 
 from __future__ import annotations
@@ -23,6 +24,8 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageOps
 
 from vinci_olf.cut import cut_view, takes
+from vinci_olf.edit import span
+from vinci_olf.grade import clean_grade, matrix, read_grade
 from vinci_olf.previs import _font
 from vinci_olf.project import OlfError, Project
 
@@ -35,12 +38,13 @@ MAX_SEEN = 60  # marks in one answer of `frame` (the newest), so it does not fil
 LONG_SIDE = 1280  # px of the frame an agent gets
 
 
-def frame(p: Project, *, marks: bool = False, **target: Any) -> dict[str, Any]:
-    """Read one frame of a take, for an agent to look at. Changes nothing.
+def frame(p: Project, *, marks: bool = False, file: Any = "", **target: Any) -> dict[str, Any]:
+    """Read one frame of a take or of a file on a note, for an agent. Changes nothing.
 
     Args:
         p: The show.
         marks: Draw the marks that are on this frame (the director's and the agents').
+        file: In place of a take, a file that is attached to a note (``_attached``).
         **target: ``shot``, ``take``, ``episode`` and ``time`` (see ``_target``).
 
     Returns:
@@ -53,6 +57,8 @@ def frame(p: Project, *, marks: bool = False, **target: Any) -> dict[str, Any]:
     """
     from vinci_olf.threads import threads
 
+    if file:
+        return _attached(p, _words(file, MAX_TEXT, "file"), **target)
     at = _target(p, **target)
     picture = _picture(at)
     here = [
@@ -73,6 +79,58 @@ def frame(p: Project, *, marks: bool = False, **target: Any) -> dict[str, Any]:
     return out | {"image": _jpeg(picture, out["marks"] if marks else [])}
 
 
+def _attached(p: Project, file: str, time: Any = None, **target: Any) -> dict[str, Any]:
+    """Look at a picture, or at a second of a video, that is attached to a note in this show.
+
+    Args:
+        p: The show.
+        file: The file's ID, or its start (``asset/`` and 12 characters or more). It is looked up in
+            the notes and never used as a path, so an agent can open no other file.
+        time: Seconds in a video.
+        **target: Must be empty: a file is not a take.
+
+    Raises:
+        OlfError: No note has this file, it is a sound, or it does not open.
+    """
+    from vinci_olf import attachments
+    from vinci_olf.threads import folder, threads
+
+    if any(target.values()):
+        raise OlfError("give file alone (with time for a video), or a shot, a take or an episode")
+    digest = file.removeprefix("asset/")
+    row = next(
+        (
+            one
+            for thread in threads(p.root)
+            for message in thread["messages"]
+            if not message.get("replaced_by") and len(digest) >= 12
+            for one in message.get("files", ())
+            if one["id"].removeprefix("asset/").startswith(digest)
+        ),
+        None,
+    )
+    if row is None:
+        raise OlfError("no note in this show has that file (vinci.olf_threads lists the files)")
+    kind, _, _ = row["type"].partition("/")
+    name = f"the file {row['id'][:18]}"
+    if kind == "audio":
+        raise OlfError(f"{name} is a sound, so there is no picture to look at")
+    path = attachments.place(folder(p.root), row)
+    if path is None:
+        raise OlfError(f"{name} is not in the show folder any more")
+    with path.open("rb") as source:  # a show from somebody else can say one type and hold another
+        if attachments.sniff(source.read(attachments.HEAD)) != row["type"]:
+            raise OlfError(f"{name} is not of the type that its note says")
+    at = {"take": name, "path": path, "kind": "keyframe", "time": 0.0, "duration": None}
+    if kind == "video":
+        at = _moment(at | {"kind": "video"}, _seconds(0 if time is None else time, "time"))
+    picture = _picture(at)
+    log.info("frame of %s at %.3f s", name, at["time"])
+    out = {key: row[key] for key in ("name", "type")} | {"file": row["id"]}
+    out |= {key: at[key] for key in ("time", "duration", "size")}
+    return out | {"image": _jpeg(picture, [])}
+
+
 def annotate(
     p: Project,
     *,
@@ -82,6 +140,7 @@ def annotate(
     end: Any = None,
     replaces: Any = "",
     thread: Any = "",
+    reopen: bool = True,
     **target: Any,
 ) -> dict[str, Any]:
     """Post an agent message with numbered marks on a frame, or on a range of a video.
@@ -95,6 +154,7 @@ def annotate(
         end: The last second of a range, in the same time as ``time``.
         replaces: An earlier agent message that this one corrects (in its thread).
         thread: A thread ID to answer in; empty starts a new thread.
+        reopen: See ``threads.post``.
         **target: See ``_target``.
 
     Returns:
@@ -119,6 +179,7 @@ def annotate(
         text=text,
         cites=cites,
         replaces=replaces,
+        reopen=reopen,
     )
     message = done["message"]
     numbered = [cite["mark"] | {"n": cite["n"]} for cite in message["cites"]]
@@ -126,6 +187,119 @@ def annotate(
     note = _public(at) | {"thread": done["thread"], "id": message["id"], "by": name}
     note |= {"text": message["text"], "output": at["output"], "marks": numbered}
     return note | {"image": _jpeg(picture, numbered)}
+
+
+def try_grade(
+    p: Project,
+    *,
+    episode: Any = "",
+    clip: Any = None,
+    take: Any = "",
+    time: Any = None,
+    grade: Any = None,
+    propose: Any = False,
+    text: Any = "",
+    thread: Any = "",
+    agent: Any = "",
+    reopen: bool = True,
+) -> dict[str, Any]:
+    """Look at a frame of a clip with a color grade, or propose that grade. Changes no cut.
+
+    Args:
+        p: The show.
+        episode: The episode whose cut has the clip; empty: the episode of ``take``.
+        clip: The clip's place in the cut, from 0. Empty: the one clip that plays ``take``.
+        take: The take of a cited frame. With ``clip``, that clip must play it.
+        time: Seconds in the take's file; empty: the clip's first frame.
+        grade: The whole grade to try (``vinci_olf.grade``); {} is no grade. None: the clip's own.
+        propose: Post the grade in ``thread``, for the director to accept.
+        text: What the proposal says to the director.
+        thread: The thread of the director's note.
+        agent: The agent's name, as the Studio shows it.
+        reopen: See ``threads.post``.
+
+    Returns:
+        ``episode``, ``clip``, the frame, ``now`` (the clip's grade in the film), ``grade`` (the
+        one on the picture), and ``image`` (JPEG bytes): the frame with that grade, by the matrix
+        of the export. A proposal adds ``thread``, ``id`` and ``proposal``.
+
+    Raises:
+        OlfError: No such clip or frame, a wrong grade, or nothing to propose. Nothing is written.
+    """
+    from vinci_olf.proposal import make
+    from vinci_olf.threads import post
+
+    take, episode = _words(take, MAX_TEXT, "take"), _words(episode, MAX_TEXT, "episode")
+    episode = episode or take.split("/")[0]
+    if p.kind(episode) != "episode" or episode not in p.docs:
+        raise OlfError("give episode and clip, or the take of a cited frame")
+    rows = p.docs[episode].data.get("cut") or []
+    index = _clip(p, episode, rows, clip, take, time)
+    row = rows[index]
+    now = read_grade(row)
+    new = now if grade is None else clean_grade(grade)
+    played = str(row.get("take") or "")
+    at = _target(p, take=played, time=span(p, row)[0] if time is None else time)
+    picture = _picture(at)
+    keys = ("take", "kind", "time", "duration", "size")
+    out = {"episode": episode, "clip": index} | {key: at[key] for key in keys}
+    out |= {"now": now, "grade": new}
+    if propose is True:
+        words, thread = str(text or "").strip(), _words(thread, MAX_TEXT, "thread")
+        if grade is None or new == now:
+            raise OlfError(f"give a grade that is not the clip's own ({now or 'none'})")
+        if not words or not thread:
+            raise OlfError("a proposal needs thread, and text that says what changes and why")
+        done = post(
+            p,
+            by={"role": "agent", "name": _words(agent, MAX_NAME, "agent") or "Agent"},
+            thread=thread,
+            text=words,
+            proposal=make(episode, rows, index, at["output"], {"grade": new, "before": now}),
+            reopen=reopen,
+        )
+        message = done["message"]
+        out |= {"thread": done["thread"], "id": message["id"], "proposal": message["proposal"]}
+    did = "proposed" if "proposal" in out else "tried"
+    log.info("grade %s: %s clip %d (%s), %s -> %s", did, episode, index, played, now, new)
+    return out | {"image": _jpeg(_graded(picture, new), [])}
+
+
+def _graded(image: Image.Image, grade: dict[str, int] | None) -> Image.Image:
+    """A picture with a color grade on it, by the matrix that the export uses."""
+    numbers = matrix(grade)
+    if numbers is None:
+        return image
+    # Pillow counts from 0 to 255, so the offset of each row does too.
+    return image.convert("RGB", tuple(n * 255 if i % 4 == 3 else n for i, n in enumerate(numbers)))
+
+
+def _clip(p: Project, episode: str, rows: list[Any], clip: Any, take: str, time: Any) -> int:
+    """The place in the cut of the clip that a call names (``try_grade``).
+
+    Raises:
+        OlfError: No such clip, or the take plays more than once, with the places to choose from.
+    """
+    if clip is not None:
+        if type(clip) is not int or not 0 <= clip < len(rows):
+            raise OlfError(f"the cut of {episode} has {len(rows)} clips, from 0: check clip")
+        if take and rows[clip].get("take") != take:
+            raise OlfError(f"clip {clip} of {episode} plays {rows[clip].get('take')}, not {take}")
+        return clip
+    plays: dict[int, tuple[float, float]] = {
+        n: span(p, row)[:2] for n, row in enumerate(rows) if row.get("take") == take
+    }
+    if not plays:
+        raise OlfError(
+            f"{take or 'no take'} is not in the cut of {episode}: this works on a clip of a cut"
+        )
+    if len(plays) > 1 and time is not None:  # the ones that show this second
+        second = _seconds(time, "time")
+        plays = {n: at for n, at in plays.items() if at[0] <= second <= at[1]} or plays
+    if len(plays) > 1:
+        places = ", ".join(f"clip {n} ({a:g} to {b:g} s)" for n, (a, b) in plays.items())
+        raise OlfError(f"{take} plays more than once in the cut of {episode}: give {places}")
+    return next(iter(plays))
 
 
 def _seconds(value: Any, name: str) -> float:
@@ -227,13 +401,7 @@ def _target(
     elif not take:
         if shot not in p.of_kind("shot"):
             raise OlfError(f"no such shot: {shot or '(empty)'}. Give a shot, a take or an episode")
-        usable = [
-            t
-            for kind in ("keyframe", "video")  # the last one wins: the newest video, else keyframe
-            for t in takes(p, shot, kind)
-            if p.docs[t].data.get("status") != "rejected"
-        ]
-        if not usable:
+        if not (usable := _shown(p, shot)):
             raise OlfError(f"{shot} has no take to look at yet: render a keyframe or a video")
         take = usable[-1]
     elif "/" not in take:
@@ -248,6 +416,122 @@ def _target(
     at = {"take": take, "shot": take.rsplit("/", 1)[0], "kind": kind, "output": output}
     if kind == "keyframe":  # one picture, for the whole length of its clip
         return at | {"path": path, "time": 0.0, "end": None, "until": 0.001, "duration": None}
+    return _moment(at | {"path": path}, start, stop)
+
+
+def _shown(p: Project, shot: str) -> list[str]:
+    """The takes of a shot that the Studio's director view shows, the newest last: its videos, else
+    its keyframes (``reviewTakes`` in lib/shows.ts)."""
+    for kind in ("video", "keyframe"):
+        if rows := [t for t in takes(p, shot, kind) if p.docs[t].data.get("status") != "rejected"]:
+            return rows
+    return []
+
+
+def place(
+    p: Project,
+    *,
+    shot: Any = "",
+    take: Any = "",
+    episode: Any = "",
+    time: Any = None,
+    thread: Any = "",
+) -> dict[str, Any]:
+    """Check a place of the Studio's director view, for ``vinci.olf_view``. Changes nothing.
+
+    Args:
+        p: The show.
+        shot: A shot: its page.
+        take: A take of a shot page (``e01/s01/sh010/v2``, or ``v2`` with ``shot``).
+        episode: An episode: the grid of its shots, or with ``time`` its full cut.
+        time: Seconds in the take's file, or in the cut.
+        thread: In place of all others, a review thread.
+
+    Returns:
+        ``episode`` and ``at`` ("" for the grid, "cut", or the shot), with the ``take`` and ``time``
+        that were asked for. A voice, music or effect take has no page: it is the full cut at the
+        second that plays it. A thread gives ``thread``, on the page of the first shot that it (or
+        the thread that started it) cites, as ``threadShot`` in lib/shows.ts,
+        or on its own page (``at`` "thread") when it cites none.
+
+    Raises:
+        OlfError: The show does not have this place, with what to change.
+    """
+    from vinci_olf.threads import threads
+
+    shot, episode, thread = (_words(v, MAX_TEXT, "the ID") for v in (shot, episode, thread))
+    if thread:
+        if shot or take or episode or time is not None:
+            raise OlfError("give thread alone, or a shot, a take or an episode")
+        rows = {row["id"]: row for row in threads(p.root)}
+        if thread not in rows:
+            raise OlfError(f"no thread {thread} in this show (vinci.olf_threads lists them)")
+        up, shots = thread, p.of_kind("shot")
+        while row := rows.pop(up, None):  # each one once, also when two files name each other
+            for cite in (c for m in row["messages"] for c in m["cites"] if c["shot"] in shots):
+                shot = cite["shot"]
+                return {"thread": thread, "episode": shot.split("/")[0], "at": shot}
+            up = (row.get("started_by") or {}).get("thread", "")
+        return {"thread": thread, "episode": "", "at": "thread"}  # its own page (COREPRODUC-872)
+    if take and not episode and (heard := _heard(p, _words(take, MAX_TEXT, "the ID"), shot, time)):
+        return heard
+    if take or time is not None:
+        at = _target(p, shot=shot, take=take, episode=episode, time=time)
+        if episode:
+            return {"episode": episode, "at": "cut", "time": _seconds(time, "time")}
+        if at["take"] not in _shown(p, at["shot"]):
+            raise OlfError(
+                f"the director view does not show {at['take']}: it is rejected, or a keyframe of a "
+                "shot that has a video"
+            )
+        shot = at["shot"]
+        found = {"episode": shot.split("/")[0], "at": shot, "take": at["take"]}
+        return found | ({} if time is None else {"time": at["time"]})
+    if episode:
+        if shot:
+            raise OlfError("give an episode or a shot, not both")
+        if episode not in p.of_kind("episode"):
+            raise OlfError(f"no such episode: {episode}")
+        return {"episode": episode, "at": ""}
+    if shot not in p.of_kind("shot"):
+        raise OlfError(f"no such shot: {shot or '(empty)'}. Give a shot, a take or an episode")
+    return {"episode": shot.split("/")[0], "at": shot}
+
+
+def _heard(p: Project, take: str, shot: str, time: Any) -> dict[str, Any] | None:
+    """Where the full cut plays a second of an audio take (``place``). None: not an audio take.
+
+    Raises:
+        OlfError: No cut plays the take at this second.
+    """
+    take = take if "/" in take else f"{shot}/{take}"
+    doc = p.of_kind("take").get(take)
+    if doc is None or doc.data.get("kind") != "audio":
+        return None
+    episode, second = take.split("/")[0], _seconds(0 if time is None else time, "time")
+    view = cut_view(p, episode)
+    # A dialogue take starts with its clip, whatever the trim of the picture is.
+    rows = [
+        c
+        for c in view["clips"]
+        if c["audio"] == "separate" and (c["dialogue_take"] or {}).get("take") == take
+    ]
+    rows += [cue for cue in view["audio"] if cue["take"] == take]
+    for row in rows:
+        if second < row["length"]:
+            return {"episode": episode, "at": "cut", "time": round(row["start"] + second, 3)}
+    home = take.rsplit("/", 1)[0]
+    instead = f"show {home if home in p.of_kind('shot') else episode} in its place"
+    raise OlfError(
+        f"{take} is a sound with no picture, and the cut of {episode} "
+        + (f"does not play its second {second:g}" if rows else "does not play it")
+        + f": {instead}"
+    )
+
+
+def _moment(at: dict[str, Any], start: float, stop: float | None = None) -> dict[str, Any]:
+    """The frame of a video that is on screen at ``start``, and the end of a range (``_target``)."""
+    path, take = at["path"], at["take"]
     starts, length, begin = _frames(path, take)
     for name, value in (("time", start), ("end", stop)):
         if value is not None and value > length + 0.05:
@@ -255,7 +539,6 @@ def _target(
     here = _on_screen(starts, start)
     after = (here if stop is None else _on_screen(starts, stop)) + 1
     return at | {
-        "path": path,
         "seek": starts[here] - begin,
         "time": starts[here] if here else 0.0,
         "end": None if stop is None else round(min(stop, length), 3),
@@ -272,6 +555,7 @@ def _public(at: dict[str, Any]) -> dict[str, Any]:
 
 def _picture(at: dict[str, Any]) -> Image.Image:
     """The picture at the target, upright and in RGB. Sets ``at["size"]`` (as a player shows it)."""
+    from vinci_media.episode import _color
     from vinci_media.ops import FFMPEG
 
     try:
@@ -281,8 +565,14 @@ def _picture(at: dict[str, Any]) -> Image.Image:
         else:
             command = [FFMPEG, "-v", "error", "-ss", f"{max(at['seek'] - 0.001, 0):.4f}"]
             command += ["-i", str(at["path"]), "-map", "0:V:0", "-frames:v", "1"]
-            # Square pixels, as a player shows them.
-            command += ["-vf", "scale=iw*sar:ih,setsar=1", "-f", "image2pipe", "-c:v", "png", "-"]
+            # Square pixels, and the colors of a file with no color tag, as a player shows them.
+            # Bug fixed (first occurrence, 2026-12-23 code read, 0 reports, COREPRODUC-906): ffmpeg
+            # read such a file as BT.601 also from 720 lines up, so an agent saw other colors than
+            # the director and the graded export.
+            tag, read = _color(at["path"])
+            size = f"scale=iw*sar:ih:in_color_matrix={'auto' if tag else read}"
+            command += ["-vf", f"{size},setsar=1"]
+            command += ["-f", "image2pipe", "-c:v", "png", "-"]
             done = subprocess.run(command, capture_output=True, check=True, timeout=60)
             image = Image.open(io.BytesIO(done.stdout))
         image = image.convert("RGB")

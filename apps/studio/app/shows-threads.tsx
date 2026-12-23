@@ -1,13 +1,20 @@
 "use client";
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, latest, nextCite, noteLive, noteSpan, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText } from "../lib/shows";
+import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, latest, nextCite, noteLive, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
+import { soundName, soundPlace } from "../lib/shows-sounds";
+import { colorWaits } from "../lib/shows-grade";
+import { takeWaits } from "../lib/shows-take";
 import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
+import { uploadFile } from "../lib/upload";
 import { message, olf, send, useOlfRoute } from "./shows-api";
+import { FileChips, MAX_FILES, NOTE_ACCEPT, fileRefused, filesIn } from "./shows-files";
 import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
+import type { Voice } from "./shows-voice";
 import { useMenuEscape } from "./ui/focus";
+import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-direction.css";
 
 /**
@@ -30,6 +37,8 @@ export type Threads = {
   /** One for each picture that a message cites, the newest first; only pictures that their take still has. */
   notes: OlfNote[];
   error: string;
+  /** The last reads of the notes failed: the turns can be old (COREPRODUC-927). */
+  lost: boolean;
   hide: (thread: string, messages: string[], hidden: boolean) => Promise<void>;
   settle: (thread: string, settled: boolean) => Promise<void>;
   /** A title of the director's; "" gives the thread its first words again. */
@@ -37,7 +46,7 @@ export type Threads = {
   /** Delete one of the director's messages for good (with its older versions), or with no message the whole thread. Refused when a message came after `last`. */
   remove: (thread: string, message: string, last: string) => Promise<void>;
   /** Post a message (`POST /olf/threads`), or a correction of one (`replaces`); throws the engine's words when it is refused. */
-  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; episode: string; id: string; replaces?: string }) => Promise<{ thread: string; message: Pick<OlfMessage, "id" | "cites"> }>;
+  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; files: Pick<OlfFile, "id" | "name">[]; episode: string; id: string; replaces?: string }) => Promise<{ thread: string; message: Pick<OlfMessage, "id" | "cites"> }>;
   /** The person's agent CLIs on this computer (COREPRODUC-861); none on a host or an older daemon, which have no `/olf/agents`. */
   agents: OlfAgent[];
   /** The agent's turn of each thread that has one: it works, or it ended badly. */
@@ -62,9 +71,15 @@ export type Threads = {
   install: () => Promise<OlfAgent | null>;
   /** Which thread started which (COREPRODUC-898). */
   tree: ThreadTree;
-  /** The thread to open and focus in the list ("" none), and how to go to one: `shot` is the page that has it, when this page does not. */
+  /** The thread to open and focus in the list ("" none), and how to go to one: `at` is the page that has it, when this page does not (a shot, or `thread`: its own page). */
   goal: string;
-  goTo: (thread: string, shot?: string) => void;
+  /** The first read is done. */
+  read: boolean;
+  goTo: (thread: string, at?: string) => void;
+  /** Read the threads now, not at the next poll. */
+  reload: () => Promise<void>;
+  /** What the page shows below a message's words: the card of a proposed color, take or look (`shows-proposal.tsx`, `shows-take-proposal.tsx`, `shows-recast-proposal.tsx`). */
+  below?: (row: OlfMessage, thread: string) => ReactNode;
 };
 
 /** The thread that the person goes to on another page: a page of another episode mounts again and starts with it. */
@@ -77,9 +92,9 @@ let going = "";
  * Args:
  *   show: The open show.
  *   onRefresh: Load the show again (a message names a take that this page does not have yet): false when it did not load.
- *   onShot: Open the page of a shot (the thread that the person goes to is there).
+ *   onPage: Open the page where the thread that the person goes to is: a shot, or `thread` for its own page.
  */
-export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onShot: (shot: string) => void): Threads {
+export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onPage: (at: string, thread: string) => void): Threads {
   const on = useOlfRoute("/olf/threads");
   const agentsOn = useOlfRoute("/olf/agents") && on && !show.read_only;
   const [rows, setRows] = useState<OlfThread[]>([]);
@@ -97,7 +112,8 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onS
   const [news, setNews] = useState("");
   const [read, setRead] = useState(false); // the first read is done: the turns it brings are no news
   const [error, setError] = useState("");
-  const asked = useRef(new Set<string>()); // takes this page already loaded the show for
+  const [misses, setMisses] = useState(0); // reads that failed one after another
+  const asked = useRef(new Set<string>()); // takes, and stamps of the show, that this page already loaded the show for
   const run = useRef(0);
   const failed = useRef(0); // when the last change failed
   const now = useRef({ show, onRefresh });
@@ -106,19 +122,27 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onS
   const load = useCallback(async () => {
     const mine = ++run.current;
     try {
-      const { threads, turns = {} } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn> }>(`/threads?path=${encodeURIComponent(path)}`);
+      const { threads, turns = {}, stamp } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn>; stamp?: string }>(`/threads?path=${encodeURIComponent(path)}`);
       if (mine !== run.current) return; // a newer read owns the list
       setRows((old) => (JSON.stringify(old) === JSON.stringify(threads) ? old : threads));
       setServed((old) => (JSON.stringify(old) === JSON.stringify(turns) ? old : turns));
       setRead(true);
+      setMisses(0);
       if (Date.now() - failed.current > 10_000) setError(""); // the connection is back, and the person had time to read it
-      const takes = threads.flatMap((thread) => thread.messages.flatMap((row) => row.cites.map((cite) => cite.take)));
-      const fresh = [...new Set(takes)].filter((take) => !now.current.show.takes[take] && !asked.current.has(take));
+      // Also the take of a proposal, and a proposal whose paid render only comes in when the show loads.
+      const made = ({ id, proposal: one }: OlfMessage) =>
+        (!one?.kind ? [] : one.kind === "take" ? [{ ...one, shot: "" }] : one.renders).flatMap((row) => (row.new_take ? [row.new_take] : row.state === "rendering" && row.why && !row.run ? [`${id} ${row.shot}`] : []));
+      const takes = threads.flatMap((thread) => thread.messages.flatMap((row) => [...row.cites.map((cite) => cite.take), ...made(row)]));
+      const { show } = now.current;
+      const news = [...new Set(takes)].filter((take) => !show.takes[take]);
+      // Another stamp: another window approved a take, or a take came that no thread cites (COREPRODUC-874).
+      const fresh = [...news, ...(stamp && show.stamp && stamp !== show.stamp ? [stamp] : [])].filter((one) => !asked.current.has(one));
       if (!fresh.length) return;
-      for (const take of fresh) asked.current.add(take); // one load per take: it can be gone for good
-      console.info("[shows] a thread cites a new take: loading the show again", { takes: fresh });
-      if (!(await now.current.onRefresh())) for (const take of fresh) asked.current.delete(take); // the next read tries again
+      for (const one of fresh) asked.current.add(one); // one load for each: a take can be gone for good
+      console.info("[shows] the takes of the show changed: loading it again", { news: fresh });
+      if (!(await now.current.onRefresh())) for (const one of fresh) asked.current.delete(one); // the next read tries again
     } catch (err) {
+      if (mine === run.current) setMisses((n) => Math.min(n + 1, 2));
       console.warn("[shows] could not read the threads", { path, error: message(err) });
     }
   }, [path]);
@@ -225,7 +249,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onS
   };
   const post: Threads["post"] = async (body) => {
     const done = await olf<Awaited<ReturnType<Threads["post"]>>>("/threads", send("POST", { path, ...body }));
-    console.info("[shows] note sent", { thread: done.thread, message: done.message.id, cites: body.cites.length, replaces: body.replaces || null });
+    console.info("[shows] note sent", { thread: done.thread, message: done.message.id, cites: body.cites.length, files: body.files.length, replaces: body.replaces || null });
     await load();
     return done;
   };
@@ -235,6 +259,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onS
     threads: live,
     notes: threadNotes(live).filter((note) => noteLive(show, note)).reverse(), // the newest first: its marks win on a shared frame
     error,
+    lost: misses > 1, // one miss is no news: the next read comes in 3 s
     hide: (thread, messages, hidden) => patch(messages.map((row) => ({ thread, message: row, hidden }))),
     settle: (thread, settled) => patch([{ thread, settled }]),
     rename: (thread, title) => patch([{ thread, title }]),
@@ -262,25 +287,28 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onS
     install,
     tree,
     goal,
-    goTo: (thread, shot) => {
-      going = shot ? thread : "";
+    read,
+    goTo: (thread, at) => {
+      if (thread) console.info("[shows] going to a thread", { thread, at: at || "this page" });
+      if (thread && at === "thread") return onPage(at, thread);
+      going = at ? thread : "";
       setGoal(thread);
-      if (!thread) return;
-      console.info("[shows] going to a thread", { thread, shot: shot || "this page" });
-      if (shot) onShot(shot);
+      if (thread && at) onPage(at, thread);
     },
+    reload: async () => void (on && (await load())),
   };
 }
 
 /**
- * What the composer holds: the thread it answers ("" starts one), the words, and the citations. `id` is
+ * What the composer holds: the thread it answers ("" starts one), the words, the citations and the files
+ * (each is uploaded already, so they are there after a reload). `id` is
  * the message's ID once it was sent, until the draft changes: a second Send of the same draft (its answer
  * was lost, or the page was left) writes no second message. `replaces` is the director's message that
  * the draft corrects; the page's own draft then waits in `held`, and comes back after Send or ×. `agent` is
  * the person's choice in the agent menu for this draft ("" No agent); unset, the composer offers its default.
  */
-type Draft = { thread: string; text: string; cites: OlfDraftCite[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string };
-const EMPTY: Draft = { thread: "", text: "", cites: [], first: 1, id: "" };
+type Draft = { thread: string; text: string; cites: OlfDraftCite[]; files: OlfFile[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string };
+const EMPTY: Draft = { thread: "", text: "", cites: [], files: [], first: 1, id: "" };
 
 /** The draft after `old` was sent: the one that waited, with the numbers from `next` when it answers the same thread. */
 function afterSend(old: Draft, next: number): Draft {
@@ -301,31 +329,42 @@ export type Composer = ReturnType<typeof useDraft>;
  *   path: The show folder.
  *   place: The page: a shot ID, or `cut:<episode>`.
  *   threads: The show's threads, for the numbers that a reply's citations get.
+ *   home: On a thread's own page, that thread: a draft answers it and never starts a new one.
  */
-export function useDraft(path: string, place: string, threads: readonly OlfThread[]) {
+export function useDraft(path: string, place: string, threads: readonly OlfThread[], home = "") {
   const key = `vinci-shows-draft:${path}:${place}`;
+  const blank: Draft = { ...EMPTY, thread: home };
   const [draft, setDraft] = useState<Draft>(() => {
     try {
-      return { ...EMPTY, ...JSON.parse(window.sessionStorage.getItem(key) || "{}") };
+      const kept = JSON.parse(window.sessionStorage.getItem(key) || "{}") as Partial<Draft>;
+      return { ...blank, ...kept, ...(kept.held && { held: { ...blank, ...kept.held } }) };
     } catch {
-      return EMPTY; // no storage, or a damaged draft
+      return blank; // no storage, or a damaged draft
     }
   });
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploads, setUploads] = useState<{ id: string; name: string }[]>([]); // files on their way to the daemon
+  const going = useRef(new Set<string>()); // the same, for an upload that ends after × took it off
   const sending = useRef(false); // Send never fires twice
   const box = useRef<HTMLTextAreaElement>(null);
   const cursor = useRef<[number, number] | null>(null); // where the cursor was when the text field lost the focus
   const caret = useRef<number | null>(null);
   const undo = useRef<{ before: Draft; after: string; at: number } | null>(null); // the last chip that Backspace or Delete took
-  useEffect(() => {
+  const store = (next: Draft) => {
     try {
-      if (draft.text || draft.cites.length || draft.thread) window.sessionStorage.setItem(key, JSON.stringify(draft));
+      if (next.text || next.cites.length || next.files.length || next.thread !== home) window.sessionStorage.setItem(key, JSON.stringify(next));
       else window.sessionStorage.removeItem(key);
     } catch {
       // no storage: the draft lives while the page does
     }
-  }, [key, draft]);
+  };
+  useEffect(() => store(draft), [key, draft, home]); // eslint-disable-line react-hooks/exhaustive-deps -- store only reads the key
+  const gone = useRef(false); // the page is left: a dictation that it cut off still puts its words in the stored draft
+  useEffect(() => {
+    gone.current = false;
+    return () => void (gone.current = true);
+  }, []);
   useLayoutEffect(() => {
     if (caret.current === null || !box.current) return;
     box.current.setSelectionRange(caret.current, caret.current);
@@ -341,7 +380,8 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   /** Change the draft; not during a send, which clears it. */
   const change = (next: Partial<Draft>) => {
     undo.current = null;
-    if (!sending.current) setDraft({ ...draft, ...next, id: "" });
+    if (!sending.current) setDraft((old) => ({ ...old, ...next, id: "" })); // `old`: an upload can end at any time
+    if (gone.current) store({ ...draft, ...next, id: "" });
   };
   const target = threads.find((thread) => thread.id === draft.thread);
   // The note was corrected or deleted in another window: there is nothing to correct, and the words stay.
@@ -352,11 +392,50 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     setFailed("This note was changed or deleted in another window. Your words are now a reply.");
     console.warn("[shows] the edited note is gone: the draft is a reply now");
   }, [orphan]);
+  /**
+   * Add files to the note. Each goes to the daemon now, as every upload of the Studio (`POST /assets`),
+   * and is in the draft when it is there. A file that the note does not take says why; the words stay.
+   */
+  const attach = async (files: readonly File[]) => {
+    if (sending.current || !files.length) return;
+    const { replaces } = draft;
+    const room = files.slice(0, Math.max(0, MAX_FILES - draft.files.length - uploads.length));
+    const refused = [...room.map(fileRefused).filter(Boolean), ...(files.length > room.length ? [`A note has at most ${MAX_FILES} files.`] : [])];
+    const list = room.filter((file) => !fileRefused(file)).map((file) => ({ id: `u-${crypto.randomUUID()}`, name: file.name, file }));
+    setFailed(refused.join(" "));
+    console.info("[shows] adding files to the note", { files: list.length, refused: refused.length }); // no names in the log
+    for (const { id } of list) going.current.add(id);
+    setUploads((old) => [...old, ...list.map(({ id, name }) => ({ id, name }))]);
+    for (const { id, name, file } of list) {
+      if (!going.current.has(id)) continue; // × while it waited
+      try {
+        const asset = await uploadFile<{ id: string }>("/vinci-api", file);
+        if (!going.current.has(id)) continue;
+        const row = { id: `asset/${asset.id}`, name, type: file.type || typeOf(name), size: file.size };
+        const put = (old: Draft): Draft => ({ ...old, id: "", files: [...old.files.filter((one) => one.id !== row.id), row] });
+        // To the draft it was added to: the page's own can wait behind an edit, and an edit can be over.
+        setDraft((old) => (old.replaces === replaces ? put(old) : !replaces && old.held ? { ...old, held: put(old.held) } : old));
+      } catch (err) {
+        setFailed(`${name} was not added: ${message(err)}`);
+        console.warn("[shows] a file of the note did not upload", { type: file.type, bytes: file.size });
+      } finally {
+        going.current.delete(id);
+        setUploads((old) => old.filter((one) => one.id !== id));
+      }
+    }
+  };
+  /** Take a file, or one that still uploads, off the note. */
+  const detach = (id: string) => {
+    going.current.delete(id);
+    setUploads((old) => old.filter((one) => one.id !== id));
+    setFailed("");
+    change({ files: draft.files.filter((one) => one.id !== id) });
+  };
   /** True, and says so, when a correction has words that were not sent: it must not get lost for another note. */
   const unsent = () => {
     const row = draft.replaces ? target?.messages.find((one) => one.id === draft.replaces) : undefined;
     const old = row && editDraft(row, draft.first);
-    if (!old || (old.text === draft.text && JSON.stringify(old.cites) === JSON.stringify(draft.cites))) return false;
+    if (!old || (old.text === draft.text && JSON.stringify(old.cites) === JSON.stringify(draft.cites) && filesKey(row.files) === filesKey(draft.files))) return false;
     setFailed("Send your correction first, or press × to stop it.");
     window.setTimeout(() => box.current?.focus(), 0);
     return true;
@@ -367,22 +446,36 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   /**
    * Cite a frame, or each clip of a range in one step: the chips, and `[n]` at the cursor (or at the end,
    * when the field never had the focus). All of them or none: false when the note has no room for them.
+   * `words` (a dictation) go after them, and are never lost to that: citations that do not fit stay out,
+   * and words over the limit are cut. The caret is after the words, and the browser's Undo takes them back.
    */
-  const add = (cite: OlfDraftCite | OlfDraftCite[], focus: boolean): boolean => {
+  const add = (cite: OlfDraftCite | OlfDraftCite[], focus: boolean, words = ""): boolean => {
     const list = Array.isArray(cite) ? cite : [cite];
-    if (sending.current || !list.length) return false;
+    if (sending.current || !(list.length || words)) return false;
     const fail = (words: string) => (setFailed(words), console.warn("[shows] citation refused", { words, cites: list.length }), false);
-    if (draft.cites.length + list.length > MAX_CITES) return fail(`A note has at most ${MAX_CITES} citations${list.length > 1 ? `: this range needs ${list.length}` : ""}.`);
+    if (draft.cites.length + list.length > MAX_CITES) return words && add([], focus, words), fail(`A note has at most ${MAX_CITES} citations${list.length > 1 ? `: this range needs ${list.length}` : ""}.`);
     const el = box.current;
     const [start, end] = el && document.activeElement === el ? [el.selectionStart, el.selectionEnd] : cursor.current || [draft.text.length, draft.text.length];
     const [before, after] = [draft.text.slice(0, start), draft.text.slice(end)];
     const tokens = list.map((_, i) => `[${first + draft.cites.length + i}]`).join(" ");
-    const token = `${before && !/\s$/.test(before) ? " " : ""}${tokens}${/^\s/.test(after) ? "" : " "}`;
-    if (before.length + token.length + after.length > MAX_TEXT) return fail(`A note has at most ${MAX_TEXT} characters.`);
+    const gap = words ? /^$|^[\s.,;:!?)]/ : /^\s/; // no space after the words at the end, or before a full stop
+    let token = `${before && !/\s$/.test(before) ? " " : ""}${[tokens, words].filter(Boolean).join(" ")}${gap.test(after) ? "" : " "}`;
+    const room = MAX_TEXT - before.length - after.length;
+    const cut = token.length > room;
+    if (cut && !words) return fail(`A note has at most ${MAX_TEXT} characters.`);
+    if (cut && list.length) return add([], focus, words), false;
+    if (cut) token = token.slice(0, room);
     caret.current = before.length + token.length;
     setFailed("");
+    if (words && focus && el) {
+      // As typed text, so Undo works: the field's own `onChange` then has the same text.
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(start, end);
+      document.execCommand("insertText", false, token);
+    }
     change({ first, text: before + token + after, cites: [...draft.cites, ...list] });
-    console.info("[shows] cited", list.map((one) => ({ take: one.take, time: one.time, end: one.end ?? null, mark: one.mark?.kind || "" })));
+    if (cut) fail(`A note has at most ${MAX_TEXT} characters: the end of your words is not in it.`);
+    if (list.length) console.info("[shows] cited", list.map((one) => ({ take: one.take, time: one.time, end: one.end ?? null, mark: one.mark?.kind || "" })));
     if (focus) el?.focus({ preventScroll: true });
     return true;
   };
@@ -414,7 +507,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     if (!last || last.after !== draft.text || sending.current) return false;
     undo.current = null;
     caret.current = last.at;
-    setDraft({ ...last.before, id: "" });
+    setDraft((old) => ({ ...last.before, files: old.files, id: "" }));
     return true;
   };
   /** Remove one citation: its `[n]` goes, and the later numbers move down by one. */
@@ -425,7 +518,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   /** Answer another thread ("": a new thread); the numbers in the text follow. An edit stops: the page's draft answers. */
   const answer = (thread: string) => {
     if (sending.current || unsent()) return;
-    const base = draft.replaces ? draft.held || EMPTY : draft;
+    const base = draft.replaces ? draft.held || blank : draft;
     const from = base.cites.length ? base.first : nextCite(threads.find((row) => row.id === base.thread));
     const next = nextCite(threads.find((row) => row.id === thread));
     undo.current = null;
@@ -443,13 +536,13 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     undo.current = null;
     setFailed("");
     if (!thread || !row) {
-      setDraft(held || EMPTY);
+      setDraft(held || blank);
       console.info("[shows] stopped editing a note");
     } else {
       const next = nextCite(thread);
       const { text, cites } = editDraft(row, next);
       caret.current = text.length;
-      setDraft({ ...EMPTY, thread: thread.id, replaces: row.id, text, cites, first: next, held });
+      setDraft({ ...EMPTY, thread: thread.id, replaces: row.id, text, cites, files: row.files || [], first: next, held });
       console.info("[shows] editing a note", { thread: thread.id, message: row.id, cites: cites.length });
     }
     window.setTimeout(() => box.current?.focus(), 0);
@@ -466,9 +559,10 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
    * reload; a refused start leaves the note saved and shows in the thread.
    */
   const submit = async (threads: Threads, episode: string, here: () => OlfDraftCite | null) => {
-    if (sending.current || (!draft.text.trim() && !draft.cites.length)) return;
-    // A correction that cites nothing in a thread where nothing else cites keeps the thread on this page.
-    const bare = !draft.thread || (draft.replaces && !target?.started_by && !target?.messages.some((row) => row.id !== draft.replaces && !row.replaced_by && row.cites.length));
+    if (sending.current || (!draft.text.trim() && !draft.cites.length && !draft.files.length && !uploads.length)) return;
+    if (uploads.length) return setFailed("Your files still upload. Send the note when they are there.");
+    // A correction that cites nothing in a thread where nothing else cites keeps the thread on this page (its own page needs no citation).
+    const bare = !home && (!draft.thread || (draft.replaces && !target?.started_by && !target?.messages.some((row) => row.id !== draft.replaces && !row.replaced_by && row.cites.length)));
     const own = draft.cites.length || !bare ? null : here();
     if (!own && !draft.cites.length && bare) return setFailed("There is no picture here to point at. Open a take that has its file.");
     const cites = own ? [own] : draft.cites;
@@ -479,20 +573,27 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     setBusy(true);
     setFailed("");
     try {
-      const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, episode, id, ...(draft.replaces ? { replaces: draft.replaces } : {}) });
+      const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, files: draft.files.map(({ id, name }) => ({ id, name })), episode, id, ...(draft.replaces ? { replaces: draft.replaces } : {}) });
       setDraft(afterSend(draft, Math.max(nextCite(target) - 1, ...done.message.cites.map((one) => one.n)) + 1));
       cursor.current = null;
       if (pick) void threads.start(done.thread, pick);
     } catch (err) {
       setFailed(message(err));
-      console.warn("[shows] the note was not sent", { error: message(err) });
+      const words = draft.files.reduce((text, one) => text.replaceAll(one.name, "a file"), message(err)); // no names in the log
+      console.warn("[shows] the note was not sent", { error: words });
     } finally {
       sending.current = false;
       setBusy(false);
     }
   };
-  return { draft, change, target, first, failed, busy, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
+  return { home, draft, change, target, first, failed, busy, uploads, attach, detach, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
 }
+
+/** What tells two lists of files apart: their IDs in order. */
+const filesKey = (files: readonly OlfFile[] = []) => files.map((one) => one.id).join(" ");
+
+/** The type of a file that the browser does not know, from its ending: its chip shows by it. */
+const typeOf = (name: string) => (/\.(mp4|mov|webm)$/i.test(name) ? "video/" : /\.(mp3|wav|m4a)$/i.test(name) ? "audio/" : "image/");
 
 /** The newest message of a thread that the page shows: a delete takes no newer one with it. */
 const newest = (thread: OlfThread) => thread.messages[thread.messages.length - 1].id;
@@ -509,14 +610,17 @@ function citeWords(show: OlfShow, cite: Pick<OlfCite, "take" | "output">, place:
 const PLACE = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variant-ligatures", "line-height", "letter-spacing", "word-spacing", "tab-size", "text-indent", "text-transform", "text-rendering", "white-space", "overflow-wrap", "word-break", "padding-top", "padding-left", "padding-bottom", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
 
 /**
- * The composer: a row of chips (one for each citation: a press shows its frame, × removes it), the text
- * field and Send. The field stays a native `<textarea>` (undo, spelling, input methods and screen readers
+ * The composer: a row of chips (one for each citation: a press shows its frame, × removes it), the files,
+ * the text field, the paper clip and Send. The field stays a native `<textarea>` (undo, spelling, input methods and screen readers
  * work in it): its own text is clear, and a layer behind it draws the same text with a chip on each `[n]`
  * of a citation. A chip acts as one character (`chipKey`, `chipCaret`). ⌘ Enter or Ctrl Enter sends.
+ * `viewing`: a viewer is on screen, so the hint says how to cite.
  */
-export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
+export function ComposerBox({ show, composer, threads, chip, viewing, voice, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; viewing: boolean; voice: Voice; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
   const { draft, change, target, first, failed, busy, box, cursor } = composer;
-  const empty = !draft.text.trim() && !draft.cites.length;
+  const empty = !draft.text.trim() && !draft.cites.length && !draft.files.length;
+  const picker = useRef<HTMLInputElement>(null);
+  const clip = useRef<HTMLButtonElement>(null);
   const spans = citeSpans(draft.text, first, draft.cites.length);
   const layer = useRef<HTMLDivElement>(null);
   const now = useRef(composer);
@@ -586,12 +690,12 @@ export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: {
             <span aria-hidden>×</span>
           </button>
         </p>
-      ) : draft.thread ? ( // also when the thread is gone: × is the way back to a new note
+      ) : draft.thread !== composer.home ? ( // also when the thread is gone: × is the way back to a new note
         <p className="olf-composer-to olf-small-text">
           <span>
             Reply to <b>{target ? titleOf(target) : "a note"}</b>
           </span>
-          <button type="button" className="olf-x" aria-label="Write a new note in place of the reply" onClick={() => composer.answer("")} data-testid="composer-new">
+          <button type="button" className="olf-x" aria-label={composer.home ? "Reply in this thread" : "Write a new note in place of the reply"} onClick={() => composer.answer(composer.home)} data-testid="composer-new">
             <span aria-hidden>×</span>
           </button>
         </p>
@@ -611,6 +715,7 @@ export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: {
           ))}
         </ul>
       ) : null}
+      <FileChips path={show.path} files={draft.files} uploads={composer.uploads} onRemove={(id) => (composer.detach(id), clip.current?.focus())} />
       <div className="olf-composer-field">
         <div ref={layer} className="olf-composer-chips" aria-hidden data-testid="composer-chips">
           {pieces}
@@ -624,7 +729,7 @@ export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: {
           readOnly={busy} // a send in flight clears the field: no words typed meanwhile are lost
           aria-label={label}
           placeholder={next.text || (draft.replaces ? "Correct your note" : draft.thread ? "Write a reply" : "Write a note about this take")}
-          onChange={(event) => change({ text: event.target.value })}
+          onChange={(event) => (change({ text: event.target.value }), voice.hush())}
           onBlur={(event) => void (cursor.current = [event.target.selectionStart, event.target.selectionEnd])}
           onSelect={(event) => {
             // A press or a tap in a chip puts the caret beside it; a selection takes the whole chip.
@@ -646,18 +751,39 @@ export function ComposerBox({ show, composer, threads, chip, onSend, onCite }: {
         {next.hint}
       </div>
       <AgentSetup threads={threads} composer={composer} />
+      {voice.ask}
       <div className="olf-composer-foot">
-        <span className="muted olf-small-text">
-          <span className="olf-key-hint">C cites the frame, R a range. </span>A press on the paused picture pins a point, a drag draws a box.
-        </span>
+        <button ref={clip} type="button" className="ghost olf-small olf-attach" aria-label="Add files" title="Add pictures, videos or sounds" onClick={() => picker.current?.click()} data-testid="composer-clip">
+          <DockIcon d={DOCK_ICON.clip} />
+        </button>
+        {voice.button}
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          multiple
+          accept={NOTE_ACCEPT}
+          onChange={(event) => {
+            void composer.attach([...(event.target.files || [])]);
+            event.target.value = ""; // the same file can be chosen again
+          }}
+          data-testid="composer-files"
+        />
+        {/* The live line is in the place of the hint, so the buttons stay where they are. */}
+        {voice.line((cite) => citeWords(show, cite, chip(cite))) || (viewing ? (
+          <span className="muted olf-small-text">
+            <span className="olf-key-hint">C cites the frame, R a range. {voice.onSpace ? "Hold Space on the picture to dictate. " : ""}</span>A press on the paused picture pins a point, a drag draws a box. A press on a sound cites the sound.
+          </span>
+        ) : null)}
         {threads.agents.length ? <AgentMenu threads={threads} composer={composer} /> : null}
-        <button type="submit" className="run olf-small" aria-disabled={busy || empty} data-testid="composer-send">
+        <button type="submit" className="run olf-small" aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
           {busy ? "Sending…" : "Send"}
         </button>
       </div>
       <p className="olf-error" role="alert" data-testid="composer-error">
         {failed}
       </p>
+      {voice.status}
     </form>
   );
 }
@@ -673,10 +799,10 @@ async function refocus(thread: string, gone: boolean) {
 }
 
 /**
- * A ⋯ button and its menu: the arrows move in it; Escape and a press outside close it. `close` closes
+ * A ⋯ button and its menu: the arrows, Home and End move in it; Escape, Tab and a press outside close it. `close` closes
  * it and gives the focus back to ⋯.
  */
-function More({ label, testId, children, trigger, className = "olf-x", menu = label, pop = "" }: { label: string; testId: string; children: (close: () => void) => ReactNode; trigger?: ReactNode; className?: string; menu?: string; pop?: string }) {
+export function More({ label, testId, children, trigger, className = "olf-x", menu = label, pop = "" }: { label: string; testId: string; children: (close: () => void) => ReactNode; trigger?: ReactNode; className?: string; menu?: string; pop?: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLSpanElement>(null);
   const shut = useCallback(() => setOpen(false), []);
@@ -690,10 +816,10 @@ function More({ label, testId, children, trigger, className = "olf-x", menu = la
     const short = !!list && list.scrollHeight <= list.clientHeight + 1;
     if (menu) menu.style.display = "";
     if (short) list.style.overflow = "visible";
-    // A menu in no list (the agent menu) keeps inside the window: on a phone it opens upward near the bottom.
-    const box = !list ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : short ? null : list.getBoundingClientRect();
+    // A menu in no list (the agent menu) or in a short one keeps inside the window: it opens upward near the bottom.
+    const box = !list || short ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : list.getBoundingClientRect();
     const low = menu?.getBoundingClientRect();
-    if (menu && low && box && low.bottom > box.bottom && low.top - box.top > box.bottom - low.top) menu.dataset.up = "1";
+    if (menu && low && low.bottom > box.bottom && low.top - box.top > box.bottom - low.top) menu.dataset.up = "1";
     (root.current?.querySelector<HTMLElement>('[aria-checked="true"]') || root.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus(); // a choice opens on the chosen one
     const away = (event: PointerEvent) => void (root.current?.contains(event.target as Node) || setOpen(false));
     document.addEventListener("pointerdown", away);
@@ -707,7 +833,11 @@ function More({ label, testId, children, trigger, className = "olf-x", menu = la
     root.current?.querySelector<HTMLElement>("button")?.focus();
   };
   return (
-    <span className={`float-pop olf-thread-more ${pop}`} ref={root}>
+    <span
+      className={`float-pop olf-thread-more ${pop}`}
+      ref={root}
+      onBlur={(event) => event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && setOpen(false)} // Tab left it
+    >
       <button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} data-testid={testId}>
         {trigger || <span aria-hidden>⋯</span>}
       </button>
@@ -719,10 +849,10 @@ function More({ label, testId, children, trigger, className = "olf-x", menu = la
           onKeyDown={(event) => {
             const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
             const at = items.indexOf(document.activeElement as HTMLElement);
-            const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
-            if (!step) return;
+            const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+            if (to === undefined) return;
             event.preventDefault();
-            items[(at + step + items.length) % items.length]?.focus();
+            items[to]?.focus();
           }}
         >
           {children(close)}
@@ -840,7 +970,7 @@ function AgentSetup({ threads, composer }: { threads: Threads; composer: Compose
  * Keep the focus when an update takes away the control that has it: `find` gives the one that takes it
  * (from the control that went), so the focus never falls to the page.
  */
-function useKeptFocus(root: RefObject<HTMLElement | null>, find: (was: Element) => HTMLElement | null | undefined) {
+export function useKeptFocus(root: RefObject<HTMLElement | null>, find: (was: Element) => HTMLElement | null | undefined) {
   const held = useRef<Element | null>(null);
   held.current = root.current?.contains(document.activeElement) ? document.activeElement : null; // before this change lands
   useLayoutEffect(() => {
@@ -867,7 +997,7 @@ function StopButton({ words, label, onStop, role, testId }: { words: string; lab
 }
 
 /** An agent in one row: its name and its thread, then its state with the step (or what it waits for). */
-function AgentWords({ name, title, state, turn, settled }: { name: string; title: string; state: AgentState; turn?: OlfTurn; settled?: boolean }) {
+function AgentWords({ name, title, state, turn, settled, waits }: { name: string; title: string; state: AgentState; turn?: OlfTurn; settled?: boolean; /** What it proposes and waits for the director ("Color proposed"), else "". */ waits?: string }) {
   const more = state === "waiting" ? ` for ${turn?.helpers ? agentCount(turn.helpers.length) : "other agents"}` : state === "working" ? ` · ${turn?.step || "Starting"}` : "";
   return (
     <>
@@ -879,6 +1009,7 @@ function AgentWords({ name, title, state, turn, settled }: { name: string; title
         <span className="olf-helper-state">
           <span className={state === "failed" ? "olf-turn-error" : undefined}>{AGENT_LABELS[state]}</span>
           {more}
+          {waits ? ` · ${waits}` : ""}
           {settled ? " · Settled" : ""}
         </span>
       </span>
@@ -900,7 +1031,7 @@ function HelperRow({ thread, threads, open, onToggle, children }: { thread: OlfT
     <li ref={root} className="olf-helper" data-thread={thread.id} data-state={state} data-settled={thread.settled_at ? "1" : undefined} data-testid="helper">
       <div className="olf-helper-row olf-small-text">
         <button type="button" className="olf-helper-open" aria-expanded={open} onClick={onToggle} data-testid="helper-open">
-          <AgentWords name={agentName(thread, turn, up)} title={titleOf(thread)} state={state} turn={turn} settled={Boolean(thread.settled_at)} />
+          <AgentWords name={agentName(thread, turn, up)} title={titleOf(thread)} state={state} turn={turn} settled={Boolean(thread.settled_at)} waits={[colorWaits(thread) && "Color proposed", takeWaits(thread)].filter(Boolean).join(" · ")} />
           <span className="olf-helper-turn" aria-hidden>
             ›
           </span>
@@ -915,9 +1046,9 @@ function HelperRow({ thread, threads, open, onToggle, children }: { thread: OlfT
 /**
  * The agents at work in this show, above the composer (COREPRODUC-898): "2/3" says that 2 of the 3
  * agents of this work have ended. The menu lists each one with its thread, its state and Stop; a press
- * goes to the thread, also on the page of another shot (`visible`: this page has it).
+ * goes to the thread, also on another page (`placeOf`: "" for this one).
  */
-function AgentsPill({ show, threads, visible }: { show: OlfShow; threads: Threads; visible: (thread: string) => boolean }) {
+function AgentsPill({ threads, placeOf }: { threads: Threads; placeOf: (thread: OlfThread) => string }) {
   const root = useRef<HTMLDivElement>(null);
   useKeptFocus(root, (was) => {
     const row = was.closest<HTMLElement>("[data-agent-row]")?.dataset.agentRow;
@@ -952,11 +1083,9 @@ function AgentsPill({ show, threads, visible }: { show: OlfShow; threads: Thread
           <>
             {rows.map(({ id, thread, turn, level }) => {
               const title = thread ? titleOf(thread) : "a deleted note";
-              const shot = thread && threadShot(show, tree, thread);
-              const off = !visible(id) && !shot;
               return (
                 <div key={id} role="none" className="olf-helper-row olf-small-text" style={{ paddingLeft: level * 14 }} data-agent-row={id} data-testid="agents-row">
-                  <button type="button" role="menuitem" className="olf-helper-open" aria-disabled={off} title={off ? "This thread is on no page." : undefined} onClick={() => void (off || (close(), threads.goTo(id, visible(id) ? "" : shot)))} data-testid="agents-go">
+                  <button type="button" role="menuitem" className="olf-helper-open" aria-disabled={!thread} title={thread ? undefined : "This note was deleted."} onClick={() => void (thread && (close(), threads.goTo(id, placeOf(thread))))} data-testid="agents-go">
                     <AgentWords name={agentName(thread, turn, tree.above.get(id))} title={title} state={agentState(thread, turn, tree.above.get(id))} turn={turn} />
                   </button>
                   {turn && turnLive(turn) ? <StopButton {...stopWords(turn, title)} role="menuitem" onStop={() => threads.stop(id)} testId="agents-stop" /> : null}
@@ -1033,7 +1162,7 @@ function TurnLine({ thread, turn, refused, threads }: { thread: string; turn?: O
           </>
         ) : live ? (
           <>
-            <b>{turn.name}</b> is working<span className="muted" data-testid="agent-step"> · {turn.step || "Starting"}</span>
+            <b>{turn.name}</b> is working<span className="muted" data-testid="agent-step"> · {threads.lost ? "Connection lost" : turn.step || "Starting"}</span>
           </>
         ) : turn.state === "stopped" ? (
           turn.error ? ( // not the person: the agent that started it, or a limit
@@ -1071,7 +1200,7 @@ function TurnLine({ thread, turn, refused, threads }: { thread: string; turn?: O
 }
 
 /** A menu item that asks once more in place, as Delete on a show card: the first press arms it, the second runs it. */
-function Armed({ label, sure, testId, onRun }: { label: string; sure: string; testId: string; onRun: () => void }) {
+export function Armed({ label, sure, testId, onRun }: { label: string; sure: string; testId: string; onRun: () => void }) {
   const [armed, setArmed] = useState(false);
   return (
     <button type="button" role="menuitem" className={armed ? "olf-danger" : undefined} onClick={() => (armed ? onRun() : setArmed(true))} onBlur={() => setArmed(false)} data-armed={armed || undefined} data-testid={testId}>
@@ -1080,8 +1209,8 @@ function Armed({ label, sure, testId, onRun }: { label: string; sure: string; te
   );
 }
 
-/** The ⋯ menu of a thread: Settle or Reopen, Hide marks or Show marks, Rename, and Delete note. */
-function ThreadMenu({ thread, threads, readOnly, onRename, onGone }: { thread: OlfThread; threads: Threads; readOnly: boolean; onRename: () => void; onGone: () => void }) {
+/** The ⋯ menu of a thread: Settle or Reopen, Hide marks or Show marks, Rename, Open on its own page (`onOpen`), and Delete note. */
+export function ThreadMenu({ thread, threads, readOnly, onRename, onOpen, onGone }: { thread: OlfThread; threads: Threads; readOnly: boolean; onRename: () => void; onOpen?: () => void; onGone?: () => void }) {
   const marked = thread.messages.filter((row) => !row.replaced_by && row.cites.some((cite) => cite.mark));
   const hidden = marked.length > 0 && marked.every((row) => row.hidden);
   if (readOnly) return null;
@@ -1115,13 +1244,18 @@ function ThreadMenu({ thread, threads, readOnly, onRename, onGone }: { thread: O
           <button type="button" role="menuitem" onClick={() => (close(), onRename())} data-testid="thread-rename">
             Rename
           </button>
+          {onOpen ? (
+            <button type="button" role="menuitem" onClick={() => (close(), onOpen())} data-testid="thread-open">
+              Open on its own page
+            </button>
+          ) : null}
           <Armed
             label="Delete note"
             sure={thread.messages.filter((row) => !row.replaced_by).length > 1 ? "Delete note and answers" : "Delete for good"}
             testId="thread-delete"
             onRun={() => {
               close();
-              onGone();
+              onGone?.();
               void threads.remove(thread.id, "", newest(thread)).then(() => refocus(thread.id, true));
             }}
           />
@@ -1133,12 +1267,13 @@ function ThreadMenu({ thread, threads, readOnly, onRename, onGone }: { thread: O
 
 /**
  * The ⋯ menu of one of the director's own messages: Edit (in the composer) and Delete. A thread whose
- * other messages cite nothing would be on no page after the delete, so Delete then takes the whole thread;
- * not one that an agent started: that one shows without a citation.
+ * other messages cite nothing would be on no page of a shot after the delete, so Delete then takes the whole
+ * thread; not one that an agent started: that one shows without a citation. On its own page (`home`) a thread
+ * goes only with its last message.
  */
-function MessageMenu({ thread, row, threads, onEdit }: { thread: OlfThread; row: OlfMessage; threads: Threads; onEdit: (thread: OlfThread | null, row?: OlfMessage) => void }) {
+function MessageMenu({ thread, row, home, threads, onEdit }: { thread: OlfThread; row: OlfMessage; home: boolean; threads: Threads; onEdit: (thread: OlfThread | null, row?: OlfMessage) => void }) {
   const rest = thread.messages.filter((one) => one.id !== row.id && !one.replaced_by);
-  const whole = !thread.started_by && !rest.some((one) => one.cites.length); // its thread goes with it
+  const whole = home ? !rest.length : !thread.started_by && !rest.some((one) => one.cites.length); // its thread goes with it
   return (
     <More label={`More for your note, ${updatedText(row.created)}`} testId="message-more">
       {(close) => (
@@ -1163,20 +1298,31 @@ function MessageMenu({ thread, row, threads, onEdit }: { thread: OlfThread; row:
 }
 
 /** A thread's title, or the field that renames it: Enter or leaving the field saves, Escape stops. */
-function ThreadTitle({ thread, threads, renaming, onDone }: { thread: OlfThread; threads: Threads; renaming: boolean; onDone: () => void }) {
-  const done = useRef(false); // Enter and the blur after it save once
+export function ThreadTitle({ thread, threads, renaming, onDone }: { thread: OlfThread; threads: Threads; renaming: boolean; onDone: () => void }) {
   if (!renaming) return <b className="olf-thread-title">{titleOf(thread)}</b>;
+  return (
+    <TitleInput
+      title={titleOf(thread)}
+      onDone={(title) => {
+        onDone();
+        void (title === null ? Promise.resolve() : threads.rename(thread.id, title)).then(() => refocus(thread.id, false));
+      }}
+    />
+  );
+}
+
+/** The field that renames a thread. `onDone` runs once: the new title ("": its first words again), or null for no change. */
+export function TitleInput({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const done = useRef(false); // Enter and the blur after it save once
   const finish = (save: boolean, value: string) => {
     if (done.current) return;
     done.current = true;
-    onDone();
-    const change = save && value.trim() !== titleOf(thread) ? threads.rename(thread.id, value.trim()) : Promise.resolve();
-    void change.then(() => refocus(thread.id, false));
+    onDone(save && value.trim() !== title ? value.trim() : null);
   };
   return (
     <input
       className="olf-input olf-thread-rename"
-      defaultValue={titleOf(thread)}
+      defaultValue={title}
       maxLength={60} // as vinci_olf.threads.MAX_TITLE
       aria-label="Note title"
       enterKeyHint="done"
@@ -1214,12 +1360,34 @@ function StartedBy({ thread, up, onUp }: { thread: OlfThread; up?: OlfThread; on
   );
 }
 
+/** The messages on a thread's own page: it opens at the newest words, and goes on to a new message while the person reads there. */
+function Talk({ count, children }: { count: number; children: ReactNode }) {
+  const root = useRef<HTMLDivElement>(null);
+  const end = useRef(true); // the last words are on screen
+  const follow = () => void (root.current && end.current && (root.current.scrollTop = root.current.scrollHeight));
+  useLayoutEffect(follow, [count]);
+  useEffect(() => {
+    if (!root.current) return;
+    const watch = new ResizeObserver(follow); // the composer below it grows with a chip
+    watch.observe(root.current);
+    return () => watch.disconnect();
+  }, []);
+  return (
+    <div className="olf-talk" ref={root} onScroll={({ currentTarget: el }) => void (end.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48)} data-testid="talk">
+      {children}
+    </div>
+  );
+}
+
 /**
  * The threads of this page beside the viewer (below it on a narrow page), the newest first, with the
  * composer above them. A chip of a message goes to its frame; settled threads wait folded at the end.
  * A thread that an agent started is a row in that agent's thread, on each page that shows it. It stands
  * alone where only the thread itself is on the page. One that would be on no page (its parent is
  * deleted, or an agent outside the show started it, and it cites nothing) is in a fold on every page.
+ * Files that are dropped or pasted anywhere on the panel go in the composer.
+ * On a thread's own page (`home`, shows-thread-page.tsx) it is that conversation alone, with the composer below it;
+ * the page has the title and the menu.
  */
 export function ThreadPanel({
   show,
@@ -1227,39 +1395,48 @@ export function ThreadPanel({
   list,
   notes,
   cut,
+  span: spanOf,
   picked,
   heading,
   composer,
   onReply,
+  onFiles,
   editing,
   onEdit,
   onMark,
+  home = "",
 }: {
   show: OlfShow;
   threads: Threads;
+  home?: string;
   /** The threads of this page: they cite this shot, or a take of this cut. */
   list: readonly OlfThread[];
   /** The notes of this page, for the frames that the chips go to. */
   notes: readonly OlfNote[];
   /** What the viewer can play for a note, so its time reads as the viewer's own clock; null: not in this viewer. */
   cut: (note: OlfNote) => OlfCut | null;
+  /** Where a note is in that cut: its frames, or its sound. */
+  span: (note: OlfNote, cut: OlfCut) => [number, number] | null;
   picked: Picked;
   /** The first words of a shot's place (the cut page names the shot). */
   heading?: (shot: string) => string;
   /** The composer and Reply, unless the page cannot write (a read-only sample). */
   composer: ReactNode;
   onReply?: (thread: string) => void;
+  onFiles?: (files: File[]) => void;
   /** The director's message that the composer corrects now, and how to start or stop (null) an edit. */
   editing?: string;
   onEdit?: (thread: OlfThread | null, row?: OlfMessage) => void;
   onMark: (note: OlfNote, n: number, at: number) => void;
 }) {
   const [renaming, setRenaming] = useState(""); // the thread whose title is a field now
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set()); // the helpers' threads that are open
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set()); // the helpers' threads and the folds of work that are open
+  const toggle = (id: string) => setUnfolded((old) => new Set(old.has(id) ? [...old].filter((one) => one !== id) : [...old, id]));
+  const [dragged, setDragged] = useState(false); // files are over the panel
   const { tree, goal, goTo } = threads;
   const listed = new Set(list.map((thread) => thread.id));
   const tops = list.filter((thread) => !threadsAbove(tree, thread.id).some((up) => listed.has(up.id)));
-  const strays = threads.threads.filter((thread) => thread.started_by && !tree.above.has(thread.id) && !thread.messages.some((row) => row.cites.length));
+  const strays = home ? [] : threads.threads.filter((thread) => thread.started_by && !tree.above.has(thread.id) && !thread.messages.some((row) => row.cites.length));
   const alone = new Set([...tops, ...strays].map((thread) => thread.id)); // these are no row in another thread
   /** The threads from the one in the list down to `thread`; empty when this page does not have it. */
   const way = (thread: string) => {
@@ -1267,6 +1444,8 @@ export function ThreadPanel({
     const top = path.findIndex((id) => alone.has(id));
     return top < 0 ? [] : path.slice(0, top + 1);
   };
+  /** The page to go to for a thread: "" when it is on this one. From a thread's own page, each other thread opens on its own page. */
+  const placeOf = (thread: OlfThread) => (way(thread.id).length ? "" : (!home && threadShot(show, tree, thread)) || "thread");
   const path = goal ? way(goal).join(" ") : "";
   useEffect(() => {
     if (!path) return;
@@ -1289,15 +1468,15 @@ export function ThreadPanel({
   const readOnly = !onReply;
   /** One citation: its number, and where it goes (or why it cannot go there). */
   const chip = (row: OlfMessage, cite: OlfCite) => {
-    const note = notes.find((one) => one.message === row.id && one.take === cite.take && one.time === cite.time && one.end === cite.end);
+    const note = notes.find((one) => one.message === row.id && one.take === cite.take && one.time === cite.time && one.end === cite.end && one.n === (cite.sound && cite.n));
     const view = note ? cut(note) : null;
-    const span = note && view ? noteSpan(view, note) : null;
+    const span = note && view ? spanOf(note, view) : null;
     const at = span && span[0];
-    const last = span && cite.end !== null ? span[1] - (cite.until - cite.end) : 0; // the start of its last frame
-    const time = cite.kind === "keyframe" || at === null ? "" : ` · ${clockText(at)}${last > at ? `–${clockText(last)}` : ""}`;
-    const place = `${heading ? `${heading(cite.shot)} · ` : ""}${takeName(cite.take)}${time}`;
+    const last = span && cite.end !== null && !cite.sound ? span[1] - (cite.until - cite.end) : 0; // the start of its last frame
+    const time = (cite.kind === "keyframe" && !cite.sound) || at === null ? "" : ` · ${clockText(at)}${last > at ? `–${clockText(last)}` : ""}`;
+    const place = `${cite.sound ? `${home && heading ? soundPlace(cite, heading) : ""}${soundName(cite.sound)}` : `${heading ? `${heading(cite.shot)} · ` : ""}${takeName(cite.take)}`}${time}`;
     const words = citeWords(show, cite, at === null && note ? `${place} · not in this viewer` : place);
-    const why = !note ? "" : !view ? "This take is not in this viewer." : at === null ? "The cut trims this part of the take off." : "";
+    const why = !note ? "" : !view ? "This take is not in this viewer." : at === null ? (cite.sound ? "This sound is not in this viewer." : "The cut trims this part of the take off.") : "";
     return (
       <button
         key={cite.n}
@@ -1359,7 +1538,7 @@ export function ThreadPanel({
             thread={kid}
             threads={threads}
             open={unfolded.has(kid.id)}
-            onToggle={() => setUnfolded((old) => new Set(old.has(kid.id) ? [...old].filter((id) => id !== kid.id) : [...old, kid.id]))}
+            onToggle={() => toggle(kid.id)}
           >
             {body(kid, true)}
           </HelperRow>
@@ -1369,33 +1548,47 @@ export function ThreadPanel({
   /** A thread: its head, its messages with the threads that started between them, the agent's line and Reply. `row`: below its row, which has the title and Stop. */
   const body = (thread: OlfThread, row = false): ReactNode => {
     const firsts = thread.messages.filter((one) => !thread.messages.some((other) => other.replaced_by === one.id)); // first versions, in order
+    const folds = workFolds(firsts);
     const kids = (tree.kids.get(thread.id) || []).filter((kid) => !alone.has(kid.id));
     // The message that a row follows. In the same second (`created` has whole seconds), an agent's words come after the helper that it started: a helper that fails at once is above its result.
     const after = (kid: OlfThread) => Math.max(firsts.filter((one) => one.created < kid.created || (one.created === kid.created && one.by.role === "director")).length - 1, 0);
     const up = tree.above.get(thread.id);
     const turn = threads.turns[thread.id];
+    const page = thread.id === home; // the page around it has its title and menu, and the composer answers it
     return (
       <>
-        <div className="olf-note-head">
-          {row && renaming !== thread.id ? null : <ThreadTitle thread={thread} threads={threads} renaming={renaming === thread.id} onDone={() => setRenaming("")} />}
-          {thread.settled_at && !row ? <span className="olf-pill">Settled</span> : null}
-          {row && renaming !== thread.id ? <StartedBy thread={thread} /> : null}
-          <span className="olf-grow" />
-          <ThreadMenu thread={thread} threads={threads} readOnly={readOnly} onRename={() => setRenaming(thread.id)} onGone={() => void (thread.messages.some((one) => one.id === editing) && onEdit?.(null))} />
-        </div>
-        {!row && thread.started_by ? <StartedBy thread={thread} up={up} onUp={() => up && goTo(up.id, way(up.id).length ? "" : threadShot(show, tree, up))} /> : null}
+        {page ? null : (
+          <div className="olf-note-head">
+            {row && renaming !== thread.id ? null : <ThreadTitle thread={thread} threads={threads} renaming={renaming === thread.id} onDone={() => setRenaming("")} />}
+            {thread.settled_at && !row ? <span className="olf-pill">Settled</span> : null}
+            {row && renaming !== thread.id ? <StartedBy thread={thread} /> : null}
+            <span className="olf-grow" />
+            <ThreadMenu thread={thread} threads={threads} readOnly={readOnly} onRename={() => setRenaming(thread.id)} onOpen={() => goTo(thread.id, "thread")} onGone={() => void (thread.messages.some((one) => one.id === editing) && onEdit?.(null))} />
+          </div>
+        )}
+        {!row && thread.started_by ? <StartedBy thread={thread} up={up} onUp={() => up && goTo(up.id, placeOf(up))} /> : null}
         {firsts.map((first, i) => {
           const one = latest(thread, first);
+          const fold = folds.find((row) => row.hidden.has(first.id));
+          const open = !fold || unfolded.has(fold.id);
           return (
             <Fragment key={one.id}>
-              {one.by.thread === undefined ? message(thread, one) : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={words} />}
+              {fold?.id === first.id ? (
+                <button type="button" className="olf-worked olf-small-text" aria-expanded={open} onClick={() => toggle(fold.id)} data-testid="work-fold">
+                  {fold.label}
+                  <span className="olf-helper-turn" aria-hidden>
+                    ›
+                  </span>
+                </button>
+              ) : null}
+              {!open ? null : one.by.thread === undefined ? message(thread, one) : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={words} />}
               {helpers(kids.filter((kid) => after(kid) === i))}
             </Fragment>
           );
         })}
         {row && turnLive(turn) ? null : <TurnLine thread={thread.id} turn={turn} threads={threads} />}
         <TurnLine thread={thread.id} turn={threads.refused[thread.id]} refused threads={threads} />
-        {readOnly ? null : (
+        {readOnly || page ? null : (
           <button type="button" className="ghost olf-small olf-thread-reply" onClick={() => onReply?.(thread.id)} data-testid="thread-reply">
             Reply
           </button>
@@ -1412,6 +1605,7 @@ export function ThreadPanel({
         <span className="muted">{updatedText(row.created)}</span>
         {row.hidden ? <span className="muted">· marks hidden</span> : null}
         {thread.messages.some((one) => one.replaced_by === row.id) ? <span className="muted">· edited</span> : null}
+        {row.interim ? <span className="muted">· not final</span> : null}
         {editing === row.id ? <span className="olf-pill">Editing</span> : null}
         {onEdit && row.by.role === "director" ? (
           <>
@@ -1419,6 +1613,7 @@ export function ThreadPanel({
             <MessageMenu
               thread={thread}
               row={row}
+              home={thread.id === home}
               threads={threads}
               onEdit={(one, message) => {
                 if (!one && editing !== row.id) return; // Delete stops only the edit of this message
@@ -1429,6 +1624,8 @@ export function ThreadPanel({
         ) : null}
       </div>
       {words(row)}
+      <FileChips path={show.path} files={row.files || []} />
+      {threads.below?.(row, thread.id)}
     </div>
   );
   const item = (thread: OlfThread) => (
@@ -1437,21 +1634,44 @@ export function ThreadPanel({
     </li>
   );
   const open = tops.filter((thread) => !thread.settled_at);
-  const settled = tops.filter((thread) => thread.settled_at);
+  const settled = home ? [] : tops.filter((thread) => thread.settled_at);
   return (
-    <section className="olf-notes olf-threads" aria-label="Notes" data-testid="threads">
-      <h2>Notes</h2>
+    <section
+      className="olf-notes olf-threads"
+      aria-label={home ? "Conversation" : "Notes"}
+      data-dragged={dragged || undefined}
+      onDragOver={(event) => {
+        if (!onFiles || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault(); // take the drop: the browser would open the file in place of the page
+        setDragged(true);
+      }}
+      onDragLeave={(event) => void (event.currentTarget.contains(event.relatedTarget as Node | null) || setDragged(false))}
+      onDrop={(event) => {
+        setDragged(false);
+        if (!onFiles || !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        onFiles([...event.dataTransfer.files]);
+      }}
+      onPaste={(event) => {
+        const files = onFiles ? filesIn(event.clipboardData) : [];
+        if (!files.length) return;
+        event.preventDefault();
+        onFiles?.(files);
+      }}
+      data-testid="threads"
+    >
+      {home ? <Talk count={tops[0]?.messages.length || 0}>{tops[0] ? body(tops[0]) : null}</Talk> : <h2>Notes</h2>}
       <p className="sr-only" role="status" data-testid="agent-news">
         {threads.news}
       </p>
-      {threads.error ? (
-        <p className="olf-error" role="alert">
-          {threads.error}
+      {threads.error || threads.lost ? (
+        <p className="olf-error" role="alert" data-testid="threads-error">
+          {threads.error || "Vinci does not answer, so these notes can be old. They continue when it is back."}
         </p>
       ) : null}
-      {readOnly ? null : <AgentsPill show={show} threads={threads} visible={(thread) => way(thread).length > 0} />}
+      {readOnly ? null : <AgentsPill threads={threads} placeOf={placeOf} />}
       {composer}
-      {open.length ? <ul>{open.map(item)}</ul> : !settled.length ? <p className="muted olf-small-text" data-testid="threads-empty">No notes on this take yet.</p> : null}
+      {home ? null : open.length ? <ul>{open.map(item)}</ul> : !settled.length ? <p className="muted olf-small-text" data-testid="threads-empty">No notes on this take yet.</p> : null}
       {settled.length ? (
         <details className="olf-settled" data-testid="threads-settled">
           <summary>Settled · {settled.length}</summary>

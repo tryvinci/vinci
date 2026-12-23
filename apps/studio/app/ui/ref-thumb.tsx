@@ -57,17 +57,17 @@ export function RefThumb({
           ×
         </button>
       ) : null}
-      {open ? <RefView src={src} video={video} onClose={close} /> : null}
+      {open ? <RefView src={src} kind={video ? "video" : "image"} onClose={close} /> : null}
     </div>
   );
 }
 
 /**
- * The picture large, over the page (a portal: the prompt bar's backdrop-filter would hold a fixed
+ * The picture (or a video, or a sound with its controls) large, over the page (a portal: the prompt bar's backdrop-filter would hold a fixed
  * overlay inside it). Focus goes in, Tab stays in, and focus goes back to the thumbnail on close.
  * Keys stop here: Escape closes only this view, and Delete cannot reach the canvas behind it.
  */
-function RefView({ src, video, onClose }: { src: string; video: boolean; onClose: () => void }) {
+export function RefView({ src, kind, label = "Reference", onClose }: { src: string; kind: string; label?: string; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   useDialogFocus(root);
   useEffect(() => {
@@ -81,8 +81,8 @@ function RefView({ src, video, onClose }: { src: string; video: boolean; onClose
   }, [onClose]);
   return createPortal(
     // Only a press on the backdrop closes it, not one on the picture or the video controls.
-    <div ref={root} className="ref-view" role="dialog" aria-modal="true" aria-label="Reference" onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
-      {video ? <video src={src} controls autoPlay muted tabIndex={0} /> : <img src={src} alt="Reference, large" />}
+    <div ref={root} className="ref-view" role="dialog" aria-modal="true" aria-label={label} onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
+      {kind === "video" ? <video src={src} controls autoPlay muted tabIndex={0} /> : kind === "audio" ? <audio src={src} controls autoPlay tabIndex={0} /> : <img src={src} alt={`${label}, large`} />}
       <button type="button" className="ref-view-close" aria-label="Close" onClick={onClose}>
         ×
       </button>

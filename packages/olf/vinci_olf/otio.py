@@ -1,7 +1,8 @@
 """OpenTimelineIO export of a cut (COREPRODUC-544): for edits beyond order, trims, cuts and fades.
 
 ``timeline`` turns the Cut view into OTIO JSON (``Timeline.1``) without the OTIO library: a Video
-track (each clip with its trims; a fade is a centered ``SMPTE_Dissolve``), a Dialogue track
+track (each clip with its trims, and its color grade as metadata; a fade is a centered
+``SMPTE_Dissolve``), a Dialogue track
 (separate dialogue takes), and one audio track per music or SFX row (a gap, then the cue take,
 with its volume and ducking as metadata). Media references are take files, relative to the
 export folder, so an editor opens the takes in place.
@@ -79,7 +80,10 @@ def timeline(view: dict[str, Any], *, rate: float, base: str) -> dict[str, Any]:
             }
             video.append(dissolve)
         length = max(clip["length"] - head - tail, 0.0)
-        video.append(_clip(clip["take"], f"{base}/{clip['file']}", clip["in"] + head, length, rate))
+        item = _clip(clip["take"], f"{base}/{clip['file']}", clip["in"] + head, length, rate)
+        if clip["grade"]:  # OTIO has no color effect that editors share, so it is a note
+            item["metadata"] = {"olf": {"grade": clip["grade"], "matrix": clip["matrix"]}}
+        video.append(item)
     dialogue: list[dict[str, Any]] = []
     at = 0.0
     for clip in clips:

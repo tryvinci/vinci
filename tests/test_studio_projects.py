@@ -220,6 +220,21 @@ def test_review_fixes_of_682(client: TestClient) -> None:
     assert str(Path(default).resolve()) in shows(DEFAULT_ID)
 
 
+def test_a_show_with_the_name_of_the_sample_keeps_its_folder(client: TestClient) -> None:
+    """COREPRODUC-915: a new show named Tidewatch hid the sample show in My work."""
+    pytest.importorskip("vinci_olf")
+    pid = client.post("/projects", json={"name": "Lighthouse"}).json()["id"]
+    show = {"title": "Tidewatch", "project_id": pid}
+    named = Path(client.post("/olf/new", json=show).json()["path"])
+    sample = Path(client.post("/olf/sample").json()["path"])
+    assert (named.name, sample.name) == ("tidewatch", "tidewatch-2")
+    assert (sample / "episodes/e02/episode.yaml").is_file()
+    assert not (named / "episodes/e02").exists()  # nothing was copied into the other show
+    rows = client.get("/olf/shows", params={"project": DEFAULT_ID}).json()["shows"]
+    assert [row["path"] for row in rows] == [str(sample.resolve())]
+    assert client.post("/olf/sample").json()["path"] == str(sample)  # opened again, not copied
+
+
 def test_new_shows_with_one_title_at_once_get_their_own_folders(client: TestClient) -> None:
     """CodeRabbit on #691: an exists() check let parallel New shows write one folder."""
     pytest.importorskip("vinci_olf")
