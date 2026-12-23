@@ -11,7 +11,8 @@ const basePath = process.env.VINCI_STUDIO_BASE_PATH || "";
 const staticExport = {
   output: "export",
   basePath,
-  env: { NEXT_PUBLIC_VINCI_STUDIO_BASE_PATH: basePath },
+  // NEXT_PUBLIC_VINCI_STUDIO_HOST: a website serves this build, so the director view is off (directOn).
+  env: { NEXT_PUBLIC_VINCI_STUDIO_BASE_PATH: basePath, NEXT_PUBLIC_VINCI_STUDIO_HOST: "1" },
   pageExtensions: ["tsx", "js"],
   outputFileTracingRoot: path.join(dir, "../.."),
 };

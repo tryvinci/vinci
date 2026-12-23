@@ -522,10 +522,12 @@ def _template_words(view: dict[str, Any], key: str) -> str | None:
     """The words of the shot's camerawork template for a prompt (``keyframe`` or ``prompt``).
 
     A slot token (``{a}``, ``{b}``, ``{c}`` … ``{z}``, ``{aa}``) becomes the name of the shot's
-    character in that place, so one template serves each cast.
+    character in that place, so one template serves each cast. A shot with another move than its
+    template takes no motion words from it: a prompt asked for both moves (COREPRODUC-932).
     """
-    template = (view.get("camera") or {}).get("template")
-    text = template.get(key) if isinstance(template, dict) else None
+    found = (view.get("camera") or {}).get("template")
+    template = found if isinstance(found, dict) else {}
+    text = None if key == "prompt" and template.get("replaced") else template.get(key)
     if not text:
         return None
     names = [str(c.get("name", c["id"])) for c in view.get("characters") or []]
@@ -1005,7 +1007,8 @@ def plan_render(
                 "duration": math.ceil(float(view["duration"])),
             }
             template = (view.get("camera") or {}).get("template")
-            if avoid := (template.get("avoid") if isinstance(template, dict) else None):
+            words = template if isinstance(template, dict) else {}
+            if (avoid := words.get("avoid")) and not words.get("replaced"):
                 # The template's avoid words join the style's negative words (video only).
                 params["negative_prompt"] = ", ".join(
                     [*filter(None, [base["negative_prompt"]]), *avoid]

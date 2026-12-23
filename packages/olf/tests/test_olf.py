@@ -1558,7 +1558,7 @@ def test_camerawork_library_and_templates(show: Path) -> None:
     from vinci_olf.author import add_template, apply_template
     from vinci_olf.project import LIBRARY
     from vinci_olf.render import prompt
-    from vinci_olf.resolve import origins
+    from vinci_olf.resolve import hash_view, origins
     from vinci_olf.validate import schema_errors
 
     # The library: each file is a valid template, named after its ID, with a version. CC0.
@@ -1626,6 +1626,16 @@ def test_camerawork_library_and_templates(show: Path) -> None:
     camera = resolve(p, shot)["camera"]
     assert (camera["amount"], camera["ease"], camera["hold_end"]) == (0.5, "none", 0.5)
     assert origins(p, shot)["camera_fields"]["ease"] == "scene" and validate(p) == []
+    # Another move at the shot: the prompt names that one only, and the mark is in no hash. Bug
+    # (first occurrence 2026-12-24, a paid take of Lamp Oil, COREPRODUC-932): it asked for both.
+    pan = "move: pan, direction: left"
+    for own, says in (("amount: 0.5", True), ("move: push_in", True), (pan, False)):
+        edit(show / SCENE, "cam/tu-to-eyes, amount: 0.5 }", f"cam/tu-to-eyes, {own} }}")
+        view = resolve(load(show), shot)
+        assert ("push toward Mira Sol's eyes" in prompt(view, "video")) is says
+        assert ("replaced" in view["camera"]["template"]) is not says
+        assert "replaced" not in hash_view(view, "video")["camera"]["template"]
+        edit(show / SCENE, f"cam/tu-to-eyes, {own} }}", "cam/tu-to-eyes, amount: 0.5 }")
     # The hash: a field that changes no render makes nothing stale. The camera and the motion
     # words make the video stale. The keyframe words make both stale.
     kinds = ("keyframe", "video")
@@ -1719,7 +1729,7 @@ def test_camerawork_renders(show: Path, tmp_path: Path, monkeypatch: Any) -> Non
     if not shutil.which("ffmpeg"):
         pytest.skip("the mock video model and an engine move run ffmpeg")
     from vinci_olf.api import summary
-    from vinci_olf.author import apply_template
+    from vinci_olf.author import apply_template, set_shot
     from vinci_olf.edit import set_select
     from vinci_olf.explain import explain
     from vinci_olf.render import render
@@ -1745,6 +1755,12 @@ def test_camerawork_renders(show: Path, tmp_path: Path, monkeypatch: Any) -> Non
     with quiet_entry.open("a", encoding="utf-8") as file:
         file.write("keyframe: The eyes of {a} are wide.\n")
     assert impact() == 2
+    # With another move, the avoid words of the template ("camera movement") stay out too.
+    set_shot(load(show), quiet, move="push_in")
+    render(load(show), quiet, kind="video", engine=engine)
+    moved = load(show).docs[f"{quiet}/v2"].data["provenance"]
+    assert "speed: push in." in moved["prompt"] and "reacts with the eyes" not in moved["prompt"]
+    assert moved["negative_prompt"] == "text, watermark, extra limbs"
     assert "Mira Sol reacts with the eyes and the brows only" in video["prompt"]
     assert still["negative_prompt"] == "text, watermark, extra limbs" and video[
         "negative_prompt"
