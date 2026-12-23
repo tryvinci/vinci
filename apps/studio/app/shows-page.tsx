@@ -81,7 +81,7 @@ function markClosed(closed: boolean): void {
 
 /**
  * Where a show opens: the storyboard of its first episode, else the issues page. A `direct` link the
- * show cannot open (with the director flag on) opens the Direct grid of its episode, else the first one.
+ * show cannot open (with the director view on) opens the Direct grid of its episode, else the first one.
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
@@ -1101,7 +1101,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const column = useRef(true);
   const phone = usePhone();
   if (!switchingShow) column.current = show ? route.view === "direct" && (!route.at || (route.at === "thread" && !phone)) : !creating;
-  const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "");
+  const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "new");
   /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
   const openThread = (row: ActivityRow) => {
     const next = activityRoute(row);

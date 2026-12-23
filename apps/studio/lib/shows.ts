@@ -19,8 +19,8 @@ export const RECENT_KEY = "vinci-shows-recent-v1";
 export const CLOSED_KEY = "vinci-shows-closed-v1"; // set by Close show: the next visit opens no show by itself
 export const TEXT_MODEL_KEY = "vinci-shows-text-model-v1"; // the text model a person picked last
 /**
- * The director review view (`#shows/<slug>/direct`, COREPRODUC-850) is off unless this browser
- * turns it on: `localStorage.setItem("vinci-shows-direct-v1", "1")`. Off, a direct link opens the
+ * The director review view (`#shows/<slug>/direct`, COREPRODUC-850) is on unless this browser
+ * turns it off: `localStorage.setItem("vinci-shows-direct-v1", "0")`. Off, a direct link opens the
  * episode's Storyboard.
  */
 export const DIRECT_KEY = "vinci-shows-direct-v1";

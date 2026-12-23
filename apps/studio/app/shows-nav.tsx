@@ -79,7 +79,7 @@ function sections(show: OlfShow, route: Route, episode: string) {
   const used = episodeEntries(show, episode);
   const first = (show.bible.character.find((row) => used.has(row.id)) || show.bible.character[0])?.id || "style";
   return [
-    // The director review view, first when this browser turned it on (COREPRODUC-850).
+    // The director review view, first unless this browser turned it off (COREPRODUC-850).
     ...(directOn() ? [{ id: "direct", label: "Direct", on: route.view === "direct", go: { view: "direct", episode, at: "" } }] : []),
     { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } },
     { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", go: { view: "storyboard", episode } },

@@ -43,7 +43,6 @@ async function boot(page: Page): Promise<World> {
   const project = String((await post(page, "/projects", { name: `Threads ${Date.now()}` })).id);
   await page.addInitScript(() => {
     for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
-    localStorage.setItem("vinci-shows-direct-v1", "1");
     localStorage.setItem("vinci-shows-agent", "cursor_agent");
   });
   const dir = String((await post(page, "/olf/new", { title: "Lamp Oil", project_id: project })).path);

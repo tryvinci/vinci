@@ -57,6 +57,12 @@
   .top:has(.top-shows > .top-crumb):has(.olf-activity-btn) .top-meta { margin-left: auto; }
   .top:has(.olf-activity-btn) .top-shows:has(> .top-crumb) { order: 2; flex: 1 0 100%; max-width: 100%; padding: 6px 0 0; border-top: 1px solid var(--line); }
 }
+/* No show is open: a phone gives "My work" and the button a row, as it does for an open show. */
+@media (max-width: 600px) {
+  .top:has(.top-open + .top-actions) .top-lead { display: contents; }
+  .top:has(.top-open + .top-actions) .top-meta { margin-left: auto; }
+  .top .top-shows:has(.top-open + .top-actions) { order: 2; flex: 1 0 100%; max-width: 100%; padding: 6px 0 0; border-top: 1px solid var(--line); }
+}
 @media (min-width: 761px) and (max-width: 1340px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 8px; } }
 @media (min-width: 761px) and (max-width: 800px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 5px; } }
 @media (min-width: 761px) and (max-width: 1060px) { .top-actions:has(> .olf-activity-btn) .shows-health.ok { display: none; } }

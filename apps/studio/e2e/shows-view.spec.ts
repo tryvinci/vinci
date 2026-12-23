@@ -282,7 +282,6 @@ test("two tabs, a hidden tab, no tab, and a daemon that went away (COREPRODUC-86
   await openAt(page, show, "e01");
   await page.mouse.move(300, 300);
   const second = await context.newPage();
-  await second.addInitScript(() => localStorage.setItem("vinci-shows-direct-v1", "1"));
   await second.goto("/");
   await expect(second).toHaveURL(/[?&]project=/);
   await second.goto(`/#shows/${show.slug}/direct/${S1}`);
