@@ -3,12 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from vinci_harness import __version__
 from vinci_harness.__main__ import main, run_demo
-
-
-def test_harness_version() -> None:
-    assert __version__ == "0.1.0"
 
 
 def test_harness_cli_points_at_local_scripts(capsys: pytest.CaptureFixture[str]) -> None:

@@ -366,7 +366,7 @@ def handle_rpc(
             "result": {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "vinci", "version": "0.1.0"},
+                "serverInfo": {"name": "vinci", "version": "0.2.0"},
                 "instructions": INSTRUCTIONS,
             },
         }

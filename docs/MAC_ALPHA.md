@@ -1,4 +1,4 @@
-# Vinci Studio Mac alpha (private)
+# Vinci Studio Mac alpha
 
 Unsigned **arm64 Apple Silicon** build. **Not** notarized or production-ready.
 
@@ -7,6 +7,8 @@ Unsigned **arm64 Apple Silicon** build. **Not** notarized or production-ready.
 - `Vinci Studio.app` with bundled relocatable CPython 3.12, FFmpeg/ffprobe (LGPL build), Node + **Next.js standalone** TypeScript Studio, and the Vinci daemon on loopback.
 - `Vinci-Studio-0.1.0-alpha-arm64.dmg` (primary handoff) plus `Vinci-Studio-0.1.0-alpha-arm64.zip`; checksums in `dist/SHA256SUMS` (DMG line also in `SHA256SUMS.dmg`).
 
+- A release has the same DMG as `Vinci-Studio-X.Y.Z-arm64-unsigned.dmg`: `release.yml` builds it on a GitHub-hosted `macos-26` runner (`docs/VINCI_OSS_RUNTIME.md` section 16). The Swift compiler of `macos-15` stops at `SmokeRunner.swift:817` ("unable to type-check this expression in reasonable time").
+
 ## CPU / OS
 
 - **arm64 only** for this alpha (no Universal or Intel claim until tested).
@@ -14,7 +16,7 @@ Unsigned **arm64 Apple Silicon** build. **Not** notarized or production-ready.
 
 ## First launch (ad-hoc signed)
 
-Gatekeeper blocks unsigned apps. **Right-click → Open** the first time, or:
+Gatekeeper blocks unsigned apps. On macOS 13 and 14, **Right-click → Open** the first time. On macOS 15 and newer, try to open it once, then use **System Settings → Privacy & Security → Open Anyway**. Or, on each version:
 
 ```bash
 xattr -dr com.apple.quarantine "/path/to/Vinci Studio.app"

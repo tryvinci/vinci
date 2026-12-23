@@ -2856,7 +2856,7 @@ class Engine:
         return rows
 
     def handshake(self) -> dict[str, str]:
-        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.1.0"}
+        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.2.0"}
 
     def _apply_input_defaults(self, skill: Skill, inputs: dict[str, Any]) -> dict[str, Any]:
         out = dict(inputs)
