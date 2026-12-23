@@ -1,8 +1,10 @@
 "use client";
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, nextCite, noteLive, noteSpan, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText } from "../lib/shows";
+import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, latest, nextCite, noteLive, noteSpan, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText } from "../lib/shows";
+import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
 import { message, olf, send, useOlfRoute } from "./shows-api";
+import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
 import { useMenuEscape } from "./ui/focus";
@@ -492,19 +494,8 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   return { draft, change, target, first, failed, busy, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
 }
 
-/** A message as it reads now: its last correction, which shows in its place. */
-function latest(thread: OlfThread, row: OlfMessage): OlfMessage {
-  const newer = row.replaced_by && thread.messages.find((one) => one.id === row.replaced_by);
-  return newer ? latest(thread, newer) : row;
-}
-
 /** The newest message of a thread that the page shows: a delete takes no newer one with it. */
 const newest = (thread: OlfThread) => thread.messages[thread.messages.length - 1].id;
-
-/** A thread's title without its citation numbers ("Warmer [1]" reads "Warmer"). */
-function titleOf(thread: Pick<OlfThread, "title">): string {
-  return thread.title.replace(/\s*\[\d+\]/g, "").trim() || "Note";
-}
 
 /** The words of a citation's chip: its take and time, or why it does not go to its frame. */
 function citeWords(show: OlfShow, cite: Pick<OlfCite, "take" | "output">, place: string): string {
@@ -1330,21 +1321,30 @@ export function ThreadPanel({
       </button>
     );
   };
-  /** The words of a message with its chips, then the chips of its loose citations (an agent's marks are not in its words). */
+  /**
+   * The words of a message with its chips, then the chips of its loose citations (an agent's marks and
+   * a citation in code are no chips in its words). An agent's Markdown is formatted; the director's note
+   * stays as typed. Never HTML.
+   */
   const words = (row: OlfMessage) => {
-    const cited = new Set(row.parts.flatMap((part) => (typeof part === "string" ? [] : [part.cite])));
+    const agent = row.by.role === "agent";
+    const cited = new Set(agent ? citesShown(parseMessage(row.parts)) : row.parts.flatMap((part) => (typeof part === "string" ? [] : [part.cite])));
     const loose = row.cites.filter((cite) => !cited.has(cite.n));
+    const place = (n: number) => {
+      const cite = row.cites.find((one) => one.n === n);
+      return cite ? chip(row, cite) : `[${n}]`;
+    };
     return (
       <>
-        {row.parts.length ? (
+        {!row.parts.length ? null : agent ? (
+          <Markdown parts={row.parts} chip={place} />
+        ) : (
           <p className="olf-message-text">
-            {/* Text nodes, never HTML: a message is the person's or an agent's words. */}
-            {row.parts.map((part, i) => {
-              const cite = typeof part === "string" ? undefined : row.cites.find((one) => one.n === part.cite);
-              return <span key={i}>{typeof part === "string" ? part : cite ? chip(row, cite) : `[${part.cite}]`}</span>;
-            })}
+            {row.parts.map((part, i) => (
+              <span key={i}>{typeof part === "string" ? part : place(part.cite)}</span>
+            ))}
           </p>
-        ) : null}
+        )}
         {loose.length ? <span className="olf-cite-list">{loose.map((cite) => chip(row, cite))}</span> : null}
       </>
     );

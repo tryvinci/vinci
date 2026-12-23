@@ -1158,6 +1158,12 @@ export type OlfTurn = { agent: string; name: string; state: "starting" | "workin
 /** True while the work of a turn is not over (it can be stopped), also while it waits for other agents. */
 export const turnLive = (turn: OlfTurn | undefined): boolean => turn?.state === "starting" || turn?.state === "working" || turn?.state === "waiting";
 
+/** A message as it reads now: its last correction, which shows in its place. */
+export function latest(thread: Pick<OlfThread, "messages">, row: OlfMessage): OlfMessage {
+  const newer = row.replaced_by && thread.messages.find((one) => one.id === row.replaced_by);
+  return newer ? latest(thread, newer) : row;
+}
+
 /** How the threads that agents started belong together (COREPRODUC-898): the thread above each one, and the ones that each started, the oldest first. */
 export type ThreadTree = { above: Map<string, OlfThread>; kids: Map<string, OlfThread[]> };
 
