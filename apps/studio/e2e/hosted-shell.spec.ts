@@ -161,7 +161,7 @@ test.describe("Hosted shell", () => {
       localStorage.setItem("vinci-shows-recent-v1", JSON.stringify(["show:aaa111", "show:bbb222"]));
       localStorage.setItem("vinci-shows-closed-v1", "1"); // no show opens by itself
     });
-    await page.route(/\/vinci-api\/openapi\.json$/, async (route) => {
+    await page.route(/\/vinci-api\/(routes|openapi\.json)$/, async (route) => {
       const res = await route.fetch();
       const body = await res.json();
       await route.fulfill({ response: res, json: { ...body, paths: { ...body.paths, "/olf/shows/{show_id}": { delete: {} } } } });

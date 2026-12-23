@@ -49,7 +49,7 @@ async function boot(page: Page, { flag = true, shows = true, closed = false } = 
   await page.addInitScript(
     ([on, key]) => {
       for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
-      if (on) localStorage.setItem("vinci-shows-direct-v1", "1");
+      if (!on) localStorage.setItem("vinci-shows-direct-v1", "0");
       if (key && !localStorage.getItem(key)) localStorage.setItem(key, "0");
     },
     [flag, closed ? `vinci-shows-activity-open-v1:${project}` : ""] as const,
@@ -500,6 +500,27 @@ test("reduced motion: nothing in the panel moves", async ({ page }) => {
 
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  // Found when the director view came on by default (2026-12-23, before release): a new user's first page of
+  // Shows was an empty Activity over the whole phone, and on New show the open panel covered Next.
+  test("with no notes it waits to be opened, and it never opens over New show", async ({ page }) => {
+    const world = await boot(page, { shows: false });
+    const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
+    await visit(page, world, "");
+    await read;
+    await expect(page.getByTestId("shows-new")).toBeVisible();
+    await expect(panel(page)).toHaveCount(0);
+    // The button is beside the project, not below it (seen on 2026-12-23, before release).
+    const [project, activity] = [(await page.locator(".top-open").boundingBox())!, (await button(page).boundingBox())!];
+    expect(Math.abs(project.y + project.height / 2 - activity.y - activity.height / 2)).toBeLessThan(3);
+    await button(page).tap();
+    await expect(panel(page)).toContainText("No notes yet");
+    await page.getByRole("button", { name: "Close Activity" }).tap();
+    await page.getByTestId("shows-new").tap();
+    await expect(page.getByTestId("setup-title")).toBeVisible();
+    await expect(panel(page)).toHaveCount(0);
+    expect(world.errors).toEqual([]);
+  });
 
   test("it covers the screen, the page behind is inert, and a row closes nothing for good", async ({ page }) => {
     const world = await boot(page);

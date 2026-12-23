@@ -41,7 +41,6 @@ export async function lampOil(page: Page): Promise<Show> {
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   await page.addInitScript(() => {
     for (const key of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(key, "done");
-    localStorage.setItem("vinci-shows-direct-v1", "1");
     localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
   });
   await page.goto("/");

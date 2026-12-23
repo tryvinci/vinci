@@ -73,12 +73,12 @@ import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./sh
  * a clip: renders, trims and the 3D stage stay in the editor, which **Open editor** opens at the same place.
  */
 
-/** True when this browser turned the director view on (`localStorage["vinci-shows-direct-v1"] = "1"`). */
+/** True unless this browser turned the director view off (`localStorage["vinci-shows-direct-v1"] = "0"`). */
 export function directOn(): boolean {
   try {
-    return typeof window !== "undefined" && window.localStorage.getItem(DIRECT_KEY) === "1";
+    return typeof window !== "undefined" && window.localStorage.getItem(DIRECT_KEY) !== "0";
   } catch {
-    return false; // no storage (a blocked frame): the flag is off
+    return true; // no storage (a blocked frame): the default
   }
 }
 

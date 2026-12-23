@@ -56,9 +56,10 @@ test.describe("URL slugs", () => {
     await page.route(/\/vinci-api\/olf\/shows(\?.*)?$/, (route) => route.abort("failed")); // `?project=` since COREPRODUC-702
     await page.goto(`/#shows/${show}/cut/e02`);
     await page.reload();
-    await expect(page.getByText("Could not load your shows, so this link did not open.")).toBeVisible();
+    await expect(page.getByText("Vinci does not answer. This page continues when it is back.")).toBeVisible();
     await expect.poll(() => hash(page)).toBe(`#shows/${show}/cut/e02`);
     await page.unroute(/\/vinci-api\/olf\/shows(\?.*)?$/);
+    await expect(page.getByTestId("shows-tab-cut")).toHaveClass(/on/); // by itself, with no reload
 
     // A show that is not in this project: the open screen says so, and the URL is the page's own.
     await page.goto("/#shows/nobody-deadbeef/cut/e01");

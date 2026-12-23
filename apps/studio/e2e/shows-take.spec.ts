@@ -299,7 +299,6 @@ test("while it renders, and in another tab: the state comes with the poll; a fai
   await page.unroute("**/olf/threads?*");
   // The other tab confirms it: this one shows the new take with no press.
   const other = await context.newPage();
-  await other.addInitScript(() => localStorage.setItem("vinci-shows-direct-v1", "1"));
   await other.goto("/");
   await expect(other).toHaveURL(/[?&]project=/);
   await goTo(other, slug);

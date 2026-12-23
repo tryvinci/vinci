@@ -84,9 +84,10 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   const [, setMinute] = useState(0); // the ages go on without a change in the list
   const [open, setOpen] = useState(() => {
     try {
-      return window.localStorage.getItem(projectKey(OPEN_KEY)) !== "0";
+      const choice = window.localStorage.getItem(projectKey(OPEN_KEY));
+      return choice === null ? null : choice !== "0";
     } catch {
-      return true; // no storage: open, as on the first visit
+      return null; // no storage: as on the first visit
     }
   });
   const [over, setOver] = useState("");
@@ -98,7 +99,9 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   const run = useRef(0);
   const known = useRef<ActivityRow[] | null>(null);
   const failed = useRef(0); // when the last change failed: its words stay long enough to read
-  const shown = on && (docked ? open : over === place);
+  // Open until the person closes it. On a phone it covers the page, so with no notes it waits to be opened.
+  const phone = usePhone();
+  const shown = on && (docked ? open ?? (!phone || Boolean(rows?.length)) : over === place);
   const load = useCallback(async () => {
     const mine = ++run.current;
     try {

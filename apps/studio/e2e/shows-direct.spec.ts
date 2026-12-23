@@ -67,8 +67,7 @@ async function boot(page: Page, flag = true): Promise<{ errors: string[]; tidewa
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-guide-v1", "done");
     localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
-    if (on) localStorage.setItem("vinci-shows-direct-v1", "1");
-    else localStorage.removeItem("vinci-shows-direct-v1");
+    if (!on) localStorage.setItem("vinci-shows-direct-v1", "0");
   }, flag);
   await page.goto("/");
   // Flaky before (3 failures in 5 runs, 2026-12-22): Next.js writes its own URL back while it starts (about
