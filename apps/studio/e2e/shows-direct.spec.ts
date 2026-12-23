@@ -2548,3 +2548,64 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     });
   });
 });
+
+test.describe("an agent's Markdown (COREPRODUC-901)", () => {
+  /** The first shot with a note in Markdown and the agent's answer in Markdown; the answer. */
+  async function answered(page: Page) {
+    await page.addInitScript(() => localStorage.setItem("vinci-shows-agent", "cursor_agent"));
+    const { errors, tidewatch } = await boot(page);
+    const { slug } = await lampOilShow(tidewatch, `lamp-oil-markdown-${Date.now()}`);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    await note(page, "Is the **lamp** too cold? Answer in Markdown");
+    const thread = page.getByTestId("thread").first();
+    await expect(thread.getByTestId("thread-message")).toHaveCount(2);
+    return { errors, thread, answer: thread.getByTestId("thread-message").nth(1) };
+  }
+
+  test("the answer is formatted, Copy gives the code, the director's note stays as typed, and a task keeps its chips", async ({ page }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const remote = seen(page, "GET", "example.test");
+    const { errors, thread, answer } = await answered(page);
+    await expect(thread.getByTestId("thread-message").first()).toContainText("Is the **lamp** too cold?");
+    await expect(answer.locator("strong")).toHaveText(["The lamp is too cold.", "0:01"]);
+    await expect(answer.locator("em")).toHaveText("wall");
+    await expect(answer.locator("li")).toHaveText(["The wall behind it is fine", "lamp_glow drops at 0:01, and 2 * 3 stops are too many", "Warm the lamp", "Keep the coat dark"]);
+    await expect(answer).toContainText("<b>No HTML</b> and ![no picture](https://example.test/a.png)");
+    await expect(answer.locator("b, img, a").filter({ hasNotText: "Cursor Agent" })).toHaveCount(0);
+    expect(remote()).toBe(0);
+    await answer.getByTestId("code-copy").click();
+    await expect(answer.getByRole("status")).toHaveText("Copied.");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^A small oil lamp .* slow push in$/);
+    // A task for another agent: its chip works in bold and in a list, `[1]` in code is text, and the title has no marks.
+    const cites = [{ take: `${E01[0]}/v1`, time: 1 }];
+    const task = { tool: "start", to: "cursor_agent", text: "**Is the lamp [1] warm?**\n- See [1], not `[1]`", cites };
+    await page.getByTestId("composer-text").fill(`Ask a helper\n!${JSON.stringify(task)}`);
+    await page.getByTestId("composer-send").click();
+    const helper = page.getByTestId("helper");
+    await expect(helper.getByTestId("helper-open")).toContainText("Cursor Agent Is the lamp warm? See, not");
+    await helper.getByTestId("helper-open").click();
+    await helper.locator("summary").first().click();
+    const words = helper.getByTestId("thread-handoff").first();
+    await expect(words.locator("strong").getByTestId("cite")).toHaveCount(1);
+    await expect(words.locator("li").getByTestId("cite")).toHaveCount(1);
+    await expect(words.locator("code")).toHaveText("[1]");
+    await words.locator("strong").getByTestId("cite").click();
+    await expect.poll(() => playhead(page)).toBeCloseTo(1, 1);
+    expect(errors).toEqual([]);
+  });
+
+  test("a long code line scrolls in its block, on a desktop and on a phone, in both themes", async ({ page }) => {
+    const { errors, answer } = await answered(page);
+    for (const [theme, width, height] of [["graphite", 1440, 900], ["paper", 1440, 900], ["paper", 390, 844], ["graphite", 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate((one) => (document.documentElement.dataset.theme = one), theme);
+      expect(await answer.locator("pre").evaluate((el) => [el.scrollWidth > el.clientWidth, el.scrollHeight > el.clientHeight])).toEqual([true, false]);
+      expect(await answer.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // the thread is not wider
+      await noSideways(page, width);
+      await answer.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(shots, `markdown_${theme}_${width}.png`) });
+    }
+    expect(errors).toEqual([]);
+  });
+});

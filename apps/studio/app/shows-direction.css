@@ -86,6 +86,21 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-message + .olf-message { padding-top: 8px; border-top: 1px solid var(--line); }
 .olf-message-by { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .olf-notes .olf-message-text { white-space: pre-wrap; }
+/* An agent's Markdown (shows-markdown.tsx). Its lists are no lists of threads (.olf-notes ul, li). */
+.olf-md, .olf-md li { min-width: 0; overflow-wrap: anywhere; }
+.olf-notes .olf-md { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 13.5px; line-height: 1.5; }
+.olf-notes .olf-md :is(ul, ol) { display: block; max-height: none; margin: 0; padding: 0 0 0 24px; overflow: visible; list-style: disc; }
+.olf-notes .olf-md ol { list-style: decimal; }
+.olf-notes .olf-md li { display: list-item; padding: 0; border: 0; border-radius: 0; }
+.olf-notes .olf-md li > * + *, .olf-notes .olf-md li + li { margin-top: 4px; }
+.olf-md p { margin: 0; }
+.olf-md strong { font-weight: 600; }
+.olf-md code { padding: 1px 4px; border-radius: 4px; background: var(--hover); font: 12px var(--font-mono); }
+.olf-code { min-width: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.olf-code-head { display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 10px; border-bottom: 1px solid var(--line); }
+.olf-code-head > button { margin-left: auto; }
+.olf-code pre { margin: 0; padding: 8px 10px; overflow-x: auto; font: 12px/1.5 var(--font-mono); white-space: pre; }
+.olf-code pre:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; } /* inside: the block clips */
 .olf-settled > summary { width: fit-content; padding: 4px 0; color: var(--dim); font-size: 13px; cursor: pointer; }
 .olf-settled[open] > summary { margin-bottom: 8px; }
 @media (max-width: 760px) { .olf-notes.olf-threads > ul, .olf-notes .olf-settled > ul { max-height: none; overflow: visible; } } /* a menu never scrolls the list */

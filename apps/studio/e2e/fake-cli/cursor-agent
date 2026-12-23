@@ -7,7 +7,7 @@ the note change what it does: "refuse" (tries what it may not do), "crash", "slo
 "!" is a step to do: {"tool": "start", ...} ("$1" is the first thread that it started), {"sleep": 1},
 {"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
 in "quotes" of the note (a task's own helpers are in ‘quotes’ inside it); "Take your time" works for
-some seconds first. A file `wide-mode` in its folder makes it refuse its limited mode.
+some seconds first; "Markdown" answers in Markdown. A file `wide-mode` in its folder makes it refuse its limited mode.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
@@ -20,6 +20,19 @@ import urllib.request
 from pathlib import Path
 
 HOME = Path("fake-sessions.json")
+MARKDOWN = """**The lamp is too cold.** I looked at `v1`, frame by frame:
+
+- The *wall* behind it is fine
+- `lamp_glow` drops at **0:01**, and 2 * 3 stops are too many
+
+1. Warm the lamp
+2. Keep the coat dark
+
+```text
+A small oil lamp on a kitchen table, warm amber glow, the coat stays in deep shadow, slow push in
+```
+
+<b>No HTML</b> and ![no picture](https://example.test/a.png)"""
 sessions = json.loads(HOME.read_text()) if HOME.exists() else {}
 server: dict = {}
 predicts = False
@@ -110,6 +123,9 @@ def turn(session: str, text: str) -> str:
         sys.exit("fake agent: the plan has no credits left")
     if todo := re.findall(r"^(?:> |Director: )?!(\{.*\})$", text, re.M):
         return steps(session, todo)
+    if "Markdown" in note:
+        say(session, MARKDOWN)
+        return "end_turn"
     say(session, "Let me look at it.")
     update(session, sessionUpdate="tool_call", toolCallId="t1", title="vinci.olf_frame")
     if "slow" in note:
