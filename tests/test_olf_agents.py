@@ -17,6 +17,7 @@ import uvicorn
 from vinci_daemon import olf_agents
 from vinci_daemon.app import create_app
 from vinci_olf import load
+from vinci_olf.edit import set_cut
 from vinci_runtime.engine import Engine
 
 FAKES = Path(__file__).parents[1] / "apps/studio/e2e/fake-cli"
@@ -148,6 +149,49 @@ def test_its_own_reply_is_not_posted_twice(show: Show, note: Callable[..., str])
     assert turn is None
     assert [m["text"] for m in messages[1:]] == ["I answered with my tool."]
     assert messages[1]["by"]["name"] == "Cursor Agent"
+
+
+PROPOSAL = {"propose": True, "text": "A new look."}
+BOX = {"kind": "box", "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3, "label": "Lamp"}
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {},
+        {"tool": "reply", "text": "Done."},
+        {"tool": "annotate", "take": f"{SHOT}/kf1", "marks": [BOX], "text": "Here."},
+        {"tool": "grade", "episode": "e02", "clip": 0, "grade": {"warmth": 45}} | PROPOSAL,
+        {"tool": "retake", "episode": "e02", "clip": 0, "changes": {"lens": "85mm"}} | PROPOSAL,
+        {"tool": "recast", "entry": "char/mira", "changes": {"description": "Red hair."}}
+        | PROPOSAL,
+    ],
+    ids=lambda last: last.get("tool", "words"),
+)
+def test_an_answer_leaves_a_settled_thread_settled(
+    show: Show, note: Callable[..., str], last: dict[str, Any]
+) -> None:
+    """COREPRODUC-918: the answer of a turn opened the thread that the director had just settled.
+    COREPRODUC-927: its marks and its proposals still did."""
+    client, path, _home = show
+    set_cut(load(path), "e02", [{"take": f"{SHOT}/kf1"}])
+    tool = last.get("tool")
+    end = "" if tool == "annotate" else '\n!{"quiet": true}'  # marks alone are no answer
+    thread = note('Look\n!{"sleep": 1}' + (f"\n!{json.dumps(last)}{end}" if tool else ""))
+
+    def row() -> dict[str, Any]:
+        return client.get("/olf/activity", params={"path": path}).json()["threads"][0]
+
+    assert row()["state"] == "working"
+    done = client.patch("/olf/threads", json={"path": path, "thread": thread, "settled": True})
+    assert done.status_code == 200 and row()["state"] == "settled"  # at once, not after the turn
+    messages, turn = wait(show, thread)
+    assert turn is None and len(messages) == (3 if tool == "annotate" else 2)  # it is there
+    assert messages[-1]["by"]["role"] == "agent" and '"error"' not in messages[-1]["text"]
+    assert row()["state"] == "settled"
+    note("Take a second look", thread)
+    assert row()["state"] == "working"  # the director's own note opens it again
+    wait(show, thread)
 
 
 def test_a_failure_stays_until_the_person_closes_it(show: Show, note: Callable[..., str]) -> None:

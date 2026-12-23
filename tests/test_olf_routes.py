@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from vinci_daemon import olf_routes
 from vinci_daemon.app import create_app
+from vinci_olf import load
+from vinci_olf.edit import set_cut
 from vinci_runtime.engine import Engine
 
 SHOT = "e02/s03/sh014"
@@ -33,9 +39,11 @@ def test_routes_are_listed_for_the_studio(client: TestClient) -> None:
         "/olf/project",
         "/olf/shot",
         "/olf/render",
+        "/olf/retake",
         "/olf/batch",
         "/olf/take",
         "/olf/threads",
+        "/olf/activity",
         "/olf/select",
         "/olf/file",
         "/olf/camerawork",
@@ -47,6 +55,7 @@ def test_routes_are_listed_for_the_studio(client: TestClient) -> None:
         "/olf/scene/paste",
         "/olf/scene/room",
         "/olf/scene/use",
+        "/olf/view",
     ):
         assert path in paths  # the Studio feature-detects the Shows page with /olf/project
 
@@ -121,6 +130,19 @@ def test_shows_flow(client: TestClient) -> None:
         "/olf/cut", json={"path": path, "episode": "e02", "clip": 0, "fields": {"out": 3}}
     )
     assert faded.json()["duration"] == 3.0
+    # A color grade, and a second change made on the cut from before it (COREPRODUC-904).
+    change = {"path": path, "episode": "e02", "clip": 0, "revision": faded.json()["revision"]}
+    graded = client.patch("/olf/cut", json=change | {"fields": {"grade": {"warmth": 20}}}).json()
+    assert graded["clips"][0]["grade"] == {"warmth": 20} and graded["notes"] == []
+    late = client.patch("/olf/cut", json=change | {"fields": {"out": 2}})
+    assert late.status_code == 409 and "The cut changed after you opened it" in late.json()["detail"]
+    bad = client.patch(
+        "/olf/cut", json=change | {"revision": None, "fields": {"grade": {"warmth": 1.5}}}
+    )
+    assert bad.status_code == 400 and "whole number" in bad.json()["detail"]
+    assert client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()["clips"] == (
+        graded["clips"]
+    )
     done = client.post(
         "/olf/export", json={"path": path, "episode": "e02", "aspects": ["16:9"]}
     ).json()
@@ -129,13 +151,22 @@ def test_shows_flow(client: TestClient) -> None:
     assert wide.status_code == 200 and wide.headers["content-type"] == "video/mp4"
 
 
-def test_errors_are_plain(client: TestClient) -> None:
+def test_errors_are_plain(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     path = client.post("/olf/sample").json()["path"]
     assert client.get("/olf/project", params={"path": "/no/such/show"}).status_code == 404
     assert (
         client.get("/olf/file", params={"path": path, "rel": "../../escape.png"}).status_code == 400
     )
     assert client.get("/olf/file", params={"path": path, "rel": "project.yaml"}).status_code == 404
+    # A picture outside a show stays private, and one inside loads without the rest of the show.
+    plain = Path(path).parent / "plain"
+    plain.mkdir()
+    for home in (plain, Path(path)):
+        (home / "still.png").write_bytes(b"png")
+    assert client.get("/olf/file", params={"path": plain, "rel": "still.png"}).status_code == 404
+    with monkeypatch.context() as patch:
+        patch.setattr("vinci_daemon.olf_routes.load", None)
+        assert client.get("/olf/file", params={"path": path, "rel": "still.png"}).content == b"png"
     bad = client.patch(
         "/olf/take", json={"path": path, "take": f"{SHOT}/kf9", "status": "approved"}
     )
@@ -157,6 +188,37 @@ def test_errors_are_plain(client: TestClient) -> None:
     assert (
         wrong.status_code == 400 and "mode must be one of stale, animate" in wrong.json()["detail"]
     )
+
+
+def test_a_replaced_picture_does_not_break_the_one_that_loads(client: TestClient) -> None:
+    """COREPRODUC-917: a request that has the old sheet open gets the whole old sheet."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    root = Path(client.post("/olf/sample").json()["path"])
+    sheet = root / "bible/characters/mira/sheet.png"
+    old, data = sheet.read_bytes(), io.BytesIO()
+    Image.effect_noise((900, 900), 80).save(data, "PNG")  # larger than the old one
+    body = {"path": str(root), "entry": "char/mira"}
+    with sheet.open("rb") as loading:  # as GET /olf/file holds it while it sends
+        head = loading.read(100)
+        sent = client.post(
+            "/olf/sheet", json=body | {"data": base64.b64encode(data.getvalue()).decode()}
+        )
+        assert sent.status_code == 200, sent.text
+        assert head + loading.read() == old
+    with Image.open(sheet) as now:
+        assert now.size == (900, 900)
+    before = sheet.read_bytes()
+    from vinci_olf.project import swapped
+
+    with pytest.raises(OSError), swapped(sheet) as draft:
+        draft.write_bytes(b"half")
+        raise OSError("disk full")
+    assert sheet.read_bytes() == before
+    assert not list(sheet.parent.glob(".*"))  # no draft stays
 
 
 def test_mcp_olf_tools(client: TestClient) -> None:
@@ -1548,3 +1610,54 @@ def test_create_app_defers_vinci_olf(tmp_path: Path) -> None:
     )
     env = {**os.environ, "VINCI_HOME": str(tmp_path)}
     subprocess.run([sys.executable, "-W", "ignore", "-c", code], check=True, env=env)
+
+
+def test_two_cut_changes_at_one_moment_keep_both(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two windows send the revision that both saw: the later one hears 409, and nothing is lost."""
+    path = client.post("/olf/sample").json()["path"]
+    client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    take = next(key for key in load(path).of_kind("take") if key.startswith(SHOT))
+    set_cut(load(path), "e02", [{"take": take}, {"take": take}])
+    seen = client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()["revision"]
+    both, real = threading.Barrier(2), olf_routes.change_cut
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(0.5)  # with no lock, both requests have loaded the show here
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(olf_routes, "change_cut", slow)
+
+    def change(clip: int) -> int:
+        body = {"path": path, "episode": "e02", "clip": clip, "revision": seen}
+        return client.patch("/olf/cut", json=body | {"fields": {"transition": "fade"}}).status_code
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(change, (0, 1))) == [200, 409]
+
+
+def test_a_website_gets_nothing_without_a_bridge_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page that the person has open cannot read a show or start a render (review 2026-12-23)."""
+    monkeypatch.delenv("VINCI_BRIDGE_TOKEN", raising=False)
+    path = client.post("/olf/sample").json()["path"]
+    body = {"path": path, "shot": SHOT, "kind": "keyframe", "dry_run": True}
+    ask = {"access-control-request-method": "POST"}
+    for far in ("https://evil.example", "null", "http://8.8.8.8", "http://[", "chrome-extension://abcdef"):
+        page = {"origin": far}
+        assert client.post("/olf/render", json=body, headers=page).status_code == 403
+        assert client.get("/olf/shows", headers=page).status_code == 403
+        assert client.options("/olf/render", headers=page | ask).status_code == 403
+    # A website that points its own name at this computer sends no foreign origin.
+    assert client.get("/olf/shows", headers={"host": "evil.example:4310"}).status_code == 403
+    for near in ("http://localhost:4311", "http://127.0.0.1:4311", "http://[::1]:4311", "http://studio.lan"):
+        assert client.post("/olf/render", json=body, headers={"origin": near}).status_code == 200
+    for near in ("192.168.1.20:4310", "100.101.2.3:4310", "studio.local:4310", "[::1]:4310"):
+        assert client.get("/olf/shows", headers={"host": near}).status_code == 200
+    tailnet = {"origin": "https://mac.tail1234.ts.net"}  # a public name can be anyone's: say it
+    assert "VINCI_PUBLIC_BASE_URL" in client.post("/olf/render", json=body, headers=tailnet).text
+    monkeypatch.setenv("VINCI_PUBLIC_BASE_URL", tailnet["origin"])
+    assert client.post("/olf/render", json=body, headers=tailnet).status_code == 200

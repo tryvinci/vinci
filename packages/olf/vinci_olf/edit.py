@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -21,7 +22,8 @@ from typing import Any
 
 from ruamel.yaml import YAML
 
-from vinci_olf.project import OlfError, Project, read
+from vinci_olf.grade import clean_grade
+from vinci_olf.project import OlfError, Project, read, seconds
 
 log = logging.getLogger(__name__)
 STATUSES = ("draft", "candidate", "approved", "rejected")
@@ -221,8 +223,75 @@ def set_select(p: Project, shot_id: str, **choices: str | None) -> dict[str, Any
     return select
 
 
-CUT_FIELDS = ("take", "in", "out", "transition", "audio")
+CUT_FIELDS = ("take", "in", "out", "transition", "audio", "grade")
 CUT_DEFAULTS = {"transition": "cut", "audio": "own"}
+
+
+def _time(key: str, value: Any) -> str:
+    """A trim point as the YAML has it: ``0.2s``, or seconds+frames (``3+12``) as written."""
+    if (number := seconds(value, -1)) < 0 or not math.isfinite(number):
+        raise OlfError(f"{key} must be a time in seconds, 0 or more, not {value!r}")
+    return str(value) if "+" in str(value) else f"{number:g}s"
+
+
+def span(p: Project, row: dict[str, Any]) -> tuple[float, float, float]:
+    """What a cut row plays of its take: ``(start, end, length of the take)`` in seconds.
+
+    A clip plays for its shot's length unless the row sets ``out``: a model's shortest clip is
+    often longer than the shot (a 3.5 s shot gets 5 s from a model with 5 s clips). The length of
+    a take is 0 when it has none (a still) or does not say it.
+    """
+    take_id = str(row.get("take") or "")
+    take, shot = p.docs.get(take_id), p.docs.get(take_id.rsplit("/", 1)[0])
+    length = seconds(shot.data.get("duration")) if shot else 0.0
+    video = take is not None and take.data.get("kind") == "video"
+    real = seconds(take.data.get("duration")) if take and video else 0.0
+    start, full = seconds(row.get("in")), real or length
+    return start, seconds(row.get("out")) or (min(full, start + length) if length else full), real
+
+
+def trim_problem(p: Project, row: dict[str, Any]) -> str:
+    """Why a cut row's trim does not fit its take, or ``""``: the clip would play nothing, or go
+    past the end of the take. A take that does not say its length passes the second check."""
+    start, end, real = span(p, row)
+    if not ("in" in row or "out" in row) or (start < end and (not real or end <= real + 0.05)):
+        return ""
+    name = str(row["take"]).rsplit("/", 1)[-1]
+    trim = f"{start:g} s to {f'{end:g} s' if row.get('out') else 'the end'}"
+    return f"its trim ({trim}) does not fit {name}" + (f" ({real:g} s long)" if real else "")
+
+
+def _flow(value: Any) -> str:
+    """A map on one line, in the spec's style: ``{ take: e01/s01/sh010/v1, in: 1s }``."""
+    if not isinstance(value, dict):
+        return str(value)
+    return "{ " + ", ".join(f"{k}: {_flow(v)}" for k, v in value.items()) + " }"
+
+
+def _clip_lines(lines: list[str], old: list[Any], want: list[Any]) -> list[str] | None:
+    """The episode's lines with only the clips that differ written again: the comments and the
+    style of a hand-written cut stay. None: another number of clips, or not one on each line."""
+    top = next((n for n, line in enumerate(lines) if re.match(r"cut:\s*(#|$)", line)), len(lines))
+    at = []
+    for n in range(top + 1, len(lines)):
+        if re.match(r"[^\s#-]", lines[n]):  # the next key of the episode
+            break
+        if re.match(r"\s*- ", lines[n]):
+            at.append(n)
+    if not len(at) == len(old) == len(want):
+        return None
+    found = list(lines)
+    for n, row, clip in zip(at, old, want, strict=True):
+        if row != clip:
+            place = re.search(r"\{(?:[^{}]|\{[^{}]*\})*\}", lines[n])
+            if not place:
+                return None
+            found[n] = lines[n][: place.start()] + _flow(clip) + lines[n][place.end() :]
+    try:
+        data = YAML(typ="safe", pure=True).load("".join(found))
+    except Exception:  # noqa: BLE001 - a clip in another style
+        return None
+    return found if [dict(row) for row in data.get("cut") or []] == want else None
 
 
 def set_cut(p: Project, episode_id: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -230,7 +299,8 @@ def set_cut(p: Project, episode_id: str, rows: list[dict[str, Any]]) -> list[dic
 
     For example ``- { take: e02/s03/sh014/v2, in: 0.2s, out: 3.8s }``. Only the ``cut:`` block
     changes; the rest of ``episode.yaml`` stays byte for byte. Default values (``transition:
-    cut``, ``audio: own``) are left out. An empty list removes the block.
+    cut``, ``audio: own``, a grade of 0) are left out. An empty list removes the block. While the
+    count of clips stays the same, only the lines of the changed clips change.
 
     Raises:
         OlfError: The episode or a take is missing, or a field or value is not allowed.
@@ -249,31 +319,105 @@ def set_cut(p: Project, episode_id: str, rows: list[dict[str, Any]]) -> list[dic
             raise OlfError(f"transition must be cut or fade, not {row['transition']!r}")
         if row.get("audio", "own") not in ("own", "separate"):
             raise OlfError(f"audio must be own or separate, not {row['audio']!r}")
-        clip = {}
+        clip: dict[str, Any] = {}
         for key in CUT_FIELDS:
             value = row.get(key)
             if value in (None, "") or CUT_DEFAULTS.get(key) == value:
                 continue
-            clip[key] = (
-                f"{float(str(value).rstrip('s')):g}s" if key in ("in", "out") else str(value)
-            )
+            if key == "grade":
+                if grade := clean_grade(value):
+                    clip[key] = grade
+                continue
+            clip[key] = _time(key, value) if key in ("in", "out") else str(value)
         clean.append(clip)
-    block = ["  - { " + ", ".join(f"{k}: {v}" for k, v in clip.items()) + " }\n" for clip in clean]
     lines = doc.path.read_text(encoding="utf-8").splitlines(keepends=True)
-    _put(lines, 0, len(lines), "", "cut", block or None)
-    _save(doc.path, lines, lambda data: [dict(r) for r in data.get("cut") or []] == clean)
+    old = [dict(row) for row in doc.data.get("cut") or []]
+    want = [
+        old[n] if n < len(old) and old[n] == dict(rows[n]) else clip for n, clip in enumerate(clean)
+    ]
+    if kept := _clip_lines(lines, old, want):
+        lines = kept
+    else:
+        want = clean
+        _put(lines, 0, len(lines), "", "cut", [f"  - {_flow(clip)}\n" for clip in clean] or None)
+    _save(doc.path, lines, lambda data: [dict(r) for r in data.get("cut") or []] == want)
     log.info("episode %s: cut of %d clips", episode_id, len(clean))
     doc.data = read(doc.path)
     return clean
 
 
-def set_clip(p: Project, episode_id: str, index: int, **fields: Any) -> list[dict[str, Any]]:
-    """Change one clip of the cut: ``in``, ``out``, ``transition`` or ``audio``.
+def _length_problem(p: Project, row: dict[str, Any], old: str) -> str:
+    """Why a cut row plays for another time than it did with the take ``old``, or ``""``.
 
-    ``None`` removes a field (so the default applies).
+    It moves each clip after it, and can cut off separate dialogue. The check is the same in both
+    directions, so a take that was accepted can always go back.
+    """
+    from vinci_olf.cut import dialogue_take
+
+    (start, end, _), (first, last, _) = span(p, row), span(p, row | {"take": old})
+    new, now = end - start, last - first
+    if abs(new - now) <= 0.05:
+        return ""
+    take = str(row["take"])
+    why = f"it plays {now:g} s, and {take.rsplit('/', 1)[-1]} would play {new:g} s"
+    speech = dialogue_take(p, take.rsplit("/", 1)[0]) if row.get("audio") == "separate" else None
+    if speech and new + 0.05 < speech["length"] <= now + 0.05:
+        why += f", less than its dialogue ({speech['length']:g} s)"
+    return why
+
+
+def _swapped(text: str, rows: list[dict[str, Any]], index: int, new: str) -> str | None:
+    """The episode's text with another take ID in the line of one clip of its cut ``rows``. The rest
+    of a hand-written cut (comments, ``1.0s``) stays byte for byte. None: it needs ``set_cut``."""
+    old = str(rows[index].get("take"))
+    want = [*rows[:index], rows[index] | {"take": new}, *rows[index + 1 :]]
+    before = sum(row.get("take") == old for row in rows[:index])  # plays of it above this clip
+    ids = list(re.finditer(rf"(?<=take: ){re.escape(old)}(?![\w/-])", text))
+    for at in ids[before:]:  # the first can be in a comment: then the parsed cut is not `want`
+        found = text[: at.start()] + new + text[at.end() :]
+        try:
+            data = YAML(typ="safe", pure=True).load(found)
+        except Exception:  # noqa: BLE001, S112 - this place is not the clip
+            continue
+        if [dict(row) for row in data.get("cut") or []] == want:
+            return found
+    return None
+
+
+def take_problem(p: Project, row: dict[str, Any], new: str) -> str:
+    """Why a cut row cannot play the take ``new`` in place of its own, or ``""``."""
+    swapped = row | {"take": new}
+    return trim_problem(p, swapped) or _length_problem(p, swapped, str(row.get("take")))
+
+
+def set_takes(p: Project, episode_id: str, picks: dict[int, str]) -> None:
+    """Give clips of an episode's cut (by place, from 0) other takes, in one write. All other
+    fields stay, and only the take IDs change in the file. The caller checks ``take_problem``."""
+    doc = p.docs[episode_id]
+    rows = [dict(row) for row in doc.data.get("cut") or []]
+    text: str | None = doc.path.read_text(encoding="utf-8")
+    for index, new in picks.items():
+        text = _swapped(text, rows, index, new) if text is not None else None
+        rows[index]["take"] = new
+    if text is None:  # a cut in another style than one clip on each line
+        set_cut(p, episode_id, rows)
+    else:
+        _save(doc.path, text.splitlines(keepends=True), lambda _: True)
+        doc.data = read(doc.path)
+    log.info("episode %s: other takes in one write: %s", episode_id, picks)
+
+
+def set_clip(p: Project, episode_id: str, index: int, **fields: Any) -> list[dict[str, Any]]:
+    """Change one clip of the cut: ``in``, ``out``, ``transition``, ``audio``, ``grade`` (the whole
+    grade) or ``take`` (another take of the same shot; the clip keeps its other fields).
+
+    ``None`` removes a field (so the default applies). A change of ``take`` alone changes only that
+    ID in the file, so the change back gives the same file (COREPRODUC-910).
 
     Raises:
-        OlfError: The episode, the clip or a field is missing.
+        OlfError: The episode, the clip or a field is missing, the take is of another shot or has
+            no picture, the clip's trim does not fit the new take, or the clip would play for
+            another time with it (send ``in`` or ``out`` too, to say what it must play).
     """
     doc = p.docs.get(episode_id)
     if doc is None or p.kind(episode_id) != "episode":
@@ -282,10 +426,25 @@ def set_clip(p: Project, episode_id: str, index: int, **fields: Any) -> list[dic
     if not 0 <= index < len(rows):
         raise OlfError(f"{episode_id}: the cut has no clip {index + 1}")
     for key, value in fields.items():
-        if key not in CUT_FIELDS[1:]:
+        if key not in CUT_FIELDS:
             raise OlfError(f"a cut clip has no field {key!r} to change")
         if value is None:
             rows[index].pop(key, None)
         else:
             rows[index][key] = value
+    if "take" in fields:
+        old, new = str(doc.data["cut"][index].get("take")), str(fields["take"])
+        shot = old.rsplit("/", 1)[0]
+        if new.rsplit("/", 1)[0] != shot:
+            raise OlfError(f"this clip plays {shot}: pick another take of that shot, not {new}")
+        if new not in p.docs or p.docs[new].data.get("kind") not in ("video", "keyframe"):
+            raise OlfError(f"{new}: no such video or keyframe take")
+        if why := trim_problem(p, rows[index]):
+            raise OlfError(f"clip {index + 1} keeps {old}: {why}. Change the trim (in, out) too")
+        if not {"in", "out"} & set(fields) and (why := _length_problem(p, rows[index], old)):
+            raise OlfError(f"clip {index + 1} keeps {old}: {why}. Change the trim (in, out) too")
+        if set(fields) == {"take"}:
+            set_takes(p, episode_id, {index: new})
+            return rows
+        log.info("episode %s: clip %d plays %s in place of %s", episode_id, index, new, old)
     return set_cut(p, episode_id, rows)

@@ -444,7 +444,10 @@ def test_public_host_oauth_requires_configured_base(
     monkeypatch.delenv("VINCI_PUBLIC_BASE_URL", raising=False)
     eng = Engine(tmp_path)
     eng.init_home(demo=True)
+    # A public host needs the bridge token: without it the daemon answers no website.
+    monkeypatch.setenv("VINCI_BRIDGE_TOKEN", "bridge")
     client = TestClient(create_app(eng), base_url="http://evil.example")
+    client.headers["authorization"] = "Bearer bridge"
     added = client.post(
         "/providers",
         json={"id": "mcp_magnific", "url": f"{oauth_server.origin}/mcp"},

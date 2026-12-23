@@ -72,6 +72,10 @@ class ContentAddressedStore:
             raise FileNotFoundError(digest)
         return path.read_bytes()
 
+    def open(self, digest: str) -> BinaryIO:
+        """The stored bytes as a file, so a large one is never whole in memory."""
+        return self._path(digest).open("rb")
+
     def exists(self, digest: str) -> bool:
         return self._path(digest).is_file()
 

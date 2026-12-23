@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent } from "react";
+import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef } from "react";
 import { type OlfMark, type OlfNote, noteCovers } from "../lib/shows";
 
 /**
@@ -21,7 +21,7 @@ export function shownNote(notes: readonly OlfNote[], picked: Picked, take: strin
 }
 
 /** The marks of one note over the picture. Only the number tags take a press; the rest still plays or pauses. */
-export function MarkLayer({ note, picked, onPick }: { note: OlfNote; picked: Picked; onPick: (picked: Picked) => void }) {
+export function MarkLayer({ note, picked, onPick, children }: { note: OlfNote; picked: Picked; onPick: (picked: Picked) => void; /** On the picture too: the boxes that can still change (`BoxEdit`). */ children?: ReactNode }) {
   const [wide, high] = note.size;
   const head = Math.max(wide, high) * 0.022;
   const active = picked?.note === note.id ? note.marks.find((mark) => mark.n === picked.n) : undefined;
@@ -92,7 +92,84 @@ export function MarkLayer({ note, picked, onPick }: { note: OlfNote; picked: Pic
             {active.label}
           </span>
         ) : null}
+        {children}
       </div>
+    </div>
+  );
+}
+
+/** A box in fractions of the picture. */
+export type Area = { x: number; y: number; w: number; h: number };
+const MIN = 0.01; // the smallest side: a smaller drag is a point
+const within = (value: number, low: number, high: number) => Math.min(Math.max(value, low), high);
+
+/** The box after a drag by (`dx`, `dy`): all of it moves, or only the sides at `corner` ([left 0 or right 1, top 0 or bottom 1]). It stays on the picture. */
+export function changeArea(from: Area, dx: number, dy: number, corner?: readonly number[]): Area {
+  if (!corner) return { ...from, x: within(from.x + dx, 0, 1 - from.w), y: within(from.y + dy, 0, 1 - from.h) };
+  const side = (at: number, size: number, by: number, end: number) => {
+    if (end) return [at, within(size + by, MIN, 1 - at)];
+    const next = within(at + by, 0, at + size - MIN);
+    return [next, at + size - next];
+  };
+  const [[x, w], [y, h]] = [side(from.x, from.w, dx, corner[0]), side(from.y, from.h, dy, corner[1])];
+  return { x, y, w, h };
+}
+
+/**
+ * A drawn box before its note is sent (COREPRODUC-900). A drag in it moves it and a drag on a corner
+ * changes its size (mouse, touch or pen); with the focus on it, the arrows move it and Shift with an
+ * arrow changes its size. A press with no drag goes on to the picture, where it pins a point.
+ */
+export function BoxEdit({ area, n, onChange }: { area: Area; n: number; onChange: (area: Area) => void }) {
+  const drag = useRef<{ id: number; x: number; y: number; from: Area; corner?: number[]; on: boolean } | null>(null);
+  const moved = useRef(false); // the click after a drag, or on a corner, pins nothing
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = { ArrowLeft: [-MIN, 0], ArrowRight: [MIN, 0], ArrowUp: [0, -MIN], ArrowDown: [0, MIN] }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    event.stopPropagation(); // the viewer's own arrows step the frames
+    onChange(changeArea(area, step[0], step[1], event.shiftKey ? [1, 1] : undefined));
+  };
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const corner = (event.target as HTMLElement).dataset.corner?.split(" ").map(Number);
+    moved.current = Boolean(corner);
+    drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, from: area, corner, on: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus({ preventScroll: true });
+    event.preventDefault(); // no text selection, and the picture below draws no new box
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const now = drag.current;
+    const picture = event.currentTarget.parentElement?.getBoundingClientRect();
+    if (!now || now.id !== event.pointerId || !picture) return;
+    const [dx, dy] = [event.clientX - now.x, event.clientY - now.y];
+    if (!now.on && Math.hypot(dx, dy) < 6) return;
+    now.on = moved.current = true;
+    onChange(changeArea(now.from, dx / picture.width, dy / picture.height, now.corner));
+  };
+  const release = () => {
+    if (drag.current?.on) console.info("[shows] box changed", { n, by: drag.current.corner ? "corner" : "move" });
+    drag.current = null;
+  };
+  return (
+    <div
+      className="olf-box-edit"
+      style={{ left: `${area.x * 100}%`, top: `${area.y * 100}%`, width: `${area.w * 100}%`, height: `${area.h * 100}%` }}
+      role="group"
+      tabIndex={0}
+      aria-label={`Box ${n}. The arrow keys move it, Shift with an arrow key changes its size.`}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onClick={(event) => moved.current && event.stopPropagation()}
+      data-testid="box-edit"
+    >
+      {["0 0", "1 0", "0 1", "1 1"].map((corner) => (
+        <i key={corner} data-corner={corner} style={{ left: `${Number(corner[0]) * 100}%`, top: `${Number(corner[2]) * 100}%` }} aria-hidden />
+      ))}
     </div>
   );
 }

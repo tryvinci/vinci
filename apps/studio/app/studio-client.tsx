@@ -895,7 +895,8 @@ export function StudioClient() {
   const busy = runBusy || pageJobs > 0;
   const [findQ, setFindQ] = useState("pricing");
   const [findHits, setFindHits] = useState<{ uri?: string; transcript?: string }[]>([]);
-  const [costBody, setCostBody] = useState("");
+  /** Cost report: the USD of each provider; null while it loads, or the error. */
+  const [costs, setCosts] = useState<Record<string, number> | string | null>(null);
   const [approvalRun, setApprovalRun] = useState(""); // the run `#cost/<run_id>` names
   const [tlStatus, setTlStatus] = useState("Graph outputs in order");
   const [tlMedia, setTlMedia] = useState<{ src: string; video: boolean } | null>(null);
@@ -1671,9 +1672,9 @@ export function StudioClient() {
 
   useEffect(() => {
     if (page !== "cost") return;
-    void api<{ totals: unknown }>("/cost/report")
-      .then((body) => setCostBody(JSON.stringify(body.totals || {}, null, 2)))
-      .catch((err) => setCostBody(String(err)));
+    void api<{ totals?: Record<string, number> }>("/cost/report")
+      .then((body) => setCosts(Object.fromEntries(Object.entries(body.totals || {}).filter(([, amount]) => amount > 0))))
+      .catch((err) => setCosts(plainError(err)));
   }, [page]);
 
   useEffect(() => {
@@ -4554,7 +4555,24 @@ export function StudioClient() {
         <h2>Cost report</h2>
         <ApprovalList api={api} focus={approvalRun} onChange={() => void loadMedia().catch(() => undefined)} />
         <p className="muted">What you have spent, by provider.</p>
-        <pre className="log">{costBody || "Loading…"}</pre>
+        {costs === null || typeof costs === "string" ? (
+          <p className={costs ? "log error" : "muted"}>{costs || "Loading…"}</p>
+        ) : Object.keys(costs).length ? (
+          <table className="cost-table" data-testid="cost-table">
+            <tbody>
+              {Object.entries(costs)
+                .sort((a, b) => b[1] - a[1])
+                .map(([id, amount]) => (
+                  <tr key={id}>
+                    <th scope="row">{providerName(id)}</th>
+                    <td>{money(amount)}</td>
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="muted" data-testid="cost-empty">No spend yet.</p>
+        )}
       </div>
     );
   }

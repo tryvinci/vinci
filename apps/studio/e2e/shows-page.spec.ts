@@ -452,6 +452,22 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(exported).toContainText("exports/e02/stems/e02-music.wav");
     await page.screenshot({ path: path.join(shots, "shows_cut_export_otio.png") });
     expect(errors).toEqual([]);
+    // An agent grades the second clip behind the open page (COREPRODUC-904): the next change here is refused and
+    // the page shows the new cut. The same change then works, and the clip keeps its grade.
+    await page.getByTestId("cut-clip").nth(1).click();
+    const grade = { warmth: 40, brightness: 0, contrast: 0, saturation: 0 };
+    const graded = await page.request.patch("/vinci-api/olf/cut", { data: { path: sample, episode: "e02", clip: 1, fields: { grade } } });
+    expect(graded.ok()).toBe(true);
+    await page.getByTestId("cut-transition-cut").click();
+    await expect(page.getByTestId("shows-notice")).toContainText("The cut changed after you opened it");
+    await expect(page.getByTestId("cut-time")).toHaveText(/\/ 0:06\.0$/); // still a fade
+    await page.screenshot({ path: path.join(shots, "shows_cut_changed.png") });
+    await page.getByTestId("cut-transition-cut").click();
+    await expect(page.getByTestId("cut-time")).toHaveText(/\/ 0:06\.5$/);
+    await page.getByTestId("cut-transition-fade").click();
+    await expect(page.getByTestId("cut-time")).toHaveText(/\/ 0:06\.0$/);
+    const kept = await (await page.request.get(`/vinci-api/olf/cut?${new URLSearchParams({ path: sample, episode: "e02" })}`)).json();
+    expect(kept.clips[1].grade).toMatchObject({ warmth: 40 });
   });
 
   test("authoring: shot fields, new shots, scenes and episodes, sheet, form", async ({ page }) => {
@@ -1321,7 +1337,7 @@ test.describe("Shows (OLF movie engine)", () => {
 
   test("hosted preset badge: an engine move says Local only on a host (COREPRODUC-834)", async ({ page }) => {
     // A host serves no /olf/previs and refuses engine moves, so "$0 engine" would mislead there.
-    await page.route("**/vinci-api/openapi.json", async (route) => {
+    await page.route("**/vinci-api/routes", async (route) => {
       const body = (await (await route.fetch()).json()) as { paths: Record<string, unknown> };
       delete body.paths["/olf/previs"];
       return route.fulfill({ json: body });

@@ -20,7 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from vinci_olf.cut import dialogue_take, play_order, takes
 from vinci_olf.layout import staging
-from vinci_olf.project import FRAMES, OlfError, Project, frames
+from vinci_olf.project import FRAMES, OlfError, Project, frames, swapped
 from vinci_olf.resolve import resolve
 
 log = logging.getLogger(__name__)
@@ -430,9 +430,11 @@ def write_sheet(
     files = []
     for n, page in enumerate(pages, 1):
         files.append(out / f"{episode_id}-sheet-{n:02d}.png")
-        page.save(files[-1])
+        with swapped(files[-1]) as draft:
+            page.save(draft)
     pdf = out / f"{episode_id}-sheet.pdf"
-    pages[0].save(pdf, save_all=True, append_images=pages[1:], resolution=150)
+    with swapped(pdf) as draft:
+        pages[0].save(draft, save_all=True, append_images=pages[1:], resolution=150)
     return [pdf, *files]
 
 
@@ -472,8 +474,8 @@ def write_animatic(
             parts.append(
                 normalize_clip(source, tmp / f"clip{i}.mp4", 0, length, *frame, fps, audio=sound)
             )
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        join_clips(parts, ["cut"] * len(parts), dst)
+        with swapped(dst) as draft:
+            join_clips(parts, ["cut"] * len(parts), draft)
     return dst
 
 
@@ -536,6 +538,6 @@ def write_mock(
     with tempfile.TemporaryDirectory(prefix="olf-mock-") as raw:
         silent = Path(raw) / "pills.mp4"
         encode(pictures(), silent, width=frame[0], height=frame[1], fps=fps)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        burn_cues(silent, dst, cues, width=frame[0], height=frame[1])
+        with swapped(dst) as draft:
+            burn_cues(silent, draft, cues, width=frame[0], height=frame[1])
     return dst

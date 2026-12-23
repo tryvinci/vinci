@@ -5,9 +5,9 @@ It keeps its sessions in its folder, asks the thread's MCP server for a frame, a
 the note change what it does: "refuse" (tries what it may not do), "crash", "slow", "write a file"
 (ends its turn on the refusal), "own reply" (answers with vinci.olf_reply). A line that starts with
 "!" is a step to do: {"tool": "start", ...} ("$1" is the first thread that it started), {"sleep": 1},
-{"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
+{"quiet": true} (no last words), {"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
 in "quotes" of the note (a task's own helpers are in ‘quotes’ inside it); "Take your time" works for
-some seconds first; "Markdown" answers in Markdown. A file `wide-mode` in its folder makes it refuse its limited mode.
+some seconds first; "Markdown" answers in Markdown. "evening" proposes a warm grade for the cited clip, "look back" a new take of it. A file `wide-mode` in its folder makes it refuse its limited mode.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
@@ -91,6 +91,8 @@ def steps(session: str, rows: list[str]) -> str:
     for row in map(json.loads, rows):
         if "hold" in row:
             return hold()
+        if "quiet" in row:
+            return "end_turn"
         if "die" in row:
             sys.exit("fake agent: died in /secret/folder")
         if "sleep" in row:
@@ -125,6 +127,26 @@ def turn(session: str, text: str) -> str:
         return steps(session, todo)
     if "Markdown" in note:
         say(session, MARKDOWN)
+        return "end_turn"
+    if "evening" in note and (cited := re.search(r" take (\S+), ([\d.]+) s", note)):
+        words = "Warmer and a little darker, so it reads as evening. The faces stay clear."
+        grade = {"warmth": 45, "brightness": -12, "contrast": 10}
+        seen = {"take": cited[1], "time": float(cited[2]), "grade": grade}
+        tool("grade", **seen)
+        tool("grade", **seen, propose=True, text=words)
+        return "end_turn"
+    if "look back" in note and (cited := re.search(r" take (\S+), ([\d.]+) s", note)):
+        words = "She now stops and looks back at the sea before she climbs on. This needs a new take."
+        seen = {"take": cited[1], "time": float(cited[2])}
+        now = json.loads(tool("retake", **seen)["result"]["content"][0]["text"])["directions"]
+        text = f"{now['description']['now']} Halfway up she stops and looks back at the sea."
+        tool("retake", **seen, changes={"description": text}, propose=True, text=words)
+        return "end_turn"
+    if "yellow coat" in note:
+        words = "Mira now wears a yellow raincoat. Each shot with her needs a new take."
+        seen = json.loads(tool("recast", entry="char/mira")["result"]["content"][0]["text"])
+        text = seen["fields"]["description"].replace("a navy duffle coat", "a bright yellow raincoat")
+        tool("recast", entry="char/mira", changes={"description": text}, propose=True, text=words)
         return "end_turn"
     say(session, "Let me look at it.")
     update(session, sessionUpdate="tool_call", toolCallId="t1", title="vinci.olf_frame")

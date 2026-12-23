@@ -1,0 +1,54 @@
+/* A review thread on its own page (shows-thread-page.tsx, COREPRODUC-872): the page is as high as the window,
+   the conversation scrolls inside it and the composer stays at the bottom. */
+.shows-main:has(> .olf-direct[data-at="thread"]) { display: flex; flex-direction: column; padding-bottom: 20px; }
+.olf-direct[data-at="thread"] { display: flex; flex: 1; flex-direction: column; min-height: 0; width: 100%; margin: 0 auto; --pic-h: max(100svh - 480px, 180px); }
+.olf-thread-page { display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 360px; min-width: 0; }
+/* The line of an agent's move: over the title it would hide the words, so after a move it has its own row at each width. */
+.olf-direct[data-at="thread"] > .olf-view-line { flex: none; margin-bottom: 0; }
+.olf-direct[data-at="thread"] > .olf-view-line[data-moved] { height: auto; margin-bottom: 10px; }
+.olf-thread-bar { flex: none; }
+.olf-thread-bar h1 { flex: 0 1 auto; min-width: 0; }
+.olf-thread-bar .olf-thread-title { font-size: 18px; }
+.olf-thread-page[data-settled] h1 .olf-thread-title { color: var(--dim); }
+.olf-thread-bar .olf-thread-rename { min-width: min(320px, 100%); font-size: 16px; }
+.olf-thread-page > .olf-marked { position: relative; flex: 1; flex-wrap: nowrap; align-items: stretch; justify-content: center; min-height: 0; }
+.olf-thread-page .olf-marked-side { display: flex; flex: 1 1 340px; min-width: 0; min-height: 0; max-width: 760px; }
+.olf-thread-page .olf-takes ~ .olf-marked-side { flex: 0 1 460px; min-width: 320px; }
+.olf-thread-page .olf-threads { display: flex; flex: 1; flex-direction: column; max-width: none; min-height: 0; }
+.olf-thread-page .olf-threads > * { flex: none; }
+.olf-thread-page .olf-threads > .olf-talk { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 120px; padding: 2px 8px 8px 0; overflow-y: auto; overscroll-behavior: contain; }
+.olf-talk > * { flex: none; }
+.olf-talk p { margin: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.olf-talk > .olf-message + .olf-message { padding-top: 14px; }
+.olf-thread-copy { align-self: flex-start; }
+/* The button of the panel, with the number of takes that wait. */
+.olf-takes-btn { display: inline-flex; align-items: center; gap: 8px; }
+.olf-takes-btn b { font-weight: 500; }
+.olf-takes-btn[aria-disabled="true"] { color: var(--dim); cursor: default; }
+/* The unapproved videos, at the left as every viewer of the director view. */
+.olf-takes { display: grid; flex: 1 1 0; gap: 10px; align-content: start; min-width: 0; margin: 0 -4px; padding: 0 4px 4px; overflow-y: auto; }
+.olf-takes > header { display: flex; align-items: center; gap: 10px; }
+.olf-takes > header > div { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: 0 10px; min-width: 0; }
+.olf-takes > header > button { flex: none; }
+.olf-takes h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.olf-takes h2 code { font: 13px var(--font-mono); color: var(--mute); }
+.olf-takes .olf-direct-takes { padding-inline: 4px; margin-inline: -4px; }
+.olf-takes .olf-strip-meta { display: grid; gap: 1px; }
+.olf-takes .olf-strip-meta b { overflow: hidden; color: var(--ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+/* A narrow page: the button is a bar across the top, and the panel is a drawer below it, over the conversation. */
+[data-narrow] .olf-thread-bar h1 { flex: 1 1 150px; }
+[data-narrow] .olf-thread-bar > .olf-grow { display: none; }
+[data-narrow] .olf-takes-btn { flex: 1 0 100%; min-width: 0; min-height: 44px; padding: 6px 14px; border-radius: 12px; }
+[data-narrow] .olf-takes-btn b { flex: none; }
+[data-narrow] .olf-takes-btn::after { content: "›"; flex: none; margin-left: auto; font-size: 16px; line-height: 1; transform: rotate(90deg); }
+[data-narrow] .olf-takes-btn[aria-expanded="true"]::after { transform: rotate(-90deg); }
+[data-narrow] .olf-takes-btn[aria-disabled="true"]::after { content: none; }
+.olf-takes-line { min-width: 0; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+[data-narrow] .olf-takes-btn[aria-disabled="true"] { flex-wrap: wrap; gap: 0 8px; }
+[data-narrow] .olf-takes-btn[aria-disabled="true"] .olf-takes-line { white-space: normal; text-align: left; }
+.olf-takes-write { width: 100%; margin-bottom: 10px; }
+[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0; border-radius: 12px; background: rgb(0 0 0 / 0.45); }
+[data-narrow] .olf-takes { position: absolute; z-index: 5; inset: 0 0 auto; max-height: 100%; margin: 0; padding: 12px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); box-shadow: 0 18px 40px rgb(0 0 0 / 0.35); animation: olf-takes-in 0.18s ease-out; }
+@keyframes olf-takes-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { [data-narrow] .olf-takes { animation: none; } }
+@media (max-width: 560px) { .olf-direct[data-at="thread"] { --pic-h: max(100svh - 520px, 160px); } }

@@ -550,6 +550,9 @@ label { display: block; font-size: 11px; color: var(--mute); margin: 0 0 4px; le
 .foot { padding: 16px 22px 20px; border-top: 1px solid var(--line); }
 .foot .run { width: 100%; display: flex; justify-content: space-between; }
 .keys { padding: 28px 32px 48px; max-width: 44rem; position: relative; }
+.cost-table { width: 100%; border-collapse: collapse; }
+.cost-table :is(th, td) { padding: 10px 0; border-bottom: 1px solid var(--line); font-weight: 400; text-align: left; }
+.cost-table td { text-align: right; font-variant-numeric: tabular-nums; }
 .keys.connect::before { content: none; }
 .keys.connect > * { position: relative; }
 .keys.connect > .eyebrow {
@@ -1149,6 +1152,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 48px;
   background: color-mix(in srgb, var(--viewer) 92%, transparent); cursor: zoom-out; animation: vinci-pop 140ms ease-out;
 }
+.ref-view audio { width: min(480px, 100%); }
 .ref-view img, .ref-view video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; cursor: default; }
 .ref-view-close {
   position: absolute; top: 16px; right: 16px; width: 36px; height: 36px; border: 0; border-radius: 50%;

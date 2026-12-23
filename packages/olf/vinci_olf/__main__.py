@@ -116,11 +116,14 @@ def _select(p: Project, args: argparse.Namespace) -> int:
 def _cut(p: Project, args: argparse.Namespace) -> int:
     from vinci_olf.cut import cut_view, use_approved
 
+    notes: list[str] = []
     if args.use_approved:
-        use_approved(p, args.episode)
+        use_approved(p, args.episode, notes)
     view = cut_view(p, args.episode)
     for clip in view["clips"]:
         state = "missing" if clip["missing"] else "stale" if clip["stale"] else "fresh"
+        if clip["grade"]:
+            state += "  " + ", ".join(f"{key} {value:+d}" for key, value in clip["grade"].items())
         print(
             f"{clip['start']:7.2f}s  {clip['take']:<24} {clip['kind']:<8} "
             f"{clip['in']:g}-{clip['out']:g}s  {clip['transition']:<4}  {state}"
@@ -129,6 +132,8 @@ def _cut(p: Project, args: argparse.Namespace) -> int:
         f"{len(view['clips'])} clips, {view['duration']:.2f} s"
         + (f", {view['stale']} stale" if view["stale"] else "")
     )
+    for note in notes:
+        print(note)
     return 0
 
 

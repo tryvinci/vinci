@@ -303,7 +303,7 @@ forms: { char/mira: winter }  # episode-wide default
 scenes: [e02/s01, e02/s02, e02/s03]
 cut:                          # the saved edit, in order
   - { take: e02/s03/sh014/v2, in: 0.2s, out: 3.8s }
-  - { take: e02/s03/sh015/v1, in: 0s, out: 2.5s, transition: fade }
+  - { take: e02/s03/sh015/v1, in: 0s, out: 2.5s, transition: fade, grade: { warmth: 20, contrast: 10 } }
 cues:                         # music and SFX to render: the cue e02/cue/theme
   theme: { kind: music, description: "Slow piano, distant waves", duration: 20s }
 audio:                        # music and SFX over the cut
@@ -312,7 +312,16 @@ audio:                        # music and SFX over the cut
 
 The `cut` list is the saved edit: takes in order, each with trim points and an optional `transition` (`cut` by default, or `fade`). A fade overlaps the end of the clip before it. A clip MAY set `audio`: `own` (the default: the take's own sound) or `separate` (the shot's `select.audio` dialogue take). A keyframe take in the cut plays as a still for its shot's duration. A video take plays for its shot's duration too, from `in`, unless the clip sets `out` (a model's shortest clip is often longer than the shot); a take that is shorter than its shot plays whole. Engines use the cut for previews and export. An episode lists its music and SFX cues under `cues`: each cue (`e02/cue/<slug>`) has a `kind` (`music` or `sfx`), a `description` and a `duration`, and a cue take (`e02/cue/theme/a1`) is one render of it. The audio list places music and SFX takes over the cut, with a start time, a volume and optional ducking under dialogue. A scene or shot MAY name its cues in `audio` (`sfx`, `music`); each MUST be a cue of its episode. A more complex edit exports to OpenTimelineIO. The editing UI is out of scope for this spec.
 
-**Subtitles.** An engine that exports subtitles builds them from shot dialogue: each line of a clip gets an equal share of the clip's time, in order. **Exports** go to `exports/<episode>/`. They are derived output, so engines do not add them to the lock file. **Previs** (an e-conte sheet, an animatic) goes to `previs/<episode>/`, also derived output.
+**Color grade.** A clip in the cut MAY have a `grade`: `warmth`, `brightness`, `contrast` and `saturation`, each a whole number from -100 to 100. A value of 0 is the default and is not written, and an empty grade is not written. The grade belongs to that one clip: it changes no take, no status and no hash. Engines turn it into one color matrix on the gamma-encoded sRGB values of the picture (0 to 1), and MUST use the same matrix for the preview and the export. Each row of the matrix is `red, green, blue, offset`:
+
+- `w`, `b`, `c` and `s` are the four values divided by 100, and `L = (0.2126, 0.7152, 0.0722)`.
+- `tint = (1 + 0.25 w, 1 - 0.038981 w, 1 - 0.35 w)`: a warm light, at the same brightness for a gray. The middle number is `(0.0722 * 0.35 - 0.2126 * 0.25) / 0.7152`.
+- `gain = (1 + 0.5 b) (1 + 0.5 c)` and `offset = -0.25 c`: black stays black with `b`, and 0.5 stays 0.5 with `c`.
+- `matrix[i][j] = gain * tint[j] * (L[j] * -s + (1 + s if i = j else 0))`: a saturation of -100 is black and white.
+
+The matrix is rounded to 6 decimals. Only its result is clipped to 0 to 1, not the steps between.
+
+**Subtitles.** An engine that exports subtitles builds them from shot dialogue: a line SHOULD show while its voice is heard, when the clip plays a dialogue take and the engine can tell where the line is in it. Else (and in an export with no sound) each line of a clip gets an equal share of the clip's time, in order. A subtitle never leaves its clip, and two never overlap. **Exports** go to `exports/<episode>/`. They are derived output, so engines do not add them to the lock file. **Previs** (an e-conte sheet, an animatic) goes to `previs/<episode>/`, also derived output.
 
 **Episode overrides.** An episode MAY set only these fields: `defaults` (aspect, fps, resolution), `forms` and `outfits` (defaults per character for the whole episode), and `style` (changes to the show style, for example a flashback palette). All other fields belong to scenes and shots.
 

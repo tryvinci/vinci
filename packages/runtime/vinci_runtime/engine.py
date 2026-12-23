@@ -389,6 +389,9 @@ def _decode_data_uri(item: str) -> tuple[bytes, str] | None:
 class Engine:
     def __init__(self, home: Path | None = None, skills_root: Path | None = None) -> None:
         self.config: VinciConfig = load_config(home)
+        # Runs that a thread of this process executes now. The store alone cannot tell such a run
+        # from one that a crash left as "running" (COREPRODUC-910).
+        self.executing: set[str] = set()
         self.cas = make_cas(self.config.cas_dir)
         self.store = SqliteStore(self.config.sqlite_path)
         self.index = AssetIndex(self.config.home / "index.sqlite")
@@ -1645,10 +1648,14 @@ class Engine:
             return run
         if state != JobState.QUEUED.value:
             return run
-        return self._execute_run(
-            run_id,
-            receipt_parent_op_id=receipt_parent_op_id or operation_id,
-        )
+        self.executing.add(run_id)
+        try:
+            return self._execute_run(
+                run_id,
+                receipt_parent_op_id=receipt_parent_op_id or operation_id,
+            )
+        finally:
+            self.executing.discard(run_id)
 
     def start_run(
         self,

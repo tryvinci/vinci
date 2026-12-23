@@ -1,0 +1,455 @@
+import { type Page, expect, test } from "@playwright/test";
+import { appendFileSync, cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { copyLampOil, shots, showKey } from "./lamp-oil";
+
+/**
+ * A review thread on its own page (COREPRODUC-872) and the panel of the unapproved takes that it touched
+ * (COREPRODUC-874). Each test has a Studio project of its own with a copy of Lamp Oil in two episodes. The
+ * agents are the fake ones of e2e/fake-cli: no real agent and no paid model runs.
+ */
+
+/** The takes that wait: Shot 01 and Shot 03 of the first episode, Shot 02 of the second one. */
+const [LAMP, PATH_, SEA] = ["e01/s01/sh010/v1", "e01/s01/sh030/v2", "e02/s01/sh020/v2"];
+const shotOf = (take: string) => take.slice(0, take.lastIndexOf("/"));
+
+type World = { errors: string[]; project: string; dir: string; slug: string };
+
+const post = async (page: Page, route: string, data: Record<string, unknown>) => {
+  const res = await page.request.post(`/vinci-api${route}`, { data });
+  expect(res.ok(), `${route}: ${await res.text()}`).toBe(true);
+  return res.json();
+};
+
+/** Lamp Oil in `dir` with its media, a second episode (a copy of the first) and three takes that wait. */
+async function twoEpisodes(dir: string): Promise<void> {
+  await copyLampOil(dir);
+  const edit = (file: string, from: RegExp | string, to: string) => writeFileSync(path.join(dir, file), readFileSync(path.join(dir, file), "utf8").replace(from, to));
+  for (const part of ["episodes", "takes"]) {
+    cpSync(path.join(dir, part, "e01"), path.join(dir, part, "e02"), { recursive: true });
+    for (const file of readdirSync(path.join(dir, part, "e02"), { recursive: true, encoding: "utf8" })) {
+      if (file.endsWith(".yaml")) edit(path.join(part, "e02", file), /\be01\b/g, "e02");
+    }
+  }
+  edit("seasons/01.yaml", "[e01]", "[e01, e02]");
+  for (const take of [LAMP, PATH_, SEA]) edit(`takes/${take}.yaml`, "status: approved", "status: draft");
+}
+
+/** The Studio in a new project with the show, and the console watched. */
+async function boot(page: Page): Promise<World> {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const project = String((await post(page, "/projects", { name: `Threads ${Date.now()}` })).id);
+  await page.addInitScript(() => {
+    for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
+    localStorage.setItem("vinci-shows-direct-v1", "1");
+    localStorage.setItem("vinci-shows-agent", "cursor_agent");
+  });
+  const dir = String((await post(page, "/olf/new", { title: "Lamp Oil", project_id: project })).path);
+  await twoEpisodes(dir);
+  return { errors, project, dir, slug: `lamp-oil-${showKey(dir)}` };
+}
+
+/** Go to a place of the show, and wait until the Studio's boot is over (Next.js writes its own URL back while it starts). */
+async function visit(page: Page, world: World, place: string): Promise<void> {
+  const ready = page.waitForResponse((res) => res.url().includes("/runs?project="));
+  await page.goto(`/?project=${world.project}`);
+  await ready;
+  await page.goto(`/?project=${world.project}#shows/${world.slug}/direct/${place}`);
+}
+
+const cite = (take: string) => ({ take, kind: "video", time: 1, until: 1.04 });
+/** Write a note that cites these takes. `agent`: the fake agent answers it. Returns its thread. */
+async function note(page: Page, world: World, text: string, takes: string[] = [], agent = false): Promise<string> {
+  const parts = [`${text} `, ...takes.map((_, i) => ({ cite: i + 1 }))];
+  const { thread } = await post(page, "/olf/threads", { path: world.dir, parts, cites: takes.map(cite) });
+  if (agent) await post(page, "/olf/threads/agent", { path: world.dir, thread, agent: "cursor_agent" });
+  return thread;
+}
+/** A thread on three shots in two episodes: its note cites Shot 01, and each of its two helpers cites one more. */
+async function team(page: Page, world: World): Promise<string> {
+  const thread = await note(page, world, "Match the dusk light over these shots", [LAMP], true);
+  for (const [text, take] of [["Check the light on the path", PATH_], ["Check the color of the sea", SEA]]) {
+    const helper = await note(page, world, text, [take]);
+    appendFileSync(path.join(world.dir, "threads", `${helper}.yaml`), `started_by: {thread: ${thread}, agent: cursor_agent}\n`);
+    await post(page, "/olf/threads/agent", { path: world.dir, thread: helper, agent: "cursor_agent" });
+  }
+  return thread;
+}
+/** The director's approval of a take, as the shot page writes it. */
+const approve = async (page: Page, world: World, take: string) => {
+  const res = await page.request.patch("/vinci-api/olf/take", { data: { path: world.dir, take, status: "approved" } });
+  expect(res.ok(), await res.text()).toBe(true);
+};
+
+const rows = (page: Page) => page.getByTestId("takes-row");
+const toggle = (page: Page) => page.getByTestId("takes-toggle");
+/** The viewer has its picture. */
+const framed = (page: Page) =>
+  expect.poll(() => page.locator(".olf-player-pic .olf-cut-layer").first().evaluate((el) => (el instanceof HTMLVideoElement ? el.readyState >= 2 : (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
+const wide = (page: Page) => page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector(".shows-main")?.scrollWidth || 0) - innerWidth);
+
+test("a thread on three shots in two episodes: Activity opens its page, one approval takes one video away, Back returns", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await team(page, world);
+  await visit(page, world, "e01");
+  const row = page.locator(`[data-row="${id}"]`);
+  await expect(row).toContainText("3 shots");
+  await row.getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  await expect(page.getByTestId("thread-page")).toHaveAttribute("data-thread", id);
+  await expect(page.getByTestId("activity")).toBeVisible(); // it stays beside the thread
+  await expect(rows(page)).toHaveCount(3);
+  await expect(toggle(page)).toHaveAccessibleName("3 unapproved takes");
+  await expect(rows(page).nth(2)).toContainText("E02 · Shot 02");
+  await framed(page);
+  await expect(page.locator(".olf-player video")).toHaveCount(1); // only the chosen row loads its video
+  await page.screenshot({ path: path.join(shots, "thread_page.png") });
+
+  // The next row by keyboard: its own video, and its episode's address stays the thread's.
+  await rows(page).first().focus();
+  await page.keyboard.press("End");
+  await expect(rows(page).nth(2)).toBeFocused();
+  await expect(page.getByTestId("takes")).toContainText("E02 · Shot 02 · v2");
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+
+  // Approve Shot 01 on its shot page: it leaves the panel.
+  await rows(page).first().click();
+  await page.getByTestId("takes-open-shot").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${id}$`));
+  await framed(page);
+  await page.getByTestId("direct-approve").click();
+  await expect(page.getByTestId("direct-approve")).toHaveCount(0);
+  await page.goBack();
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.locator(`[data-shot="${shotOf(LAMP)}"]`)).toHaveCount(0);
+  // Back goes to the page that the person came from.
+  await page.getByTestId("direct-back").click();
+  await expect(page).toHaveURL(new RegExp(shotOf(LAMP)));
+  expect(world.errors).toEqual([]);
+});
+
+test("the panel: play, step, cite the frame, a point and a box, and send them in this thread", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await team(page, world);
+  await visit(page, world, `thread/${id}`);
+  await framed(page);
+  await rows(page).nth(1).click();
+  await framed(page);
+  const time = async () => Number(await page.getByTestId("cut-time").getAttribute("data-time"));
+  await page.getByTestId("cut-play").click();
+  await expect.poll(time).toBeGreaterThan(0.3);
+  await page.getByTestId("cut-play").click();
+  const paused = await time();
+  await page.getByTestId("player-picture").focus();
+  await page.keyboard.press("ArrowRight");
+  expect(await time()).toBeGreaterThan(paused);
+  // A press on the paused picture pins a point, C cites the frame: both go in the reply to this thread.
+  const pic = (await page.locator(".olf-player-pic .olf-cut-layer").last().boundingBox())!;
+  await page.mouse.click(pic.x + pic.width * 0.6, pic.y + pic.height * 0.5);
+  const composer = page.getByTestId("composer");
+  await expect(composer).toContainText("E01 · Shot 03 · v2");
+  await page.getByTestId("composer-text").pressSequentially(" is this lantern lit?");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByTestId("talk")).toContainText("is this lantern lit?");
+  await expect(composer).not.toContainText("Shot 03");
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  await expect.poll(() => readFileSync(path.join(world.dir, "threads", `${id}.yaml`), "utf8")).toContain("is this lantern lit?");
+  expect(readFileSync(path.join(world.dir, "threads", `${id}.yaml`), "utf8")).toContain(PATH_);
+  // The chip of the sent message goes back to its frame, from another video.
+  await rows(page).first().click();
+  await expect(page.getByTestId("takes")).toContainText("Shot 01 · v1");
+  await page.getByTestId("talk").getByRole("button", { name: /Shot 03/ }).last().click();
+  await expect(page.getByTestId("takes")).toContainText("Shot 03 · v2");
+  await framed(page);
+  await page.screenshot({ path: path.join(shots, "thread_page_cited.png") });
+  expect(world.errors).toEqual([]);
+});
+
+test("every take approved, in another tab: the button stays and says it, and the conversation has the room", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await team(page, world);
+  await visit(page, world, `thread/${id}`);
+  await rows(page).first().focus();
+  for (const take of [LAMP, PATH_]) await approve(page, world, take);
+  await expect(rows(page)).toHaveCount(1); // the poll of the notes says that the takes changed
+  await expect(page.getByTestId("takes-said")).toHaveText("1 unapproved take");
+  await expect(page.getByTestId("player-picture")).toBeFocused(); // the row that had the focus is gone
+  await approve(page, world, SEA);
+  await expect(page.getByTestId("takes")).toHaveCount(0);
+  await expect(page.getByTestId("takes-why")).toHaveText("Every shot that this thread touched is approved.");
+  await expect(toggle(page)).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle(page)).toBeFocused();
+  await page.screenshot({ path: path.join(shots, "thread_page_empty.png") });
+  // A new take of a shot that it touched waits again: the panel is back.
+  await post(page, "/olf/render", { path: world.dir, shot: shotOf(SEA), kind: "video" });
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText("v3");
+  expect(world.errors).toEqual([]);
+});
+
+test("a thread with no shot, a thread on one shot, a deleted thread, and the old links", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const loose = await note(page, world, "Think about the season");
+  const one = await note(page, world, "Warm the lamp", [LAMP]);
+  await visit(page, world, "e01");
+  // No shot: its own page, with the reason in place of the panel.
+  await page.locator(`[data-row="${loose}"]`).getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${loose}$`));
+  await expect(page.getByTestId("takes-why")).toHaveText("This thread has not touched a shot yet.");
+  await expect(page.getByTestId("composer-text")).toBeVisible();
+  await page.screenshot({ path: path.join(shots, "thread_page_no_shot.png") });
+  // One shot: the note stays beside its shot, and the menu opens it alone. Browser Back returns there.
+  await page.locator(`[data-row="${one}"]`).getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${one}$`));
+  await page.getByTestId("thread-more").click();
+  await page.getByTestId("thread-open").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${one}$`));
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.getByTestId("direct-back")).toHaveText("‹ Shot 01");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}`));
+  // The links of before: a thread on a shot, on the full cut, and one with no shot on the full cut.
+  for (const [link, at] of [[`${shotOf(LAMP)}/${one}`, `${shotOf(LAMP)}/${one}`], [`e01/cut/${one}`, `e01/cut/${one}`], [`e01/cut/${loose}`, `thread/${loose}`]]) {
+    await visit(page, world, link);
+    await expect(page).toHaveURL(new RegExp(`/direct/${at}$`));
+    await expect(page.locator(`[data-thread="${link.split("/").pop()}"]`).first()).toBeVisible();
+  }
+  // Deleted from its own page: the page says so, with a way back. So does a link to it.
+  await visit(page, world, `thread/${one}`);
+  await page.getByTestId("thread-more").click();
+  await page.getByTestId("thread-delete").click();
+  await page.getByTestId("thread-delete").click(); // it asks once
+  await expect(page.getByTestId("thread-gone")).toHaveText("This note was deleted.");
+  await expect(page.getByTestId("direct-back")).toBeFocused();
+  await visit(page, world, `thread/${one}`);
+  await expect(page.getByTestId("thread-gone")).toHaveText("This note was deleted.");
+  await page.screenshot({ path: path.join(shots, "thread_page_deleted.png") });
+  await page.getByTestId("direct-back").click();
+  await expect(page.getByTestId("direct-grid")).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+test("a read-only sample: the takes play, and a reply needs a copy", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await note(page, world, "Match the dusk light", [LAMP, PATH_]);
+  // A host's sample answers read_only; here the local copy plays one.
+  await page.route("**/vinci-api/olf/project?*", async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), read_only: true } });
+  });
+  await visit(page, world, `thread/${id}`);
+  await framed(page);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(page.getByTestId("thread-copy")).toHaveText("Make a copy to reply");
+  for (const gone of ["composer", "thread-more", "cite-frame"]) await expect(page.getByTestId(gone)).toHaveCount(0);
+  await page.screenshot({ path: path.join(shots, "thread_page_read_only.png") });
+  expect(world.errors).toEqual([]);
+});
+
+test("what an agent proposes: its take is in the panel, Preview goes to the full cut, and Back returns", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await note(page, world, "Grade this for evening", [LAMP], true);
+  await visit(page, world, `thread/${id}`);
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByTestId("proposal-preview").click();
+  await expect(page).toHaveURL(/\/direct\/e01\/cut$/);
+  await expect(page.getByTestId("grade-panel")).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  await expect(rows(page)).toHaveCount(1);
+  expect(world.errors).toEqual([]);
+});
+
+test("a new take from this thread: rendered here, it is in the panel, and Compare goes to its shot page", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const old = "e01/s01/sh020/v2";
+  const id = await note(page, world, "Let her look back at the sea first", [old], true);
+  await visit(page, world, `thread/${id}`);
+  await expect(toggle(page)).toHaveAccessibleName(/^No unapproved takes/); // v2 is approved
+  await page.getByTestId("proposal-price").click();
+  await expect(page.getByTestId("proposal-render")).toHaveText("Render for $0"); // the fake provider
+  await page.waitForTimeout(450); // a press at once after the price does nothing
+  await page.getByTestId("proposal-render").click();
+  await expect(page.getByTestId("proposal-state")).toContainText("v3 is ready");
+  await expect(toggle(page)).toHaveAccessibleName("1 unapproved take");
+  await expect(rows(page)).toContainText("Shot 02");
+  await page.waitForTimeout(450);
+  await page.getByTestId("proposal-compare").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(old)}$`));
+  await expect(page.getByTestId("compare")).toContainText("v3 new"); // the choice survives the new page
+  expect(world.errors).toEqual([]);
+});
+
+test("an agent moves the view from the thread page, and to a thread with no shot; Back returns (COREPRODUC-861)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await team(page, world);
+  const alone = await note(page, world, "Is the season too dark?");
+  /** `vinci.olf_view`, as an agent calls it. */
+  const view = async (args: Record<string, unknown> = {}) => {
+    const params = { name: "vinci.olf_view", arguments: { path: world.dir, ...args } };
+    const { result } = await post(page, "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params });
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    return JSON.parse(result.content[0].text);
+  };
+  await visit(page, world, `thread/${id}`);
+  await framed(page);
+  await expect.poll(async () => (await view()).take).toBe(LAMP);
+  expect(await view()).toMatchObject({ page: "thread", thread: id });
+  await page.waitForTimeout(2100); // the director rests, so the page moves
+  expect((await view({ take: PATH_, time: 1, agent: "Claude Code" })).state).toBe("moved");
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(PATH_)}$`));
+  await expect.poll(async () => Number(await page.getByTestId("cut-time").getAttribute("data-time"))).toBeCloseTo(1, 1);
+  await page.getByTestId("view-back").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  await expect(rows(page)).toHaveCount(3);
+  await page.waitForTimeout(2100);
+  expect((await view({ thread: alone, agent: "Claude Code" })).state).toBe("moved");
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${alone}$`));
+  await expect(page.getByTestId("view-said")).toHaveText("Claude Code opened the note “Is the season too dark?”");
+  await page.screenshot({ path: path.join(shots, "thread_page_view.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(shots, "thread_phone_view.png") });
+  await page.getByTestId("view-back").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  expect(world.errors).toEqual([]);
+});
+
+test("cited sounds: the panel plays a line of its video, an approved line opens its shot page, music opens the full cut (COREPRODUC-867)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const [lamp, first] = ["e01/s03/sh010", "e01/s01/sh040"]; // two shots with a voice; the video of the first one waits
+  const file = path.join(world.dir, "takes", lamp, "v5.yaml");
+  writeFileSync(file, readFileSync(file, "utf8").replace("status: approved", "status: draft"));
+  const cue = await post(page, "/olf/cue", { path: world.dir, episode: "e01", kind: "music", description: "Slow strings", duration: 4, start: 2, yes: true }); // $0: demo mode
+  const { sounds } = await (await page.request.get("/vinci-api/olf/sounds", { params: { path: world.dir, episode: "e01" } })).json();
+  const heard = (want: (row: Record<string, any>) => boolean) => {
+    const row = sounds.find(want);
+    expect(row, JSON.stringify([cue, sounds])).toBeTruthy();
+    return { take: row.take, kind: "video", time: row.time + 0.2, until: row.time + 0.24, cut: { episode: "e01", clip: row.clip ?? 1, time: row.from + 0.2 }, sound: { kind: row.kind, ...(row.line ? { line: row.line } : {}) } };
+  };
+  const again = (row: Record<string, any>) => row.take.startsWith(lamp) && row.line === 2;
+  const cites = [heard(again), heard((row) => row.take.startsWith(first)), heard((row) => row.kind === "music")];
+  const far = { ...cites[0], take: cites[0].take.replace("e01", "e02"), cut: undefined }; // the same line in the other episode
+  const { thread } = await post(page, "/olf/threads", { path: world.dir, parts: ["Listen to these ", ...[1, 2, 3, 4].map((n) => ({ cite: n }))], cites: [...cites, far] });
+  await visit(page, world, `thread/${thread}`);
+
+  // Every sound is there in words, and none of them is a row of its own.
+  const chips = page.getByTestId("cite");
+  await expect(chips).toHaveCount(4);
+  await expect(chips.nth(0)).toHaveText(/^1E01 · Shot 10 · Tomas · 0:0\d\.\d$/);
+  await expect(chips.nth(1)).toHaveText(/^2E01 · Shot 04 · Tomas/);
+  await expect(chips.nth(2)).toHaveText("3Music · 0:02.2");
+  await expect(chips.nth(3)).toHaveText(/^4E02 · Shot 10 · Tomas/);
+  const pictures = await rows(page).evaluateAll((all) => all.map((el) => el.getAttribute("data-take")));
+  expect(pictures).toContain(`${lamp}/v5`);
+  expect(pictures.filter((take) => /\/(a|m)\d+$/.test(take || ""))).toEqual([]);
+
+  // The line plays with its video in the panel, and stops at its end.
+  await expect(page.locator(".olf-sound svg").first()).toBeVisible(); // the engine said where each line is
+  await chips.nth(0).click();
+  await expect(rows(page).and(page.locator('[aria-selected="true"]'))).toHaveAttribute("data-take", `${lamp}/v5`);
+  await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
+  await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play", { timeout: 20_000 });
+  expect(Math.abs(Number(await page.getByTestId("cut-time").getAttribute("data-time")) - 4.5)).toBeLessThan(0.1);
+  await expect(page.getByTestId("sound-n").first()).toHaveText("1");
+  await page.screenshot({ path: path.join(shots, "thread_sounds.png") });
+
+  // A press on a sound of the panel cites it in this thread.
+  await page.getByRole("button", { name: /^Mira, What if it goes out/ }).press("Enter");
+  await expect(page.getByTestId("composer-cite")).toHaveText(/E01 · Shot 10 · Mira · 0:0\d/);
+  await page.getByTestId("composer-text").fill("[5] Slower");
+  await page.getByTestId("composer-send").click();
+  await expect(chips).toHaveCount(5);
+  await expect(chips.nth(4)).toHaveText(/^5E01 · Shot 10 · Mira/);
+
+  // What the panel does not have opens on its own page, with this thread.
+  for (const [n, place] of [[1, first], [2, "e01/cut"], [3, "e02/s03/sh010"]] as const) {
+    await chips.nth(n).click();
+    await expect(page).toHaveURL(new RegExp(`/direct/${place}/${thread}$`));
+    await expect(page.locator(".olf-sound svg").first()).toBeVisible();
+    await expect(chips.nth(n)).toHaveAttribute("aria-disabled", "false");
+    await page.goBack();
+    await expect(page.getByTestId("thread-page")).toHaveAttribute("data-thread", thread);
+  }
+  expect(world.errors).toEqual([]);
+});
+
+test("closed stays closed, and a narrow desktop with Activity open has the drawer", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await team(page, world);
+  await page.addInitScript(() => localStorage.setItem("vinci-theme", "graphite"));
+  await visit(page, world, `thread/${id}`);
+  await framed(page);
+  await page.screenshot({ path: path.join(shots, "thread_page_dark.png") });
+  await page.getByTestId("takes-close").click();
+  await expect(page.getByTestId("takes")).toHaveCount(0);
+  await expect(toggle(page)).toBeFocused();
+  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+  await page.reload();
+  await expect(toggle(page)).toHaveAccessibleName("3 unapproved takes");
+  await expect(page.getByTestId("takes")).toHaveCount(0);
+  await page.screenshot({ path: path.join(shots, "thread_page_closed.png") });
+  await toggle(page).click();
+  await framed(page);
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await expect(page.getByTestId("activity")).toBeVisible();
+  await expect(page.getByTestId("thread-page")).toHaveAttribute("data-narrow", "true");
+  await expect(page.getByTestId("takes")).toHaveCount(0); // a drawer starts closed
+  await toggle(page).click();
+  await framed(page);
+  expect(await wide(page)).toBeLessThanOrEqual(0);
+  await page.waitForTimeout(300); // the drawer has come in
+  await page.screenshot({ path: path.join(shots, "thread_page_narrow.png") });
+  await page.keyboard.press("Escape"); // the drawer first, then the page
+  await expect(page.getByTestId("takes")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  expect(world.errors).toEqual([]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("the drawer: one bar at the top, closed at the start; a citation made in it waits in the composer", async ({ page }) => {
+    test.setTimeout(180_000);
+    const world = await boot(page);
+    const id = await team(page, world);
+    await visit(page, world, `thread/${id}`);
+    await expect(toggle(page)).toContainText("Unapproved takes");
+    await expect(page.getByTestId("takes")).toHaveCount(0);
+    await expect(page.locator("video")).toHaveCount(0); // nothing loads before the drawer opens
+    expect((await toggle(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: path.join(shots, "thread_phone.png") });
+    await toggle(page).tap();
+    await framed(page);
+    for (const name of ["takes-open-shot", "takes-close", "cite-frame", "direct-back", "takes-row"]) {
+      const box = (await page.getByTestId(name).first().boundingBox())!;
+      expect(Math.min(box.height, name === "direct-back" ? 44 : box.width), name).toBeGreaterThanOrEqual(43.5);
+    }
+    await page.getByTestId("cite-frame").tap();
+    await expect(page.getByTestId("takes-write")).toHaveText("Write your note · 1 citation");
+    await expect(page.getByTestId("takes-write")).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: path.join(shots, "thread_phone_drawer.png") });
+    await page.getByTestId("takes-write").tap();
+    await expect(page.getByTestId("takes")).toHaveCount(0);
+    await expect(page.getByTestId("composer-text")).toBeFocused();
+    await expect(page.getByTestId("composer")).toContainText("E01 · Shot 01 · v1");
+    await page.screenshot({ path: path.join(shots, "thread_phone_cited.png") });
+    for (const take of [LAMP, PATH_, SEA]) await approve(page, world, take);
+    await expect(toggle(page)).toContainText("Every shot that this thread touched is approved."); // the bar stays
+    await page.screenshot({ path: path.join(shots, "thread_phone_empty.png") });
+    expect(world.errors).toEqual([]);
+  });
+});

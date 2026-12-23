@@ -32,6 +32,7 @@ from vinci_mcp import olf_tools
 from vinci_provider_sdk.agent_cli import AGENT_CLIS
 
 from vinci_daemon import olf_agents as agents
+from vinci_daemon import olf_view
 
 log = logging.getLogger("vinci.olf.team")
 
@@ -94,6 +95,7 @@ def _again(old: agents.Turn) -> agents.Turn:
         old.agent,
         home=old.home,
         url=old.url,
+        engine=old.engine,
         parent=old.parent,
         directed=old.directed,
         told=old.told,
@@ -349,7 +351,9 @@ def _send(me: agents.Turn, thread: str, args: dict[str, Any]) -> dict[str, Any]:
 
 def _child(me: agents.Turn, thread: str, agent: str) -> agents.Turn:
     """A turn that works for ``me`` and tells it the result."""
-    turn = agents.Turn(me.root, thread, agent, home=me.home, url=me.url, parent=me)
+    turn = agents.Turn(
+        me.root, thread, agent, home=me.home, url=me.url, engine=me.engine, parent=me
+    )
     turn.asked = me.asked
     return turn
 
@@ -488,11 +492,17 @@ def _row(root: str, thread: str) -> dict[str, Any]:
 
 
 def answer(row: dict[str, Any]) -> str:
-    """The last words of the agent that works in a thread, when nobody wrote there after it."""
+    """The last words of the agent that works in a thread, when nobody wrote there after it.
+
+    They say so when they are not its last answer: it failed or stopped while others worked for it.
+    """
     said = [m for m in row["messages"] if "event" not in m]
     last = said[-1] if said else None
     mine = last and last["by"]["role"] == "agent" and "thread" not in last["by"]
-    return str(last["text"]) if last and mine else ""
+    if not last or not mine:
+        return ""
+    early = "(Not its last answer: others still worked for it.) " if last.get("interim") else ""
+    return f"{early}{last['text']}"
 
 
-olf_tools.HOST = SimpleNamespace(call=call, turns=turns)
+olf_tools.HOST = SimpleNamespace(call=call, turns=turns, view=olf_view.view)

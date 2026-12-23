@@ -26,10 +26,14 @@ Local and hosted differ in one argument: `max_cost` here is **USD**; the hosted 
 | `vinci.olf_resolve` | `GET /olf/shot` without the prices: resolved view, hashes, prompts, references |
 | `vinci.olf_status` | `vinci olf status`: takes with kind, status and `stale` |
 | `vinci.olf_render` | `POST /olf/render`: plans first; a paid render runs only within `max_cost`, and a model with no flat price is refused (`olf_tools.py`) |
-| `vinci.olf_frame` | One frame of a take as an image block (JPEG, at most 1280 px), and the marks on it (`vinci_olf.marks`) |
+| `vinci.olf_frame` | One frame of a take, or a file of a note (`file`), as an image block (JPEG, at most 1280 px), and the marks on it (`vinci_olf.marks`) |
 | `vinci.olf_annotate` | Numbered boxes and arrows on a frame or a range, as a message in a review thread (`thread`, or a new one); `GET /olf/threads` gives them to the Studio. Returns the marked frame |
+| `vinci.olf_grade` | A frame of a clip with a color grade on it, as an image block; with `propose`, the grade goes in a review thread for the director to accept. Never changes the cut |
+| `vinci.olf_retake` | The directions of a clip's shot and what can change; with `changes`, the price of a new take; with `propose`, the changes go in a review thread for the director to confirm. Never renders |
+| `vinci.olf_recast` | A bible entry and each shot that uses it; with `changes`, what a new look renders and costs in all episodes; with `propose`, the changes go in a review thread for the director to confirm. Never renders, and never changes the bible |
 | `vinci.olf_threads` | The review threads of a show: the director's notes and the agents' answers (`vinci_olf.threads`) |
 | `vinci.olf_reply` | An answer with text only in a review thread |
+| `vinci.olf_view` | What the director looks at in the open director view; with a place (`shot`, `take`, `episode`, `time`, `thread`), the view goes there, or offers it while the director works. Only in the daemon (`olf_tools.HOST`, `vinci_daemon.olf_view`) |
 | `vinci.olf_agents`, `vinci.olf_start`, `vinci.olf_send`, `vinci.olf_wait`, `vinci.olf_stop` | Start, message, wait for and stop agents in review threads. Not on `/mcp`: only an agent that answers in a review thread has them (`olf_tools.HOST`, `vinci_daemon.olf_team`) |
 
 `vinci mcp print-config` prints a client config whose URL is the daemon `/mcp` endpoint.

@@ -6,6 +6,7 @@ path (a relative asset path resolves against the folder of the file that holds i
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -13,7 +14,11 @@ import logging
 import os
 import re
 import threading
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -71,6 +76,7 @@ class OlfError(ValueError):
 
     notes: tuple[str, ...] = ()  # what a plan that stopped still says (the shot page shows them)
     pick: bool = False  # the plan waits for a model pick in the step's menu: a hint, not a failure
+    status: int = 400  # the HTTP answer of a host; 409: the cut changed since the caller read it
 
 
 def seconds(value: Any, default: float = 0.0) -> float:
@@ -177,7 +183,61 @@ def write(data: Any, target: Path | TextIO, *, compact: bool = False) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _find(stem: Path) -> Path | None:
+@contextmanager
+def swapped(target: Path) -> Iterator[Path]:
+    """A draft beside a media file: it takes the file's place when the block ends well.
+
+    ``GET /olf/file`` can send the old file at that time. Written over, it broke that request
+    (COREPRODUC-917, first seen 2026-12-23); swapped, the request keeps the file it opened.
+
+    Yields:
+        The path to write. It ends as ``target`` does, for a tool that reads the format from it.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    draft = target.with_name(f".{os.getpid()}.{threading.get_ident()}.{target.name}")
+    try:
+        yield draft
+        draft.replace(target)
+    finally:
+        draft.unlink(missing_ok=True)
+
+
+def parsed(path: Path) -> Any:
+    """``read``, but a file is parsed again only when it changed. Each caller gets its own copy.
+
+    For what the Studio asks every 3 seconds: 51 threads took 2 seconds to parse as YAML.
+    """
+    at = path.stat()
+    return json.loads(_text(path, at.st_mtime_ns, at.st_size, at.st_ino))
+
+
+@lru_cache(maxsize=1000)
+def _text(path: Path, *_stamp: int) -> str:
+    """A file as JSON, kept for as long as its stamp is the same."""
+    return json.dumps(read(path))
+
+
+def stamp(root: Path | str) -> str:
+    """A short text that changes with each write, add or delete of a take or shot file of the show.
+
+    The Studio's review pages ask for it every few seconds, to see what another window approved.
+    It reads no file: a folder list and a ``stat`` for each file.
+    """
+    try:
+        top = Path(root).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):  # as `threads.folder`: the caller says why
+        return ""
+    found = [*(top / "takes").rglob("*"), *(top / "episodes").glob("*/scenes/**/*")]
+    rows = []
+    for path in sorted(path for path in found if path.suffix in EXTS):
+        with contextlib.suppress(FileNotFoundError):  # deleted since the folder list
+            at = path.stat()
+            rows.append((path.relative_to(top).as_posix(), at.st_mtime_ns, at.st_size))
+    return f"{zlib.crc32(repr(rows).encode()):08x}"
+
+
+def find(stem: Path) -> Path | None:
+    """The YAML or JSON file with this path but for its ending, or None."""
     return next((stem.with_suffix(ext) for ext in EXTS if stem.with_suffix(ext).is_file()), None)
 
 
@@ -377,23 +437,23 @@ def load(root: Path | str, *, hashes: dict[str, str] | None = None) -> Project:
     """
     project = Project(Path(root).resolve(), known=dict(hashes or {}))
     top = project.root
-    manifest = _find(top / "project")
+    manifest = find(top / "project")
     if manifest is None:
         raise OlfError(f"{top}: no project.yaml, so this is not an OLF project")
     if project.add("project", manifest) is None:  # every later step reads the manifest
         raise OlfError(f"{top}: {project.problems[-1]}")
     for key in ("show", "style"):
-        if path := _find(top / "bible" / key):
+        if path := find(top / "bible" / key):
             project.add(key, path)
     for kind in BIBLE_KINDS:
         for folder in sorted(p for p in (top / "bible" / kind).glob("*") if p.is_dir()):
-            if path := _find(folder / folder.name):
+            if path := find(folder / folder.name):
                 project.add(None, path)
     for path in sorted((top / "seasons").glob("*")):  # optional: seasons group episodes
         if path.suffix in EXTS:
             project.add(None, path)
     for folder in sorted(p for p in (top / "episodes").glob("*") if p.is_dir()):
-        if path := _find(folder / "episode"):
+        if path := find(folder / "episode"):
             project.add(None, path)
         for path in sorted((folder / "scenes").glob("*")):
             if path.suffix in EXTS and (scene := project.add(None, path)):
@@ -406,7 +466,7 @@ def load(root: Path | str, *, hashes: dict[str, str] | None = None) -> Project:
         # <take>.inputs.json keeps the hash view of a take (vinci_olf.explain); it is not an object
         if path.suffix in EXTS and not path.name.endswith(".inputs.json"):
             project.add(None, path)
-    if lock := _find(top / "assets" / "lock"):
+    if lock := find(top / "assets" / "lock"):
         try:
             data = read(lock)
         except Exception as exc:  # noqa: BLE001 - any parse error is a user problem

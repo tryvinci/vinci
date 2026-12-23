@@ -6,6 +6,9 @@ take, an approval or the cut. A message cites frames of takes: each citation has
 thread (``[1]`` in the text) and at most one mark (a box, an arrow or a point) on its picture. A
 citation keeps the take's asset ID, so it never moves to another picture. A number is never used
 again in its thread, also after a delete: ``last_cite`` keeps the highest one (old files lack it).
+A message can also have ``files`` (``vinci_olf.attachments``), which old files and readers lack.
+A citation can point at a sound: ``sound`` says which one (``vinci_olf.sounds.cited``), and its
+``take`` can be an audio take. Old readers see it as a moment of that take.
 
 The daemon routes and the MCP tools run in one process, so one lock covers every writer. A file that
 is hand-edited into a wrong shape is skipped with a warning: it never stops the list.
@@ -20,14 +23,16 @@ import threading
 import uuid
 from collections.abc import Collection
 from datetime import UTC, datetime
-from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from ruamel.yaml.error import YAMLError
 
+from vinci_olf import attachments
+from vinci_olf import proposal as proposals
 from vinci_olf.marks import _mark, _seconds, _words
-from vinci_olf.project import EXTS, OlfError, Project, read, seconds, write
+from vinci_olf.project import EXTS, OlfError, Project, parsed, read, seconds, write
+from vinci_olf.sounds import cited, heard, whole_sound
 
 log = logging.getLogger(__name__)
 THREAD, MESSAGE = re.compile(r"th-[0-9a-f]{12}"), re.compile(r"m-[0-9a-f]{12}")
@@ -59,20 +64,23 @@ def folder(root: Path | str) -> Path:
 
 
 def threads(
-    root: Path | str, *, open_only: bool = False, p: Project | None = None
+    root: Path | str, *, open_only: bool = False, p: Project | None = None, engine: Any = None
 ) -> list[dict[str, Any]]:
-    """The threads of a show, the last one with a new message first. Reads only ``threads/``.
+    """The threads of a show, the last one with a new message first. Reads only ``threads/``, and
+    for a proposal the files that say how it stands (``proposal.add_state``).
 
     Args:
         root: The show folder.
         open_only: Leave out the settled threads.
         p: The loaded show: each citation then says ``gone`` (no such take now) or ``changed``
             (the take has another file than the one cited).
+        engine: The runtime, whose runs say how the render of a proposed take goes.
 
     Returns:
         Each thread with ``waiting`` (its last message is the director's) and ``next_cite`` (the
         number that its next citation gets), and each message with ``text`` (its parts, with
-        ``[n]`` for a citation).
+        ``[n]`` for a citation). A ``proposal`` says how it stands (``proposal.add_state``). Each of
+        its ``files`` has its path in the show as ``file`` ("": the show does not have it).
     """
     here = folder(root)
     files = sorted(here.glob("th-*.yaml")) if here.is_dir() else []
@@ -85,8 +93,12 @@ def threads(
     for row in rows:
         row["waiting"] = row["messages"][-1]["by"]["role"] == "director"
         row["next_cite"] = _top(row) + 1
+        proposals.add_state(here.parent, row["messages"], engine)
         for message in row["messages"]:
             message["text"] = _text(message["parts"])
+            for file in message.get("files", ()):
+                at = attachments.place(here, file)
+                file["file"] = f"threads/files/{at.name}" if at else ""
             for cite in message["cites"] if takes is not None else ():
                 doc = takes.get(cite["take"])  # type: ignore[union-attr]
                 cite["gone"] = doc is None
@@ -107,6 +119,10 @@ def post(
     key: str = "",
     started_by: dict[str, str] | None = None,
     event: str = "",
+    interim: bool = False,
+    reopen: bool = True,
+    proposal: dict[str, Any] | None = None,
+    files: list[attachments.Checked] | tuple[()] = (),
 ) -> dict[str, Any]:
     """Add a message: to ``thread``, else in a new thread. A settled thread opens again.
 
@@ -130,6 +146,13 @@ def post(
             thread. Without it, the director or an agent of an older version started it.
         event: How the work in ``by``'s thread ended: done, failed or stopped. Such a message never
             opens a settled thread again.
+        interim: Agents still work for the writer, so this is not its last answer. Old files and
+            readers do not know the field: the message is then a normal one.
+        reopen: False for the answer of an agent's turn: when the director settled the thread while
+            it worked, it stays settled (COREPRODUC-918).
+        proposal: A color grade or a new take for one clip (``proposal.make``), which the director
+            can accept. Optional in the file, as ``interim``.
+        files: Checked files (``check_files``): they are copied into the show with the message.
 
     Returns:
         ``{"thread": ..., "message": ...}``; the message has its numbered citations.
@@ -148,8 +171,8 @@ def post(
     clean = _parts(parts if parts is not None else [text or ""], range(1, len(cites) + 1))
     if not _text(clean).strip():
         clean = []
-        if not cites:
-            raise OlfError("a message needs text or a citation")
+        if not cites and not files:
+            raise OlfError("a message needs text, a citation or a file")
     episode = _words(episode, MAX_ID, "episode")
     replaces = _words(replaces, MAX_ID, "replaces")
     if key and not MESSAGE.fullmatch(key):
@@ -193,23 +216,34 @@ def post(
         message: dict[str, Any] = {"id": key}
         message |= {"by": {"role": role, "name": name} | sender, "created": _now(), "hidden": False}
         message |= {"event": event} if event else {}
+        message |= {"interim": True} if interim else {}
+        message |= {"proposal": proposal} if proposal else {}
+        message |= {"files": [row for row, _ in files]} if files else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
         data["messages"].append(message)
         data["last_cite"] = first - 1 + len(numbered)
-        data["settled_at"] = None  # a new message opens a settled thread again
+        if reopen:
+            data["settled_at"] = None  # a new message opens a settled thread again
         data["title"] = data["title"] or _title(message)
         if old is not None:
             old["replaced_by"] = message["id"]
             _retitle(data, old)
-        _save(path, data)
+        try:
+            attachments.save(path.parent, list(files))
+            _save(path, data)
+        except OlfError:
+            attachments.sweep(path.parent, message.get("files", ()))  # the note is not there
+            raise
     log.info(
-        "thread %s: message %s by %s %s, %d citations%s",
+        "thread %s: message %s by %s %s, %d citations, %d files%s%s",
         thread,
         message["id"],
         role,
         name or "-",
         len(numbered),
+        len(files),
         f", replaces {replaces}" if replaces else "",
+        ", interim" if interim else "",
     )
     return {"thread": thread, "message": message | {"text": _text(message["parts"])}}
 
@@ -255,7 +289,8 @@ def delete(
     root: Path | str, thread: str, message: Any = "", last: Any = ""
 ) -> dict[str, Any] | None:
     """Delete a director's message for good, with the older versions that it replaced; with no
-    ``message``, the whole thread with every answer. A thread with no message left goes too.
+    ``message``, the whole thread with every answer. A thread with no message left goes too, and
+    so does each attached file that no other message has.
 
     Args:
         root: The show folder.
@@ -284,12 +319,15 @@ def delete(
         while more := {r["id"] for r in data["messages"] if r.get("replaced_by") in gone} - gone:
             gone |= more  # the older versions, each replaced by the next
         data["last_cite"] = _top(data)  # its numbers are never used again
+        old = [r for r in data["messages"] if not row or r["id"] in gone]
+        files = [file for r in old for file in r.get("files", ())]
         data["messages"] = [r for r in data["messages"] if row and r["id"] not in gone]
         if data["messages"]:
             _retitle(data, row)
             _save(path, data)
         else:
             path.unlink(missing_ok=True)
+        attachments.sweep(path.parent, files)
     left = bool(data["messages"])
     log.info(
         "thread %s: deleted %s", thread, f"{len(gone)} versions of {message}" if left else "it"
@@ -307,7 +345,8 @@ def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
         p: The show.
         cite: ``take`` (an ID), ``time`` and ``until`` (seconds in the take's file: the frame on
             screen and the start of the next one), and optional ``output``, ``end``, ``size``
-            (the picture's pixels), ``cut`` (``episode``, ``clip``, ``time``) and ``mark``.
+            (the picture's pixels), ``cut`` (``episode``, ``clip``, ``time``), ``mark``, and
+            ``sound`` (``kind`` and ``line``) for a sound in place of the picture.
         n: The citation's place in its message, for the error text.
 
     Returns:
@@ -323,7 +362,8 @@ def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
     if doc is None:
         raise OlfError(f"citation {n}: no such take: {take or '(empty)'} (give e01/s01/sh010/v2)")
     kind, output = doc.data.get("kind"), str(doc.data.get("output") or "")
-    if kind not in ("keyframe", "video") or not output:
+    sound = cite.get("sound") is not None
+    if (kind not in ("keyframe", "video") and not sound) or not output:
         raise OlfError(f"citation {n}: {take} has no picture to cite")
     if cite.get("output") not in (None, "", output):
         raise OlfError(f"citation {n}: {take} has another file now: load the show again")
@@ -340,7 +380,8 @@ def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
             raise OlfError(f"citation {n}: the time is not inside {take} ({length or 0:.2f} s)")
         if not time < until <= top + 1:
             raise OlfError(f"citation {n}: until must be after time (the start of the next frame)")
-        out |= {"kind": kind, "time": time, "end": end, "until": until, "duration": length}
+        # A sound is kept as a moment of a video, so a reader that is older than sounds can read it.
+        out |= {"kind": "video", "time": time, "end": end, "until": until, "duration": length}
     size = cite.get("size")
     if size is not None:
         pixels = [round(_seconds(v, "size")) for v in size] if isinstance(size, list) else []
@@ -349,6 +390,13 @@ def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
         out["size"] = pixels
     if cite.get("cut") is not None:
         out["cut"] = _cut(cite["cut"], n)
+    if sound:
+        if cite.get("mark") is not None:
+            raise OlfError(f"citation {n}: a sound has no mark on the picture")
+        try:
+            out |= cited(p, take, cite["sound"], out)
+        except OlfError as exc:
+            raise OlfError(f"citation {n}: {exc}") from exc
     if cite.get("mark") is not None:
         out["mark"] = _mark(cite["mark"], n, label=False)
     return out
@@ -369,6 +417,17 @@ def check_cites(p: Project, cites: list[Any], replaces: str = "") -> list[dict[s
         kept = next((c for c in old if isinstance(cite, dict) and given(c) == given(cite)), None)
         done.append({k: v for k, v in kept.items() if k != "n"} if kept else check_cite(p, cite, n))
     return done
+
+
+def check_files(
+    p: Project, files: list[Any], find: attachments.Find, replaces: str = ""
+) -> list[attachments.Checked]:
+    """Check the files of a message (``attachments.check``). A correction keeps a file of the
+    message that it ``replaces`` as it is, also when its upload is gone."""
+    rows = threads(p.root) if files and replaces else []
+    old = [file for row in rows for file in (_find(row, replaces) or {}).get("files", ())]
+    kept = {file["id"]: {k: v for k, v in file.items() if k != "file"} for file in old}
+    return attachments.check(files, kept, find)
 
 
 def _cut(value: Any, n: int) -> dict[str, Any]:
@@ -410,11 +469,10 @@ def _read(path: Path) -> dict[str, Any] | None:
             return None
         if not path.is_file():
             return None
-        at = path.stat()
-        if at.st_size > MAX_BYTES:
+        if path.stat().st_size > MAX_BYTES:
             log.warning("skipped %s: larger than %d bytes", path, MAX_BYTES)
             return None
-        data = json.loads(_parsed(path, at.st_mtime_ns, at.st_size, at.st_ino))
+        data = parsed(path)
     except Exception as exc:  # noqa: BLE001 - a hand-edited file must not stop the list
         log.warning("skipped %s: it does not read (%s)", path, type(exc).__name__)
         return None
@@ -422,16 +480,6 @@ def _read(path: Path) -> dict[str, Any] | None:
         log.warning("skipped %s: a field is missing or of the wrong type", path)
         return None
     return data  # type: ignore[no-any-return]
-
-
-@lru_cache(maxsize=2 * MAX_THREADS)
-def _parsed(path: Path, *_stamp: int) -> str:
-    """A thread file as JSON, parsed again only when it changed.
-
-    The Studio asks every 3 seconds, and 51 threads took 2 seconds to parse as YAML. A text, so
-    each reader gets its own copy.
-    """
-    return json.dumps(read(path))
 
 
 def _whole(data: Any, stem: str) -> bool:
@@ -462,13 +510,16 @@ def _whole(data: Any, stem: str) -> bool:
 
 
 def _whole_message(row: dict[str, Any]) -> bool:
-    cites = row["cites"]
+    cites, files = row["cites"], row.get("files", [])
     return bool(
         MESSAGE.fullmatch(row["id"])
         and row["by"]["role"] in ROLES
         and isinstance(row["by"]["name"], str)
         and re.fullmatch(rf"({THREAD.pattern})?", row["by"].get("thread", ""))  # it is in prompts
         and row.get("event", "done") in EVENTS
+        and isinstance(row.get("interim", False), bool)
+        and ("proposal" not in row or proposals.whole(row["proposal"]))
+        and ("proposal" not in row or row["by"]["role"] == "agent")
         and isinstance(row["created"], str)
         and isinstance(row["hidden"], bool)
         and isinstance(row.get("replaced_by", ""), str)
@@ -476,6 +527,9 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and isinstance(cites, list)
         and len(cites) <= MAX_CITES
         and all(_whole_cite(cite) for cite in cites)
+        and isinstance(files, list)
+        and len(files) <= attachments.MAX_FILES
+        and all(attachments.whole(file) for file in files)
     )
 
 
@@ -492,6 +546,7 @@ def _whole_cite(cite: dict[str, Any]) -> bool:
         and len(size) == 2
         and min(size) + 0.0 > 0
         and (cite.get("mark") is None or _mark(cite["mark"], n, label=False))
+        and ("sound" not in cite or whole_sound(cite["sound"]))
     )
 
 
@@ -536,6 +591,7 @@ def _title(message: dict[str, Any]) -> str:
     """A thread's title: its first words, else the first mark's label, else its shot."""
     words = " ".join(_text(message["parts"]).split())
     label = next((c["mark"]["label"] for c in message["cites"] if c.get("mark")), "")
+    label = label or next((heard(c) for c in message["cites"] if "sound" in c), "")
     shot = message["cites"][0]["shot"] if message["cites"] else ""
     title = words or label or (f"Note on {shot}" if shot else "Note")
     return title if len(title) <= MAX_TITLE else title[: MAX_TITLE - 1].rstrip() + "…"

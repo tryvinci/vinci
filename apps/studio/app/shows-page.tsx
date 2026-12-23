@@ -2,7 +2,7 @@
 
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { daemonPaths } from "../lib/daemon-routes";
+import { daemonPathsStrict } from "../lib/daemon-routes";
 import { currentProject, projectKey, runBody, uploadForm, withProject } from "../lib/projects";
 import {
   CLOSED_KEY,
@@ -46,8 +46,10 @@ import {
 } from "../lib/shows";
 import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
 import { setUrlPart, topWindow, urlParts } from "./url-part";
+import { ActivityButton, ActivityPanel, useActivity, usePhone } from "./shows-activity";
 import { BibleView, IssuesView } from "./shows-bible";
 import { OlfOnly } from "./shows-parts";
+import { type ActivityRow, activityRoute } from "../lib/shows-activity";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
 import { DirectView, directOn } from "./shows-direct";
@@ -99,11 +101,14 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
   if (!route) return null;
   if (route.view === "direct") {
     const has = (id: string) => show.episodes.some((ep) => ep.id === id);
-    const episode = route.episode || (has(active) ? active : episodeGroups(show)[0]?.episodes[0]?.id);
+    const first = has(active) ? active : episodeGroups(show)[0]?.episodes[0]?.id;
+    // A thread is not tied to its place: when that is gone, the page looks for the thread.
+    const episode = route.thread && !has(route.episode) ? first : route.episode || first;
     if (!episode || !has(episode)) return null;
     if (!directOn()) return { view: "storyboard", episode }; // the flag is off: the episode's Storyboard
     // A shot the show does not have is an unknown place, as in the editor (the notice says so).
-    return !route.at || route.at === "cut" || show.shots[route.at] ? { view: "direct", episode, at: route.at } : null;
+    if (!route.at || route.at === "cut" || route.at === "thread" || show.shots[route.at]) return { ...route, episode };
+    return route.thread ? { ...route, episode, at: "" } : null;
   }
   if (route.view === "shot") return show.shots[route.shot] ? route : null;
   if (route.view === "bible") return route.entry === "style" || findEntry(show, route.entry) ? route : null;
@@ -135,6 +140,8 @@ type ExportView = { attempt: number; stage: string; since: number; result: OlfEx
 
 /** Session key of the running exports of this tab (`<show path>\n<episode>` → export id): a reload goes on waiting. */
 const EXPORT_KEY = "vinci-shows-exports-v1";
+const RETRY_MS = 3000; // between two asks while the daemon does not answer
+const NO_ANSWER = "Vinci does not answer. This page continues when it is back.";
 
 /**
  * The running export of a show's episode in this tab: read it (`id` left out), keep it (an id) or
@@ -329,17 +336,32 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   useEffect(() => {
     // Block body: in new Chromium scrollTo() returns a Promise, and an effect may return only a cleanup.
     mainRef.current?.scrollTo({ top: 0 });
-  }, [route]);
+  }, [routePart(route)]);
 
   useEffect(() => {
     let live = true;
-    void daemonPaths("/vinci-api").then((paths) => {
-      if (!live) return;
-      setRoutes(paths);
-      setAvailable(paths.has("/olf/project"));
-    });
+    let timer = 0;
+    // Bug fixed (first occurrence, final review of the director view, 2026-12-23, COREPRODUC-927): a reload
+    // while the daemon was down said that Shows are off, or lost the place. The page now asks until it answers,
+    // then loads again: the rest of the Studio did not start either.
+    const ask = () =>
+      daemonPathsStrict("/vinci-api").then(
+        (paths) => {
+          if (!live) return;
+          if (timer) return window.location.reload();
+          setRoutes(paths);
+          setAvailable(paths.has("/olf/project"));
+        },
+        () => {
+          if (!live) return;
+          setError(NO_ANSWER);
+          timer = window.setTimeout(ask, RETRY_MS);
+        },
+      );
+    void ask();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
@@ -408,14 +430,19 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       const path = [...listed.map((row) => row.path), ...recentRows].find((row) => showKey(row) === slugKey(slug));
       console.info("[shows] url show", { slug, part, found: Boolean(path), failed, stale: run !== openRun.current });
       if (run === openRun.current) {
-        if (path) await open(path, false, partRoute(part));
-        else {
+        if (path) {
+          const shown = await open(path, false, partRoute(part));
+          if (!shown && failed && openRun.current === run + 1) {
+            held.current = true; // the daemon is down: a recent show, but no answer
+            setError(NO_ANSWER);
+          }
+        } else {
           setShow(null); // the open screen says why
           opening.current = false; // a load this link replaced left the open screen busy (review of COREPRODUC-879)
           setLoading(false);
           restoring.current = false;
           held.current = failed;
-          setError(failed ? "Could not load your shows, so this link did not open. Reload the page to try again." : `That show is not in ${currentProject() ? "this project" : "your Studio"}.`);
+          setError(failed ? NO_ANSWER : `That show is not in ${currentProject() ? "this project" : "your Studio"}.`);
           if (!failed) setUrlPart("shows", "", true);
         }
       }
@@ -442,6 +469,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the engine and its routes are known
   }, [available, routes]);
 
+  // The daemon was down for the link, which is still in the URL: load the page again when the show list answers.
+  useEffect(() => {
+    if (!error || show || creating) return;
+    const timer = window.setInterval(() => {
+      if (!held.current || linking.current) return;
+      const back = () => held.current && !linking.current && (console.info("[shows] the daemon answers again: loading the page"), window.location.reload());
+      void olf(withProject("/shows")).then(back, () => undefined);
+    }, RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [error, show, creating]);
+
   // The open show and its place are in the URL: `#shows/lamp-oil-b1b8cc8b/cut/e01` (COREPRODUC-698).
   // Opening a show from its bare link (`#shows/<slug>`), by itself, or by Back fills in the place in place.
   useEffect(() => {
@@ -465,9 +503,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     showRef.current = show;
   }, [show]);
   const routeRef = useRef(route); // the place on screen now: a copy of the sample that ends later opens there
+  // The page that a thread's own page goes back to (COREPRODUC-872): the last one of this show that is no thread page.
+  const from = useRef<{ path?: string; route: Route }>({ route });
   useEffect(() => {
     routeRef.current = route;
-  }, [route]);
+    if (route.view !== "direct" || route.at !== "thread") from.current = { path: show?.path, route };
+  }, [route, show?.path]);
   useEffect(() => {
     const onPop = () => {
       if (urlParts()[0] !== "shows") return;
@@ -511,8 +552,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // Another show or episode: its Cut never shows the previous one's cut while its own loads.
   const [cutError, setCutError] = useState(""); // why GET /olf/cut failed: the page offers Try again
   const [cutTry, setCutTry] = useState(0); // a bump loads the cut again
-  const cutShown = useRef(false);
-  cutShown.current = cut !== null;
+  const cutNow = useRef(cut); // the newest cut, also between an answer and its render
+  cutNow.current = cut;
+  const cutTurn = useRef<Promise<unknown>>(Promise.resolve()); // cut changes go one after another
   useEffect(() => {
     setCut(null);
     setCutError("");
@@ -551,7 +593,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         console.warn("[shows] cut did not load", { episode: reviewEpisode, error: message(err) });
         setCutError(message(err));
         // The page says it in place when it has no cut to show (COREPRODUC-880): a notice went away after 7 s.
-        if (routeRef.current.view !== "direct" && cutShown.current) setNotice(message(err));
+        if (routeRef.current.view !== "direct" && cutNow.current) setNotice(message(err));
       });
     return () => {
       live = false;
@@ -578,18 +620,37 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     setCutTry((n) => n + 1);
   }
 
-  /** Change the cut (use approved takes, or one clip's fields); the route answers with the new cut. */
-  async function editCut(job: string, body: Record<string, unknown>) {
-    if (!show || !cutEpisode) return;
-    setCutBusy(job);
-    try {
-      setCut(markMissing(show, await olf<OlfCut>("/cut", send("PATCH", { path: show.path, episode: cutEpisode, ...body }))));
-      console.info("[shows] cut", { episode: cutEpisode, ...body });
-    } catch (err) {
-      setNotice(message(err));
-    } finally {
-      setCutBusy("");
-    }
+  /**
+   * Change the cut (use approved takes, or one clip's fields); the route answers with the new cut.
+   * Each change names the revision it was made on, so the host refuses it when an agent or another
+   * tab changed the cut (HTTP 409). A quick second change waits, so it has the first one's revision.
+   *
+   * Returns:
+   *   "" when it is saved, else why not. The color panel and a proposal's card say that themselves (job "grade"), with no notice.
+   */
+  function editCut(job: string, body: Record<string, unknown>) {
+    const turn = cutTurn.current.then(async () => {
+      if (!show || !reviewEpisode) return "No cut is open";
+      const revision = cutNow.current?.episode === reviewEpisode ? cutNow.current.revision : undefined;
+      setCutBusy(job);
+      try {
+        const next = markMissing(show, await olf<OlfCut>("/cut", send("PATCH", { path: show.path, episode: reviewEpisode, revision, ...body })));
+        cutNow.current = next;
+        setCut(next);
+        if (next.notes?.length) setNotice(next.notes.join(" "));
+        console.info("[shows] cut", { episode: reviewEpisode, revision: next.revision, notes: next.notes, ...body });
+        return "";
+      } catch (err) {
+        console.warn("[shows] cut change refused", { episode: reviewEpisode, revision, error: message(err), ...body });
+        if (job !== "grade") setNotice(message(err));
+        retryCut(); // it may have changed: show the one that is there now
+        return message(err);
+      } finally {
+        setCutBusy("");
+      }
+    });
+    cutTurn.current = turn;
+    return turn;
   }
 
   /** Make the e-conte sheet, the animatic or the mock render of the open episode ($0). Only the
@@ -956,18 +1017,22 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // The last approval that failed (or whose reload failed: `reload`), by "<show path>\n<shot>".
   const [slip, setSlip] = useState({ key: "", text: "", reload: false });
   const noSlip = { key: "", text: "", reload: false };
+  // "The show did not reload" ends with any load. Bug fixed before release (2 of 6 test runs, 2026-12-23): the
+  // page's own reload (COREPRODUC-874) overtook the press on Try again, and the alert stayed.
+  useEffect(() => setSlip((old) => (old.reload ? noSlip : old)), [show]); // eslint-disable-line react-hooks/exhaustive-deps -- noSlip is a constant
   const [, setApprovals] = useState(0); // a write that starts or ends draws the button again
 
   /**
-   * Approve a take and choose it, from the director view (COREPRODUC-850). Unlike `approve`, it never
-   * sets an approved take back to draft, and it ignores a press while an approval of the same shot runs.
+   * Approve a take and choose it, from the director view (COREPRODUC-850). Unlike `approve`, it sets
+   * an approved take back to draft only with `withdraw` (Withdraw approval in the ⋯ menu, COREPRODUC-927), and
+   * it ignores a press while an approval of the same shot runs.
    */
-  async function approveTake(take: OlfTake) {
+  async function approveTake(take: OlfTake, withdraw = false) {
     if (!show) return;
     const shot = take.id.slice(0, take.id.lastIndexOf("/"));
     const key = `${show.path}\n${shot}`;
     const name = takeName(take.id);
-    const calls = approveCalls(take);
+    const calls: [string, Record<string, unknown>][] = withdraw ? [["/take", { take: take.id, status: "draft" }]] : approveCalls(take);
     if (approving.current.has(key)) {
       console.info("[shows] direct approve skipped", { take: take.id, running: approving.current.has(key) });
       return;
@@ -982,9 +1047,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       const lost = reloadError.current;
       if (lost) setNotice((now) => (now === lost ? "" : now));
       // A done write whose reload failed says so too: the page still shows the old state (review round 4 of #894).
-      const said = failed ? `Could not approve ${name} · ${shotLabel(shot)}: ${failed}` : `Approved ${name}`;
+      const said = failed ? `Could not ${withdraw ? "withdraw the approval of" : "approve"} ${name} · ${shotLabel(shot)}: ${failed}` : `${withdraw ? "Withdrew the approval of" : "Approved"} ${name}`;
       if (failed || lost) setSlip({ key, text: lost ? `${said}, but the show did not reload: ${lost}` : said, reload: Boolean(lost) });
-      console.info("[shows] direct approve done", { take: take.id, failed, lost });
+      console.info("[shows] direct approve done", { take: take.id, withdraw, failed, lost });
     } finally {
       approving.current.delete(key); // only after the reload: the button then shows what the files say
       setApprovals((n) => n + 1);
@@ -995,10 +1060,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   async function reloadAfterApprove() {
     if (!show) return;
     console.info("[shows] direct reload again", { path: show.path });
-    const shown = await open(show.path, true);
+    await open(show.path, true);
     const lost = reloadError.current;
     if (lost) setNotice((now) => (now === lost ? "" : now)); // the slot's alert says it already
-    if (shown) setSlip(noSlip);
   }
 
   /**
@@ -1020,7 +1084,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   }
 
   // Clear transient action notices when the user navigates between show views (COREPRODUC-836).
-  const navigate = (next: Route) => {
+  const navigate = (next: Route, replace = false) => {
+    if (replace) restoring.current = true;
     setNotice("");
     setSlip(noSlip);
     setRoute(next);
@@ -1030,6 +1095,22 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // Another show opens: neither the top bar nor the page keeps the previous one under the new link. Bug fixed (first
   // occurrence 2026-12-21, review of #894, COREPRODUC-879): its Storyboard, Cut and Shot page stayed, and took clicks.
   const switchingShow = switching || (loading && opening.current);
+  // Activity (COREPRODUC-864) is a column beside the open screen, the episode grid and a thread's own page (not on
+  // a phone: it would cover the thread). A page keeps its layout while another show opens.
+  const activityOn = directOn() && Boolean(routes?.has("/olf/activity"));
+  const column = useRef(true);
+  const phone = usePhone();
+  if (!switchingShow) column.current = show ? route.view === "direct" && (!route.at || (route.at === "thread" && !phone)) : !creating;
+  const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "");
+  /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
+  const openThread = (row: ActivityRow) => {
+    const next = activityRoute(row);
+    console.info("[activity] open", { show: row.show, place: routePart(next) });
+    if (row.show === show?.path) return navigate(knownRoute(show, next, routeEp) || next);
+    setNotice("");
+    setUrlPart("shows", `${showSlug(row.show, row.show_title)}/${routePart(next)}`); // a Back step of its own, which a place fixed up replaces
+    void open(row.show, false, next);
+  };
   const top = (node: ReactNode) => (
     <OlfRoutes.Provider value={has}>
       {topSlot
@@ -1046,11 +1127,19 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               onCopy={show?.read_only ? () => void copySample() : undefined}
               copying={copying}
               switcher={switchingShow ? null : switcher}
+              activity={activityOn ? <ActivityButton activity={activity} /> : undefined}
             />,
             topSlot,
           )
         : null}
-      {node}
+      {activityOn ? (
+        <div className="olf-activity-wrap">
+          {node}
+          <ActivityPanel activity={activity} show={switchingShow ? null : show} onOpen={openThread} />
+        </div>
+      ) : (
+        node
+      )}
       {available && route.view !== "direct" ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
@@ -1167,6 +1256,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             result={cutView?.result || null}
             onUseApproved={() => void editCut("approved", { use_approved: true })}
             onClip={(clip, fields) => editCut("clip", { clip, fields })}
+            onGrade={(clip, grade) => editCut("grade", { clip, fields: { grade } })}
+            copying={copying}
+            onCopy={show.read_only ? () => void copySample() : undefined}
             onExport={(aspects, subtitles, c2pa, otio, sound) => void exportEpisode(aspects, subtitles, c2pa, otio, sound)}
             onCueAdded={(text) => {
               setNotice(text);
@@ -1176,10 +1268,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         ) : null}
         {route.view === "direct" && episode ? (
           <DirectView
-            key={`${show.path}\n${episode.id}`} // another show or episode starts with its own focus and takes
+            key={`${show.path}\n${route.at === "thread" ? route.thread : episode.id}`} // another show, episode or thread page starts with its own focus and takes
             show={show}
             episode={episode}
             at={route.at}
+            going={route}
+            from={from.current.path === show.path ? from.current.route : undefined}
             cut={cut?.episode === episode.id ? cut : null}
             cutError={cutError}
             busy={busy}
@@ -1189,8 +1283,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onReload={slip.reload ? () => void reloadAfterApprove() : undefined}
             copying={copying}
             onRoute={navigate}
+            onLost={setNotice}
             onApprove={(take) => void approveTake(take)}
+            onWithdraw={(take) => void approveTake(take, true)}
             onRetryCut={retryCut}
+            onGrade={(clip, grade) => editCut("grade", { clip, fields: { grade } })}
+            onTake={(clip, take) => editCut("grade", { clip, fields: { take } })}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)} // an approval loads the show itself
             onCopy={show.read_only ? () => void copySample() : undefined}
           />

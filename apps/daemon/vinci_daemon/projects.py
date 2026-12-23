@@ -275,8 +275,15 @@ def asset_ids(engine: Any, project_id: str) -> set[str]:
 
 
 def show_key(path: Any) -> str:
-    """A show folder's link id: its resolved path, as ``/olf/shows`` lists it."""
-    return str(Path(str(path)).expanduser().resolve())
+    """A show folder's link id: its resolved path, as ``/olf/shows`` lists it.
+
+    Raises:
+        HTTPException: 400, the text is not a path (a null byte, or ``~`` of nobody).
+    """
+    try:
+        return str(Path(str(path)).expanduser().resolve())
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=f"not a folder path: {exc}") from exc
 
 
 class ProjectBody(BaseModel):

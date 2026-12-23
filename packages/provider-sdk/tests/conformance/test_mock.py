@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import struct
+import zlib
 from pathlib import Path
 
 from vinci_core.redact import redact_mapping
@@ -33,6 +35,15 @@ def test_mock_png_swatch_is_visible() -> None:
     other = png_scene("a different prompt")
     assert other != PNG_SWATCH
     assert png_scene("mock") == PNG_SWATCH
+
+
+def test_mock_png_pixels_stay_the_same() -> None:
+    """The fast drawing gives the pixels of the slow one: they name the files in the cache."""
+    # Digests of the unpacked pixels, taken from the pixel-by-pixel version (COREPRODUC-919).
+    for size, digest in (((960, 540), "2e1e6ece722edfbb"), ((540, 960), "e3e77eae0c97952e")):
+        still = png_scene("mock", *size)
+        length = struct.unpack(">I", still[33:37])[0]
+        assert hashlib.sha256(zlib.decompress(still[41 : 41 + length])).hexdigest()[:16] == digest
 
 
 def test_mock_png_honors_aspect_ratio() -> None:

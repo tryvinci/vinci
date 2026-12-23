@@ -7,6 +7,9 @@ Homebrew ffmpeg has neither ``drawtext`` nor ``subtitles`` (libass).
 
 from __future__ import annotations
 
+import json
+import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +19,11 @@ from typing import Any
 from vinci_media.encoders import pick_video_encoder
 from vinci_media.ops import FFMPEG, FFPROBE, MediaError, _fontfile, probe, require_ffmpeg
 
+log = logging.getLogger(__name__)
+# Tags that say "BT.709, limited range": how a player reads the pixels.
+NAME_709 = "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709"
+TAG_709 = f"{NAME_709}:range=tv"
+BT_601 = ("smpte170m", "bt470bg")
 BITRATE = "8M"  # h264_videotoolbox needs a bitrate; 8 Mb/s keeps 1080p clean
 
 
@@ -48,6 +56,66 @@ def has_audio(path: Path) -> bool:
     return bool(proc.stdout.strip())
 
 
+def _color(path: Path) -> tuple[str, str]:
+    """The YUV matrix a video names (``""`` when it names none), and the one a browser reads it
+    with: its own, else BT.709 from 720 lines up and BT.601 below. ffmpeg takes BT.601 for both."""
+    entries = ["-select_streams", "v:0", "-show_entries", "stream=height,color_space", "-of"]
+    proc = subprocess.run(
+        [FFPROBE, "-v", "error", *entries, "json", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    streams: list[dict[str, Any]] = json.loads(proc.stdout or "{}").get("streams") or [{}]
+    stream = streams[0]
+    tag = str(stream.get("color_space") or "").replace("unknown", "")
+    return tag, tag or ("bt709" if int(stream.get("height") or 0) >= 720 else "smpte170m")
+
+
+def _color_filter(src: Path, still: bool, matrix: list[float] | None, lut: Path) -> str:
+    """The ffmpeg filters that make a clip BT.709 as a browser shows it, with its grade.
+
+    A clip that a browser reads as BT.709 and that has no grade keeps its numbers: it only gets
+    the name of its colors. Without a name, a player reads the export by its size, so a small clip
+    or a still changed color in an HD export (COREPRODUC-907, first seen 2026-12-23).
+
+    A 3D LUT with only the 8 corners holds the matrix exactly: ffmpeg interpolates between them in
+    a straight line and clips only the result. (``colorchannelmixer`` stops at a gain of 2.)
+
+    Args:
+        src: The clip's file: its color tags say how to read its YUV.
+        still: ``src`` is an image, which ffmpeg already reads as a browser does.
+        matrix: The grade as ``feColorMatrix`` has it: 3 rows of ``red, green, blue, offset``, for
+            sRGB values from 0 to 1. ``None``: no grade.
+        lut: Where to write the LUT (``.cube``).
+    """
+    tag, read = _color(src)
+    source = "auto" if still or tag else read  # auto: the file's own tags
+    log.info("color %s: read as %s (tag %s), matrix %s", src.name, source, tag or "none", matrix)
+    if matrix is None and not still and read not in BT_601:
+        return "" if tag else f"{NAME_709},"
+    grade = f"lut3d=file={_lut(matrix, lut)}," if matrix else ""
+    exact = "flags=bicubic+accurate_rnd+full_chroma_int+full_chroma_inp"
+    return (
+        f"scale=in_color_matrix={source}:out_range=pc:{exact},format=gbrp16le,{grade}"
+        f"scale=out_color_matrix=bt709:out_range=tv:{exact},format=yuv420p,{TAG_709},"
+    )
+
+
+def _lut(matrix: list[float], lut: Path) -> str:
+    """Write a color matrix as a LUT of 8 corners; its path, as an ffmpeg filter takes it."""
+    corners = [(r, g, b) for b in (0, 1) for g in (0, 1) for r in (0, 1)]  # red changes first
+    rows = [matrix[i : i + 4] for i in (0, 4, 8)]
+    values = [
+        " ".join(f"{m[0] * r + m[1] * g + m[2] * b + m[3]:.6f}" for m in rows)
+        for r, g, b in corners
+    ]
+    lut.write_text("\n".join(["LUT_3D_SIZE 2", *values, ""]), encoding="utf-8")
+    # A path in a filter is escaped twice: for the option, then for the filter graph.
+    name = re.sub(r"([\\':])", r"\\\1", str(lut))
+    return re.sub(r"([\\'\[\],;])", r"\\\1", name)
+
+
 def normalize_clip(
     src: Path,
     dst: Path,
@@ -59,6 +127,7 @@ def normalize_clip(
     *,
     still: bool = False,
     audio: Path | None = None,
+    matrix: list[float] | None = None,
 ) -> Path:
     """Cut ``start`` to ``end`` seconds of a clip into the episode format.
 
@@ -76,6 +145,10 @@ def normalize_clip(
         fps: Frames per second of the episode.
         still: ``src`` is an image (a keyframe take in the cut).
         audio: A separate sound for the clip, such as an OLF dialogue take.
+        matrix: The clip's color grade (``vinci_olf.grade.matrix``): 3 rows of ``red, green, blue,
+            offset``. The black bars of the pad get no grade.
+
+    The result names its colors (``_color_filter``), so each player shows them as the preview does.
     """
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -97,8 +170,10 @@ def normalize_clip(
             "-i",
             "anullsrc=channel_layout=stereo:sample_rate=48000",
         ]
+    lut = dst.with_suffix(".cube")
+    color = _color_filter(src, still, matrix, lut)
     vf = (
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+        f"scale={width}:{height}:force_original_aspect_ratio=decrease,{color}"
         f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
     )
     _run(
@@ -132,6 +207,7 @@ def normalize_clip(
         ],
         "normalize",
     )
+    lut.unlink(missing_ok=True)
     return dst
 
 

@@ -322,6 +322,7 @@ export function ShowTop({
   onCopy,
   copying = false,
   switcher,
+  activity,
 }: {
   show: OlfShow | null;
   route: Route;
@@ -338,13 +339,18 @@ export function ShowTop({
   copying?: boolean;
   /** The project switcher (COREPRODUC-702): on the open screen only, so a switch never leaves a show of another project open. */
   switcher?: ReactNode;
+  /** The Activity button (COREPRODUC-864), on every page, also with no show open. */
+  activity?: ReactNode;
 }) {
   if (!show) {
     return (
-      <span className="top-open">
-        {switcher}
-        <span className="top-crumb">Shows</span>
-      </span>
+      <>
+        <span className="top-open">
+          {switcher}
+          <span className="top-crumb">Shows</span>
+        </span>
+        {activity ? <span className="top-actions">{activity}</span> : null}
+      </>
     );
   }
   const copy = onCopy ? (
@@ -389,6 +395,7 @@ export function ShowTop({
           {takesOf(show, id).some((take) => take.stale) ? <StalePill /> : null}
         </span>
         <span className="top-actions">
+          {activity}
           {copy}
           {guide}
           <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && onRoute({ view: "shot", shot: prev })} aria-label="Previous shot">
@@ -419,7 +426,7 @@ export function ShowTop({
   return (
     <>
       <span className="top-crumb" title={show.path}>
-        <b>{show.title}</b>
+        <b title={show.title}>{show.title}</b>
         {context ? (
           <>
             <span className="muted">/</span>
@@ -446,6 +453,7 @@ export function ShowTop({
         </nav>
       ) : null}
       <span className="top-actions">
+        {activity}
         <code className="top-file">{route.view === "cut" && ep?.file ? `${ep.file} · cut` : entry?.file || `spec: ${show.spec}`}</code>
         <button
           type="button"

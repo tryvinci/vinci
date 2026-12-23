@@ -6,6 +6,7 @@ from ts_module import run_ts
 
 LIB = "apps/studio/lib/shows.ts"
 NAMES = [
+    "workFolds",
     "shotLabel",
     "takesOf",
     "shownKeyframe",
@@ -496,12 +497,15 @@ if (partRoute("cut") !== null || partRoute("nope/e01") !== null || partRoute("")
 // The director view (COREPRODUC-850): the grid, the full cut and one shot; `direct` alone names no episode.
 const direct = [
   { view: "direct", episode: "e01", at: "" }, { view: "direct", episode: "e01", at: "cut" },
-  { view: "direct", episode: "e01", at: "e01/s02/sh010" },
+  { view: "direct", episode: "e01", at: "e01/s02/sh010" }, { view: "direct", episode: "", at: "thread", thread: "th-0123456789ab" },
 ];
 for (const place of direct) {
   if (JSON.stringify(partRoute(routePart(place))) !== JSON.stringify(place)) throw new Error("direct round trip " + routePart(place));
 }
 eq(routePart(direct[2]), "direct/e01/s02/sh010", "a shot names its episode once");
+eq(routePart(direct[3]), "direct/thread/th-0123456789ab", "a thread's own page names no episode (COREPRODUC-872)");
+eq(partRoute("direct/thread"), { view: "direct", episode: "", at: "" }, "no thread: the grid");
+eq(partRoute("direct/e01/cut/th-0123456789ab"), { view: "direct", episode: "e01", at: "cut", thread: "th-0123456789ab" }, "a link of before");
 eq(partRoute("direct"), { view: "direct", episode: "", at: "" }, "direct alone: the page picks the episode");
 eq(partRoute("direct/e01/zzz"), { view: "direct", episode: "e01", at: "zzz" }, "an unknown place stays unknown, so the page says so");
 """)
@@ -896,6 +900,33 @@ const [until, answer] = [kid.messages[1].created, kid.messages[1].id];
 kid.messages.push(says("director", ""));
 eq([agentAnswer(kid), agentAnswer(kid, until)?.id], [undefined, answer], "the answer that its starter got, also after a later note");
 eq(offeredAgent([{ id: "opencode", name: "OpenCode", ready: true }, { id: "cursor_agent", name: "Cursor Agent", ready: true }], kid, undefined, ""), "opencode", "a reply goes to the agent of the thread, not to the one that wrote the task");
+"""
+    )
+
+
+def test_work_before_the_newest_words_folds() -> None:
+    """COREPRODUC-902: as T3 Code folds a turn: nothing while the first words are the newest, then all before the newest."""
+    _run(
+        TEAM
+        + """
+const row = (role, text, secs, extra = {}) => ({ ...says(role, role === "agent" ? "Claude Code" : "", { at: new Date(Date.UTC(2026, 11, 23, 10, 0, secs)).toISOString(), ...extra }), text, interim: extra.interim });
+const end = (secs, event = "done") => row("agent", "Finished.", secs, { from: "th-2", event });
+const early = (text, secs) => row("agent", text, secs, { interim: true });
+const see = (...rows) => workFolds(rows.map((one, n) => ({ ...one, id: "m-" + n }))).map((fold) => [fold.id, [...fold.hidden], fold.label]);
+const note = row("director", "Check it", 0);
+eq(see(note, early("I asked two agents.", 5)), [], "it waits: its words stay in view");
+eq(see(note, early("I asked two agents.", 5), end(20)), [], "a result alone folds nothing");
+const [one, two] = [early("I asked two agents.", 5), early("Codex still works.", 25)];
+eq(see(note, one, end(20), two), [["m-1", ["m-1", "m-2"], "Worked for 10s"]], "live: only the newest words show");
+eq(see(note, one, end(20), two, end(40), row("agent", "Both agree.", 104)), [["m-1", ["m-1", "m-2", "m-3", "m-4"], "Worked for 1m 14s"]], "the end: one row, without the waits");
+eq(see(note, one, end(20, "failed"), row("agent", "It failed.", 25)), [["m-1", ["m-1"], "Worked for 10s"]], "a failure is never folded away");
+eq(see(note, one, row("director", "And this?", 8), two, end(40), row("agent", "Yes.", 42)), [["m-3", ["m-3", "m-4"], "Worked for 19s"]], "a new note starts new work, and the words before it stay");
+eq(see(note, early("The wall is fine. ".repeat(12), 5), end(20), row("agent", "The other agent agrees.", 25)), [], "a long answer before a short sign-off stays");
+eq(see(note, { ...early("Warmer.", 5), proposal: {} }, end(20), row("agent", "Fine.", 25)), [], "a proposed color stays: the director decides on it");
+eq(see(note, row("agent", "Look here [1]", 5), end(20), row("agent", "Fine.", 25)), [], "an old file, or a mark: nothing says that it is not final");
+const kid = thread("th-2", "th-1", [says("agent", "Cursor Agent", { from: "th-1" }), one]);
+eq(agentState(kid, undefined), "none", "it stopped before its last answer, and its line is closed");
+eq(turnNews({ "th-1": turn("working") }, { "th-1": turn("waiting", ["th-2"]) }, () => "Warmer") + turnNews({ "th-1": turn("waiting", ["th-2"]) }, { "th-1": turn("starting") }, () => "Warmer"), "", "a wait and a wake are no news: nothing is done");
 """
     )
 

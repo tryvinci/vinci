@@ -2,12 +2,53 @@
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import os
 import secrets
+import sys
+from urllib.parse import urlsplit
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+
+log = logging.getLogger("vinci.auth")
+# Endings that no public website can have: mDNS, home routers, containers (host.docker.internal).
+INSIDE = (".local", ".localhost", ".lan", ".home.arpa", ".internal")
+
+
+def _of_an_agent(request: Request) -> bool:
+    """True when the request has the token of an agent in a review thread. That token opens
+    ``/mcp/thread`` only: no render, no approval, no cut (COREPRODUC-910)."""
+    agents = sys.modules.get("vinci_daemon.olf_agents")  # loaded only when vinci_olf is installed
+    return bool(agents and request.headers.get("authorization") and agents.turn_of(request))
+
+
+def _near(host: str | None) -> bool:
+    """True for a name of this computer or its own network: no website has one (``INSIDE`` are never
+    public). A website that points its name at 127.0.0.1 still sends that name."""
+    name = (host or "").rstrip(".").lower()
+    if name and name == urlsplit(os.environ.get("VINCI_PUBLIC_BASE_URL", "")).hostname:
+        return True  # the address that the person gave this daemon
+    try:
+        return not ipaddress.ip_address(name).is_global
+    except ValueError:  # a name: localhost, a container, a computer of the network
+        return bool(name) and ("." not in name or name.endswith(INSIDE))
+
+
+def _of_a_website(request: Request) -> str:
+    """The website that sent the request, or "". Without a bridge token nothing else stops a page
+    that the person has open from reading the shows, or from starting a paid render."""
+    origin = request.headers.get("origin", "")
+    try:
+        page = urlsplit(origin)  # a browser extension has a scheme of its own: refused too
+        if origin and not (page.scheme in ("http", "https") and _near(page.hostname)):
+            return origin
+        host = request.headers.get("host", "")
+        return "" if not host or _near(urlsplit(f"//{host}").hostname) else host
+    except ValueError:  # not an address
+        return origin or "?"
 
 
 def _open_paths() -> frozenset[str]:
@@ -18,11 +59,20 @@ def _open_paths() -> frozenset[str]:
 
 
 class BridgeAuthMiddleware(BaseHTTPMiddleware):
-    """Require Authorization: Bearer <VINCI_BRIDGE_TOKEN> except health checks."""
+    """Require Authorization: Bearer <VINCI_BRIDGE_TOKEN> except health checks. Without that
+    variable each request passes, but one of a website or with the token of a thread's agent."""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         token = os.environ.get("VINCI_BRIDGE_TOKEN", "").strip()
         if not token:
+            if site := _of_a_website(request):
+                log.warning("refused %s to the website %s", request.url.path, site[:100])
+                detail = "only a Studio on this computer or its network can do this (for another "
+                detail += "address of your own, set VINCI_PUBLIC_BASE_URL)"
+                return JSONResponse({"detail": detail}, status_code=403)
+            if request.url.path != "/mcp/thread" and _of_an_agent(request):
+                log.warning("refused %s to the agent of a review thread", request.url.path)
+                return JSONResponse({"detail": "not for an agent"}, status_code=403)
             return await call_next(request)
         if request.url.path in _open_paths():
             return await call_next(request)
