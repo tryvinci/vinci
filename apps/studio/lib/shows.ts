@@ -19,11 +19,19 @@ export const RECENT_KEY = "vinci-shows-recent-v1";
 export const CLOSED_KEY = "vinci-shows-closed-v1"; // set by Close show: the next visit opens no show by itself
 export const TEXT_MODEL_KEY = "vinci-shows-text-model-v1"; // the text model a person picked last
 /**
- * The director review view (`#shows/<slug>/direct`, COREPRODUC-850) is on unless this browser
- * turns it off: `localStorage.setItem("vinci-shows-direct-v1", "0")`. Off, a direct link opens the
- * episode's Storyboard.
+ * True when the director review view (`#shows/<slug>/direct`, COREPRODUC-850) is on. Off, a direct
+ * link opens the episode's Storyboard. The Studio of a website (the static build) never has it, and
+ * no setting turns it on there (product owner, 2026-12-24, for security, COREPRODUC-931). The local
+ * Studio has it unless this browser turns it off: `localStorage["vinci-shows-direct-v1"] = "0"`.
  */
-export const DIRECT_KEY = "vinci-shows-direct-v1";
+export function directOn(): boolean {
+  if (process.env.NEXT_PUBLIC_VINCI_STUDIO_HOST) return false;
+  try {
+    return typeof window !== "undefined" && window.localStorage.getItem("vinci-shows-direct-v1") !== "0";
+  } catch {
+    return true; // no storage (a blocked frame): the default
+  }
+}
 export const COPY_PROMPT = "copy"; // the "Your agent · copy prompt" text model: copy the prompt, run no model
 export const RECENT_LIMIT = 6;
 

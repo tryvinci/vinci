@@ -6,6 +6,7 @@ from ts_module import run_ts
 
 LIB = "apps/studio/lib/shows.ts"
 NAMES = [
+    "directOn",
     "workFolds",
     "shotLabel",
     "takesOf",
@@ -968,5 +969,20 @@ const gone = (before, after, ...ids) => turnNews(before, after, (id) => (ids.inc
 eq(gone({ "th-1": turn("working") }, {}, "th-1"), "", "a deleted thread did not answer");
 eq(gone(busy, { "th-2": turn("stopped") }, "th-1"), "", "stopped because its starter was deleted: no line for each helper");
 eq(gone(busy, { "th-2": { ...turn("failed"), error: "no credits" } }, "th-1"), "Cursor Agent could not answer in th-2: no credits", "a failure still");
+"""
+    )
+
+
+def test_the_director_view_is_never_on_a_website() -> None:
+    """COREPRODUC-931: on in the local Studio, off in the build of a website with any setting."""
+    _run(
+        """
+let stored = null;
+globalThis.window = { localStorage: { getItem: () => stored } };
+eq(directOn(), true, "the local Studio");
+stored = "0";
+eq(directOn(), false, "turned off in this browser");
+process.env.NEXT_PUBLIC_VINCI_STUDIO_HOST = "1";
+for (stored of [null, "0", "1"]) eq(directOn(), false, `a website with ${stored}`);
 """
     )

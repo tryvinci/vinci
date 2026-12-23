@@ -2,7 +2,6 @@
 
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  DIRECT_KEY,
   REVIEW_LABELS,
   NUDGE,
   type OlfClip,
@@ -68,19 +67,10 @@ import { useVoice } from "./shows-voice";
 import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./shows-view";
 
 /**
- * The director review view (COREPRODUC-850, flag `DIRECT_KEY`): an episode at a glance, one shot
+ * The director review view (COREPRODUC-850, switch `directOn`): an episode at a glance, one shot
  * with its takes, and the full cut, all in the one viewer. It reads, approves and changes the color of
  * a clip: renders, trims and the 3D stage stay in the editor, which **Open editor** opens at the same place.
  */
-
-/** True unless this browser turned the director view off (`localStorage["vinci-shows-direct-v1"] = "0"`). */
-export function directOn(): boolean {
-  try {
-    return typeof window !== "undefined" && window.localStorage.getItem(DIRECT_KEY) !== "0";
-  } catch {
-    return true; // no storage (a blocked frame): the default
-  }
-}
 
 /**
  * The page heading takes the focus (never a Tab stop) when a place has no other target (WCAG 2.4.3).

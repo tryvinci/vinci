@@ -162,6 +162,10 @@ def _camerawork(p: Project, camera: dict[str, Any]) -> dict[str, Any]:
     keeps its ID and its words for the prompts. Its other fields (name, intent, timing, rules)
     change no render, so they stay out, as ``credits`` does.
 
+    ``replaced`` marks a template whose move or direction another level replaced: its motion words
+    describe a move that the shot no longer has (COREPRODUC-932). No take hashes the mark, so the
+    takes from before it stay fresh.
+
     Raises:
         OlfError: The bible has no such entry, or it is not a camerawork template.
     """
@@ -169,8 +173,11 @@ def _camerawork(p: Project, camera: dict[str, Any]) -> dict[str, Any]:
     entry = _entry(p, ref)
     if p.kind(ref) != "camerawork":
         raise OlfError(f"camera.template {ref} is not a camerawork template (cam/<slug>)")
+    own = entry.get("camera") or {}
     words = {k: entry[k] for k in ("id", *TEMPLATE_WORDS) if k in entry}
-    return {**(entry.get("camera") or {}), **camera, "template": words}
+    if any(camera.get(k) not in (None, own[k]) for k in ("move", "direction") if k in own):
+        words["replaced"] = True
+    return {**own, **camera, "template": words}
 
 
 def _seconds(value: Any, key: str | None = None) -> Any:
@@ -200,6 +207,7 @@ def hash_view(
     v = copy.deepcopy(view)
     v.pop("select", None)
     v.pop("layout", None)  # pills are a plan: no take uses them (SPEC.md, Layout)
+    _drop(v.get("camera") or {}, "template", "replaced")  # it changes words, not the shot
     if kind == "audio":
         speakers = {line.get("speaker") for line in v.get("dialogue") or []}
         out: dict[str, Any] = {k: v[k] for k in ("id", "dialogue") if k in v}

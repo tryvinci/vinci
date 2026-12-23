@@ -21,6 +21,7 @@ import {
   type OlfTake,
   type RenderKind,
   andList,
+  directOn,
   entryName,
   episodeGroups,
   episodeOf,
@@ -52,7 +53,7 @@ import { OlfOnly } from "./shows-parts";
 import { type ActivityRow, activityRoute } from "../lib/shows-activity";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
-import { DirectView, directOn } from "./shows-direct";
+import { DirectView } from "./shows-direct";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
 import { NewShow } from "./shows-setup";

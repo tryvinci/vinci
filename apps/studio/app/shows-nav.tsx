@@ -7,6 +7,7 @@ import {
   type OlfEntry,
   type OlfShow,
   type ShowRoute,
+  directOn,
   entryName,
   episodeGroups,
   episodeOf,
@@ -17,7 +18,6 @@ import {
   shownKeyframe,
   takesOf,
 } from "../lib/shows";
-import { directOn } from "./shows-direct";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
 
 /** Where the Shows page is (`lib/shows.ts`, so the URL helpers there can use it). */
