@@ -53,6 +53,8 @@ Conformance: schema round-trips, estimate-before-submit, error normalization, id
 
 Credential resolution: providers declare secret **names**; `vinci-core` resolves keychain → `$VINCI_HOME/keys/` (mode 0600) → env → config refs. Studio can paste a key; the raw value never lands in git, jobs, receipts, or logs.
 
+A new Wavespeed or ElevenLabs key is checked with one free read before it is saved (`_check_key`, the same reads as the hosted Studio). A refused key (401, 403) answers 400, and the old key stays. With no answer, the key is saved, and the first run tells. An ElevenLabs key without the right to read voices passes. `VINCI_LIVE_MODELS=0` turns the check off. The other providers have no check yet. Bug fixed (2nd report 2026-12-24, the Windows test, 3 of 3 tries; the first was 2026-11-11; COREPRODUC-941): a wrong key said "Wavespeed is on." and failed only at the first run.
+
 MVP providers: Wavespeed, Google, fal, ElevenLabs, Cloudflare, **Higgsfield**, **Magnific / Freepik**. Mock ships in the SDK. Higgsfield auth is key **and** secret (`Authorization: Key id:secret`). Magnific auth is `x-magnific-api-key`. Catalogs are curated allowlists from public API docs (Higgsfield OpenAPI, Magnific `llms.txt` / changelog, fal app IDs) — not the full vendor gallery, and **not MCP-only**. **MCP is a custom provider type**, not the only extension — paste a URL when you want an external MCP backend (including a vendor MCP such as Magnific MCP).
 
 Catalog: curated versioned allowlist JSON; `vinci catalog refresh` produces a reviewable diff, never a silent live mutation. **Sora is excluded** from the default catalog (API sunsets 2026-09-24).

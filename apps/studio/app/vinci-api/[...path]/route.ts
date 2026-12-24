@@ -21,6 +21,10 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     if (!PROXY_HEADER_ALLOWLIST.has(lower)) return;
     headers.set(key, value);
   });
+  // Without a bridge token the daemon itself refuses a website, by these two (bridge_auth.py, COREPRODUC-928).
+  headers.set("x-forwarded-host", req.headers.get("host") || "");
+  const origin = req.headers.get("origin");
+  if (origin) headers.set("origin", origin);
   const token = bridgeToken();
   if (!token && !rewrite) {
     return NextResponse.json({ detail: "daemon bridge not configured" }, { status: 503 });

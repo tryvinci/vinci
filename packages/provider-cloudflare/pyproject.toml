@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-provider-cloudflare"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cloudflare Workers AI plugin (Flux Schnell)."
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.2.0", "vinci-provider-sdk==0.2.0", "vinci-core==0.2.0"]
+dependencies = ["vinci-protocol==0.2.1", "vinci-provider-sdk==0.2.1", "vinci-core==0.2.1"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_provider_cloudflare*"]

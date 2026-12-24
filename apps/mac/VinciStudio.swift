@@ -602,7 +602,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let node = bundleResource("studio/node")
     let launcher = bundleResource("studio/studio-launcher.cjs")
     let script = FileManager.default.fileExists(atPath: launcher) ? launcher : bundleResource("studio/server.js")
-    repeat { studioPort = pickFreePort() } while studioPort == daemonPort
+    // The same port at each start, when it is free: the web view keeps the Library and the settings
+    // for one address only (COREPRODUC-940). Not 4311: that is the port of `vinci studio`.
+    // The smoke run shares the web view's store with the person's app, so it takes another port.
+    studioPort = !smokeMode && portIsFree(4312) ? 4312 : pickFreePort()
+    while studioPort == daemonPort { studioPort = pickFreePort() }
+    if !smokeMode && studioPort != 4312 { NSLog("vinci studio: port 4312 is in use, so the Library of this start is on port \(studioPort)") }
     let origin = "http://127.0.0.1:\(studioPort)"
     let env = filteredChildEnv(extra: [
       "PORT": String(studioPort),

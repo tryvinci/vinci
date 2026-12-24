@@ -4,6 +4,7 @@ import logging
 import math
 import os
 import re
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
@@ -477,6 +478,44 @@ class WavespeedProvider(CatalogBackedProvider):
         if not ref:
             raise RuntimeError("wavespeed submit missing job id")
         return ProviderJobRef(provider="wavespeed", ref=ref)
+
+    def find_submitted(
+        self, model_id: str, since: datetime, until: datetime, known: set[str]
+    ) -> str | None:
+        """The ID of a job of this model that Vinci does not know, or None (COREPRODUC-926).
+
+        Wavespeed takes no idempotency key, and its free list of jobs has no prompt (API pages and
+        a live read, 2026-12-24). So only the model, the time and "not known" can tell a job.
+
+        Args:
+            model_id: The catalog row of the lost submit.
+            since: When the submit started.
+            until: The latest time that its job can have.
+            known: The IDs of all jobs that Vinci has.
+        Returns:
+            The ID, or None when the list has no such job.
+        Raises:
+            LookupError: More than one job fits, or the list has more pages.
+            urllib.error.URLError: The list did not answer.
+        """
+        route = self._catalog.endpoint_for(model_id) or ""
+        edit = _LIST_ROUTES.get(route, ("", 0))[0]  # the routes that _submit_live swaps to
+        still = route.replace("/text-to-video", "/image-to-video", 1)
+        routes = {route, still, route + edit, route + "/video-to-video"}
+        slack = timedelta(minutes=1)  # this computer's clock can be a little off
+        body = {
+            "page": 1,
+            "page_size": 100,
+            "start_time": (since - slack).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "end_time": (until + slack).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+        data = self._post_json(f"{self._base()}/api/v3/predictions", self._headers(), body)["data"]
+        ours = [str(row["id"]) for row in data["items"] if row["model"] in routes]
+        new = [ref for ref in ours if ref not in known]
+        log.info("wavespeed jobs of %s: %d listed, %d not known", route, len(ours), len(new))
+        if len(new) > 1 or data.get("has_more"):
+            raise LookupError(f"{len(new)} unknown jobs fit")
+        return new[0] if new else None
 
     def _live_payload(self, req: JobRequest, spec: ModelSpec, route: str) -> dict[str, Any]:
         """The submit body of a live row: only inputs its schema lists, and none that sets a price.

@@ -6,7 +6,9 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
@@ -27,6 +29,44 @@ def studio_bundle() -> Path:
             env={**os.environ, "NODE_ENV": "production"},
         )
     return BUNDLE
+
+
+def test_the_proxy_tells_the_daemon_which_name_the_browser_used(studio_bundle: Path) -> None:
+    """`vinci studio` runs the bundle with no bridge token: the daemon refuses a website by these
+    two headers, which the proxy dropped before (COREPRODUC-928)."""
+    seen: list[tuple[str | None, str | None]] = []
+
+    class Daemon(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            seen.append((self.headers["x-forwarded-host"], self.headers["origin"]))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Daemon)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = {"PORT": str(port), "HOSTNAME": "127.0.0.1", "VINCI_STUDIO_USE_REWRITE": "1"}
+    env["VINCI_DAEMON_URL"] = f"http://127.0.0.1:{server.server_port}"
+    node = shutil.which("node") or "node"
+    studio = subprocess.Popen([node, "server.js"], cwd=studio_bundle, env=env)
+    try:
+        page = {"Host": "evil.example", "X-Forwarded-Host": "localhost", "Origin": "https://evil.example"}
+        for _ in range(40):
+            try:
+                httpx.post(f"http://127.0.0.1:{port}/vinci-api/runs", headers=page, timeout=5.0)
+                break
+            except httpx.HTTPError:
+                time.sleep(0.2)
+        assert seen == [("evil.example", "https://evil.example")]
+    finally:
+        studio.terminate()
+        studio.wait(timeout=10)
+        server.shutdown()
 
 
 def test_proxy_requires_session_cookie(studio_bundle: Path, tmp_path: Path) -> None:

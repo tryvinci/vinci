@@ -14,6 +14,7 @@ The app goes to `%LOCALAPPDATA%\Programs\Vinci Studio`. An uninstall (Settings â
 
 - Work and keys: `%USERPROFILE%\.vinci` (or `VINCI_HOME`). Keys are plain files in `keys`, in the person's own profile folder.
 - Logs: `%LOCALAPPDATA%\Vinci\Logs`.
+- Library characters and settings: in the web view's own store, for the Studio's fixed port 4312, as in the Mac app.
 - Before a provider is connected, only the free test models run ($0). It is live when the person connects a provider, as in the Mac app.
 - The person's own agents connect as in the Mac app: **Settings â†’ Agents**.
 
