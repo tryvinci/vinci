@@ -5,7 +5,7 @@ Unsigned **arm64 Apple Silicon** build. **Not** notarized or production-ready.
 ## What ships
 
 - `Vinci Studio.app` with bundled relocatable CPython 3.12, FFmpeg/ffprobe (LGPL build), Node + **Next.js standalone** TypeScript Studio, and the Vinci daemon on loopback.
-- `Vinci-Studio-0.1.0-alpha-arm64.dmg` (primary handoff) plus `Vinci-Studio-0.1.0-alpha-arm64.zip`; checksums in `dist/SHA256SUMS` (DMG line also in `SHA256SUMS.dmg`).
+- `Vinci-Studio-0.1.0-alpha-arm64.dmg` (the local build) plus `Vinci-Studio-0.1.0-alpha-arm64.zip`; checksums in `dist/SHA256SUMS` (DMG line also in `SHA256SUMS.dmg`).
 
 - A release has the same DMG as `Vinci-Studio-X.Y.Z-arm64-unsigned.dmg`: `release.yml` builds it on a GitHub-hosted `macos-26` runner (`docs/VINCI_OSS_RUNTIME.md` section 16). The Swift compiler of `macos-15` stops at `SmokeRunner.swift:817` ("unable to type-check this expression in reasonable time").
 
@@ -24,13 +24,34 @@ xattr -dr com.apple.quarantine "/path/to/Vinci Studio.app"
 
 ## Data
 
-- If `~/.vinci` exists, the app **keeps using it** (keys/jobs preserved).
-- Otherwise: `~/Library/Application Support/Vinci`.
+- Work and keys: `~/.vinci` (or `VINCI_HOME`), the same folder as the `vinci` command.
 - Logs: `~/Library/Logs/Vinci/`.
 
-## Spend
+## Providers and spend
 
-- `VINCI_ALLOW_LIVE_SPEND=0` is forced. Live provider HTTP stays off; mock image/video/receipts work offline.
+- Before a provider is connected, only the free test models run ($0). The app is live when the person connects a provider: **Settings** (the gear) → **Connect**, then a key or a sign-in. The app starts the daemon with `VINCI_ALLOW_LIVE_SPEND=1`; without a key nothing can spend. The provider bills the person, and the Studio shows the price first.
+- Keys are in `$VINCI_HOME/keys` (0600).
+- The app has the full engine: Shows and **Direct** (`packages/olf`), the Higgsfield and Magnific connectors (`mcp`), and C2PA marks in exports.
+- Review agents: the app starts the person's own agent CLI. It asks the login shell for `PATH` (the first start waits up to 3 s; later starts use the last answer and ask again in the background), so a CLI from nvm, volta or bun works too. An adapter needs `npm` on that `PATH`.
+- The person's own agents (Claude Code, Cursor) connect to the app: **Settings → Agents** has the command to copy. The daemon uses port 4310 when it is free, so the address stays the same. `/mcp` needs a token: `VINCI_AGENT_TOKEN` in the keys folder, made once, which opens nothing else (`GET /mcp/address`).
+- Provider sign-in, "Get a key" and docs links open in the default browser. A Studio file opens in a window of the app.
+- `--smoke-report` keeps `VINCI_ALLOW_LIVE_SPEND=0`.
+
+Bugs fixed (in each Mac build until 2026-12-24; found when the app was first used as a real app):
+
+- Live providers were always off (forced `0`).
+- Shows answered 404, and the connectors failed: the Python lock was older than `packages/olf` and `mcp`. The build now imports them and runs `pip check`.
+- ⌘V, ⌘C and ⌘A did nothing, so a person could not paste a key: there was no Edit menu.
+- Links to other pages did nothing, also provider sign-in: the web view had no `createWebViewWith`. The daemon also refused the sign-in callback in desktop mode (401).
+- Save to Photos and dictation could stop the app: `Info.plist` had no usage texts.
+- **Open the sample show** answered "ships only in a source checkout". The wheel of `packages/olf` now holds the sample (`setup.py`).
+- The first start could wait for ever for a login shell that starts a program in `.zshrc`. It now waits at most 3 seconds.
+- When `vinci studio` already ran, the app waited 25 seconds and said only "Daemon READY timeout". It now says at once that another Vinci uses the folder.
+- **Settings → Agents** always showed port 4310 and no token, but the app used a random port and refused the agent.
+
+`build-app.sh` uses a `dist/studio-bundle` again when it exists. After a change in `apps/studio`, set `FORCE_STUDIO_REBUILD=1`.
+
+Do not test the app from a folder that has a `node_modules` in a parent folder: Node searches the parent folders, and macOS can then ask for access to Documents and hold the Studio server.
 
 ## Build (macOS maintainer)
 

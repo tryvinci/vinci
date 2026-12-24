@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import threading
+import time
 import zlib
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -178,9 +179,25 @@ def write(data: Any, target: Path | TextIO, *, compact: bool = False) -> None:
     try:
         with tmp.open("w", encoding="utf-8") as fh:
             yaml.dump(data, fh)
-        tmp.replace(target)
+        swap(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def swap(draft: Path, target: Path) -> None:
+    """Move ``draft`` to the place of ``target``.
+
+    Windows refuses that while a request reads the old file (first occurrence, 2026-12-24, in the
+    tests on Windows, 0 reports). A read is short, so it tries for about 2 seconds.
+    """
+    for wait in (0.01, 0.05, 0.1, 0.2, 0.5, 1.0) if os.name == "nt" else ():
+        try:
+            draft.replace(target)
+            return
+        except PermissionError:
+            log.info("olf: %s is in use; trying again in %.2f s", target.name, wait)
+            time.sleep(wait)
+    draft.replace(target)
 
 
 @contextmanager
@@ -197,7 +214,7 @@ def swapped(target: Path) -> Iterator[Path]:
     draft = target.with_name(f".{os.getpid()}.{threading.get_ident()}.{target.name}")
     try:
         yield draft
-        draft.replace(target)
+        swap(draft, target)
     finally:
         draft.unlink(missing_ok=True)
 

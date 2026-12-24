@@ -23,4 +23,6 @@ def pick_video_encoder() -> str:
     text = proc.stdout or ""
     if "libx264" in text:
         return "libx264"
+    if platform.system() == "Windows" and "h264_mf" in text:
+        return "h264_mf"  # the encoder of Windows: the app's FFmpeg is LGPL and has no libx264
     return "mpeg4"

@@ -44,5 +44,7 @@ done < <(grep -E '^-e ' "$ROOT/scripts/mac/python-bundle-requirements.in" | sed 
 # into the signed bundle), so without .pyc files every daemon start compiled every module again.
 # unchecked-hash: Python never re-checks or rewrites them. -s keeps the build path out of them.
 "$PY" -m compileall -q -j 0 -x '/tests?/' -s "$PREFIX" --invalidation-mode unchecked-hash "$PREFIX/lib"
-"$PY" -c "import vinci_daemon.app, vinci_media.ops"
+# The daemon starts without these (Shows, connectors, provenance), so a missing one must stop the build.
+"$PY" -c "import vinci_daemon.app, vinci_media.ops, vinci_daemon.olf_routes, mcp.client.streamable_http, PIL.Image, c2pa"
+"$PY" -m pip check
 echo "python runtime staged at $PREFIX"

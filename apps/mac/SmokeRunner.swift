@@ -420,7 +420,12 @@ final class SmokeRunner {
       let receipt = self.parseStatus(raw)
       report.wk_proxy_receipt_ok = receipt.0 == 200
       step("wk_proxy_receipt", ok: report.wk_proxy_receipt_ok, status: receipt.0)
-      self.afterReceipt(app: app, imageAsset: imageAsset, videoAsset: videoAsset)
+      // Shows: 404 when the bundle has no OLF engine or no sample show (each build before v0.2.0 final).
+      wkFetch(app: app, path: "/olf/sample", method: "POST", bodyJson: "{}") { [self] raw2 in
+        let shows = self.parseStatus(raw2)
+        step("wk_proxy_shows", ok: shows.0 == 200, status: shows.0)
+        self.afterReceipt(app: app, imageAsset: imageAsset, videoAsset: videoAsset)
+      }
     }
   }
 

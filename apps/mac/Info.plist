@@ -8,6 +8,8 @@
   <string>Vinci Studio</string>
   <key>CFBundleIdentifier</key>
   <string>ai.tryvinci.studio</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleVersion</key>
@@ -22,6 +24,12 @@
   </array>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>Vinci Studio adds a picture or a video to Photos when you select Save to Photos.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Vinci Studio records your voice when you dictate a note.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Vinci Studio turns your voice into the text of a note.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

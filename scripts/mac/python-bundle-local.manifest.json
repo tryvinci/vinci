@@ -5,6 +5,7 @@
     "packages/index",
     "packages/mcp",
     "packages/media",
+    "packages/olf",
     "packages/protocol",
     "packages/provider-cloudflare",
     "packages/provider-elevenlabs",

@@ -36,9 +36,10 @@ def library() -> list[dict[str, Any]]:
 
 
 def sample_path() -> Path | None:
-    """Return the tidewatch conformance sample, when this is a source checkout."""
-    path = Path(__file__).resolve().parents[1] / "conformance" / "tidewatch"
-    return path if (path / "project.yaml").is_file() else None
+    """Return the tidewatch sample: in a source checkout, or in the wheel (``setup.py``)."""
+    here = Path(__file__).resolve().parent
+    places = (here.parent / "conformance" / "tidewatch", here / "tidewatch")
+    return next((path for path in places if (path / "project.yaml").is_file()), None)
 
 
 def lamp_oil_path() -> Path | None:

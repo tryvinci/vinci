@@ -11,10 +11,12 @@ import importlib.util
 import io
 import logging
 import math
+import os
 import shutil
 import tempfile
 import threading
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
@@ -586,7 +588,7 @@ def open_sample(request: Request, body: SampleBody | None = None) -> dict[str, s
     source = sample_path()
     if source is None:
         raise HTTPException(
-            status_code=404, detail="the sample show ships only in a source checkout"
+            status_code=404, detail="this install has no sample show"
         )
     named = project_id and project_id != projects.DEFAULT_ID
     folder = f"tidewatch-{project_id[:8]}" if named else "tidewatch"
@@ -1557,9 +1559,14 @@ def import_show(request: Request, file: UploadFile, project_id: str = Form("")) 
             except FileExistsError:
                 continue
             try:
+                # Bug fixed (first occurrence, 2026-12-24, each import on Windows, 0 reports):
+                # Windows moves no folder onto an empty one ("Access is denied").
+                if os.name == "nt":
+                    dest.rmdir()
                 root.replace(dest)  # onto the empty folder just claimed (POSIX rename)
             except OSError:
-                dest.rmdir()  # give the name back: a failed import leaves no empty show
+                with suppress(OSError):
+                    dest.rmdir()  # give the name back: a failed import leaves no empty show
                 raise
             break
         else:

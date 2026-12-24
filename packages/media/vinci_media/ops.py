@@ -34,6 +34,7 @@ def _fontfile() -> str | None:
         Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
         Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+        Path("C:/Windows/Fonts/arial.ttf"),
     ):
         if candidate.is_file():
             return str(candidate)
@@ -54,6 +55,7 @@ def require_ffmpeg() -> None:
 
 
 def probe(path: Path) -> dict[str, Any]:
+    """Duration, width and height as a player shows them (a phone can store a clip on its side)."""
     require_ffmpeg()
     proc = subprocess.run(
         [
@@ -61,7 +63,7 @@ def probe(path: Path) -> dict[str, Any]:
             "-v",
             "error",
             "-show_entries",
-            "format=duration:stream=codec_type,width,height",
+            "format=duration:stream=codec_type,width,height:stream_side_data=rotation",
             "-of",
             "json",
             str(path),
@@ -79,6 +81,9 @@ def probe(path: Path) -> dict[str, Any]:
         if stream.get("codec_type") == "video":
             width = stream.get("width")
             height = stream.get("height")
+            turns = [side.get("rotation") or 0 for side in stream.get("side_data_list") or []]
+            if any(int(turn) % 180 for turn in turns):
+                width, height = height, width
     return {"duration": duration, "width": width, "height": height}
 
 
@@ -162,59 +167,17 @@ def reframe_9x16(src: Path, dst: Path, width: int = 720, height: int = 1280) -> 
 
 
 def burn_captions(src: Path, dst: Path, text: str) -> Path:
-    require_ffmpeg()
-    dst.parent.mkdir(parents=True, exist_ok=True)
-    safe = text.replace("\\", "\\\\").replace(":", "\\:").replace("'", "")[:80]
-    font = _fontfile()
-    font_opt = f":fontfile='{font}'" if font else ""
-    vf = (
-        f"drawtext=text='{safe}'{font_opt}:fontcolor=white:fontsize=24:"
-        "x=(w-text_w)/2:y=h-80:box=1:boxcolor=black@0.5"
-    )
-    proc = subprocess.run(
-        [
-            FFMPEG,
-            "-y",
-            "-i",
-            str(src),
-            "-vf",
-            vf,
-            "-c:v",
-            pick_video_encoder(),
-            "-c:a",
-            "copy",
-            "-pix_fmt",
-            "yuv420p",
-            str(dst),
-        ],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if proc.returncode != 0:
-        proc = subprocess.run(
-            [
-                FFMPEG,
-                "-y",
-                "-i",
-                str(src),
-                "-vf",
-                vf,
-                "-c:v",
-                pick_video_encoder(),
-                "-c:a",
-                "aac",
-                "-pix_fmt",
-                "yuv420p",
-                str(dst),
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-    if proc.returncode != 0:
-        raise MediaError(proc.stderr.strip() or "ffmpeg caption failed")
-    return dst
+    """Burn one caption into a clip, from its start to its end.
+
+    Bug fixed (first occurrence, 2026-12-24, each run in the desktop apps and with Homebrew FFmpeg,
+    0 reports): it used ``drawtext``, which those builds do not have, so "Podcast to shorts" failed.
+    """
+    from vinci_media.episode import burn_cues  # episode imports this module
+
+    clip = probe(src)
+    cue = (0.0, float(clip["duration"]) + 1, text[:80])
+    # AAC: a clip of the person can have a sound that MP4 does not hold.
+    return burn_cues(src, dst, [cue], width=clip["width"], height=clip["height"], audio="aac")
 
 
 def concat(paths: list[Path], dst: Path) -> Path:

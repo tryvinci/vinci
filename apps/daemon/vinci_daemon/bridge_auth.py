@@ -7,13 +7,17 @@ import logging
 import os
 import secrets
 import sys
+import threading
 from urllib.parse import urlsplit
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from vinci_core.credentials import FileBackend
+from vinci_core.paths import default_home
 
 log = logging.getLogger("vinci.auth")
+_TOKEN_LOCK = threading.Lock()  # two first requests must not make two tokens
 # Endings that no public website can have: mDNS, home routers, containers (host.docker.internal).
 INSIDE = (".local", ".localhost", ".lan", ".home.arpa", ".internal")
 
@@ -51,11 +55,30 @@ def _of_a_website(request: Request) -> str:
         return origin or "?"
 
 
+def agent_token() -> str:
+    """The token of the person's own agents (Claude Code, Cursor) in the desktop app, or "".
+
+    The app's bridge token changes at each start and opens everything. This one stays in
+    ``$VINCI_HOME/keys`` and opens only ``/mcp``, so an agent stays connected after a restart.
+    Delete that file to get a new one.
+    """
+    if os.environ.get("VINCI_DESKTOP") != "1":
+        return ""  # vinci and a server you run yourself: their own rules (SECURITY.md)
+    keys = FileBackend(default_home())
+    with _TOKEN_LOCK:
+        token = keys.get("VINCI_AGENT_TOKEN")
+        if not token:
+            token = secrets.token_urlsafe(24)
+            keys.set("VINCI_AGENT_TOKEN", token)
+            log.info("made the token for the person's own agents (/mcp)")
+    return token
+
+
 def _open_paths() -> frozenset[str]:
     # /mcp/thread checks a token of its own (olf_agents): an agent never gets the bridge token.
-    if os.environ.get("VINCI_DESKTOP") == "1":
-        return frozenset({"/healthz", "/mcp/thread"})
-    return frozenset({"/healthz", "/handshake", "/providers/oauth/callback", "/mcp/thread"})
+    # The sign-in callback comes from the person's browser, and checks its one-time ``state``.
+    open_paths = frozenset({"/healthz", "/providers/oauth/callback", "/mcp/thread"})
+    return open_paths if os.environ.get("VINCI_DESKTOP") == "1" else open_paths | {"/handshake"}
 
 
 class BridgeAuthMiddleware(BaseHTTPMiddleware):
@@ -78,6 +101,9 @@ class BridgeAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         auth = request.headers.get("authorization", "")
         expected = f"Bearer {token}"
-        if secrets.compare_digest(auth, expected):
+        if secrets.compare_digest(auth.encode(), expected.encode()):
             return await call_next(request)
+        if request.url.path == "/mcp" and (agent := agent_token()):
+            if secrets.compare_digest(auth.encode(), f"Bearer {agent}".encode()):
+                return await call_next(request)
         return JSONResponse({"detail": "unauthorized"}, status_code=401)

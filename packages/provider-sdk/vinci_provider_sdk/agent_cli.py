@@ -27,6 +27,7 @@ import os
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -190,10 +191,12 @@ def find_cli(name: str) -> str | None:
     """The path of an installed agent CLI, or None.
 
     The search uses ``VINCI_AGENT_CLI_PATH`` when it is set (tests point it at fake CLIs), else
-    ``PATH`` and the usual install folders.
+    ``PATH`` and the usual install folders. On Windows only an ``.exe`` counts: an npm ``.cmd``
+    file runs in cmd.exe, which would read a prompt in its arguments as commands.
     """
     dirs = os.environ.get("VINCI_AGENT_CLI_PATH")
-    return shutil.which(AGENT_CLIS[name].binary, path=_dirs() if dirs is None else dirs)
+    binary = AGENT_CLIS[name].binary + (".exe" if sys.platform == "win32" else "")
+    return shutil.which(binary, path=_dirs() if dirs is None else dirs)
 
 
 def cli_spec(name: str) -> ModelSpec:

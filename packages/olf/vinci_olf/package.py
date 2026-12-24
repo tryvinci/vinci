@@ -59,7 +59,7 @@ def pack(
             continue
         files.append((file, rel))
     for _, rel in files:
-        if "\\" in str(rel):  # unpack reads a backslash as a folder: the file would move
+        if "\\" in rel.as_posix():  # unpack reads a backslash as a folder: the file would move
             raise OlfError(f"a file name with a backslash cannot go in a package: {rel}")
     _check_names([PurePosixPath(rel.as_posix()) for _, rel in files])  # what unpack checks
     size = sum(file.stat().st_size for file, _ in files)

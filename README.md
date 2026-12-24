@@ -33,7 +33,9 @@ Real workflows ship in the box, ready to run:
 
 Everything below runs in free demo mode first: no account, no key, no cost.
 
-You need Python 3.12+, Node 20+, and `ffmpeg` ([install help](docs/quickstart.md)). Install takes about a minute:
+**Want an app?** Download it for a Mac with Apple silicon or for Windows from [Releases](https://github.com/tryvinci/vinci/releases). It has everything inside. It is an alpha and not signed yet, so the release page says how to open it the first time ([Mac](docs/MAC_ALPHA.md), [Windows](docs/WINDOWS_ALPHA.md)).
+
+**From source:** you need Python 3.12+, Node 20+, and `ffmpeg` ([install help](docs/quickstart.md)). Install takes about a minute:
 
 ```bash
 git clone https://github.com/tryvinci/vinci && cd vinci
@@ -136,7 +138,7 @@ Honest note: Vinci does not replace the model providers themselves. You still pa
 
 ## What is inside
 
-- **Studio**: the visual workspace with templates, a shot canvas, timeline, asset library, and a cost report. Also runs on Mac and Android.
+- **Studio**: the visual workspace with templates, a shot canvas, timeline, asset library, and a cost report. Also runs as a Mac and a Windows app, and on Android.
 - **Skills**: the workflow recipes above, installable and extensible.
 - **CLI and API**: `./scripts/vinci run @tryvinci/image-generate` for scripts and automation.
 - **MCP server**: lets an AI assistant drive the studio.

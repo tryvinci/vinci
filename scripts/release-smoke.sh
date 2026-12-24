@@ -41,6 +41,6 @@ curl -sf "$STUDIO/vinci-api/assets/$asset/file" -o "$DEST/asset.png"
 [[ "$(head -c 4 "$DEST/asset.png" | tail -c 3)" == PNG ]]
 curl -sf "$STUDIO/vinci-api/receipts/$receipt" |
   python3 -c 'import json,sys; assert json.load(sys.stdin)["computed_cost"] == 0'
-curl -sf "$STUDIO/vinci-api/olf/shows" >/dev/null # Shows: the OLF engine is installed
+curl -sf -X POST "$STUDIO/vinci-api/olf/sample" >/dev/null # Shows: the engine and the sample show are installed
 ./scripts/vinci stop
 echo "release-smoke ok: vinci $VERSION on $(uname -sm)"

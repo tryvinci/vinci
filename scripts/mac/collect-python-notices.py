@@ -40,14 +40,12 @@ def _license_from_metadata_text(text: str) -> str:
 def license_from_downloaded_dist(name: str, version: str) -> str:
     with tempfile.TemporaryDirectory() as tmp:
         td = Path(tmp)
-        proc = subprocess.run(
-            [
-                sys.executable, "-m", "pip", "download", "--no-deps",
-                f"{name}=={version}", "-d", str(td),
-            ],
-            capture_output=True,
-            text=True,
-        )
+        base = [sys.executable, "-m", "pip", "download", "--no-deps", f"{name}=={version}"]
+        # The second try is for a package of the Windows app only (pywin32).
+        for extra in ([], ["--platform", "win_amd64", "--only-binary=:all:"]):
+            proc = subprocess.run([*base, *extra, "-d", str(td)], capture_output=True, text=True)
+            if proc.returncode == 0:
+                break
         if proc.returncode != 0:
             print(f"pip download failed for {name}=={version}: {proc.stderr}", file=sys.stderr)
             return ""
@@ -136,7 +134,12 @@ def main() -> int:
         )
     # Names only: generate-notices-sbom.sh adds build-time digests (COREPRODUC-508).
     local = [
-        {"name": rel, "version": "workspace", "license": "MIT", "source": "monorepo"}
+        {
+            "name": rel,
+            "version": "workspace",
+            "license": "Apache-2.0" if rel == "packages/olf" else "MIT",
+            "source": "monorepo",
+        }
         for rel in local_paths_from_manifest(manifest)
     ]
     payload = {"schema": 2, "pypi": pypi, "local": local, "lock_sha256": _lock_digest(lock)}

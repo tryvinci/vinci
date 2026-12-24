@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "python_build_standalone": {
+    "version": "3.12.8",
+    "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20241219/cpython-3.12.8+20241219-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "sha256": "1a702b3463cf87ec0d2e33902a47e95456053b0178fe96bd673c1dbb554f5d15",
+    "sha256_manifest_url": "https://github.com/astral-sh/python-build-standalone/releases/download/20241219/SHA256SUMS"
+  },
+  "node": {
+    "version": "22.12.0",
+    "url": "https://nodejs.org/dist/v22.12.0/node-v22.12.0-win-x64.zip",
+    "sha256": "2b8f2256382f97ad51e29ff71f702961af466c4616393f767455501e6aece9b8",
+    "sha256_manifest_url": "https://nodejs.org/dist/v22.12.0/SHASUMS256.txt"
+  }
+}

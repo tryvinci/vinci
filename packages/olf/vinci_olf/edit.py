@@ -23,7 +23,7 @@ from typing import Any
 from ruamel.yaml import YAML
 
 from vinci_olf.grade import clean_grade
-from vinci_olf.project import OlfError, Project, read, seconds
+from vinci_olf.project import OlfError, Project, read, seconds, swap
 
 log = logging.getLogger(__name__)
 STATUSES = ("draft", "candidate", "approved", "rejected")
@@ -112,7 +112,7 @@ def _save(path: Path, lines: list[str], ok: Callable[[Any], bool]) -> None:
             handle.write(text)
         if target.exists():
             shutil.copymode(target, tmp)
-        os.replace(tmp, target)
+        swap(Path(tmp), target)
     except Exception:
         if os.path.exists(tmp):
             os.unlink(tmp)

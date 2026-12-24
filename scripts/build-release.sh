@@ -63,7 +63,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 The Studio opens at http://127.0.0.1:4311. Demo mode is free and needs no account. \`./scripts/vinci stop\` stops it.
 
-## Mac app (alpha, unsigned)
+## Mac app (alpha, not signed)
 
 \`Vinci-Studio-$VERSION-arm64-unsigned.dmg\` is for a Mac with Apple silicon and macOS 13 or newer (tested on macOS 26). It has Python, Node and FFmpeg inside. Apple did not check it, so macOS blocks the first start. Move the app to Applications, then run:
 
@@ -71,13 +71,18 @@ The Studio opens at http://127.0.0.1:4311. Demo mode is free and needs no accoun
 xattr -dr com.apple.quarantine "/Applications/Vinci Studio.app"
 \`\`\`
 
-It keeps live providers off: demo mode only.
+## Windows app (alpha, not signed)
+
+\`Vinci-Studio-$VERSION-x64-unsigned-setup.exe\` is for 64-bit Windows 10 (1903 or newer) and Windows 11. It has Python, Node and FFmpeg inside, and it needs no administrator. Microsoft does not know the file, so SmartScreen stops the first start: select **More info**, then **Run anyway**.
+
+## Real pictures and videos
+
+Both apps start with free test models. To make real pictures and videos, open **Settings** (the gear), then **Connect**, and paste the key of a provider, or sign in. The provider bills you. The Studio shows the price before each run.
 
 ## Good to know
 
 - Check the download: \`sha256sum --check SHA256SUMS\` (on a Mac: \`shasum -a 256 --check SHA256SUMS\`).
 - The files are not signed. The checksums find a damaged download, not a changed one.
-- The sample show of Shows is only in a clone of the repository.
 - What changed: https://docs.tryvinci.com/changelog
 EOF
 sed '/^## Mac app/,/^## Good/{/^## Good/!d;}' "$OUT/notes.md" > "$APP/INSTALL.md"

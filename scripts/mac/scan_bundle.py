@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail if a Mac bundle contains banned paths or license markers."""
+"""Fail if a desktop app (Mac or Windows) contains banned paths or license markers."""
 
 from __future__ import annotations
 
@@ -36,7 +36,10 @@ def main() -> int:
             print(f"banned name: {rel}")
             bad += 1
             continue
-        if path.suffix in {".png", ".jpg", ".mp4", ".zip", ".gz", ".so", ".dylib"}:
+        if path.suffix in {
+            *(".png", ".jpg", ".mp4", ".zip", ".gz"),
+            *(".so", ".dylib", ".dll", ".pyd"),
+        }:
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")

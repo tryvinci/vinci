@@ -2,11 +2,28 @@
 
 from __future__ import annotations
 
-import fcntl
 import os
+import sys
 from pathlib import Path
 
 _LOCK_FD: int | None = None
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+    def _unlock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 def acquire_home_daemon_lock(home: Path) -> None:
@@ -17,11 +34,12 @@ def acquire_home_daemon_lock(home: Path) -> None:
     lock_path = home / ".daemon.lock"
     fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        _lock(fd)
+    except (BlockingIOError, PermissionError):  # Windows: PermissionError
         os.close(fd)
         raise SystemExit(
-            "another Vinci daemon already holds this VINCI_HOME; stop the other daemon first"
+            f"another Vinci daemon already uses {home}: "
+            "close it, or run `vinci stop`, then start again"
         ) from None
     _LOCK_FD = fd
 
@@ -31,7 +49,7 @@ def release_home_daemon_lock() -> None:
     if _LOCK_FD is None:
         return
     try:
-        fcntl.flock(_LOCK_FD, fcntl.LOCK_UN)
+        _unlock(_LOCK_FD)
     finally:
         os.close(_LOCK_FD)
         _LOCK_FD = None
