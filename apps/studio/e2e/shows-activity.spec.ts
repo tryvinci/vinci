@@ -84,6 +84,11 @@ const act = async (of: Locator, name: string) => {
   await of.getByTestId(`activity-${name}`).click();
 };
 const saved = (show: Show, thread: string) => readFileSync(path.join(show.dir, "threads", `${thread}.yaml`), "utf8");
+/** Unfold a group at the bottom of the panel (Working, Snoozed and Settled start folded). */
+const unfold = async (page: Page, id: string) => {
+  const head = group(page, id).locator(".olf-activity-head");
+  if ((await head.getAttribute("aria-expanded")) === "false") await head.click();
+};
 
 test("without the flag there is no Activity, and nothing reads the threads", async ({ page }) => {
   const world = await boot(page, { flag: false });
@@ -164,24 +169,27 @@ test("rows by state: each names its show and place, and moves to another group w
   await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread: old, settled: true } });
   await visit(page, world, grid(world.tide));
 
-  await expect(group(page, "needs_you").getByTestId("activity-row")).toHaveCount(2);
+  await expect(group(page, "you").getByTestId("activity-row")).toHaveCount(4); // "Needs you" and "Done" together, each with its word
+  await expect(group(page, "you").locator(".olf-activity-amber")).toHaveText("4");
   await expect(row(page, "Nobody has this one")).toContainText("No answer");
   await expect(row(page, "Please crash")).toContainText("Failed");
-  await expect(row(page, "Please crash")).toContainText("Northwatch · E02 · s03/sh014");
-  await expect(group(page, "done").getByTestId("activity-row")).toHaveCount(2);
+  await expect(row(page, "Please crash")).toContainText("Northwatch · E02 · Shot 01");
+  await expect(row(page, "Is the coat dark?")).toContainText("Done");
   await expect(row(page, "Is the coat dark?")).toContainText("Harbor · E02 · s03/sh014");
   await expect(row(page, "Think about the season").locator(".olf-activity-place")).toHaveText("Harbor"); // no citation: no place
   await expect(button(page)).toHaveAccessibleName("Activity, 4 for you");
-  // Settled waits folded at the end, and is never "Approved".
+  // Working, Snoozed and Settled wait folded at the bottom, with their counts; Settled is never "Approved".
+  for (const [id, count] of [["working", "0"], ["snoozed", "0"], ["settled", "1"]]) await expect(group(page, id).locator(".olf-activity-head .muted")).toHaveText(count);
   await expect(group(page, "settled").getByTestId("activity-row")).toHaveCount(0);
-  await group(page, "settled").getByRole("button").first().click();
+  await unfold(page, "settled");
   await expect(row(page, "An old note")).toBeVisible();
   await expect(panel(page)).not.toContainText("Approved");
 
   // Live: a turn that another tab starts shows as working, then done, and a screen reader hears it.
+  await unfold(page, "working");
   await note(page, world.harbor, "Take your time with the sea");
   await expect(group(page, "working").filter({ has: row(page, "Take your time") })).toBeVisible();
-  await expect(group(page, "done").filter({ has: row(page, "Take your time") })).toBeVisible();
+  await expect(group(page, "you").filter({ has: row(page, "Take your time") })).toBeVisible();
   await expect(page.getByTestId("activity-news")).toHaveText("Take your time with the sea is done.");
   expect(world.errors).toEqual([]);
 });
@@ -190,17 +198,18 @@ test("helpers are under their thread: one row counts them, and it is done when a
   const world = await boot(page);
   await note(page, world.tide, 'Use helpers: "Is the lamp warm?" and "Look at the slow coat"');
   await visit(page, world, grid(world.tide));
+  await unfold(page, "working");
   await expect(page.getByTestId("activity-row")).toHaveCount(1);
   await expect(group(page, "working")).toContainText("agents");
   // The thread's own agent and the first helper ended; the slow one works until somebody stops it.
   await expect(page.getByTestId("activity-row")).toContainText(/2\/3 agents|1\/3 agents/);
   await page.waitForTimeout(POLL);
   await expect(group(page, "working").getByTestId("activity-row")).toHaveCount(1);
-  await expect(group(page, "done")).toHaveCount(0);
+  await expect(group(page, "you").getByTestId("activity-row")).toHaveCount(0);
   const { threads } = await (await page.request.get(`${API}/threads`, { params: { path: world.tide.dir } })).json();
   const slow = threads.find((one: { messages: { text: string }[]; started_by?: unknown }) => one.started_by && JSON.stringify(one.messages).includes("slow coat"));
   await post(page, "/olf/threads/agent", { path: world.tide.dir, thread: slow.id, stop: true });
-  await expect(group(page, "working")).toHaveCount(0, { timeout: 30_000 });
+  await expect(group(page, "working").getByTestId("activity-row")).toHaveCount(0, { timeout: 30_000 });
   await expect(page.getByTestId("activity-row")).toHaveCount(1);
   await expect(page.getByTestId("activity-row")).not.toContainText("agents");
   expect(world.errors).toEqual([]);
@@ -329,11 +338,12 @@ test("the row's menu: settle, reopen, rename, delete, and a right-click opens it
   await expect(mine).toHaveCount(0); // into the folded group, which gets the focus
   await expect(group(page, "settled").getByRole("button").first()).toBeFocused();
   expect(saved(world.harbor, id)).toMatch(/settled_at: ['"]?20/);
+  await expect(page.getByTestId("activity-undo")).toContainText("Settled Warm the lamp.");
   await group(page, "settled").getByRole("button").first().click();
   await mine.click({ button: "right" });
   await expect(mine.getByTestId("activity-settle")).toHaveText("Reopen");
   await mine.getByTestId("activity-settle").click();
-  await expect(group(page, "done").locator(`[data-row="${id}"]`)).toBeVisible();
+  await expect(group(page, "you").locator(`[data-row="${id}"]`)).toBeVisible();
 
   await act(mine, "rename");
   const field = mine.getByRole("textbox");
@@ -370,6 +380,7 @@ test("Settle holds while an agent works, and an answer does not close an open me
   const first = await note(page, world.tide, 'Warm the lamp\n!{"sleep": 6}', { place: false });
   await visit(page, world, grid(world.tide));
   const mine = page.locator(`[data-row="${first}"]`);
+  await unfold(page, "working");
   await expect(group(page, "working").locator(mine)).toBeVisible();
   await act(mine, "settle");
   await expect(mine).toHaveCount(0); // at once, into the folded group, not when the agent ends
@@ -393,7 +404,7 @@ test("the focus follows a settled row, also when a newer read overtakes the one 
   const world = await boot(page);
   const id = await note(page, world.tide, "Warm the lamp");
   await visit(page, world, grid(world.tide));
-  await expect(group(page, "done").locator(`[data-row="${id}"]`)).toBeVisible();
+  await expect(group(page, "you").locator(`[data-row="${id}"]`)).toBeVisible();
   // Each read now takes longer than the time between two reads, so the read of the change is an old one when it ends.
   await page.route("**/olf/activity*", async (route) => {
     await new Promise((done) => setTimeout(done, POLL + 500));
@@ -411,7 +422,7 @@ test("a change that the daemon refuses is said in words, and the row stays", asy
   await page.route("**/olf/threads", (route) => (route.request().method() === "PATCH" ? route.fulfill({ status: 409, json: { detail: "This note changed. Read it again." } }) : route.fallback()));
   await act(row(page, "Warm the lamp"), "settle");
   await expect(page.getByTestId("activity-error")).toContainText("This note changed. Read it again.");
-  await expect(group(page, "done").getByTestId("activity-row")).toHaveCount(1);
+  await expect(group(page, "you").getByTestId("activity-row")).toHaveCount(1);
 });
 
 test("no notes, a first read that fails, and a later one that fails", async ({ page }) => {
@@ -465,20 +476,20 @@ test("keyboard: the menus, Escape, and the way back to the button", async ({ pag
   await note(page, world.tide, "Warm the lamp");
   await visit(page, world, grid(world.tide));
   const mine = row(page, "Warm the lamp");
-  await expect(mine.getByRole("button").first()).toHaveAccessibleName(/^Warm the lamp, Northwatch · E02 · s03\/sh014, /);
+  await expect(mine.getByRole("button").first()).toHaveAccessibleName(/^Warm the lamp, Northwatch · E02 · Shot 01, /);
   await expect(panel(page)).toHaveRole("complementary");
-  await expect(group(page, "done")).toBeVisible(); // the answer is there: no group moves under the keys
+  await expect(group(page, "you").locator(mine)).toBeVisible(); // the answer is there: no row moves under the keys
   await page.getByTestId("activity-scope").press("Enter");
   await expect(page.getByRole("menuitemradio").first()).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("activity-scope")).toBeFocused();
   await expect(panel(page)).toBeVisible();
-  // Tab: scope, close, search, group, row, its menu (which shows itself when it has the focus).
-  for (const next of [page.getByTestId("activity-close"), page.getByTestId("activity-search"), group(page, "done").getByRole("button").first(), mine.getByRole("button").first(), mine.getByTestId("activity-more")]) {
+  // Tab: scope, New thread, close, search, row, then its Snooze, Settle and menu (which show themselves when they have the focus).
+  for (const next of [page.getByTestId("activity-new"), page.getByTestId("activity-close"), page.getByTestId("activity-search"), mine.getByRole("button").first(), mine.getByTestId("activity-snooze"), mine.getByTestId("activity-settle-now"), mine.getByTestId("activity-more")]) {
     await page.keyboard.press("Tab");
     await expect(next).toBeFocused();
   }
-  expect(await mine.locator(".olf-thread-more").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  expect(await mine.locator(".olf-activity-acts").evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
   await page.keyboard.press("Enter");
   await expect(mine.getByRole("menuitem").first()).toBeFocused();
   await page.keyboard.press("Escape");
@@ -494,11 +505,176 @@ test("reduced motion: nothing in the panel moves", async ({ page }) => {
   const world = await boot(page);
   await note(page, world.tide, "A slow look");
   await visit(page, world, grid(world.tide));
+  await unfold(page, "working");
   await expect(group(page, "working").getByTestId("activity-row")).toHaveCount(1);
   expect(await panel(page).evaluate((el) => el.getAnimations({ subtree: true }).filter((one) => one.playState === "running").length)).toBe(0);
 });
 
+test("Snooze and Settle take the place of the age, every browser sees the snooze, and Undo brings the row back (COREPRODUC-913)", async ({ page }) => {
+  const world = await boot(page);
+  const id = await note(page, world.tide, "Warm the lamp", { agent: false });
+  await visit(page, world, grid(world.tide));
+  const mine = page.locator(`[data-row="${id}"]`);
+  // With no hover the age shows; on hover Snooze, Settle and ⋯ take its place.
+  await expect(mine.locator("time")).toBeVisible();
+  expect(await mine.locator(".olf-activity-acts").evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
+  await mine.hover();
+  await expect(mine.locator("time")).toBeHidden();
+  await mine.getByTestId("activity-snooze").click();
+  await expect(page.getByRole("menu", { name: "Snooze" }).getByRole("menuitem")).toHaveText(["For one hour", "Until tomorrow", "Until a new answer"]);
+  await mine.getByTestId("activity-snooze-hour").click();
+  await expect(group(page, "you").locator(mine)).toHaveCount(0);
+  await expect(group(page, "snoozed").getByRole("button").first()).toBeFocused();
+  await expect(group(page, "snoozed").locator(".olf-activity-head .muted")).toHaveText("1");
+  await expect(page.getByTestId("activity-undo")).toHaveText(/Snoozed Warm the lamp for one hour\.\s*Undo/);
+  expect(saved(world.tide, id)).toMatch(/snoozed: \{at: '20[^']+', until: '20/);
+  expect(saved(world.tide, id)).not.toContain("settled_at: '20");
+  // Another browser reads the same file: the row is snoozed there too, with the end of the snooze.
+  const other = await page.context().newPage();
+  await visit(other, world, grid(world.tide));
+  await unfold(other, "snoozed");
+  await expect(other.locator(`[data-row="${id}"]`)).toContainText(/Until \d\d:\d\d/);
+  await other.close();
+  await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
+  await expect(group(page, "you").locator(mine)).toBeVisible();
+  await expect.poll(() => saved(world.tide, id)).not.toContain("snoozed:");
+
+  // Until a new answer: the agent's answer brings it back as Done, and no take changed.
+  await act(mine, "menu-snooze-answer");
+  await expect(group(page, "you").locator(mine)).toHaveCount(0);
+  await unfold(page, "snoozed");
+  await expect(mine).toContainText("Until a new answer");
+  await post(page, "/olf/threads/agent", { path: world.tide.dir, thread: id, agent: "cursor_agent" });
+  await expect(group(page, "you").locator(mine)).toContainText("Done", { timeout: 30_000 });
+  expect(saved(world.tide, id)).not.toContain("snoozed:");
+
+  // Undo of a wake gives the old end of the snooze, not "until a new answer".
+  await act(mine, "menu-snooze-hour");
+  await unfold(page, "snoozed");
+  await expect.poll(() => saved(world.tide, id)).toContain("snoozed:");
+  const until = /snoozed: \{at: [^,]+, until: ('20[^']+')/.exec(saved(world.tide, id))![1];
+  await act(mine, "wake-menu");
+  await expect.poll(() => saved(world.tide, id)).not.toContain("snoozed:");
+  await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => saved(world.tide, id)).toContain(`until: ${until}`);
+  await unfold(page, "snoozed");
+  await act(mine, "wake-menu");
+  await expect(group(page, "you").locator(mine)).toBeVisible();
+
+  // Settle from the row's own button, and Undo opens it again.
+  await mine.hover();
+  await mine.getByTestId("activity-settle-now").click();
+  await expect(group(page, "you").locator(mine)).toHaveCount(0);
+  await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
+  await expect(group(page, "you").locator(mine)).toBeVisible();
+  await expect.poll(() => saved(world.tide, id)).not.toMatch(/settled_at: ['"]?20/);
+  // Undo of Reopen settles it again.
+  await mine.hover();
+  await mine.getByTestId("activity-settle-now").click();
+  await unfold(page, "settled");
+  await mine.hover();
+  await mine.getByTestId("activity-settle-now").click();
+  await expect(group(page, "you").locator(mine)).toBeVisible();
+  await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => saved(world.tide, id)).toMatch(/settled_at: ['"]?20/);
+  expect(world.errors).toEqual([]);
+});
+
+test("a row shows the picture of its shot, and a note with no place a calm box", async ({ page }) => {
+  const world = await boot(page);
+  await note(page, world.tide, "Warm the lamp", { agent: false });
+  await note(page, world.tide, "Think about the season", { agent: false, place: false });
+  await visit(page, world, grid(world.tide));
+  const picture = row(page, "Warm the lamp").locator(".olf-activity-pic img");
+  await expect(picture).toHaveAttribute("src", /takes%2Fe02%2Fs03%2Fsh014%2F|takes\/e02\/s03\/sh014\//);
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  await expect(row(page, "Think about the season").locator(".olf-activity-pic")).toBeVisible();
+  await expect(row(page, "Think about the season").locator(".olf-activity-pic img")).toHaveCount(0);
+  expect(world.errors).toEqual([]);
+});
+
+test("New thread opens the composer of the open shot, else of the episode's first shot", async ({ page }) => {
+  const world = await boot(page);
+  await visit(page, world, grid(world.tide));
+  await page.getByTestId("activity-new").click();
+  await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/${LAMP}$`)); // the episode's first shot
+  await expect(page.getByTestId("composer-text")).toBeFocused();
+  // Over a shot: it stays on the shot and closes the panel.
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await expect(page.locator(".olf-direct")).toContainText("Shot 01");
+  await button(page).click();
+  await page.getByTestId("activity-new").click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/direct/${LAMP}$`));
+  await expect(page.getByTestId("composer-text")).toBeFocused();
+  // With no show open there is no shot: the button says why and does nothing.
+  await page.getByRole("button", { name: "Close show" }).click();
+  await expect(page.getByTestId("activity-new")).toHaveAttribute("aria-disabled", "true");
+  expect(world.errors).toEqual([]);
+});
+
 test.describe("on a phone", () => {
+  /** A finger on the row: CDP touches give the browser's own pointer events (pointerType "touch"). */
+  const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0 } = {}) => {
+    const box = (await of.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    if (hold) await page.waitForTimeout(hold);
+    for (let step = 1; step <= 8; step += 1) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (by * step) / 8, y: y + (dy * step) / 8 }] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  };
+
+  test("a swipe settles (right) or snoozes (left) past a third of the row, a short one does nothing, and a hold opens the menu", async ({ page }) => {
+    const world = await boot(page);
+    const id = await note(page, world.tide, "Warm the lamp", { agent: false });
+    await visit(page, world, grid(world.tide));
+    const mine = page.locator(`[data-row="${id}"]`);
+    await expect(group(page, "you").locator(mine)).toBeVisible();
+    await swipe(page, mine, 80); // less than a third of 390 px
+    await expect(group(page, "you").locator(mine)).toBeVisible();
+    expect(await mine.evaluate((el) => el.style.transform)).toBe("");
+    await swipe(page, mine, 20, { dy: 160 }); // up and down: a scroll
+    await expect(group(page, "you").locator(mine)).toBeVisible();
+
+    await swipe(page, mine, 220);
+    await expect(group(page, "you").locator(mine)).toHaveCount(0);
+    await expect.poll(() => saved(world.tide, id)).toMatch(/settled_at: ['"]?20/);
+    await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).tap();
+    await expect(group(page, "you").locator(mine)).toBeVisible();
+
+    await swipe(page, mine, -220);
+    await expect(group(page, "you").locator(mine)).toHaveCount(0);
+    await expect.poll(() => saved(world.tide, id)).toContain("snoozed:");
+    await expect(page.getByTestId("activity-undo")).toContainText("for one hour");
+    await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).tap();
+    await expect(group(page, "you").locator(mine)).toBeVisible();
+
+    // A hold opens the row's menu, and its release opens no thread.
+    await swipe(page, mine, 0, { hold: 700 });
+    await expect(mine.getByRole("menu")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${grid(world.tide)}$`));
+    await expect(panel(page)).toBeVisible();
+    expect(world.errors).toEqual([]);
+  });
+
+  test("at 320 px nothing scrolls to the side, in both themes", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const world = await boot(page);
+    await note(page, world.tide, "A long note about the lamp that is warm and the coat that is dark and the sea", { agent: false });
+    await visit(page, world, grid(world.tide));
+    await expect(page.getByTestId("activity-row")).toHaveCount(1);
+    for (const theme of ["", "graphite"]) {
+      await page.evaluate((one) => (one ? document.documentElement.setAttribute("data-theme", one) : document.documentElement.removeAttribute("data-theme")), theme);
+      expect(await panel(page).evaluate((el) => [...el.querySelectorAll("*")].filter((one) => one.getBoundingClientRect().right > innerWidth + 0.5).length)).toBe(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    }
+  });
+
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 
   // Found when the director view came on by default (2026-12-23, before release): a new user's first page of

@@ -224,3 +224,35 @@ def test_set_direction_on_a_shot_in_its_own_file(tmp_path: Path) -> None:
     assert (
         text.startswith("# A shot in its own file") and _errors(load(root)) == []
     )  # comments stay
+
+
+def test_a_shot_title_is_one_line_and_never_makes_a_take_stale(lamp) -> None:
+    """The Lamp Oil sample names its 12 shots; a new title keeps every take fresh.
+
+    SPEC.md, Hash input: a title is a name for people, so it is not in ``inputs_hash``.
+    """
+    from vinci_olf.api import summary
+    from vinci_olf.author import set_shot
+    from vinci_olf.resolve import stale
+
+    root, hashes = lamp
+    p = load(root, hashes=hashes)
+    assert not _errors(p)
+    shots = summary(p)["shots"]
+    names = [shots[s]["title"] for s in sorted(shots)]
+    assert names[:3] == ["The lighthouse", "Up the path", "At the gate"]
+    assert len([s for s in shots.values() if s["title"]]) == 12
+    takes = sorted(p.of_kind("take"))
+    fresh = {t for t in takes if not stale(p, t, {})}
+    assert fresh  # the sample has fresh takes to keep fresh
+    scene = root / "episodes/e01/scenes/s01.yaml"
+    before = scene.read_text()
+    assert set_shot(p, "e01/s01/sh070", title="  Mira   decides ") == {"title": "Mira decides"}
+    after = scene.read_text()
+    # One line changes.
+    assert before.replace("    title: Mira looks up\n", '    title: "Mira decides"\n') == after
+    q = load(root, hashes=hashes)
+    assert {t for t in takes if not stale(q, t, {})} == fresh and not _errors(q)
+    assert set_shot(q, "e01/s01/sh070", title="") == {"title": None}  # "" removes it
+    assert "Mira decides" not in scene.read_text()
+    assert summary(load(root, hashes=hashes))["shots"]["e01/s01/sh070"]["title"] is None

@@ -33,6 +33,7 @@ Local and hosted differ in one argument: `max_cost` here is **USD**; the hosted 
 | `vinci.olf_recast` | A bible entry and each shot that uses it; with `changes`, what a new look renders and costs in all episodes; with `propose`, the changes go in a review thread for the director to confirm. Never renders, and never changes the bible |
 | `vinci.olf_threads` | The review threads of a show: the director's notes and the agents' answers (`vinci_olf.threads`) |
 | `vinci.olf_reply` | An answer with text only in a review thread |
+| `vinci.olf_ask` | One to three short questions with two to four options each in a review thread; the director picks or types an answer in the Studio, which is their next note |
 | `vinci.olf_view` | What the director looks at in the open director view; with a place (`shot`, `take`, `episode`, `time`, `thread`), the view goes there, or offers it while the director works. Only in the daemon (`olf_tools.HOST`, `vinci_daemon.olf_view`) |
 | `vinci.olf_agents`, `vinci.olf_start`, `vinci.olf_send`, `vinci.olf_wait`, `vinci.olf_stop` | Start, message, wait for and stop agents in review threads. Not on `/mcp`: only an agent that answers in a review thread has them (`olf_tools.HOST`, `vinci_daemon.olf_team`) |
 

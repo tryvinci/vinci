@@ -1,0 +1,117 @@
+/* One grid at every level (shows-grids.tsx, docs/VINCI_SHOWS_DIRECTOR_PLAN.md): the card of a show, a
+   season, an episode and a shot. No fill, no border, no glass: the still, a name, a line of facts, and a
+   thin line with one step for each item below. On a wide window a shot grid has six cards in a row. */
+.olf-ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 28px 22px; }
+.olf-ggrid.olf-direct-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 26px 20px; }
+.shows-home .shows-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 28px 22px; }
+
+.olf-gcard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  cursor: pointer;
+}
+.olf-gcard:disabled { opacity: 0.6; cursor: default; }
+.olf-gcard:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
+.olf-gcard-still {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--media);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.olf-gcard-still img { display: block; width: 100%; height: 100%; object-fit: cover; transition: filter 0.15s; }
+.olf-gcard:hover:not(:disabled) .olf-gcard-still img { filter: brightness(1.1); }
+/* A calm placeholder: the media colour and a soft light, no stripes. */
+.olf-gcard-ph {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  padding: 6px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--mute);
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--teal) 7%, transparent), transparent 70%);
+}
+.olf-gcard-tags { position: absolute; top: 8px; left: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+/* A quiet mark over the still (a note count, Not in the cut): small light words on a dark backdrop, both themes. */
+.olf-gcard-tag { padding: 1px 7px; border-radius: var(--pill); font-size: 11px; line-height: 1.5; color: #eef0f2; background: rgb(10 12 14 / 0.62); }
+.olf-gcard-still .olf-direct-check { width: 20px; height: 20px; font-size: 11px; }
+.olf-gcard-words { display: grid; gap: 2px; min-width: 0; }
+.olf-gcard-name,
+.olf-gcard-facts { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-gcard-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
+.olf-gcard:hover:not(:disabled) .olf-gcard-name { color: var(--teal-text); }
+.olf-gcard-facts { font-size: 12px; color: var(--mute); }
+.olf-gcard-facts .olf-direct-state { font-size: inherit; }
+.olf-gcard-quiet { font-size: 11.5px; color: var(--mute); }
+
+/* The step line: 2 px, one step for each item, its colour the status colour of its state. */
+.olf-gsteps { display: flex; gap: 3px; height: 2px; margin-top: 8px; }
+.olf-gstep { flex: 1 1 0; min-width: 2px; border-radius: 1px; background: var(--line-2); }
+.olf-gstep.is-decide { background: var(--stale); }
+.olf-gstep.is-work { background: var(--teal); }
+.olf-gstep.is-change { background: var(--note); }
+.olf-gstep.is-approved { background: color-mix(in srgb, var(--mute) 75%, transparent); }
+/* A shot card marks its own place in the line of its episode; the other steps stay dim. */
+.olf-gstep.is-dim { background: var(--line-2); }
+.olf-gstep.is-mark:is(.is-approved, .is-quiet) { background: var(--ink); }
+
+/* The breadcrumb in the top bar: each part goes up a level; the last one has a small menu. */
+.top-crumb.olf-crumbs { overflow: visible; gap: 4px; }
+/* Only the show name shrinks (with an ellipsis): the season, the episode and the menu stay readable on a phone. */
+.olf-crumbs > * { flex-shrink: 0; }
+.olf-crumbs > :first-child { flex-shrink: 1; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
+.olf-crumbs > .top-context { padding: 2px 6px; }
+.olf-crumbs > .top-context:first-child { font-weight: 600; color: var(--ink); }
+.olf-crumb { min-height: 28px; padding: 2px 6px; border: 0; border-radius: var(--pill); font: inherit; color: var(--dim); background: none; cursor: pointer; }
+.olf-crumb:first-child { font-weight: 600; color: var(--ink); }
+.olf-crumb:hover { color: var(--teal-text); background: var(--hover); }
+.olf-crumbs .olf-crumb-more { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--pill); color: var(--mute); background: none; cursor: pointer; }
+.olf-crumbs .olf-crumb-more:hover { color: var(--ink); background: var(--hover); }
+.olf-crumbs .float-menu { z-index: 40; min-width: 200px; }
+
+/* Touch: every target is 44 px. */
+@media (pointer: coarse) {
+  .olf-crumb, .olf-crumbs .olf-crumb-more { min-height: 44px; min-width: 44px; }
+}
+
+/* Phone: two columns; a card is a row with the still at the left and the words at the right. */
+@media (max-width: 600px) {
+  /* The breadcrumb takes its own row: next to Export and Close show, E01 went under the Activity button. */
+  .top-shows:has(.top-tabs) .top-crumb.olf-crumbs { flex: 1 0 100%; }
+  .olf-ggrid,
+  .olf-ggrid.olf-direct-grid,
+  .shows-home .shows-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .olf-gcard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 8px; min-height: 44px; }
+  .olf-gcard-still { border-radius: 6px; }
+  .olf-gcard-name,
+  .olf-gcard-facts { white-space: normal; overflow-wrap: anywhere; }
+  .olf-gcard-name { font-size: 13px; line-height: 1.25; }
+  .olf-gcard-facts { font-size: 11.5px; line-height: 1.35; }
+  .olf-gcard-facts .olf-direct-state { white-space: normal; }
+  .olf-gcard-tags { top: 3px; left: 3px; gap: 3px; }
+  .olf-gcard-tag { padding: 0 5px; font-size: 10px; }
+  .olf-gcard-still .olf-direct-check { width: 16px; height: 16px; font-size: 9px; }
+  .olf-gcard-ph { font-size: 10px; }
+  .olf-gsteps { margin-top: 6px; }
+}
+/* A very narrow phone (320 px): one column, so nothing scrolls sideways. */
+@media (max-width: 359px) {
+  .olf-ggrid,
+  .olf-ggrid.olf-direct-grid,
+  .shows-home .shows-grid { grid-template-columns: minmax(0, 1fr); }
+}

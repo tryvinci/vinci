@@ -113,6 +113,9 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
     own = next((m for m in reversed(messages) if "thread" not in m["by"]), None)
     agent = next((m for m in reversed(messages) if m["by"]["role"] == "agent"), None)
     notes = [m["created"] for m in messages if m["by"]["role"] == "director"]
+    # An open question: an agent asked after the director's last message (``threads.ask``).
+    asked = [n for n, m in enumerate(messages) if m.get("questions") and not m.get("replaced_by")]
+    said = [n for n, m in enumerate(messages) if m["by"]["role"] == "director"]
     cite = next((cite for m in messages for cite in m["cites"]), None)
     cut = cite.get("cut") if cite else None
     words = " ".join("".join(p for p in last["parts"] if isinstance(p, str)).split())
@@ -125,6 +128,14 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
         "settled": bool(data["settled_at"]),
         "above": data.get("started_by", {}).get("thread", ""),
         "noted": notes[-1] if notes else "",
+        # When it asked, or "".
+        "asks": (
+            messages[asked[-1]]["created"] if asked and asked[-1] > max(said, default=-1) else ""
+        ),
+        "snoozed": data.get("snoozed"),
+        # The first citation, for the row's picture: its take and kind.
+        "take": cite["take"] if cite else "",
+        "kind": cite["kind"] if cite else "",
         # The agent's last answer is the last word (not one that it gave while others worked).
         "answered": bool(own and own["by"]["role"] == "agent" and not own.get("interim")),
         "count": len([m for m in messages if not m.get("replaced_by")]),

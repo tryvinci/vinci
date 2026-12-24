@@ -1460,11 +1460,11 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 7; min-width: 188px;
   padding: 6px; display: grid; gap: 1px; color: var(--ink); /* FLOAT glass (brand.css) */
 }
-.float-menu button {
+.float-menu button, .float-menu a[role="menuitem"] {
   display: flex; justify-content: space-between; gap: 12px; text-align: left;
-  border: 0; background: transparent; color: var(--ink); border-radius: 0.55rem; padding: 6px 8px; font-size: 13px;
+  border: 0; background: transparent; color: var(--ink); border-radius: 0.55rem; padding: 6px 8px; font-size: 13px; text-decoration: none;
 }
-.float-menu button.on, .float-menu button:hover:not(:disabled) { background: var(--hover); }
+.float-menu button.on, .float-menu button:hover:not(:disabled), .float-menu a[role="menuitem"]:hover { background: var(--hover); }
 .float-menu button.on { color: var(--teal); }
 .float-menu button:disabled { color: var(--mute); }
 .float-menu kbd { color: var(--mute); font-size: 11px; }

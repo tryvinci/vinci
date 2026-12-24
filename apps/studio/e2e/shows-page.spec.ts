@@ -96,6 +96,12 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(grid).toContainText("Tidewatch");
     expect(await grid.locator(".show-card").count()).toBeGreaterThanOrEqual(31);
     await expect(grid.getByTestId("shows-delete")).toHaveCount(0); // a folder on this computer has no Delete (COREPRODUC-816)
+    // A show card is the card of every level: a still (a calm placeholder: Tidewatch has no approved
+    // keyframe), the name, one line of facts, and one step for each episode.
+    const tide = grid.locator(".show-card", { hasText: "Tidewatch" });
+    await expect(tide.locator(".olf-gcard-ph")).toHaveText("No still yet");
+    await expect(tide.locator(".olf-gcard-facts")).toHaveText(/^3 shots · /);
+    await expect(tide.getByTestId("grid-steps").locator("i")).toHaveCount(1);
     await expect(page.getByTestId("shows-open-sample")).toBeEnabled();
     await page.screenshot({ path: path.join(shots, "shows_open.png") });
     await page.getByTestId("shows-search").fill("grid show 7");

@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-storage"
-version = "0.2.1"
+version = "0.3.0"
 description = "Vinci local CAS and SQLite job/receipt store."
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.2.1", "vinci-core==0.2.1"]
+dependencies = ["vinci-protocol==0.3.0", "vinci-core==0.3.0"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_storage*"]

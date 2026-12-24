@@ -2,8 +2,8 @@
 
 The tools are listed only when ``vinci_olf`` imports, as the daemon mounts ``/olf`` only then.
 A show is a folder on this computer (``path``); the tools write only inside it (the review
-threads of ``vinci.olf_annotate``, ``olf_grade``, ``olf_retake``, ``olf_recast`` and
-``olf_reply`` are ``threads/*.yaml``). The
+threads of ``vinci.olf_annotate``, ``olf_grade``, ``olf_retake``, ``olf_recast``, ``olf_reply``
+and ``olf_ask`` are ``threads/*.yaml``). The
 ``TEAM`` tools start and stop agents, so the daemon runs them (``HOST``), and only for an agent that
 answers in a review thread: ``/mcp`` does not list them. ``vinci.olf_view`` needs the daemon too: it
 keeps what the director's page shows, in memory. The others write no daemon state, so the
@@ -112,6 +112,15 @@ DESCRIPTIONS = {
         "Answer in a review thread of an OLF show with text only (no mark): what you did, or a "
         "question. To point at a place in a frame, use vinci.olf_annotate with thread. A settled "
         "thread opens again. Free; a reply never approves, rejects or renders a take."
+    ),
+    "vinci.olf_ask": (
+        "Ask the director one to three short questions in a review thread of an OLF show, each "
+        "with two to four options (a label and one line of detail, for example a price as text). "
+        "The director picks an option or types an answer in the Studio, and that answer comes to "
+        "you as their next note. Ask only when you cannot go on without a choice that is the "
+        "director's (two ways to do the note, or a price). For a plain question, use "
+        "vinci.olf_reply. A newer question takes the place of one that waits. Free; a question "
+        "never approves a take, confirms a price or starts a render."
     ),
     "vinci.olf_view": (
         "Show the director a place in their open director view, or read what they look at now. "
@@ -326,6 +335,41 @@ SCHEMAS["vinci.olf_reply"] = {
     "text": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Your answer"},
     "agent": SCHEMAS["vinci.olf_annotate"]["agent"],
 }
+SCHEMAS["vinci.olf_ask"] = {
+    "path": _PATH,
+    "thread": SCHEMAS["vinci.olf_reply"]["thread"],
+    "questions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 3,
+        "items": {
+            "type": "object",
+            "properties": {
+                "question": {"type": "string", "minLength": 1, "maxLength": 300},
+                "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string", "minLength": 1, "maxLength": 60},
+                            "detail": {
+                                "type": "string",
+                                "maxLength": 120,
+                                "description": "One line, for example: +6 credits, 51 in all",
+                            },
+                        },
+                        "required": ["label"],
+                    },
+                },
+            },
+            "required": ["question", "options"],
+        },
+        "description": "The questions; the director can also type an answer to each",
+    },
+    "agent": SCHEMAS["vinci.olf_annotate"]["agent"],
+}
 SCHEMAS["vinci.olf_view"] = {
     "path": _PATH,
     "shot": _SHOT,
@@ -383,6 +427,7 @@ REQUIRED = {
     "vinci.olf_recast": ["path"],  # and an entry: the engine lists them
     "vinci.olf_threads": ["path"],
     "vinci.olf_reply": ["path", "thread", "text"],
+    "vinci.olf_ask": ["path", "thread", "questions"],
     "vinci.olf_view": ["path"],  # and no target to read what is on the screen
     "vinci.olf_agents": [],
     "vinci.olf_start": ["path", "to", "text"],
@@ -474,6 +519,12 @@ def call(engine: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
 
         given = {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
         return try_entry(p, engine=engine, reopen=reopen, **given)
+    if name == "vinci.olf_ask":
+        from vinci_olf.threads import ask
+
+        by = {"role": "agent", "name": str(args.get("agent") or "") or "Agent"}
+        thread, questions = str(args.get("thread") or ""), args.get("questions")
+        return ask(p, by=by, thread=thread, questions=questions, reopen=reopen)
     if name in ("vinci.olf_threads", "vinci.olf_reply"):
         from vinci_olf import threads
 

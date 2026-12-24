@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { lampOil as sample, shots } from "./lamp-oil";
+import { openViewer, pageMenu } from "./cite";
 
 /**
  * An agent shows the director a place in the open director view, and reads what is on the screen
@@ -45,7 +46,10 @@ const said = (page: Page) => page.getByTestId("view-said");
 const at = (page: Page) => page.getByTestId("direct-page");
 const playhead = async (page: Page) => Number(await page.getByTestId("cut-time").getAttribute("data-time"));
 /** The viewer has a picture. */
-const framed = (page: Page) => expect.poll(() => page.locator(".olf-player-pic video").evaluateAll((all) => all.some((el) => (el as HTMLVideoElement).readyState >= 2 && !(el as HTMLVideoElement).seeking))).toBe(true);
+const framed = async (page: Page) => {
+  await openViewer(page);
+  await expect.poll(() => page.locator(".olf-player-pic video").evaluateAll((all) => all.some((el) => (el as HTMLVideoElement).readyState >= 2 && !(el as HTMLVideoElement).seeking))).toBe(true);
+};
 /** The page is still: the last key or press is more than two seconds ago. */
 const quiet = (page: Page) => page.waitForTimeout(2100);
 /** Open a place, and wait until the daemon knows it. */
@@ -328,7 +332,7 @@ test("two tabs, a hidden tab, no tab, and a daemon that went away (COREPRODUC-86
   await page.unroute("**/vinci-api/olf/view");
 
   // The editor is no director view: nothing moves, and the agent gets the address of the place.
-  await page.getByTestId("direct-editor").click();
+  await pageMenu(page, "direct-editor");
   await expect(at(page)).toHaveCount(0);
   const closed = await view(page, dir, { shot: S7 });
   expect(closed.state).toBe("closed");

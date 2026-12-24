@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { API, lampOil, shots } from "./lamp-oil";
+import { citeFrom, closeViewer, openViewer } from "./cite";
 
 /**
  * Small faults of the Studio, each seen before and fixed (COREPRODUC-877, 878, 882, 885, 900, 903):
@@ -24,6 +25,7 @@ async function drag(page: Page, [x, y]: number[], [dx, dy]: number[], touch = fa
  */
 async function changeBox(page: Page, slug: string, dir: string, touch: boolean) {
   await page.goto(`/#shows/${slug}/direct/e01/s01/sh010`);
+  await openViewer(page);
   await expect.poll(() => page.locator(".olf-player-pic video").evaluateAll((all) => all.some((el) => (el as HTMLVideoElement).readyState >= 2))).toBe(true);
   const view = (await page.getByTestId("player-picture").boundingBox())!;
   const [mid, unit] = [[view.x + view.width / 2, view.y + view.height / 2], view.height / 10];
@@ -70,7 +72,7 @@ test.describe("Small faults of the Studio", () => {
     await expect(page.getByTestId("shot-preview")).toHaveText("No file for kf2");
     await expect(page.getByTestId("strip-take")).not.toHaveCount(0);
     await page.screenshot({ path: path.join(shots, "small_shot_missing.png") });
-    expect(asked.filter((url) => url.includes("sh010/kf2.jpg"))).toEqual([]);
+    expect(asked.filter((url) => url.includes("s02/sh010/kf2.jpg"))).toEqual([]); // the show cards ask for other shows' s01/sh010/kf2.jpg
     expect(errors).toEqual([]);
   });
 
@@ -148,7 +150,7 @@ test.describe("Small faults of the Studio", () => {
     expect(point.kind).toBe("point");
     near([mark.x, mark.y, mark.w, mark.h].map((value, i) => value * (i % 2 ? picture.height : picture.width)), [last.x - picture.x, last.y - picture.y, last.width, last.height]);
     // The range: its handles start below the ruler, so no time is covered.
-    await page.getByTestId("cite-range-open").click();
+    await citeFrom(page, "cite-range-open");
     const [ruler, handle] = [(await page.getByTestId("cut-ruler").boundingBox())!, (await page.getByTestId("range-start").boundingBox())!];
     expect(handle.y).toBeGreaterThanOrEqual(ruler.y + ruler.height - 4);
     await page.getByTestId("cut-timeline").screenshot({ path: path.join(shots, "small_range.png") });
@@ -164,6 +166,7 @@ test.describe("Small faults of the Studio", () => {
       const { dir, slug, errors } = await lampOil(page);
       const { place, near, picture } = await changeBox(page, slug, dir, true);
       const last = await place();
+      await closeViewer(page);
       await page.getByTestId("composer-send").tap();
       await expect(page.getByTestId("thread")).toHaveCount(1);
       const [mark] = await sent(page, dir);
@@ -180,6 +183,7 @@ test.describe("Small faults of the Studio", () => {
         await page.goto(`/#shows/${slug}/direct/e01/${wide ? "s02" : "s01"}/sh010`);
         await page.reload();
         const [approve, play, alert] = ["direct-approve", "cut-play", "direct-alert"].map((id) => page.getByTestId(id));
+        await openViewer(page);
         await expect(approve).toBeVisible();
         await expect(page.locator(".olf-player-pic .olf-cut-layer")).toBeVisible();
         const [approveBox, playBox] = [await approve.boundingBox(), await play.boundingBox()];

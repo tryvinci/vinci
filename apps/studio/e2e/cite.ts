@@ -1,0 +1,53 @@
+import { type Page, expect } from "@playwright/test";
+
+/** A narrow page has the viewer in a drawer: open it (a wide page has no bar). */
+export async function openViewer(page: Page) {
+  const picture = page.getByTestId("player-picture");
+  const bar = page.locator('.olf-stage-bar[aria-expanded="false"]');
+  await expect(picture.or(bar).first()).toBeVisible();
+  if (await bar.count()) await bar.click();
+  await expect(picture).toBeVisible();
+  await page.locator(".olf-stage").evaluate(async (el) => void (await Promise.allSettled(el.getAnimations().map((one) => one.finished)))); // the drawer slides in
+}
+
+/** Open the picture's menu: a right-click, or a hold with touch. */
+export async function pictureMenu(page: Page, touch = false) {
+  await openViewer(page);
+  const picture = page.getByTestId("player-picture");
+  if (touch) {
+    await picture.scrollIntoViewIfNeeded();
+    const box = (await picture.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+    await expect(page.getByTestId("picture-menu")).toBeVisible();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else await picture.click({ button: "right" });
+  await expect(page.getByTestId("picture-menu")).toBeVisible();
+}
+
+/** Cite from the picture's menu: the frame on screen, or open a range (`cite-range-open`). */
+export async function citeFrom(page: Page, item = "cite-frame", touch = false) {
+  await pictureMenu(page, touch);
+  await page.getByTestId(item)[touch ? "tap" : "click"]();
+  await expect(page.getByTestId("picture-menu")).toHaveCount(0);
+}
+
+/** Close the drawer of a narrow page: the conversation is under it. */
+export async function closeViewer(page: Page) {
+  const close = page.getByTestId("takes-close");
+  if ((await page.locator(".olf-review[data-narrow]").count()) && (await close.count())) await close.click();
+}
+
+/** Open the page's own ⋯ menu and press one of its items. */
+export async function pageMenu(page: Page, item: string) {
+  await page.getByTestId("viewer-more").click();
+  await page.getByTestId(item).click();
+}
+
+/** Open each thread of the page: with more than one, they are rows at the start. */
+export async function unfoldThreads(page: Page) {
+  await expect(page.getByTestId("thread").first()).toBeVisible();
+  const folded = page.locator('[data-testid="thread-row"][aria-expanded="false"]');
+  for (let n = await folded.count(); n > 0; n -= 1) await folded.first().click();
+}

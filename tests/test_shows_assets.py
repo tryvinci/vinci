@@ -97,3 +97,34 @@ eq([activityPlace(row({ shots: 1 })), activityPlace(row({ shots: 3 })), activity
 """,
     )
     assert proc.returncode == 0, proc.stderr
+
+
+def test_activity_groups_snoozes_and_questions() -> None:
+    """COREPRODUC-913: the groups, the words of a snooze, and the question that waits for the director."""
+    proc = run_ts(
+        "apps/studio/lib/shows-activity.ts",
+        ["activityGroup", "activityWords", "snoozeUntil", "snoozeText", "openQuestion", "answerText"],
+        HELPERS
+        + """
+const snoozed = { at: "2026-12-24T10:00:00Z", until: null };
+eq(["needs_you", "done", "working", "settled"].map((state) => activityGroup({ state })), ["you", "you", "working", "settled"], "groups");
+eq([activityGroup({ state: "done", snoozed }), activityGroup({ state: "settled", snoozed })], ["snoozed", "settled"], "a snooze; settled wins");
+eq([activityWords({ state: "needs_you", why: "question" }), activityWords({ state: "done", why: "" }), activityWords({ state: "settled", why: "" })], ["Question", "Done", ""], "words");
+const now = new Date(2026, 11, 24, 15, 30);
+eq(new Date(snoozeUntil("hour", now)).getTime() - now.getTime(), 3600e3, "one hour");
+eq(new Date(snoozeUntil("tomorrow", now)).getHours(), 9, "tomorrow at nine");
+eq([snoozeUntil("answer", now), snoozeText(null, now), snoozeText(snoozeUntil("tomorrow", now), now)], [null, "Until a new answer", "Until tomorrow"], "until an answer");
+eq(activityWords({ state: "done", why: "", snoozed }, now), "Until a new answer", "a snoozed row says until when");
+const q = [{ question: "Longer?", options: [{ label: "Yes", detail: "" }, { label: "No", detail: "" }] }];
+const msg = (id, role, created, more = {}) => ({ id, by: { role, name: role }, created, ...more });
+const thread = (id, messages, settled_at = null) => ({ id, messages, settled_at });
+const asked = thread("a", [msg("m1", "director", "1"), msg("m2", "agent", "2", { questions: q })]);
+eq(openQuestion([asked])?.row.id, "m2", "an open question");
+eq(openQuestion([thread("a", [...asked.messages, msg("m3", "director", "3")])]), null, "the director answered");
+eq(openQuestion([thread("a", asked.messages, "4")]), null, "settled");
+const newer = thread("b", [msg("m4", "agent", "5", { questions: q })]);
+eq(openQuestion([asked, newer])?.row.id, "m4", "the newer question");
+eq([answerText(q, [""]), answerText(q, [" Yes "])], [null, "Longer?\\nYes"], "the answer waits for every question");
+""",
+    )
+    assert proc.returncode == 0, proc.stderr

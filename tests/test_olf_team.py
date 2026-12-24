@@ -236,7 +236,7 @@ def test_every_agent_has_the_same_closed_tools(show: Show, ask: Ask) -> None:  #
     assert asks == ["yes", "no", "no", "no"]
     # One of the tools, and none that renders, spends, approves, settles or reads a file.
     assert {n.removeprefix("vinci.olf_") for n in names} == {
-        *("validate", "resolve", "status", "frame", "threads", "annotate", "grade", "reply"),
+        *("validate", "resolve", "status", "frame", "threads", "annotate", "grade", "reply", "ask"),
         *("retake", "recast", "view", "agents", "start", "send", "wait", "stop"),
     }
     assert olf_agents.SERVER == "vinci_thread"

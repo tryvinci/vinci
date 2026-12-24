@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, lampOil, shots } from "./lamp-oil";
+import { citeFrom, openViewer } from "./cite";
 
 /**
  * The sounds of a cut in the viewer of the director view (COREPRODUC-867, 868): each spoken line at its
@@ -20,6 +21,7 @@ const scrolled = (page: Page) => page.getByTestId("cut-timeline").evaluate((el) 
 /** Open a page of the director view and wait until its sounds have their loudness (the engine answered). */
 async function open(page: Page, slug: string, at: string) {
   await page.goto(`/#shows/${slug}/direct/${at}`);
+  await openViewer(page);
   await expect(page.locator(".olf-sound svg").first()).toBeVisible();
 }
 /** Press a sound at a part of its width (0 to 1). */
@@ -74,7 +76,7 @@ test("the full cut shows each line at its time; a press cites it, and a sent not
   // One numbering for sounds and frames, and the note is sent as the director sees it.
   await press(page, /^Clip sound/, 0.5);
   await page.keyboard.press("Escape");
-  await page.getByTestId("cite-frame").click();
+  await citeFrom(page);
   await expect(chips(page)).toHaveCount(3);
   await expect(chips(page).nth(1)).toHaveText(/^2Clip sound · 0:33\.0/);
   await expect(chips(page).nth(2)).toContainText("Shot 11");
@@ -202,8 +204,8 @@ test("a line with no voice, music and an effect, and a shot with no sound", asyn
   await expect(page.getByTestId("sound")).toHaveAttribute("aria-label", /^Mira, It's lit\., no voice yet/);
   await expect(page.getByTestId("cite").first()).toHaveText(/^1Music/);
   await page.goto(`/#shows/${slug}/direct/e01/s01/sh010`);
-  await expect(page.getByTestId("sound-lane")).toHaveText("No sounds here");
-  await expect(page.getByTestId("sound-line")).toHaveText("⋯");
+  await expect(page.getByTestId("sound-lane")).toHaveText("No sound in this shot");
+  await expect(page.getByTestId("sound-line")).toHaveText(/^Shot 01/);
   expect(errors).toEqual([]);
 });
 

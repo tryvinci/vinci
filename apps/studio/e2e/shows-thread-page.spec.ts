@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { appendFileSync, cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { copyLampOil, shots, showKey } from "./lamp-oil";
+import { citeFrom, openViewer } from "./cite";
 
 /**
  * A review thread on its own page (COREPRODUC-872) and the panel of the unapproved takes that it touched
@@ -85,8 +86,10 @@ const approve = async (page: Page, world: World, take: string) => {
 const rows = (page: Page) => page.getByTestId("takes-row");
 const toggle = (page: Page) => page.getByTestId("takes-toggle");
 /** The viewer has its picture. */
-const framed = (page: Page) =>
-  expect.poll(() => page.locator(".olf-player-pic .olf-cut-layer").first().evaluate((el) => (el instanceof HTMLVideoElement ? el.readyState >= 2 : (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
+const framed = async (page: Page) => {
+  await openViewer(page);
+  await expect.poll(() => page.locator(".olf-player-pic .olf-cut-layer").first().evaluate((el) => (el instanceof HTMLVideoElement ? el.readyState >= 2 : (el as HTMLImageElement).naturalWidth > 0))).toBe(true);
+};
 const wide = (page: Page) => page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector(".shows-main")?.scrollWidth || 0) - innerWidth);
 
 test("a thread on three shots in two episodes: Activity opens its page, one approval takes one video away, Back returns", async ({ page }) => {
@@ -168,7 +171,7 @@ test("the panel: play, step, cite the frame, a point and a box, and send them in
   expect(world.errors).toEqual([]);
 });
 
-test("every take approved, in another tab: the button stays and says it, and the conversation has the room", async ({ page }) => {
+test("every take approved, in another tab: the page says it, and the conversation has the room", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await team(page, world);
@@ -181,8 +184,7 @@ test("every take approved, in another tab: the button stays and says it, and the
   await approve(page, world, SEA);
   await expect(page.getByTestId("takes")).toHaveCount(0);
   await expect(page.getByTestId("takes-why")).toHaveText("Every shot that this thread touched is approved.");
-  await expect(toggle(page)).toHaveAttribute("aria-disabled", "true");
-  await expect(toggle(page)).toBeFocused();
+  await expect(page.getByTestId("composer-text")).toBeFocused(); // the picture that had the focus is gone
   await page.screenshot({ path: path.join(shots, "thread_page_empty.png") });
   // A new take of a shot that it touched waits again: the panel is back.
   await post(page, "/olf/render", { path: world.dir, shot: shotOf(SEA), kind: "video" });
@@ -210,7 +212,7 @@ test("a thread with no shot, a thread on one shot, a deleted thread, and the old
   await page.getByTestId("thread-open").click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${one}$`));
   await expect(rows(page)).toHaveCount(1);
-  await expect(page.getByTestId("direct-back")).toHaveText("‹ Shot 01");
+  await expect(page.getByTestId("direct-back")).toHaveAccessibleName("Back: Shot 01");
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}`));
   // The links of before: a thread on a shot, on the full cut, and one with no shot on the full cut.
@@ -247,7 +249,7 @@ test("a read-only sample: the takes play, and a reply needs a copy", async ({ pa
   await framed(page);
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByTestId("thread-copy")).toHaveText("Make a copy to reply");
-  for (const gone of ["composer", "thread-more", "cite-frame"]) await expect(page.getByTestId(gone)).toHaveCount(0);
+  for (const gone of ["composer", "thread-more"]) await expect(page.getByTestId(gone)).toHaveCount(0);
   await page.screenshot({ path: path.join(shots, "thread_page_read_only.png") });
   expect(world.errors).toEqual([]);
 });
@@ -273,7 +275,7 @@ test("a new take from this thread: rendered here, it is in the panel, and Compar
   const old = "e01/s01/sh020/v2";
   const id = await note(page, world, "Let her look back at the sea first", [old], true);
   await visit(page, world, `thread/${id}`);
-  await expect(toggle(page)).toHaveAccessibleName(/^No unapproved takes/); // v2 is approved
+  await expect(page.getByTestId("takes-why")).toBeVisible(); // v2 is approved
   await page.getByTestId("proposal-price").click();
   await expect(page.getByTestId("proposal-render")).toHaveText("Render for $0"); // the fake provider
   await page.waitForTimeout(450); // a press at once after the price does nothing
@@ -425,7 +427,7 @@ test.describe("on a phone", () => {
     const world = await boot(page);
     const id = await team(page, world);
     await visit(page, world, `thread/${id}`);
-    await expect(toggle(page)).toContainText("Unapproved takes");
+    await expect(toggle(page)).toContainText("3 unapproved takes");
     await expect(page.getByTestId("takes")).toHaveCount(0);
     await expect(page.locator("video")).toHaveCount(0); // nothing loads before the drawer opens
     expect((await toggle(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -433,11 +435,11 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: path.join(shots, "thread_phone.png") });
     await toggle(page).tap();
     await framed(page);
-    for (const name of ["takes-open-shot", "takes-close", "cite-frame", "direct-back", "takes-row"]) {
+    for (const name of ["takes-open-shot", "takes-close", "direct-back", "takes-row"]) {
       const box = (await page.getByTestId(name).first().boundingBox())!;
       expect(Math.min(box.height, name === "direct-back" ? 44 : box.width), name).toBeGreaterThanOrEqual(43.5);
     }
-    await page.getByTestId("cite-frame").tap();
+    await citeFrom(page, "cite-frame", true);
     await expect(page.getByTestId("takes-write")).toHaveText("Write your note · 1 citation");
     await expect(page.getByTestId("takes-write")).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: path.join(shots, "thread_phone_drawer.png") });

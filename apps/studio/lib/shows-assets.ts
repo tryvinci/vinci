@@ -7,10 +7,15 @@ import {
   type ReviewState,
   type ThreadTree,
   cutTake,
+  entryName,
+  episodeOf,
   episodeShots,
+  fileUrl,
+  findEntry,
   mediaMissing,
   reviewState,
   reviewTakes,
+  shownKeyframe,
   takeName,
 } from "./shows";
 
@@ -19,6 +24,33 @@ import {
 /** `Shot 03`: a shot's place in its episode, as the director counts them. */
 export function shotNumber(ids: readonly string[], id: string): string {
   return `Shot ${String(ids.indexOf(id) + 1).padStart(2, "0")}`;
+}
+
+/** The URL of the still that stands for a shot, or "" when it has none. */
+export function stillOf(show: OlfShow, id: string | undefined): string {
+  const still = id ? shownKeyframe(show, id) : undefined;
+  return still?.file && !mediaMissing(show, still) ? fileUrl(show.path, still.file) : "";
+}
+
+/** The place of a thread by the shots that it touched: `E01 · Shot 07`, `E01 · Shots 03, 07 and 12`, `4 shots in 2 episodes`, or "". */
+export function threadPlace(show: OlfShow, tree: ThreadTree, thread: OlfThread): string {
+  const touched = threadShots(tree, thread);
+  const homes = show.episodes.flatMap((episode) => {
+    const ids = episodeShots(episode).filter((id) => touched.has(id));
+    return ids.length ? [{ episode, ids }] : [];
+  });
+  if (homes.length > 1) return `${homes.reduce((n, home) => n + home.ids.length, 0)} shots in ${homes.length} episodes`;
+  if (!homes.length) return "";
+  const names = homes[0].ids.map((id) => shotNumber(episodeShots(homes[0].episode), id).slice(5));
+  const words = names.length === 1 ? `Shot ${names[0]}` : names.length > 4 ? `${names.length} shots` : `Shots ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `${homes[0].episode.id.toUpperCase()} · ${words}`;
+}
+
+/** Where a shot is in the story: `First Light · Cliff path`, the episode and the location of its scene. */
+export function shotSetting(show: OlfShow, id: string): string {
+  const episode = episodeOf(show, id);
+  const place = findEntry(show, episode?.scenes.find((scene) => scene.shots.includes(id))?.location);
+  return [episode?.title || episode?.id.toUpperCase(), entryName(place)].filter(Boolean).join(" · ");
 }
 
 /**

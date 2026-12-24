@@ -50,7 +50,7 @@ router = APIRouter()
 SHOW_TOOLS = frozenset(
     f"vinci.olf_{name}"
     for name in ("validate", "resolve", "status", "frame", "threads")
-    + ("annotate", "grade", "retake", "recast", "reply", "view")
+    + ("annotate", "grade", "retake", "recast", "reply", "ask", "view")
 ) | frozenset(TEAM)
 # The MCP server's name for the agent. Not "vinci": a person can have that one in their own agent
 # (Connect an agent), it can render, and the Codex adapter keeps it in place of ours.
@@ -59,7 +59,9 @@ FORCED = ("path", "thread", "agent")  # arguments that come from the token
 # With ``propose``, their text is the answer.
 PROPOSE = ("vinci.olf_grade", "vinci.olf_retake", "vinci.olf_recast")
 # Only in these is ``thread`` the agent's own.
-OWN = ("vinci.olf_annotate", "vinci.olf_reply", *PROPOSE)
+OWN = ("vinci.olf_annotate", "vinci.olf_reply", "vinci.olf_ask", *PROPOSE)
+# Their message is the answer: no last words are posted after them.
+ANSWERS = ("vinci.olf_reply", "vinci.olf_ask")
 QUIET = 600.0  # seconds without a word from the agent before a turn fails
 OPEN = 90.0  # the same, while the agent starts and opens its session
 # npm installs an adapter's dependencies as they were on the day of the check below, not newer ones.
@@ -101,6 +103,11 @@ INSTRUCTIONS = (
     "it. Change only the words that the note asks for, look at the shots and the price, and "
     "propose the change (propose, text) in the same way. When the director wants the change in "
     "one shot only, use vinci.olf_retake.\n"
+    "When only the director can choose (two ways to do the note, a longer shot, a price), ask "
+    "with vinci.olf_ask: one to three short questions, each with two to four options, and put a "
+    "price in the option's detail. The director's answer comes as the next note. Ask only what "
+    "you need to go on, and end your turn after you ask. For a plain question, write it in your "
+    "answer. A question never approves, confirms a price or renders.\n"
     "When the director asks to see a shot, a moment or a thread, go there with vinci.olf_view, and "
     "say in words what you show. Move the view only for what the director asked, once and never in "
     "a loop. When a note says this or here and cites no frame, vinci.olf_view with no target tells "
@@ -240,7 +247,7 @@ class Turn:
     error: str = ""
     again: bool = False  # the director wrote more while the agent worked
     stop: bool = False
-    answered: bool = False  # it used olf_reply, or proposed something: no last words are posted
+    answered: bool = False  # it used olf_reply or olf_ask, or proposed: no last words are posted
     early: bool = False  # while others worked for it, so its last words are posted too
     session: str = ""
     client: AcpClient | None = None
@@ -531,7 +538,7 @@ def _thread_rpc(engine: Any, turn: Turn, message: dict[str, Any]) -> dict[str, A
         failed = bool((reply.get("result") or {}).get("isError"))
         log.info("agent turn: %s used %s%s", turn.agent, name, " (it failed)" if failed else "")
         proposed = name in PROPOSE and arguments.get("propose") is True
-        if (name == "vinci.olf_reply" or proposed) and not failed:
+        if (name in ANSWERS or proposed) and not failed:
             turn.answered, turn.early = True, arguments.get("interim") is True
         return reply
     if method not in ("initialize", "ping", "tools/list"):
@@ -939,6 +946,7 @@ def _step(row: dict[str, Any]) -> str:
         ("olf_threads", "Reading the notes"),
         ("olf_view", "Using your view"),
         ("olf_reply", "Writing"),
+        ("olf_ask", "Asking you"),
         ("olf_start", "Starting another agent"),
         ("olf_send", "Writing in another thread"),
         ("olf_wait", "Waiting for another thread"),

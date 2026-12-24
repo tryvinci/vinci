@@ -23,10 +23,6 @@
 .olf-dir-details[open] > summary { margin-bottom: 4px; }
 
 /* Review threads and the composer beside the viewer (shows-threads.tsx, COREPRODUC-851). */
-.olf-threads { display: grid; gap: 10px; align-content: start; }
-.olf-threads h2 { margin: 0; }
-.olf-threads > ul,
-.olf-settled > ul { max-height: calc(var(--pic-h) - 80px); min-height: 0; }
 .olf-composer { display: grid; gap: 6px; }
 .olf-composer .olf-composer-text { min-height: 72px; resize: vertical; font: 13.5px/1.5 var(--font-ui, inherit); }
 .olf-composer-text[readonly] { cursor: progress; }
@@ -44,7 +40,7 @@
 .olf-chip-token > span { color: rgb(11 18 16 / 0.35); }
 @media (forced-colors: active) { .olf-composer-chips { display: none; } .olf-composer-field .olf-composer-text { color: CanvasText; } }
 /* A predicted note: grey as a placeholder, a long one makes the field grow, and its hint sits in the last row. */
-.olf-composer .olf-composer-text.is-next { field-sizing: content; min-height: calc(3lh + 20px); max-height: none; padding-bottom: 30px; }
+.olf-composer .olf-composer-text:is(.is-next, .has-next) { field-sizing: content; min-height: calc(3lh + 20px); max-height: none; padding-bottom: 30px; }
 .olf-next-use { justify-self: end; position: relative; z-index: 1; height: 20px; margin: -28px 8px 8px 0; padding: 0; border: 0; background: none; line-height: 18px; }
 .olf-next-use:hover kbd { color: var(--ink); }
 .olf-touch-only { display: none; }
@@ -55,7 +51,7 @@
 .olf-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } /* a hold: no scroll, no text menu */
 .olf-composer-foot .olf-mic { margin-right: auto; }
 .olf-mic[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); }
-.olf-voice { flex-basis: 100%; order: 1; min-width: 0; display: grid; gap: 4px; }
+.olf-voice { flex-basis: 100%; order: -1; min-width: 0; display: grid; gap: 4px; }
 .olf-voice :is(p, .muted) { margin: 0; font-size: inherit; }
 .olf-voice > p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .olf-voice b { color: var(--ink); font-weight: 500; }
@@ -126,17 +122,12 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-code pre:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; } /* inside: the block clips */
 .olf-settled > summary { width: fit-content; padding: 4px 0; color: var(--dim); font-size: 13px; cursor: pointer; }
 .olf-settled[open] > summary { margin-bottom: 8px; }
-@media (max-width: 760px) { .olf-notes.olf-threads > ul, .olf-notes .olf-settled > ul { max-height: none; overflow: visible; } } /* a menu never scrolls the list */
-/* A narrow viewer (a 600 px player beside the notes, or a phone) says "Cite", so Approve stays on the control row. */
-.olf-direct .olf-player { container: olf-player / inline-size; }
-/* It also hides the frame number (as a phone does), so Range fits beside Cite and Approve; `data-time` keeps the exact time. */
-@container olf-player (max-width: 760px) { .olf-wide-only, .olf-direct .olf-frame-no { display: none; } .olf-direct .olf-cut-transport { gap: 8px; } }
 @media (forced-colors: active) { button.olf-cite[aria-pressed="true"] { outline: 2px solid Highlight; } }
 /* Touch: a citation chip in the text keeps its line height; its target grows to 44 px around it. */
 @media (pointer: coarse) {
   .olf-key-hint { display: none; } /* a phone has no C key */
   .olf-touch-only { display: inline; }
-  .olf-composer .olf-composer-text.is-next { padding-right: 72px; padding-bottom: 9px; }
+  .olf-composer .olf-composer-text:is(.is-next, .has-next) { padding-right: 72px; padding-bottom: 9px; }
   .olf-direct .olf-notes .olf-next-use { height: 44px; min-width: 60px; margin: -48px 4px 4px 0; color: var(--teal); }
   .olf-direct .olf-notes button.olf-cite { min-width: 0; min-height: 0; }
   button.olf-cite::after { content: ""; position: absolute; inset: -11px -2px; }
@@ -190,16 +181,12 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 @container (max-width: 36px) { .olf-sound > span { display: none; } }
 /* The number of a citation at its second, as on the picture and in a chip. */
 .olf-sound-n { position: absolute; bottom: -3px; z-index: 1; min-width: 18px; padding: 0 4px; transform: translateX(-50%); border: 1px solid rgb(0 0 0 / 0.75); border-radius: 4px; background: #fff; color: #0b1210; font: 600 11px/16px var(--font-ui, inherit); font-style: normal; text-align: center; pointer-events: none; }
-/* The line at the playhead: one row that is always there, so the timeline never moves. */
-/* The full cut has no take strip: its sounds fit on the screen below the picture. */
-@media (min-height: 561px) {
-  .olf-direct[data-at="cut"] { --pic-h: max(100svh - 448px, 200px); }
-  .shows-main:has(> .shows-banner) .olf-direct[data-at="cut"] { --pic-h: max(100svh - 513px, 200px); }
-}
-.olf-sound-line { display: flex; align-items: center; gap: 8px; height: 32px; margin-bottom: 6px; font-size: 13.5px; }
-.olf-sound-line p { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The words beside play: the sound at the playhead, or the shot. */
+.olf-sound-line { display: flex; flex: 1 1 120px; align-items: center; gap: 4px; min-width: 0; height: 32px; font-size: 13.5px; }
+.olf-sound-line p { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-sound-line b { font-weight: 600; }
-.olf-sound-line [aria-disabled="true"]:not(:focus-visible) { opacity: 0; cursor: default; } /* no sound here: it keeps its place and the focus */
+.olf-sound-line [aria-disabled="true"] { opacity: 0; cursor: default; } /* no sound here: it keeps its focus */
+.olf-sound-line [aria-disabled="true"]:not(:focus) { display: none; }
 .olf-sound-menu { position: fixed; z-index: 60; }
 .olf-sound-menu [aria-disabled="true"] { color: var(--mute); cursor: default; }
 @media (pointer: coarse) {
@@ -281,10 +268,6 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 @media (forced-colors: active) { .olf-turn-dot { background: CanvasText; } .olf-turn-dot[data-state="waiting"] { border-color: CanvasText; background: none; } }
 /* Color and light of a clip (shows-grade.tsx, COREPRODUC-905): the panel above the notes or in the Cut
    editor's side, a sheet at the bottom of a narrow page, and the line with Undo under the controls. */
-.olf-marked-side { flex: 1 1 280px; min-width: 0; max-width: 460px; display: grid; gap: 16px; align-content: start; }
-.olf-marked-side:empty { display: none; }
-.olf-marked-side > .olf-notes { max-width: none; }
-@media (max-width: 760px) { .olf-marked-side { max-width: none; } }
 .olf-grade-defs { position: absolute; }
 .olf-looks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .olf-looks button { padding: 8px 4px; font-size: 12px; }
@@ -301,7 +284,7 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 .olf-hold[aria-pressed="true"] { --rim: var(--teal); --tint: var(--teal-soft); color: var(--teal); }
 .olf-grade-open { max-width: 100%; text-align: left; }
 .olf-menu-why { display: block; color: var(--dim); font-size: 12px; }
-.olf-thread-more .float-menu button { align-items: center; }
+.olf-thread-more .float-menu :is(button, a) { align-items: center; }
 .olf-thread-more .float-menu [aria-disabled="true"] { cursor: default; }
 .olf-grade-line { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .olf-grade-line[data-on] { margin: 0 0 12px; }

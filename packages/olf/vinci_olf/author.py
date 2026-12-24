@@ -355,11 +355,12 @@ def _node(data: dict[str, Any], shot_id: str) -> dict[str, Any]:
 
 
 def set_shot(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
-    """Change a shot's ``description``, ``duration`` or camera (each camera field of the schema).
+    """Change a shot's ``title``, ``description``, ``duration`` or camera (each camera field).
 
     Each field is one line in the spec's style, for example ``camera: { framing: close_up,
-    lens: 50mm }``; ``None`` or ``""`` removes a camera field except framing (required). Camera
-    fields that the edit does not name stay as they are.
+    lens: 50mm }``; ``None`` or ``""`` removes the title or a camera field except framing
+    (required). Camera fields that the edit does not name stay as they are. The title is a name
+    for people: no take hashes it, so a new title never makes a take stale (SPEC.md, Hash input).
 
     Returns:
         The fields as written.
@@ -370,7 +371,7 @@ def set_shot(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
     doc = p.docs.get(shot_id)
     if doc is None or p.kind(shot_id) != "shot":
         raise OlfError(f"{shot_id}: no such shot")
-    if unknown := sorted(set(fields) - {"description", "duration", *CAMERA_KEYS}):
+    if unknown := sorted(set(fields) - {"title", "description", "duration", *CAMERA_KEYS}):
         raise OlfError(f"a shot has no field {unknown[0]!r} to change here")
     lines, want = _lines(doc.path), dict[str, Any]()
     if "description" in fields:
@@ -378,6 +379,9 @@ def set_shot(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
         if not text:
             raise OlfError("a shot needs a description (SPEC.md: required)")
         want["description"] = text
+    if "title" in fields:
+        # One line; "" removes it.
+        want["title"] = " ".join(str(fields["title"] or "").split()) or None
     if "duration" in fields:
         want["duration"] = _length(fields["duration"])
     if any(k in fields for k in CAMERA_KEYS):
@@ -403,7 +407,7 @@ def set_shot(p: Project, shot_id: str, **fields: Any) -> dict[str, Any]:
         first, end, indent = shot_block(lines, shot_id)  # find it again: lines move
         text = (
             json.dumps(value, ensure_ascii=False)
-            if key == "description"
+            if key in ("title", "description") and value is not None
             else "{ " + ", ".join(f"{k}: {_flow(v)}" for k, v in value.items()) + " }"
             if key == "camera"
             else value

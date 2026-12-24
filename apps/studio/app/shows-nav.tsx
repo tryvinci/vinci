@@ -18,7 +18,10 @@ import {
   shownKeyframe,
   takesOf,
 } from "../lib/shows";
+import { usePhone } from "./shows-activity";
+import { Crumbs } from "./shows-grids";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
+import { More } from "./shows-threads";
 
 /** Where the Shows page is (`lib/shows.ts`, so the URL helpers there can use it). */
 export type Route = ShowRoute;
@@ -80,7 +83,7 @@ function sections(show: OlfShow, route: Route, episode: string) {
   const first = (show.bible.character.find((row) => used.has(row.id)) || show.bible.character[0])?.id || "style";
   return [
     // The director review view, first unless this browser turned it off (COREPRODUC-850).
-    ...(directOn() ? [{ id: "direct", label: "Direct", on: route.view === "direct", go: { view: "direct", episode, at: "" } }] : []),
+    ...(directOn() ? [{ id: "direct", label: "Direct", on: route.view === "direct" || route.view === "seasons" || route.view === "season", go: { view: "direct", episode, at: "" } }] : []),
     { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } },
     { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", go: { view: "storyboard", episode } },
     { id: "shots", label: "Shots", on: route.view === "shots", go: { view: "shots", episode } },
@@ -342,6 +345,7 @@ export function ShowTop({
   /** The Activity button (COREPRODUC-864), on every page, also with no show open. */
   activity?: ReactNode;
 }) {
+  const phone = usePhone();
   if (!show) {
     return (
       <>
@@ -423,18 +427,67 @@ export function ShowTop({
         : ep
           ? `${ep.id.toUpperCase()} · ${route.view === "cut" ? "Cut" : route.view === "direct" ? "Direct" : ep.title || "Episode"}`
           : "";
+  // The director pages (the grids, a shot, the cut): the breadcrumb `Show / S1 / E01` (shows-grids.tsx).
+  const director = route.view === "direct" || route.view === "seasons" || route.view === "season";
+  const health = (
+    <button
+      type="button"
+      className={`shows-health ${errors ? "bad" : "ok"}`}
+      onClick={() => onRoute({ view: "issues" })}
+      data-testid="shows-health"
+    >
+      {errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : "Valid OLF v0.1"}
+      {warnings ? ` · ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""}
+    </button>
+  );
+  /** Export, as a button of the top bar or a row of the phone's menu (`role`). */
+  const share = (role?: "menuitem") =>
+    onExport ? (
+      <OlfOnly path="/olf/package">
+        <button
+          type="button"
+          role={role}
+          className={role ? undefined : "ghost olf-small olf-share"}
+          disabled={exporting}
+          onClick={onExport}
+          title="Pack this show as one .volf file. The download link works for 24 hours; Import show opens it again."
+          data-testid="share"
+        >
+          {exporting ? "Exporting…" : "Export"}
+        </button>
+      </OlfOnly>
+    ) : (
+      <OlfOnly path="/olf/share">
+        <a
+          role={role}
+          className={role ? undefined : "ghost olf-small olf-share"}
+          href={`${OLF_API}/share?path=${encodeURIComponent(show.path)}`}
+          download
+          title="Download this show as one .volf file. Import show opens it again."
+          data-testid="share"
+        >
+          Export
+        </a>
+      </OlfOnly>
+    );
+  // On a phone the director pages have one row, as in the prototype: the sections, Export and Close show are in ⋯.
+  const small = phone && director;
   return (
     <>
-      <span className="top-crumb" title={show.path}>
-        <b title={show.title}>{show.title}</b>
-        {context ? (
-          <>
-            <span className="muted">/</span>
-            <span className="top-context">{context}</span>
-          </>
-        ) : null}
-      </span>
-      {route.view === "cut" || route.view === "direct" ? (
+      {director && (route.view !== "direct" || route.at !== "thread") ? (
+        <Crumbs show={show} route={route} onRoute={onRoute} />
+      ) : (
+        <span className="top-crumb" title={show.path}>
+          <b title={show.title}>{show.title}</b>
+          {context ? (
+            <>
+              <span className="muted">/</span>
+              <span className="top-context">{context}</span>
+            </>
+          ) : null}
+        </span>
+      )}
+      {route.view === "cut" || (director && !small) ? (
         // The design's Cut screen moves the sections into tabs, so the timeline gets the full width; the
         // director view has no sidebar either, so it shows them too.
         <nav className="top-tabs" aria-label="Show sections">
@@ -454,52 +507,44 @@ export function ShowTop({
       ) : null}
       <span className="top-actions">
         {activity}
-        <code className="top-file">{route.view === "cut" && ep?.file ? `${ep.file} · cut` : entry?.file || `spec: ${show.spec}`}</code>
-        <button
-          type="button"
-          className={`shows-health ${errors ? "bad" : "ok"}`}
-          onClick={() => onRoute({ view: "issues" })}
-          data-testid="shows-health"
-        >
-          {errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : "Valid OLF v0.1"}
-          {warnings ? ` · ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""}
-        </button>
-        <button type="button" className="olf-x" title="Reload from disk" aria-label="Reload" onClick={onReload}>
-          ↻
-        </button>
-        {guide}
-        {/* Design "Share", named Export (COREPRODUC-699): the show as one .volf package (SPEC.md, Package). */}
-        {copy ? (
-          copy
-        ) : onExport ? (
-          <OlfOnly path="/olf/package">
-            <button
-              type="button"
-              className="ghost olf-small olf-share"
-              disabled={exporting}
-              onClick={onExport}
-              title="Pack this show as one .volf file. The download link works for 24 hours; Import show opens it again."
-              data-testid="share"
-            >
-              {exporting ? "Exporting…" : "Export"}
-            </button>
-          </OlfOnly>
+        {small ? (
+          <>
+            {errors ? health : null}
+            {copy}
+            <More label="More" menu="Show menu" testId="show-more">
+              {(close) => (
+                <>
+                  {sections(show, route, episodeId).filter((row) => !row.on).map((row) => (
+                    <button key={row.id} type="button" role="menuitem" onClick={() => (close(), onRoute(row.go as Route))} data-testid={`shows-tab-${row.id}`}>
+                      {row.label}
+                    </button>
+                  ))}
+                  <button type="button" role="menuitem" onClick={() => (close(), onReload())}>
+                    Reload
+                  </button>
+                  {copy ? null : share("menuitem")}
+                  <button type="button" role="menuitem" onClick={() => (close(), onClose())}>
+                    Close show
+                  </button>
+                </>
+              )}
+            </More>
+          </>
         ) : (
-          <OlfOnly path="/olf/share">
-            <a
-              className="ghost olf-small olf-share"
-              href={`${OLF_API}/share?path=${encodeURIComponent(show.path)}`}
-              download
-              title="Download this show as one .volf file. Import show opens it again."
-              data-testid="share"
-            >
-              Export
-            </a>
-          </OlfOnly>
+          <>
+            <code className="top-file">{route.view === "cut" && ep?.file ? `${ep.file} · cut` : entry?.file || `spec: ${show.spec}`}</code>
+            {health}
+            <button type="button" className="olf-x" title="Reload from disk" aria-label="Reload" onClick={onReload}>
+              ↻
+            </button>
+            {guide}
+            {/* Design "Share", named Export (COREPRODUC-699): the show as one .volf package (SPEC.md, Package). */}
+            {copy || share()}
+            <button type="button" className="ghost olf-small" onClick={onClose}>
+              Close show
+            </button>
+          </>
         )}
-        <button type="button" className="ghost olf-small" onClick={onClose}>
-          Close show
-        </button>
       </span>
     </>
   );

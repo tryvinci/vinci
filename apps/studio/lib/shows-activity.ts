@@ -1,16 +1,31 @@
-import { type OlfMessage, type OlfShow, type OlfTurn, type ShowRoute, episodeGroups, seasonLabel, shotLabel } from "./shows";
+import { type OlfMessage, type OlfShow, type OlfThread, type OlfTurn, type ShowRoute, episodeGroups, seasonLabel, shotLabel } from "./shows";
 import { titleOf } from "./shows-markdown";
 
 /** The Activity panel's rows and words (COREPRODUC-864); the panel itself is `app/shows-activity.tsx`. */
 
-export type ActivityGroup = "needs_you" | "working" | "done" | "settled";
+/** The state of a thread as the daemon gives it. */
+export type ActivityState = "needs_you" | "working" | "done" | "settled";
 
-/** The groups in the order of the panel. A thread is "Settled", never "Approved" (that is a take). */
+/** The groups of the panel: what waits for the director ("Needs you" and "Done" rows) stays open at the top. */
+export type ActivityGroup = "you" | "working" | "snoozed" | "settled";
+
+/**
+ * The groups in the order of the panel. Working, Snoozed and Settled are folded at its bottom, as in the
+ * sidebar of T3 Code. A thread is "Settled", never "Approved" (that is a take).
+ */
 export const ACTIVITY_GROUPS: readonly { id: ActivityGroup; label: string }[] = [
-  { id: "needs_you", label: "Needs you" },
+  { id: "you", label: "For you" },
   { id: "working", label: "Working" },
-  { id: "done", label: "Done" },
+  { id: "snoozed", label: "Snoozed" },
   { id: "settled", label: "Settled" },
+];
+
+/** How long a snooze holds (COREPRODUC-913): one hour, until tomorrow morning, or until a new answer. */
+export type SnoozeChoice = "hour" | "tomorrow" | "answer";
+export const SNOOZE_CHOICES: readonly { id: SnoozeChoice; label: string }[] = [
+  { id: "hour", label: "For one hour" },
+  { id: "tomorrow", label: "Until tomorrow" },
+  { id: "answer", label: "Until a new answer" },
 ];
 
 /** A review thread as `GET /olf/activity` gives it, without its messages. */
@@ -36,18 +51,48 @@ export type ActivityRow = {
   cut: boolean;
   /** How many shots the thread and its helpers name; unset: an older daemon. */
   shots?: number;
-  state: ActivityGroup;
-  /** Why it needs the director, else "". */
-  why: "" | "failed" | "stopped" | "proposal" | "no_answer";
+  state: ActivityState;
+  /** Why it needs the director, else "". `question`: an agent asks (`vinci.olf_ask`). */
+  why: "" | "question" | "failed" | "stopped" | "proposal" | "no_answer";
   turn: OlfTurn | null;
   /** `[ended, total]` while an agent works with helpers. */
   agents: [number, number] | null;
+  /** While the director snoozed it: until a time, or (null) until a new message. Unset: an older daemon. */
+  snoozed?: { at: string; until: string | null } | null;
+  /** A picture of its first citation, as a path in its show ("" none). Unset: an older daemon. */
+  picture?: string;
 };
 
 /** What the panel lists: every show (`show` ""), one show (`episodes` empty), or some episodes of one. */
 export type ActivityScope = { show: string; episodes: string[]; label: string };
 
-const WHY = { "": "", failed: "Failed", stopped: "Stopped", proposal: "Proposal", no_answer: "No answer" };
+const WHY = { "": "", question: "Question", failed: "Failed", stopped: "Stopped", proposal: "Proposal", no_answer: "No answer" };
+
+/** The group of a row: Settle wins, then a snooze, then the daemon's state. */
+export function activityGroup(row: Pick<ActivityRow, "state" | "snoozed">): ActivityGroup {
+  if (row.state === "settled") return "settled";
+  if (row.snoozed) return "snoozed";
+  return row.state === "working" ? "working" : "you";
+}
+
+/** When a snooze ends, as `PATCH /olf/threads` takes it: an ISO time, or null until a new answer. Tomorrow is 9:00 in this browser's zone. */
+export function snoozeUntil(choice: SnoozeChoice, now = new Date()): string | null {
+  if (choice === "answer") return null;
+  if (choice === "hour") return new Date(now.getTime() + 3_600_000).toISOString();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9);
+  return next.toISOString();
+}
+
+/** The words of a snooze: `Until 14:05`, `Until tomorrow`, `Until Dec 30`, or `Until a new answer`. */
+export function snoozeText(until: string | null, now = new Date()): string {
+  if (!until) return "Until a new answer";
+  const at = new Date(until);
+  if (Number.isNaN(at.getTime())) return "Snoozed";
+  const day = (one: Date) => new Date(one.getFullYear(), one.getMonth(), one.getDate()).getTime();
+  const days = Math.round((day(at) - day(now)) / 86_400_000);
+  if (days <= 0) return `Until ${at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+  return days === 1 ? "Until tomorrow" : `Until ${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`;
+}
 
 /** A row's title as the notes beside the viewer show it (`titleOf`). */
 export function activityTitle(row: Pick<ActivityRow, "title" | "agent_title">): string {
@@ -55,10 +100,10 @@ export function activityTitle(row: Pick<ActivityRow, "title" | "agent_title">): 
   return titleOf({ title: row.title, messages: [head] });
 }
 
-/** The place of a row in its show: `E02 · s03/sh014`, `E02 · Full cut`, `4 shots`, or "". */
-export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots">): string {
+/** The place of a row in its show: `E02 · s03/sh014`, `E02 · Full cut`, `4 shots`, or "". `name`: a shot of the open show, as its cards count it (`Shot 07`). */
+export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots">, name: (shot: string) => string = shotLabel): string {
   if ((row.shots ?? 1) > 1) return `${row.shots} shots`;
-  return row.episode ? `${row.episode.toUpperCase()} · ${row.cut ? "Full cut" : shotLabel(row.shot)}` : "";
+  return row.episode ? `${row.episode.toUpperCase()} · ${row.cut ? "Full cut" : name(row.shot)}` : "";
 }
 
 /** Where a row opens: a thread that names one shot at that shot (or its place in the cut), each other one on its own page (COREPRODUC-872). */
@@ -67,9 +112,16 @@ export function activityRoute(row: Pick<ActivityRow, "id" | "episode" | "shot" |
   return { view: "direct", episode: own ? "" : row.episode, at: own ? "thread" : row.cut ? "cut" : row.shot, thread: row.id };
 }
 
-/** How a row stands inside its group: `1/3 agents`, `Failed`, or "" when the group says it all. */
-export function activityWords(row: Pick<ActivityRow, "agents" | "why">): string {
-  return row.agents ? `${row.agents[0]}/${row.agents[1]} agents` : WHY[row.why];
+/**
+ * How a row stands: a clear word for each state in the top group (`Question`, `Failed`, `No answer`, `Needs you`
+ * or `Done`), `1/3 agents` while helpers work, the end of a snooze, or "" when the group says it all.
+ */
+export function activityWords(row: Pick<ActivityRow, "agents" | "why" | "state" | "snoozed">, now = new Date()): string {
+  if (row.state === "settled") return "";
+  if (row.snoozed) return snoozeText(row.snoozed.until, now);
+  if (row.agents) return `${row.agents[0]}/${row.agents[1]} agents`;
+  if (row.state === "needs_you") return WHY[row.why] || "Needs you";
+  return row.state === "done" ? "Done" : "";
 }
 
 /** The rows of a scope whose title or last words have every word of the search. */
@@ -138,4 +190,30 @@ export function activityNews(before: readonly ActivityRow[], after: readonly Act
     return [`${activityTitle(row)} ${now}.`];
   });
   return lines.slice(0, 3).join(" ") + (lines.length > 3 ? ` ${lines.length - 3} more changed.` : "");
+}
+
+/** A question of an agent (`vinci.olf_ask`): 2 to 4 options, each a label and one line of detail (a price is text). */
+export type OlfQuestion = { question: string; options: { label: string; detail: string }[] };
+
+/**
+ * The question that waits in these threads: the newest message of an agent that asks, with no message of the
+ * director after it, in a thread that is not settled. A newer question takes the place of an older one.
+ */
+export function openQuestion(threads: readonly OlfThread[]): { thread: OlfThread; row: OlfMessage & { questions: OlfQuestion[] } } | null {
+  let found: { thread: OlfThread; row: OlfMessage & { questions: OlfQuestion[] } } | null = null;
+  for (const thread of threads) {
+    if (thread.settled_at) continue;
+    const live = thread.messages.filter((row) => !row.replaced_by);
+    const at = live.findLastIndex((row) => (row as { questions?: unknown }).questions);
+    if (at < 0 || live.slice(at + 1).some((row) => row.by.role === "director")) continue;
+    const row = live[at] as OlfMessage & { questions: OlfQuestion[] };
+    if (!found || row.created > found.row.created) found = { thread, row };
+  }
+  return found;
+}
+
+/** The director's answer as one message: each question, then the chosen label or the typed words; null until all have one. */
+export function answerText(questions: readonly OlfQuestion[], answers: readonly string[]): string | null {
+  const said = questions.map((_, n) => (answers[n] || "").trim());
+  return said.every(Boolean) ? questions.map((one, n) => `${one.question}\n${said[n]}`).join("\n\n") : null;
 }

@@ -206,6 +206,7 @@ def hash_view(
     """
     v = copy.deepcopy(view)
     v.pop("select", None)
+    v.pop("title", None)  # a name for people: no take uses it (SPEC.md, Hash input)
     v.pop("layout", None)  # pills are a plan: no take uses them (SPEC.md, Layout)
     _drop(v.get("camera") or {}, "template", "replaced")  # it changes words, not the shot
     if kind == "audio":

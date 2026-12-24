@@ -2,6 +2,7 @@ import { type Locator, type Page, type Request, expect, test } from "@playwright
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, clips, lampOil, shots } from "./lamp-oil";
+import { citeFrom } from "./cite";
 
 /**
  * The card of a new take that an agent proposes (COREPRODUC-911): what changes, the exact price, one render,
@@ -71,7 +72,7 @@ test("from the note to the film: propose, price, render, compare, use, undo (COR
   await goTo(page, slug);
   await page.getByTestId("agent-menu").click();
   await page.locator('[data-testid="agent-option"][data-agent="cursor_agent"]').click();
-  await page.getByTestId("cite-frame").click();
+  await citeFrom(page);
   await page.keyboard.type("Let her look back at the sea first");
   await page.getByTestId("composer-send").click();
   await expect(card(page)).toContainText("New take · Shot 02 · clip 2");

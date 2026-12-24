@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
+import { openViewer, pictureMenu } from "./cite";
 
 /**
  * What the final review of the director view found (COREPRODUC-927): Withdraw approval, one frame back
@@ -64,9 +65,9 @@ test("a menu by keyboard: End, Home, and Tab closes it", async ({ page }) => {
   await page.getByTestId("viewer-more").press("Enter");
   await expect(page.getByTestId("grade-open")).toBeVisible(); // the cut is read
   await page.keyboard.press("End");
-  await expect(page.getByTestId("direct-withdraw")).toBeFocused();
+  await expect(page.getByTestId("direct-editor")).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(page.getByTestId("grade-open")).toBeFocused();
+  await expect(page.getByTestId("direct-approve-menu")).toBeFocused();
   await page.keyboard.press("End");
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("direct-withdraw")).toHaveCount(0);
@@ -92,7 +93,8 @@ test("a take without its file has one message, and nothing to cite", async ({ pa
   await open(page, slug, S1);
   await expect(page.getByTestId("direct-decide")).toHaveText("This take has no file. Re-render it in the editor.");
   expect(await page.getByTestId("direct-decide").locator(".muted").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true); // all its words
-  await expect(page.getByTestId("cite-frame")).toBeDisabled();
+  await pictureMenu(page);
+  for (const item of ["cite-point", "cite-frame", "cite-range-open"]) await expect(page.getByTestId(item), item).toHaveAttribute("aria-disabled", "true");
   await page.screenshot({ path: shot("no-file") });
 });
 
@@ -148,12 +150,15 @@ for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["ph
       const { dir, slug } = await lampOil(page);
       draft(dir);
       await open(page, slug, S1);
+      await openViewer(page);
       await expect(page.getByTestId("direct-approve")).toBeVisible();
       await page.waitForTimeout(600);
       await page.screenshot({ path: shot(name) });
+      if (height < 561 && width < 760) await page.getByTestId("direct-approve").scrollIntoViewIfNeeded(); // low and narrow: the viewer scrolls
       expect(await inView(page, "direct-approve")).toBe(true);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      expect(await page.getByTestId("direct-takes").evaluate((el) => window.innerHeight - el.getBoundingClientRect().top)).toBeGreaterThan(-20); // the strip starts there
+      await page.getByTestId("direct-take").first().scrollIntoViewIfNeeded(); // in a low window the viewer scrolls to the takes
+      expect(await page.getByTestId("direct-take").first().evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);
       if (!touch || height < 561) return;
       // Touch, and not a low window: the buttons of the top bar are 44 px too.
       for (const button of await page.locator(".top button:visible, .top a:visible").all()) {
@@ -173,6 +178,7 @@ for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["ph
       draft(dir);
       await open(page, slug, S1);
       await page.route("**/vinci-api/olf/take", (route) => route.fulfill({ status: 500, json: { detail: "The disk is full, so the show file was not saved" } }));
+      await openViewer(page);
       const places = () => page.locator(".olf-cut-transport button:visible").evaluateAll((all) => all.filter((one) => one.dataset.testid !== "direct-alert-dismiss").map((one) => Math.round(one.getBoundingClientRect().top)));
       await expect(page.getByTestId("direct-approve")).toBeVisible();
       await page.waitForTimeout(500);

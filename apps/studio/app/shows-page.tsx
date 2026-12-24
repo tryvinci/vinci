@@ -17,6 +17,7 @@ import {
   type OlfShotDetail,
   type OlfShow,
   type OlfShowRow,
+  fileUrl,
   type OlfStaleCause,
   type OlfTake,
   type RenderKind,
@@ -54,6 +55,8 @@ import { type ActivityRow, activityRoute } from "../lib/shows-activity";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
 import { CutView } from "./shows-cut";
 import { DirectView } from "./shows-direct";
+import { GridCard, ShowGrids } from "./shows-grids";
+import { type Step, directTop, groupOf, reviewTone } from "../lib/shows-grids";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
 import { NewShow } from "./shows-setup";
@@ -86,6 +89,8 @@ function markClosed(closed: boolean): void {
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
+  const top = directTop(show);
+  if ((link?.view === "seasons" || link?.view === "season") && top && directOn()) return top; // a season the show does not have
   if (link?.view === "direct" && episode && directOn()) {
     return { view: "direct", episode: show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode, at: "" };
   }
@@ -100,6 +105,15 @@ function firstRoute(show: OlfShow, link: Route | null = null): Route {
  */
 function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | null {
   if (!route) return null;
+  // The grids above an episode (flag-gated, as `direct`): a season the show does not have is an unknown place.
+  if (route.view === "seasons" || route.view === "season") {
+    const first = episodeGroups(show)[0]?.episodes[0]?.id;
+    if (!first) return null;
+    if (!directOn()) return { view: "storyboard", episode: first };
+    return route.view === "seasons" || groupOf(show, { season: route.season }) ? route : null;
+  }
+  // `direct` alone opens the top level of the show: its seasons, a season's episodes, or the one episode's shots.
+  if (route.view === "direct" && !route.episode && !route.at && !route.thread && directOn()) return directTop(show);
   if (route.view === "direct") {
     const has = (id: string) => show.episodes.some((ep) => ep.id === id);
     const first = has(active) ? active : episodeGroups(show)[0]?.episodes[0]?.id;
@@ -504,6 +518,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     showRef.current = show;
   }, [show]);
   const routeRef = useRef(route); // the place on screen now: a copy of the sample that ends later opens there
+  // The place on screen before this one, read while the next one renders: a grid gives its card the focus.
+  const before = useRef<Route | null>(null);
+  const shown = useRef<Route | null>(null);
+  if (shown.current !== route) [before.current, shown.current] = [shown.current, route];
   // The page that a thread's own page goes back to (COREPRODUC-872): the last one of this show that is no thread page.
   const from = useRef<{ path?: string; route: Route }>({ route });
   useEffect(() => {
@@ -1101,7 +1119,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const activityOn = directOn() && Boolean(routes?.has("/olf/activity"));
   const column = useRef(true);
   const phone = usePhone();
-  if (!switchingShow) column.current = show ? route.view === "direct" && (!route.at || (route.at === "thread" && !phone)) : !creating;
+  const grid = route.view === "seasons" || route.view === "season";
+  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" && !phone))) : !creating;
   const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "new");
   /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
   const openThread = (row: ActivityRow) => {
@@ -1122,7 +1141,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               onRoute={navigate}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
-              onGuide={show && !show.read_only && route.view !== "direct" ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
+              onGuide={show && !show.read_only && route.view !== "direct" && !grid ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
               exporting={packing}
               onCopy={show?.read_only ? () => void copySample() : undefined}
@@ -1141,7 +1160,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       ) : (
         node
       )}
-      {available && route.view !== "direct" ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
+      {available && route.view !== "direct" && !grid ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1203,7 +1222,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const shotNext = shotId ? neighbors(shotEpisode, shotId).next : undefined;
   // A shot that left the show (its file was edited away) falls back to its storyboard.
   const view = route.view === "shot" && !show.shots[route.shot] ? "storyboard" : route.view;
-  const full = view === "shot" || view === "cut" || view === "direct"; // the design gives these pages the full width
+  const full = view === "shot" || view === "cut" || view === "direct" || grid; // the design gives these pages the full width
   return top(
     // The shot page and the Cut screen have no left panel and use the full width, as in the design.
     <div className={`shows-page${full ? " is-full" : ""}`} data-testid="shows-page">
@@ -1265,6 +1284,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               setNotice(text);
               void open(show.path, true); // reloads the show, then the cut
             }}
+          />
+        ) : null}
+        {route.view === "seasons" || route.view === "season" ? (
+          <ShowGrids
+            key={`${show.path}\n${routePart(route)}`}
+            show={show}
+            route={route}
+            came={before.current}
+            busy={busy}
+            onRoute={navigate}
+            onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)}
           />
         ) : null}
         {route.view === "direct" && episode ? (
@@ -1488,9 +1518,16 @@ function OpenShow({
     if (path.trim()) onOpen(path.trim());
   }
   // One grid: recent folders outside the shows folder first (local only), then `GET /olf/shows`, last changed first.
+  // A show card is the card of every level: the still of its first episode, its facts, a step for each episode.
+  const facts = (row: OlfShowRow) => {
+    const { seasons = 0, episodes = 0, shots = 0 } = row;
+    const n = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`;
+    const size = row.episodes === undefined ? "" : seasons > 1 ? `${n(seasons, "season")} · ${n(episodes, "episode")}` : episodes > 1 ? n(episodes, "episode") : n(shots, "shot");
+    return [size, updatedText(row.updated_at)].filter(Boolean).join(" · ");
+  };
   const cards = [
-    ...recent.map((row) => ({ path: row, title: folderName(row), note: row })),
-    ...shows.map((row) => ({ path: row.path, title: row.title, note: updatedText(row.updated_at) })),
+    ...recent.map((row) => ({ path: row, title: folderName(row), note: row, still: "", steps: [] as Step[] })),
+    ...shows.map((row) => ({ path: row.path, title: row.title, note: facts(row), still: row.still || "", steps: (row.steps || []).map((state, i) => ({ id: String(i), tone: reviewTone(state), weight: 1 })) })),
   ];
   const shown = matchShows(cards, query);
   const buttons = (
@@ -1568,10 +1605,19 @@ function OpenShow({
           <div className="shows-grid" data-testid="shows-grid">
             {shown.map((row) => (
               <div key={row.path} className="show-card-wrap">
-                <button type="button" className="show-card" title={row.title} disabled={busy || Boolean(removing)} onClick={() => onOpen(row.path)}>
-                  <strong>{row.title}</strong>
-                  <span>{row.note}</span>
-                </button>
+                <GridCard
+                  className="show-card"
+                  name={row.title}
+                  title={row.title}
+                  facts={row.note}
+                  still={row.still ? { src: fileUrl(row.path, row.still) } : null}
+                  placeholder="No still yet"
+                  steps={row.steps}
+                  label={`${row.title} · ${row.note}`}
+                  disabled={busy || Boolean(removing)}
+                  onOpen={() => onOpen(row.path)}
+                  testId="show-card"
+                />
                 {onDelete && row.path.startsWith("show:") ? (
                   // Two clicks, as Remove in the bible: the first arms it, the second deletes.
                   <button
