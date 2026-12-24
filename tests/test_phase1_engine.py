@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import io
 import json
+import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from vinci_core.catalog import load_bundled_catalog, reject_sunset_defaults
@@ -18,7 +21,7 @@ from vinci_provider_openai import OpenAIProvider
 from vinci_provider_sdk.catalog_provider import LiveSpendDisabled
 from vinci_provider_sdk.mock import mp4_dimensions
 from vinci_provider_wavespeed import WavespeedProvider
-from vinci_runtime.engine import Engine, all_secret_names
+from vinci_runtime.engine import PROVIDER_SECRETS, Engine, all_secret_names
 from vinci_skills import SkillLoader
 
 
@@ -460,6 +463,59 @@ def test_init_home_auto_mode_needs_live_spend_and_a_live_model(
     assert eng.config.providers["mock"] == {"enabled": False}
     monkeypatch.delenv("VINCI_ALLOW_LIVE_SPEND")
     assert Engine(tmp_path).init_home(demo=None)["demo"] is True  # key, live spend off
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "body", "saved"),
+    [
+        ("wavespeed", 401, b'{"message": "Invalid API key."}', False),
+        ("wavespeed", 200, b"{}", True),
+        ("wavespeed", 500, b"", True),  # no answer about the key: the first run tells
+        ("wavespeed", 0, b"", True),  # offline
+        ("elevenlabs", 401, b'{"detail": {"status": "invalid_api_key"}}', False),
+        ("elevenlabs", 401, b'{"detail": {"status": "missing_permissions"}}', True),
+    ],
+)
+def test_a_new_key_is_checked_before_it_is_saved(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+    status: int,
+    body: bytes,
+    saved: bool,
+) -> None:
+    """A wrong key said "Wavespeed is on." and failed at the first paid run (COREPRODUC-941)."""
+    secret_name = PROVIDER_SECRETS[name]
+    monkeypatch.delenv(secret_name, raising=False)
+    engine = Engine(tmp_path)
+    engine.init_home(demo=True)
+    engine.add_provider(name, secret="the-old-good-key")  # VINCI_LIVE_MODELS=0: no check
+    seen: list[str] = []
+
+    def answer(request: Any, timeout: float) -> Any:
+        seen.append(request.full_url)
+        assert "the-new-key" in "".join(request.headers.values())
+        if status == 200:
+            return io.BytesIO(body)
+        if not status:
+            raise urllib.error.URLError("offline")
+        raise urllib.error.HTTPError(request.full_url, status, "no", {}, io.BytesIO(body))  # type: ignore[arg-type]
+
+    monkeypatch.setenv("VINCI_LIVE_MODELS", "1")
+    monkeypatch.setattr("urllib.request.urlopen", answer)
+    with caplog.at_level("INFO"):
+        if saved:
+            engine.add_provider(name, secret=" the-new-key ")
+        else:
+            with pytest.raises(ValueError, match=r"did not accept this key \(HTTP 401\)"):
+                engine.add_provider(name, secret=" the-new-key ")
+    assert engine.resolver.resolve(secret_name) == ("the-new-key" if saved else "the-old-good-key")
+    assert len(seen) == 1 and "the-new-key" not in caplog.text + seen[0]
+    monkeypatch.setenv(secret_name, "the-new-key")  # the same check for a key of the environment
+    if not saved:
+        with pytest.raises(ValueError, match="did not accept"):
+            engine.add_provider(name)
 
 
 def test_add_provider_file_secret_never_hits_receipt(

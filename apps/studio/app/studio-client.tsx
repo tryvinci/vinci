@@ -4417,7 +4417,11 @@ export function StudioClient() {
               </button>
             </div>
             {/* The save result: before, it went to a line that the Connect page did not show. */}
-            {log ? <p className="log" role="status">{log}</p> : null}
+            {log ? (
+              <p className={notes[connectId]?.error ? "log error" : "log"} role={notes[connectId]?.error ? "alert" : "status"}>
+                {log}
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="connect-sheet idle" id="connect-sheet">

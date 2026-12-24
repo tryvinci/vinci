@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-daemon"
-version = "0.2.0"
+version = "0.2.1"
 description = "Vinci daemon — FastAPI HTTP + worker + MCP at /mcp."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "vinci-runtime==0.2.0",
-    "vinci-mcp==0.2.0",
+    "vinci-runtime==0.2.1",
+    "vinci-mcp==0.2.1",
     "fastapi>=0.115",
     "uvicorn>=0.32",
     "python-multipart>=0.0.9",
@@ -20,7 +20,7 @@ dependencies = [
 [project.optional-dependencies]
 gsheet = ["google-auth>=2", "gspread>=6"]
 # Studio Shows page: the OLF movie engine (Apache-2.0).
-olf = ["vinci-olf==0.2.0"]
+olf = ["vinci-olf==0.2.1"]
 
 [project.scripts]
 vinci-daemon = "vinci_daemon.app:main"

@@ -104,7 +104,11 @@ namespace VinciStudio
                 PrepareWebView();
                 web.NavigateToString(Page("Starting Vinci…", ""));
                 daemonPort = FreePort(4310); // the same at each start: the person's own agents keep this address
-                do studioPort = FreePort(); while (studioPort == daemonPort);
+                // Also the same: the web view keeps the Library and the settings for one address only
+                // (COREPRODUC-940). Not 4311: that is the port of `vinci studio`.
+                studioPort = FreePort(4312);
+                while (studioPort == daemonPort) studioPort = FreePort();
+                if (studioPort != 4312) Log("Port 4312 is in use, so the Library of this start is on port " + studioPort);
                 Process studio = StartStudio(), daemon = StartDaemon();
                 await WaitUntilOurs(daemon, "The Vinci daemon", DaemonReady);
                 await WaitUntilOurs(studio, "The Studio server", StudioReady);
@@ -129,11 +133,16 @@ namespace VinciStudio
             }
         }
 
+        void Log(string line)
+        {
+            try { File.AppendAllText(Path.Combine(local, "Logs", "app.log"), DateTime.Now.ToString("s") + " " + line + Environment.NewLine); }
+            catch (IOException) { }  // the app goes on without the line
+        }
+
         void Fail(string message, Exception error = null)
         {
             ExitCode = 1;
-            try { File.AppendAllText(Path.Combine(local, "Logs", "app.log"), DateTime.Now.ToString("s") + " " + (error?.ToString() ?? message) + Environment.NewLine); }
-            catch (IOException) { }  // the message below is the important part
+            Log(error?.ToString() ?? message);
             if (smokeReport != null)
             {
                 File.WriteAllText(smokeReport, new JavaScriptSerializer().Serialize(new { ok = false, error = message }));

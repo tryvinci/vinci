@@ -116,6 +116,7 @@ class SqliteStore:
               error=excluded.error,
               timings=excluded.timings,
               retries=excluded.retries,
+              idempotency_key=excluded.idempotency_key,
               updated_at=excluded.updated_at
             """,
             (

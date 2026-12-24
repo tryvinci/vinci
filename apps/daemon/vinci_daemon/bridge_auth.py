@@ -18,8 +18,9 @@ from vinci_core.paths import default_home
 
 log = logging.getLogger("vinci.auth")
 _TOKEN_LOCK = threading.Lock()  # two first requests must not make two tokens
-# Endings that no public website can have: mDNS, home routers, containers (host.docker.internal).
-INSIDE = (".local", ".localhost", ".lan", ".home.arpa", ".internal")
+# Endings that no public website can have: mDNS, home routers, offices, containers.
+INSIDE = (".local", ".localhost", ".localdomain", ".lan", ".home", ".home.arpa", ".corp")
+INSIDE += (".internal", ".test")
 
 
 def _of_an_agent(request: Request) -> bool:
@@ -35,6 +36,8 @@ def _near(host: str | None) -> bool:
     name = (host or "").rstrip(".").lower()
     if name and name == urlsplit(os.environ.get("VINCI_PUBLIC_BASE_URL", "")).hostname:
         return True  # the address that the person gave this daemon
+    if name and name in os.environ.get("VINCI_ALLOWED_HOSTS", "").lower().replace(",", " ").split():
+        return True  # more names of the person's own: a tailnet, a router, an office
     try:
         return not ipaddress.ip_address(name).is_global
     except ValueError:  # a name: localhost, a container, a computer of the network
@@ -49,8 +52,11 @@ def _of_a_website(request: Request) -> str:
         page = urlsplit(origin)  # a browser extension has a scheme of its own: refused too
         if origin and not (page.scheme in ("http", "https") and _near(page.hostname)):
             return origin
-        host = request.headers.get("host", "")
-        return "" if not host or _near(urlsplit(f"//{host}").hostname) else host
+        # The Studio passes requests on with a Host of its own: the name that the browser used
+        # is in X-Forwarded-Host. A page can write that, but the Studio replaces it: COREPRODUC-928
+        hosts = f"{request.headers.get('host', '')},{request.headers.get('x-forwarded-host', '')}"
+        names = (host.strip() for host in hosts.split(","))
+        return next((h for h in names if h and not _near(urlsplit(f"//{h}").hostname)), "")
     except ValueError:  # not an address
         return origin or "?"
 
@@ -91,7 +97,7 @@ class BridgeAuthMiddleware(BaseHTTPMiddleware):
             if site := _of_a_website(request):
                 log.warning("refused %s to the website %s", request.url.path, site[:100])
                 detail = "only a Studio on this computer or its network can do this (for another "
-                detail += "address of your own, set VINCI_PUBLIC_BASE_URL)"
+                detail += "address of your own, set VINCI_ALLOWED_HOSTS)"
                 return JSONResponse({"detail": detail}, status_code=403)
             if request.url.path != "/mcp/thread" and _of_an_agent(request):
                 log.warning("refused %s to the agent of a review thread", request.url.path)

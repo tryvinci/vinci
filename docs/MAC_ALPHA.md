@@ -26,6 +26,7 @@ xattr -dr com.apple.quarantine "/path/to/Vinci Studio.app"
 
 - Work and keys: `~/.vinci` (or `VINCI_HOME`), the same folder as the `vinci` command.
 - Logs: `~/Library/Logs/Vinci/`.
+- Library characters, the theme, the last agent and the tour: in the web view's own store, for the address `127.0.0.1:4312`. The Studio takes port 4312 at each start. When another program uses it, that start has an empty Library (the log says so), and the next one has the old Library again.
 
 ## Providers and spend
 
@@ -48,6 +49,7 @@ Bugs fixed (in each Mac build until 2026-12-24; found when the app was first use
 - The first start could wait for ever for a login shell that starts a program in `.zshrc`. It now waits at most 3 seconds.
 - When `vinci studio` already ran, the app waited 25 seconds and said only "Daemon READY timeout". It now says at once that another Vinci uses the folder.
 - **Settings → Agents** always showed port 4310 and no token, but the app used a random port and refused the agent.
+- The Library characters and the settings were lost at each start, also in v0.2.0 (COREPRODUC-940; found on Windows, 3 of 3 starts; the Mac app had the same code): the Studio took a random port, and the web view keeps its store for one address only. What an older version saved does not come back.
 
 `build-app.sh` uses a `dist/studio-bundle` again when it exists. After a change in `apps/studio`, set `FORCE_STUDIO_REBUILD=1`.
 

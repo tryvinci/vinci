@@ -3,4 +3,4 @@
 Local entry: `python -m vinci_harness demo` and `./scripts/vinci`.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

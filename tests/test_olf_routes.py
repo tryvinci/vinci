@@ -1653,11 +1653,23 @@ def test_a_website_gets_nothing_without_a_bridge_token(
         assert client.options("/olf/render", headers=page | ask).status_code == 403
     # A website that points its own name at this computer sends no foreign origin.
     assert client.get("/olf/shows", headers={"host": "evil.example:4310"}).status_code == 403
+    # The same through the port of the Studio, which passes the request on (COREPRODUC-928).
+    passed = {"host": "127.0.0.1:4310", "x-forwarded-host": "evil.example:4311"}
+    assert client.get("/olf/shows", headers=passed).status_code == 403
+    both = passed | {"x-forwarded-host": "localhost:4311, evil.example"}
+    assert client.get("/olf/shows", headers=both).status_code == 403
+    passed["x-forwarded-host"] = "localhost:4311"
+    assert client.get("/olf/shows", headers=passed).status_code == 200
     for near in ("http://localhost:4311", "http://127.0.0.1:4311", "http://[::1]:4311", "http://studio.lan"):
         assert client.post("/olf/render", json=body, headers={"origin": near}).status_code == 200
-    for near in ("192.168.1.20:4310", "100.101.2.3:4310", "studio.local:4310", "[::1]:4310"):
+    for near in ("192.168.1.20:4310", "100.101.2.3:4310", "studio.local:4310", "mac.home:4310", "[::1]:4310"):
         assert client.get("/olf/shows", headers={"host": near}).status_code == 200
     tailnet = {"origin": "https://mac.tail1234.ts.net"}  # a public name can be anyone's: say it
-    assert "VINCI_PUBLIC_BASE_URL" in client.post("/olf/render", json=body, headers=tailnet).text
+    assert "VINCI_ALLOWED_HOSTS" in client.post("/olf/render", json=body, headers=tailnet).text
+    monkeypatch.setenv("VINCI_ALLOWED_HOSTS", "mac.fritz.box, mac.tail1234.ts.net")
+    assert client.post("/olf/render", json=body, headers=tailnet).status_code == 200
+    assert client.get("/olf/shows", headers={"host": "mac.fritz.box:4310"}).status_code == 200
+    assert client.get("/olf/shows", headers={"host": "x.mac.fritz.box"}).status_code == 403
+    monkeypatch.delenv("VINCI_ALLOWED_HOSTS")
     monkeypatch.setenv("VINCI_PUBLIC_BASE_URL", tailnet["origin"])
     assert client.post("/olf/render", json=body, headers=tailnet).status_code == 200

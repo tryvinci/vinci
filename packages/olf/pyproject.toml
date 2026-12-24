@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-olf"
-version = "0.2.0"
+version = "0.2.1"
 description = "Open Lore Format (OLF) reader, validator and renderer: the Vinci movie engine."
 requires-python = ">=3.11"
 readme = "README.md"
@@ -14,7 +14,7 @@ dependencies = ["ruamel.yaml>=0.18", "jsonschema>=4.18"]
 
 [project.optional-dependencies]
 # Rendering drives the Vinci runtime (MIT). Other engines can use the reader without it.
-render = ["vinci-runtime==0.2.0", "vinci-media==0.2.0"]
+render = ["vinci-runtime==0.2.1", "vinci-media==0.2.1"]
 # C2PA provenance in exports (COREPRODUC-544): c2pa-python signs, cryptography makes the signer.
 # 0.38.1 is the newest c2pa-python with Linux wheels (0.38.2 ships macOS wheels only).
 c2pa = ["c2pa-python>=0.38.1", "cryptography>=42"]

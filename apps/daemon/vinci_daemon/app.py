@@ -312,7 +312,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
                     attach_heartbeat(eng, heartbeat)
                     heartbeat.start()
                 reconcile_pending_outbox(journal, eng)
-            elif persistence is not None:
+            elif journal is None:  # one daemon per home: a run from before is not running now
                 eng.recover_interrupted_jobs()
         except Exception:
             if heartbeat is not None:
@@ -360,7 +360,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         if persistence is not None:
             persistence.stop()
 
-    app = FastAPI(title="vinci-daemon", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="vinci-daemon", version="0.2.1", lifespan=lifespan)
     app.state.engine = eng
     app.state.olf_recover = None
     app.state.sheets_client = sheets_client

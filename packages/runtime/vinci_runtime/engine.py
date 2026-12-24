@@ -3,12 +3,14 @@ from __future__ import annotations
 import base64
 import difflib
 import hashlib
+import http.client
 import io
 import json
 import logging
 import os
 import re
 import shutil
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -16,7 +18,7 @@ import urllib.request
 import uuid
 import zipfile
 from collections import defaultdict, deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -133,6 +135,10 @@ LOG = logging.getLogger("vinci.engine")
 # Search indexes the words of a text asset up to this size; a larger one (a log, an unknown type
 # that falls back to text) is not read into memory and is found by its file name (COREPRODUC-710).
 INDEX_TEXT_BYTES = 1_000_000
+# After a submit whose answer was lost: how often and how far apart to look for the job at the
+# provider, and how long after the start of a submit its job can appear there (COREPRODUC-926).
+LOST_LOOKS, LOST_PAUSE = 3, 3.0
+LOST_WINDOW = timedelta(minutes=5)
 
 PROVIDER_DOCS = {
     "mock": "https://github.com/tryvinci/vinci",
@@ -160,6 +166,11 @@ PROVIDER_SECRETS = {
 }
 PROVIDER_EXTRA_SECRETS = {
     "higgsfield": ("HIGGSFIELD_API_SECRET",),
+}
+# A free read that a new key must pass (_check_key), the same as on the hosted Studio.
+KEY_CHECKS = {
+    "wavespeed": ("https://api.wavespeed.ai/api/v3/balance", "Authorization", "Bearer "),
+    "elevenlabs": ("https://api.elevenlabs.io/v1/voices", "xi-api-key", ""),
 }
 PROVIDER_LABELS = {
     "mock": "Mock",
@@ -386,12 +397,61 @@ def _decode_data_uri(item: str) -> tuple[bytes, str] | None:
     return blob, mime
 
 
+def _check_key(name: str, key: str) -> None:
+    """Ask the provider if it knows a new key, before the key takes the place of the old one.
+
+    Without an answer the key is good: the first run tells. ``VINCI_LIVE_MODELS=0`` turns the
+    check off, as it does each free read of an account (COREPRODUC-941).
+
+    Raises:
+        ValueError: The provider refused the key.
+    """
+    if os.environ.get("VINCI_LIVE_MODELS", "1").strip() == "0":
+        return
+    url, header, prefix = KEY_CHECKS[name]
+    if name == "wavespeed" and (base := os.environ.get("WAVESPEED_API_URL")):
+        url = base.rstrip("/") + urllib.parse.urlsplit(url).path
+    label = PROVIDER_LABELS[name]
+    try:
+        request = urllib.request.Request(url, headers={header: prefix + key.strip()})
+        with urllib.request.urlopen(request, timeout=10):
+            LOG.info("the new %s key works", name)
+    except urllib.error.HTTPError as exc:
+        LOG.warning("the check of the new %s key answered HTTP %d", name, exc.code)
+        # ElevenLabs also answers 401 to a good key that has no right to read voices.
+        if exc.code in {401, 403} and b"missing_permissions" not in exc.read(10_000):
+            raise ValueError(
+                f"{label} did not accept this key (HTTP {exc.code}). Check it and paste it again."
+            ) from exc
+    except (OSError, ValueError, http.client.HTTPException) as exc:  # the class only: never the key
+        LOG.warning("could not check the new %s key: %s", name, type(exc).__name__)
+
+
+def _answer_lost(exc: Exception, provider: Any) -> bool:
+    """True when a request went out and no usable answer came back, so the provider can have taken
+    it. A ``URLError`` is another case: the request did not go out (no network, refused). An HTTP
+    5xx is a lost answer only where the provider's list of jobs can say more."""
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500 and hasattr(provider, "find_submitted")
+    broken = (ConnectionError, TimeoutError, http.client.HTTPException, json.JSONDecodeError)
+    return isinstance(exc, broken)
+
+
+def _is_open(job: Job) -> bool:
+    """True for a job whose result nobody has, and that the provider can still give."""
+    if job.state is JobState.FAILED:
+        return bool(job.error and job.error.retryable)  # a restart ended it
+    return job.state in {JobState.CREATED, JobState.QUEUED, JobState.RUNNING}
+
+
 class Engine:
     def __init__(self, home: Path | None = None, skills_root: Path | None = None) -> None:
         self.config: VinciConfig = load_config(home)
         # Runs that a thread of this process executes now. The store alone cannot tell such a run
         # from one that a crash left as "running" (COREPRODUC-910).
         self.executing: set[str] = set()
+        self._matched: set[str] = set()  # provider jobs found by model and time (_find_submitted)
+        self._receipts = threading.Lock()  # one paid job, one receipt with a cost (_run_generate)
         self.cas = make_cas(self.config.cas_dir)
         self.store = SqliteStore(self.config.sqlite_path)
         self.index = AssetIndex(self.config.home / "index.sqlite")
@@ -771,7 +831,10 @@ class Engine:
             if job.state not in active_jobs:
                 continue
             job.state = JobState.FAILED
-            job.error = VinciError(code=ErrorCode.UNKNOWN, message="recovered after restart")
+            # retryable: the same request again looks for this job first (_earlier_submit)
+            job.error = VinciError(
+                code=ErrorCode.UNKNOWN, message="recovered after restart", retryable=True
+            )
             self.store.put_job(job)
             recovered += 1
         active_runs = {"running", "queued", "processing"}
@@ -783,7 +846,11 @@ class Engine:
             body = dict(run)
             body.pop("id", None)
             body.pop("state", None)
-            body["error"] = "interrupted restart"
+            body["error"] = (
+                "Vinci stopped before this run."
+                if state == "queued"
+                else "Vinci stopped during this run. The provider can still charge for it."
+            )
             self.store.put_run(run_id, body, JobState.FAILED.value)
             recovered += 1
         return recovered
@@ -863,6 +930,8 @@ class Engine:
         if extra_secret and extra_from_env:
             raise ValueError("use extra_from_env or a pasted extra secret, not both")
         secret_name = mcp_secret_name(name) if is_mcp_name(name) else PROVIDER_SECRETS[name]
+        if name in KEY_CHECKS and (key := secret or os.environ.get(from_env or secret_name)):
+            _check_key(name, key)
         existing = self.config.providers.get(name) or {}
         body: dict[str, Any] = {"enabled": True}
         if isinstance(existing, dict):
@@ -1998,6 +2067,8 @@ class Engine:
         else:
             job_id = uuid.uuid4().hex
             self._require_journal_writer_live()
+            # A journal has its own rules for a lost job (PROVIDER_SUBMIT_WINDOW_CONTRACT.md).
+            earlier = None if journal else self._earlier_submit(provider, idempotency_key_value)
             self._prepare_provider_submit_intent(
                 parent_op_id=parent_op,
                 run_id=run_id,
@@ -2007,32 +2078,28 @@ class Engine:
                 provider_name=provider_name,
                 idempotency_key_value=idempotency_key_value,
             )
-            record_writer_effect("submit")
-            try:
-                ref = provider.submit(req)
-            except urllib.error.HTTPError as exc:
-                if exc.code not in {401, 403}:
-                    raise
-                # A bare "HTTP Error 401" names neither the provider nor the key (COREPRODUC-529).
-                detail = provider_error_detail(exc, secrets) if exc.code == 403 else ""
-                LOG.warning(
-                    "provider=%s refused the submit (HTTP %s) %s", provider_name, exc.code, detail
-                )
-                raise RuntimeError(auth_rejected_message(provider_name, exc.code, detail)) from exc
-            record_writer_effect("submit_accepted")
             pending = Job(
                 id=job_id,
                 workflow_run_id=run_id,
                 node_id=node_id,
                 model_id=model_id,
-                provider_job_ref=ref.ref,
-                state=JobState.RUNNING,
+                state=JobState.CREATED,
                 inputs=redact_mapping(req.inputs, extra_values=secrets),
                 outputs=[],
                 estimate=estimate,
-                timings=JobTimings(created_at=started, started_at=started),
+                timings=JobTimings(created_at=now_utc(), started_at=started),
                 idempotency_key=idempotency_key_value,
             )
+            if journal is None:  # a restart in the middle leaves the trace of a paid job
+                self._persist_job(pending, secrets)
+            if earlier is not None:
+                record_writer_effect("submit_resume")
+                ref = earlier
+            else:
+                record_writer_effect("submit")
+                ref = self._submit(provider, req, pending, secrets)
+                record_writer_effect("submit_accepted")
+            pending.provider_job_ref, pending.state = ref.ref, JobState.RUNNING
             self._persist_job(pending, secrets)
             if os.environ.get("VINCI_TEST_EXIT_AFTER_SUBMIT_ACCEPTED") == "1":
                 os._exit(137)  # noqa: SLF001
@@ -2052,6 +2119,156 @@ class Engine:
             if os.environ.get("VINCI_TEST_EXIT_AFTER_SUBMIT") == "1":
                 os._exit(137)  # noqa: SLF001
         return ref, job_id
+
+    def _submit(
+        self, provider: Any, req: JobRequest, job: Job, secrets: list[str]
+    ) -> ProviderJobRef:
+        """Send one paid request, once. When its answer is lost, look for the job at the provider.
+
+        The provider can have taken (and billed) a request whose answer never came, so it is never
+        sent again by itself (COREPRODUC-926).
+
+        Args:
+            provider: The provider of the model.
+            req: The request.
+            job: Its saved trace (``CREATED``, no ref). It ends as failed when the provider refused
+                the request, and stays open when nobody knows.
+            secrets: Values that no log or row may hold.
+        Returns:
+            The provider's job, from its answer or from its list of jobs.
+        Raises:
+            RuntimeError: The key was refused, or the answer is lost (the text says if the provider
+                can still charge). Other errors of the provider pass through.
+        """
+        try:
+            ref: ProviderJobRef = provider.submit(req)
+            return ref
+        except Exception as exc:
+            if getattr(self, "_journal", None) is None:
+                if _answer_lost(exc, provider) and not isinstance(provider, AgentCliProvider):
+                    return self._after_lost_answer(provider, job, exc)
+                job.state = JobState.FAILED  # it never started: nothing to look for later
+                job.error = VinciError(code=ErrorCode.UNKNOWN, message=type(exc).__name__)
+                self._persist_job(job, secrets)
+            if not isinstance(exc, urllib.error.HTTPError) or exc.code not in {401, 403}:
+                raise
+            # A bare "HTTP Error 401" names neither the provider nor the key (COREPRODUC-529).
+            name = str(getattr(provider, "provider_id", ""))
+            detail = provider_error_detail(exc, secrets) if exc.code == 403 else ""
+            LOG.warning("provider=%s refused the submit (HTTP %s) %s", name, exc.code, detail)
+            raise RuntimeError(auth_rejected_message(name, exc.code, detail)) from exc
+
+    def _after_lost_answer(self, provider: Any, job: Job, exc: Exception) -> ProviderJobRef:
+        """The provider's job of a submit whose answer was lost; RuntimeError when it has none."""
+        name = str(getattr(provider, "provider_id", "") or "The provider")
+        LOG.warning(
+            "job=%s provider=%s: the answer to the submit was lost (%s)",
+            job.id,
+            name,
+            type(exc).__name__,
+        )
+        sure = False
+        looks = LOST_LOOKS if hasattr(provider, "find_submitted") else 0
+        for look in range(looks):  # a new job can come late into the provider's list
+            if look:
+                time.sleep(LOST_PAUSE)
+            try:
+                if ref := self._find_submitted(provider, job, now_utc()):
+                    return ref
+                sure = True
+            except (LookupError, OSError, ValueError) as why:
+                sure = False
+                LOG.warning("job=%s: could not find it at %s (%s)", job.id, name, why)
+        code = getattr(exc, "code", None)
+        what = f"{name} had an error (HTTP {code})" if code else f"{name} did not answer"
+        raise RuntimeError(
+            f"{what}, and it has no job for this request. Try again."
+            if sure
+            else f"{what}. It can still have started this job and charge for it: check your "
+            "history there before you try again."
+        ) from exc
+
+    def _find_submitted(self, provider: Any, job: Job, until: datetime) -> ProviderJobRef | None:
+        """The one job in the provider's list that can only be ``job``, or None when it has none.
+
+        Raises:
+            LookupError: The provider has no list, or more than one job there fits.
+            OSError: The list did not answer.
+        """
+        find = getattr(provider, "find_submitted", None)
+        since = job.timings.created_at
+        if find is None or since is None:
+            raise LookupError("the provider has no list of jobs")
+        jobs = self.store.list_jobs()
+        for other in jobs:  # two lost submits of one model: a list with no prompts cannot tell
+            made = other.timings.created_at
+            rival = other.id != job.id and other.model_id == job.model_id
+            if rival and other.idempotency_key != job.idempotency_key and _is_open(other):
+                if not other.provider_job_ref and made and abs(made - since) < LOST_WINDOW * 2:
+                    raise LookupError("another submit of this model is open")
+        known = {other.provider_job_ref for other in jobs if other.provider_job_ref}
+        try:
+            ref: str | None = find(job.model_id, since, until, known)
+        except urllib.error.HTTPError as exc:
+            if exc.code >= 500:
+                raise
+            raise LookupError(f"the list of jobs was refused (HTTP {exc.code})") from exc
+        if ref is None:
+            return None
+        LOG.warning("job=%s: found it at the provider as %s; it goes on", job.id, ref)
+        self._matched.add(ref)
+        return ProviderJobRef(provider=str(getattr(provider, "provider_id", "")), ref=ref)
+
+    def _earlier_submit(self, provider: Any, key: str) -> ProviderJobRef | None:
+        """The provider's job of an earlier try of this same request, when it can still give a
+        result: a try that ended before the result came (a restart, a lost connection, a timeout)
+        is not paid again (COREPRODUC-926).
+
+        Each earlier try is closed here: the caller's new job goes on with the ref, or pays anew.
+
+        Args:
+            provider: The provider of the model.
+            key: The idempotency key: the model and all its inputs.
+        Returns:
+            The provider's job, or None when there is none to go on with.
+        Raises:
+            OSError: The provider did not answer, so nobody knows. Nothing is sent or closed.
+        """
+        found: ProviderJobRef | None = None
+        for job in reversed(self.store.list_jobs()):
+            if job.idempotency_key != key or not _is_open(job):
+                continue
+            if job.workflow_run_id in self.executing and job.provider_job_ref is None:
+                continue  # the same request twice at one moment: that one waits for its answer
+            name = str(getattr(provider, "provider_id", ""))
+            made = job.timings.created_at or now_utc()
+            ref = ProviderJobRef(provider=name, ref=job.provider_job_ref or "")
+            if found is None and not ref.ref:
+                try:
+                    ref = self._find_submitted(provider, job, made + LOST_WINDOW) or ref
+                except LookupError as why:
+                    LOG.warning("job=%s: could not find it at %s (%s)", job.id, name, why)
+            if found is None and ref.ref and self._can_finish(provider, ref, made):
+                found = ref
+                LOG.info("job=%s: a new try goes on with its paid job %s", job.id, ref.ref)
+            if job.workflow_run_id in self.executing:
+                continue  # it still runs: both read the one job
+            job.state = JobState.FAILED
+            job.error = VinciError(code=ErrorCode.UNKNOWN, message="a later try took its place")
+            self.store.put_job(job)
+        return found
+
+    def _can_finish(self, provider: Any, ref: ProviderJobRef, made: datetime) -> bool:
+        """True when a provider's job is done, or can still get done: it is less than a day old."""
+        try:
+            state = self._coerce_status(provider.status(ref)).state
+        except urllib.error.HTTPError as exc:
+            if exc.code >= 500 or exc.code in {401, 403, 429}:
+                raise
+            return False  # the provider does not know it
+        if state in {JobState.FAILED, JobState.CANCELLED}:
+            return False
+        return state is JobState.COMPLETED or now_utc() - made < timedelta(days=1)
 
     def _run_generate(
         self,
@@ -2181,46 +2398,64 @@ class Engine:
         self._require_journal_writer_live()
         if status.state in {JobState.FAILED, JobState.CANCELLED}:
             message = status.error.message if status.error else status.state.value
+            if ended := self.store.get_job(job_id):  # the provider ended it: a new try is a new job
+                ended.state, ended.error = status.state, status.error
+                self._persist_job(ended, secrets)
             raise RuntimeError(message)
         kind, mime = CAP_KIND.get(capability, (AssetKind.IMAGE, "application/octet-stream"))
-        outputs = self._ingest_status_outputs(
-            status,
-            kind=kind,
-            mime=mime,
-            secrets=secrets,
-            run_id=run_id,
-            model_id=model.id,
-            prompt=str(req.inputs.get("prompt") or ""),
-        )
-        cached = bool(estimate.cached)
-        receipt = Receipt(
-            job_id=job_id,
-            model_id=model.id,
-            provider=model.provider,
-            list_price=model.pricing.amount,
-            unit_count=1,
-            computed_cost=0.0 if cached else float(estimate.amount),
-            currency=estimate.currency,
-            pricing_snapshot_at=estimate.pricing_snapshot_at,
-            wall_time=(now_utc() - started).total_seconds(),
-            cached=cached,
-        )
-        job = Job(
-            id=job_id,
-            workflow_run_id=run_id,
-            node_id=node.id,
-            model_id=model.id,
-            provider_job_ref=ref.ref,
-            state=status.state,
-            inputs=redact_mapping(req.inputs, extra_values=secrets),
-            outputs=outputs,
-            estimate=estimate,
-            receipt=receipt,
-            error=status.error,
-            timings=JobTimings(created_at=created, started_at=started, completed_at=now_utc()),
-            idempotency_key=key,
-        )
-        self._persist_job(job, secrets)
+        try:
+            outputs = self._ingest_status_outputs(
+                status,
+                kind=kind,
+                mime=mime,
+                secrets=secrets,
+                run_id=run_id,
+                model_id=model.id,
+                prompt=str(req.inputs.get("prompt") or ""),
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code in {403, 404, 410} and (gone := self.store.get_job(job_id)):
+                # The result is no longer there: a new try is a new job, not this one for ever.
+                gone.state = JobState.FAILED
+                gone.error = VinciError(code=ErrorCode.UNKNOWN, message="the result is gone")
+                self._persist_job(gone, secrets)
+            raise
+        with self._receipts:
+            # Two tries can share one paid job: the first receipt has its cost (COREPRODUC-926).
+            paid = any(
+                other.provider_job_ref == ref.ref and other.id != job_id and other.receipt
+                for other in self.store.list_jobs()
+            )
+            cached = bool(estimate.cached) or paid
+            receipt = Receipt(
+                job_id=job_id,
+                model_id=model.id,
+                provider=model.provider,
+                list_price=model.pricing.amount,
+                unit_count=1,
+                computed_cost=0.0 if cached else float(estimate.amount),
+                currency=estimate.currency,
+                pricing_snapshot_at=estimate.pricing_snapshot_at,
+                wall_time=(now_utc() - started).total_seconds(),
+                cached=cached,
+            )
+            job = Job(
+                id=job_id,
+                workflow_run_id=run_id,
+                node_id=node.id,
+                model_id=model.id,
+                provider_job_ref=ref.ref,
+                state=status.state,
+                inputs=redact_mapping(req.inputs, extra_values=secrets),
+                outputs=outputs,
+                estimate=estimate,
+                receipt=receipt,
+                error=status.error,
+                timings=JobTimings(created_at=created, started_at=started, completed_at=now_utc()),
+                # A job found by model and time can be another program's: never a cached answer.
+                idempotency_key=None if ref.ref in self._matched else key,
+            )
+            self._persist_job(job, secrets)
         self._emit(
             "job.completed",
             run_id=run_id,
@@ -2856,7 +3091,7 @@ class Engine:
         return rows
 
     def handshake(self) -> dict[str, str]:
-        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.2.0"}
+        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.2.1"}
 
     def _apply_input_defaults(self, skill: Skill, inputs: dict[str, Any]) -> dict[str, Any]:
         out = dict(inputs)

@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-core"
-version = "0.2.0"
+version = "0.2.1"
 description = "Vinci config, credential resolver, catalog, and cost primitives."
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.2.0", "tomli>=2.0; python_version < '3.11'"]
+dependencies = ["vinci-protocol==0.2.1", "tomli>=2.0; python_version < '3.11'"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_core*"]
