@@ -160,6 +160,7 @@ test.describe("Hosted shell", () => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-shows-recent-v1", JSON.stringify(["show:aaa111", "show:bbb222"]));
       localStorage.setItem("vinci-shows-closed-v1", "1"); // no show opens by itself
+      localStorage.setItem("vinci-theme", "paper"); // Shows opens dark; the colour below is of the light theme
     });
     await page.route(/\/vinci-api\/(routes|openapi\.json)$/, async (route) => {
       const res = await route.fetch();

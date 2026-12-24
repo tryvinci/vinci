@@ -404,10 +404,10 @@ input[type="file"]::-webkit-file-upload-button {
 }
 /* Accessibility: system high contrast draws a plain border; reduced motion stops the press spring. */
 @media (forced-colors: active) {
-  :is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full)::before { display: none; }
+  :is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full, .olf-activity, .olf-threads)::before { display: none; }
   :is(.run, .ghost, .chip, .icon-round, .olf-panel, .node, .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools,
     .command-box, .add-menu, .ctx-menu, .float-menu, .image-picker, .model-combo-list, .project-menu,
-    .rail-flyout, .image-mention, .media-viewer-panel) {
+    .rail-flyout, .image-mention, .media-viewer-panel, .olf-activity, .olf-threads, .olf-find) {
     /* !important: the material rule is more specific (up to 0,2,0). */
     border: 1px solid CanvasText !important; background: Canvas !important;
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;

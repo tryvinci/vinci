@@ -11,11 +11,11 @@ import {
   episodeOf,
   episodeShots,
   fileUrl,
+  filmKeyframe,
   findEntry,
   mediaMissing,
   reviewState,
   reviewTakes,
-  shownKeyframe,
   takeName,
 } from "./shows";
 
@@ -26,9 +26,9 @@ export function shotNumber(ids: readonly string[], id: string): string {
   return `Shot ${String(ids.indexOf(id) + 1).padStart(2, "0")}`;
 }
 
-/** The URL of the still that stands for a shot, or "" when it has none. */
-export function stillOf(show: OlfShow, id: string | undefined): string {
-  const still = id ? shownKeyframe(show, id) : undefined;
+/** The URL of the still that stands for a shot, or for one take of it, or "" when it has none. */
+export function stillOf(show: OlfShow, id: string | undefined, takeId?: string): string {
+  const still = id ? filmKeyframe(show, id, takeId) : undefined;
   return still?.file && !mediaMissing(show, still) ? fileUrl(show.path, still.file) : "";
 }
 

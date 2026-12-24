@@ -30,6 +30,53 @@ export function useMenuEscape(root: RefObject<HTMLElement | null>, close: () => 
 }
 
 /**
+ * Give a clicked button the focus in Safari and the Mac app, as Chrome does. WebKit leaves the focus
+ * on the page, so Escape missed an open drawer, and code that moves the focus on from the pressed
+ * button did nothing. Bug fixed (first occurrence, 2026-12-24, the v0.3.0 check in WebKit,
+ * COREPRODUC-950). A press that keeps the focus elsewhere (`mousedown` cancelled) is left alone.
+ */
+export function useButtonFocus() {
+  useEffect(() => {
+    if (!("GestureEvent" in window)) return; // WebKit only
+    let pressed: HTMLElement | null = null;
+    const onDown = (ev: MouseEvent) => {
+      pressed = ev.defaultPrevented ? null : (ev.target as Element).closest<HTMLElement>("button, summary");
+      if (pressed && pressed === document.activeElement) ev.preventDefault(); // it keeps the focus: a second press on Delete must not disarm it
+    };
+    const onClick = () => {
+      if (pressed && !pressed.contains(document.activeElement)) pressed.focus({ preventScroll: true });
+      pressed = null;
+    };
+    document.addEventListener("mousedown", onDown); // after the page's own handlers
+    document.addEventListener("click", onClick, true); // before them
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, []);
+}
+
+/**
+ * `html[data-keys]` while the person works with the keyboard: the viewer of a shot takes the focus when its
+ * page opens (so ← → and Space work), and its frame must show only for a person who uses the keys.
+ */
+export function useKeyboardMark() {
+  useEffect(() => {
+    const root = document.documentElement;
+    const onKey = (ev: KeyboardEvent) => {
+      if (!(ev.metaKey || ev.ctrlKey || ev.altKey) && !(ev.target as Element).closest?.(TEXT_FIELD)) root.dataset.keys = "1";
+    };
+    const onPointer = () => void delete root.dataset.keys;
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
+}
+
+/**
  * Keep keyboard focus in a dialog while it is open: focus its first control, wrap Tab at both ends,
  * and on close give focus back to what had it when focus would fall to the page. Bug fixed (first
  * occurrence, 2026-11-13 production crawl, COREPRODUC-642): Tab left the Video presets panel for the

@@ -51,8 +51,9 @@ export function useNextNote(
   const hint = (
     <>
       {offer ? (
-        // Not a Tab stop: Tab in the field does the same. A press does not take the focus from the field.
-        <button type="button" className="olf-next-use" tabIndex={-1} aria-label="Use the suggested note" onPointerDown={(event) => event.preventDefault()} onClick={accept} data-testid="next-use">
+        // Not a Tab stop: Tab in the field does the same. A press does not take the focus from the field
+        // (`mousedown`: in Safari a cancelled `pointerdown` also cancels the tap).
+        <button type="button" className="olf-next-use" tabIndex={-1} aria-label="Use the suggested note" onMouseDown={(event) => event.preventDefault()} onClick={accept} data-testid="next-use">
           <kbd className="olf-key-hint">Tab</kbd>
           <span className="olf-touch-only" aria-hidden>
             Use

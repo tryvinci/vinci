@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { type OlfShow, type ShowRoute, episodeGroups, fileUrl } from "../lib/shows";
-import { type GridContext, type Step, directTop, episodeSteps, episodeStill, groupOf, groupTone, seasonShort, seasonTitle, tally } from "../lib/shows-grids";
+import { type GridContext, type Step, type Tone, directTop, episodeSteps, episodeStill, groupOf, groupTone, seasonShort, seasonTitle, tally } from "../lib/shows-grids";
 import { arrowFocus, focusHeading } from "./shows-direct";
 import { More, useThreads } from "./shows-threads";
 import "./shows-grids.css";
@@ -37,9 +37,7 @@ export function GridCard({
   mark,
   label,
   describe,
-  tags,
-  over,
-  quiet,
+  dot,
   className = "",
   disabled = false,
   title,
@@ -57,12 +55,8 @@ export function GridCard({
   mark?: string;
   label: string;
   describe?: string;
-  /** Quiet marks on the still: the approved check, a note count, Not in the cut. */
-  tags?: ReactNode;
-  /** A layer over the still: a render that runs, a stale pill. */
-  over?: ReactNode;
-  /** A quiet line under the facts (a missing still). */
-  quiet?: ReactNode;
+  /** The one mark on the still, as in the prototype: a render that runs, or an open note. The words are in `facts`. */
+  dot?: Tone | "";
   className?: string;
   disabled?: boolean;
   /** The tooltip (a long name that the card cuts). */
@@ -84,13 +78,11 @@ export function GridCard({
         ) : (
           <span className="olf-gcard-ph">{placeholder}</span>
         )}
-        {tags ? <span className="olf-gcard-tags">{tags}</span> : null}
-        {over}
+        {dot ? <span className={`olf-gcard-dot is-${dot}`} aria-hidden data-testid="card-dot" data-tone={dot} /> : null}
       </span>
       <span className="olf-gcard-words">
         <b className="olf-gcard-name">{name}</b>
         <span className="olf-gcard-facts">{facts}</span>
-        {quiet ? <span className="olf-gcard-quiet">{quiet}</span> : null}
         <StepLine steps={steps} mark={mark} />
       </span>
       {describe ? (
@@ -129,7 +121,7 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh }: { sho
           return {
             key,
             name: seasonTitle(season),
-            facts: [season?.title ? seasonShort(season).replace("S", "Season ") : "", count(episodes.length, "episode"), tally(tones.flat())].filter(Boolean).join(" · "),
+            facts: [season?.title ? seasonShort(season) : "", tally(tones.flat())].filter(Boolean).join(" · "), // its line has one step for each episode
             steps: episodes.map((ep, i) => ({ id: ep.id, tone: groupTone(tones[i]), weight: 1 })),
             still: still(episodes.map((ep) => episodeStill(show, ep)).find(Boolean)),
             go: { view: "season", season: key } as const,

@@ -11,6 +11,7 @@ NAMES = [
     "shotLabel",
     "takesOf",
     "shownKeyframe",
+    "filmKeyframe",
     "shotState",
     "countTakes",
     "frames",
@@ -138,6 +139,13 @@ def test_takes_and_states() -> None:
 eq(takesOf(show, "e02/s03/sh014").map((t) => t.id.split("/").pop()), ["kf2", "kf1", "v1"], "keyframes first, newest first");
 eq(shownKeyframe(show, "e02/s03/sh014").id, "e02/s03/sh014/kf1", "select.keyframe wins over the newest");
 eq(shownKeyframe(show, "e02/s03/sh015").id, "e02/s03/sh015/kf1", "no select: the newest keyframe");
+// The picked video starts from kf2: the director view shows kf2, and the editor shows the pick (COREPRODUC-953).
+const id = "e02/s03/sh014";
+const film = { ...show, shots: { ...show.shots, [id]: { ...show.shots[id], select: { keyframe: "kf1", video: "v1" } } },
+  takes: { ...show.takes, [`${id}/v1`]: { ...show.takes[`${id}/v1`], inputs: { first_frame: `${id}/kf2` } } } };
+eq([filmKeyframe(film, id).id, shownKeyframe(film, id).id], [`${id}/kf2`, `${id}/kf1`], "the first frame of the picked video");
+eq(filmKeyframe(show, id).id, `${id}/kf1`, "no picked video: the pick");
+eq(["kf1", "v1"].map((name) => filmKeyframe(film, id, `${id}/${name}`).id), [`${id}/kf1`, `${id}/kf2`], "one take: its own picture");
 eq(shownKeyframe(show, "e02/s03/sh016"), undefined, "no takes");
 eq(["e02/s03/sh014", "e02/s03/sh015", "e02/s03/sh016", "e02/s03/sh017"].map((id) => shotState(show, id)),
    ["stale", "fresh", "empty", "error"], "card states");

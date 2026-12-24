@@ -2,7 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
-import { openViewer, pictureMenu } from "./cite";
+import { approveTake, openViewer, pictureMenu } from "./cite";
 
 /**
  * What the final review of the director view found (COREPRODUC-927): Withdraw approval, one frame back
@@ -53,7 +53,7 @@ test("Withdraw approval in the ⋯ menu: the take is a draft again, and Approve 
   await expect(withdraw).toContainText("v1 is not approved");
   await withdraw.click({ force: true }); // off: it says why, and does nothing
   await page.keyboard.press("Escape");
-  await page.getByTestId("direct-approve").click();
+  await approveTake(page);
   await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
   expect(status()).toBe("approved");
   expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]);
@@ -129,7 +129,7 @@ for (const cached of [true, false])
   test(`a reload while the daemon is down keeps the place${cached ? " (the route list is in the cache)" : ""}`, async ({ page }) => {
     const { slug } = await lampOil(page);
     await open(page, slug, S1);
-    await expect(page.getByTestId("direct-approve").or(page.getByTestId("direct-done")).first()).toBeVisible();
+    await expect(page.getByTestId("direct-shot-state")).toBeVisible();
     await down(page, cached);
     await page.reload();
     await expect(page.getByText("This page continues when it is back")).toBeVisible();
@@ -143,6 +143,32 @@ for (const cached of [true, false])
     await expect(page.getByText("Vinci does not answer")).toHaveCount(0); // also in the top bar
   });
 
+test("a window at the limit of the narrow layout keeps one layout, and the top bar has one row (COREPRODUC-953)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await open(page, slug, S1);
+  const review = page.locator(".olf-review");
+  // 784 to 811 px: the narrow layout has less padding, and a page that measured itself changed the layout without end.
+  for (const width of [900, 812, 811, 800, 784, 783, 761]) {
+    await page.setViewportSize({ width, height: 800 });
+    if (width < 784) await expect(review).toHaveAttribute("data-narrow", "true");
+    else await expect(review).not.toHaveAttribute("data-narrow");
+    const changes = await review.evaluate(async (el) => {
+      let count = 0;
+      const watch = new MutationObserver((list) => (count += list.length));
+      watch.observe(el, { attributes: true, attributeFilter: ["data-narrow"] });
+      await new Promise((done) => setTimeout(done, 300));
+      watch.disconnect();
+      return count;
+    });
+    expect(changes, `${width} px`).toBe(0);
+    expect(await page.locator(".top").evaluate((el) => el.offsetHeight), `the top bar at ${width} px`).toBeLessThan(60);
+    await page.getByTestId("viewer-more").click(); // a button takes a press
+    await page.keyboard.press("Escape");
+  }
+  await page.screenshot({ path: shot("narrow-761") });
+  expect(errors).toEqual([]);
+});
+
 for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["phone-side-large", 932, 430, true], ["zoom-200", 640, 400, false], ["phone", 390, 844, true], ["phone-mid", 375, 667, true], ["phone-low", 360, 640, true], ["phone-small", 320, 640, true]] as const)
   test.describe(name, () => {
     test.use({ hasTouch: touch, isMobile: touch, viewport: { width, height } });
@@ -151,11 +177,14 @@ for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["ph
       draft(dir);
       await open(page, slug, S1);
       await openViewer(page);
-      await expect(page.getByTestId("direct-approve")).toBeVisible();
+      const id = width > 800 ? "direct-approve-menu" : "direct-approve"; // a wide page has it in ⋯
+      if (width > 800) await page.getByTestId("viewer-more").click();
+      await expect(page.getByTestId(id)).toBeVisible();
       await page.waitForTimeout(600);
       await page.screenshot({ path: shot(name) });
-      if (height < 561 && width < 760) await page.getByTestId("direct-approve").scrollIntoViewIfNeeded(); // low and narrow: the viewer scrolls
-      expect(await inView(page, "direct-approve")).toBe(true);
+      if (height < 561 && width < 760) await page.getByTestId(id).scrollIntoViewIfNeeded(); // low and narrow: the viewer scrolls
+      expect(await inView(page, id)).toBe(true);
+      if (width > 800) await page.keyboard.press("Escape");
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.getByTestId("direct-take").first().scrollIntoViewIfNeeded(); // in a low window the viewer scrolls to the takes
       expect(await page.getByTestId("direct-take").first().evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);

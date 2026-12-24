@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -23,7 +24,7 @@ from test_olf_agents import Show, note, prompts, show, wait  # noqa: F401
 from test_olf_grade_proposal import cut, proposals
 from test_olf_threads import SHOT, Call, call, client, director, listed, path  # noqa: F401
 
-KF1, V1, V2, V3 = (f"{SHOT}/{name}" for name in ("kf1", "v1", "v2", "v3"))
+KF1, V1, V2, V3, V4 = (f"{SHOT}/{name}" for name in ("kf1", "v1", "v2", "v3", "v4"))
 TURN = "Mira turns to the window, the key in her hand."
 WAS = "Mira looks up from the key toward the door."
 
@@ -542,6 +543,69 @@ def test_a_new_composition_draws_a_new_keyframe(
     # The agent can ask for one when only the words change.
     seen = call("retake", take=V2, changes={"description": "She stands"}, new_keyframe=True)
     assert [row["node"] for row in seen["price"]["plan"]] == ["keyframe", "video"]
+
+
+def test_the_next_take_starts_from_the_picture_of_the_take_in_the_film(
+    client: TestClient,  # noqa: F811
+    call: Call,  # noqa: F811
+    film: str,
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """Not from the keyframe that was chosen before that take, which has the old picture."""
+    assert (
+        confirm(client, film, ask({"framing": "wide"}), max_total=0)["proposal"]["new_take"] == V3
+    )
+    cut(film, {"take": V3})
+    assert call("retake", take=V3)["starts_from"] == "kf3"
+    done = confirm(client, film, ask({"description": TURN}, take=V3), max_total=0)["proposal"]
+    p = load(film)
+    assert done["new_take"] == V4 and p.docs[V4].data["inputs"]["first_frame"] == f"{SHOT}/kf3"
+    assert p.docs[SHOT].data["select"] == {"keyframe": "kf1"} and stale(p, V4) is False
+
+
+def test_a_newer_choice_of_the_director_wins_and_a_rejected_picture_never_comes_back(
+    client: TestClient,  # noqa: F811
+    call: Call,  # noqa: F811
+    film: str,
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """Withdraw and Reject leave ``select.keyframe`` as it is, so its status and its times say it."""
+
+    def later(kf: str, field: str) -> None:  # this time of a keyframe is after the take
+        file = Path(film) / "takes" / f"{SHOT}/{kf}.yaml"
+        text, found = re.subn(
+            rf"(?m)^( *{field}:).*$", r'\1 "2099-01-01T00:00:00Z"', file.read_text()
+        )
+        assert found == 1
+        file.write_text(text)
+
+    def starts(**status: str) -> str | None:
+        for kf, now in status.items():
+            set_take(load(film), f"{SHOT}/{kf}", status=now)
+        found: str | None = call("retake", take=V3)["starts_from"]
+        return found
+
+    assert (
+        confirm(client, film, ask({"framing": "wide"}), max_total=0)["proposal"]["new_take"] == V3
+    )
+    cut(film, {"take": V3})
+    assert starts() == "kf3"  # kf1 is the chosen one, approved before v3
+    later("kf1", "approved_at")
+    assert starts() == "kf1"  # approved after v3
+    assert starts(kf1="draft") == "kf3"  # Withdraw approval is not a newer choice
+    assert starts(kf1="rejected") == "kf3"
+    assert starts(kf3="rejected") is None  # both are out: the price has a new keyframe
+    seen = call("retake", take=V3, changes={"description": TURN})
+    assert [row["node"] for row in seen["price"]["plan"]] == ["keyframe", "video"]
+    assert starts(kf1="draft") == "kf1"  # the chosen one is the only one left
+    # The same for a keyframe that was drawn after v3: approved, then withdrawn.
+    set_select(load(film), SHOT, keyframe="kf2")
+    later("kf2", "created")
+    assert starts(kf3="draft") == "kf3"  # a pick with no approval (``vinci olf select``)
+    starts(kf2="approved")
+    later("kf2", "approved_at")  # not the clock: v3 can be from the same second
+    assert starts() == "kf2"
+    assert starts(kf2="draft") == "kf3"
 
 
 def test_a_still_gets_a_new_still(

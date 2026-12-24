@@ -1,8 +1,8 @@
 import { type Page, expect, test } from "@playwright/test";
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { API, lampOil, shots } from "./lamp-oil";
-import { citeFrom, closeViewer, openViewer } from "./cite";
+import { API, ask, lampOil, shots } from "./lamp-oil";
+import { approveTake, citeFrom, closeViewer, openViewer, pageMenu } from "./cite";
 
 /**
  * Small faults of the Studio, each seen before and fixed (COREPRODUC-877, 878, 882, 885, 900, 903):
@@ -49,6 +49,29 @@ async function changeBox(page: Page, slug: string, dir: string, touch: boolean) 
 const sent = async (page: Page, dir: string) => (await (await page.request.get(`${API}/threads`, { params: { path: dir } })).json()).threads[0].messages[0].cites.map((cite: any) => cite.mark);
 
 test.describe("Small faults of the Studio", () => {
+  test("a show with videos opens on its shots with Activity beside them, and a long note never pushes the page wide (COREPRODUC-953)", async ({ page }) => {
+    const { dir, slug, errors } = await lampOil(page);
+    await page.addInitScript(() => localStorage.removeItem("vinci-shows-activity-open-v1")); // as on a first visit: open
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const thread = await ask(page, dir, "e01/s01/sh020/v2", "Mira walks on top of the stone wall in this shot, and she must walk on the dirt path beside it, up to the gate where Tomas waits");
+    await page.goto(`/?first#shows/${slug}`); // a new query: one full load of the page, so the script above runs
+    await expect(page.getByTestId("direct-grid")).toBeVisible();
+    const panel = page.getByTestId("activity");
+    await expect(panel).toBeVisible();
+    await expect(panel.locator(".olf-activity-glow img")).toHaveCount(1); // the light behind the glass
+    await page.screenshot({ path: path.join(shots, "small_start.png") });
+    // Usage test of 2026-12-24: the name of the note in "Reply to …" made the text field wider than its column.
+    await page.goto(`/#shows/${slug}/direct/e01/s01/sh020/${thread}`);
+    await expect(page.getByTestId("composer-text")).toBeVisible();
+    await expect(panel).toBeVisible();
+    const edge = (await panel.boundingBox())!.x;
+    const field = (await page.locator(".olf-composer").boundingBox())!;
+    expect(field.x + field.width).toBeLessThanOrEqual(edge + 1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+    await page.screenshot({ path: path.join(shots, "small_long_note.png") });
+    expect(errors).toEqual([]);
+  });
+
   test("the cost report has a row for each provider, the largest first, and says when there is no spend (COREPRODUC-877)", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
     let totals: Record<string, number> = { elevenlabs: 0.02, wavespeed: 1.25, mock: 0 };
@@ -81,9 +104,11 @@ test.describe("Small faults of the Studio", () => {
     const shot = `#shows/${slug}/direct/e01/s01/sh010`;
     await page.goto(`/${shot}`);
     const links = page.getByRole("navigation", { name: "In this scene" }).getByRole("button");
+    await pageMenu(page, "direct-about");
     await expect(links).not.toHaveCount(0);
     await page.screenshot({ path: path.join(shots, "small_scene_links.png") });
     for (const name of await links.allInnerTexts()) {
+      if (!(await links.count())) await pageMenu(page, "direct-about"); // folded again after Back
       await links.getByText(name, { exact: true }).click();
       await expect(page).toHaveURL(/#shows\/[^/]+\/bible\//);
       await expect(page.locator('[data-testid="shows-entry"]').getByText(name).first()).toBeVisible();
@@ -184,20 +209,21 @@ test.describe("Small faults of the Studio", () => {
         await page.reload();
         const [approve, play, alert] = ["direct-approve", "cut-play", "direct-alert"].map((id) => page.getByTestId(id));
         await openViewer(page);
-        await expect(approve).toBeVisible();
+        await expect(approve).toHaveCount(wide ? 0 : 1); // a wide page has it in ⋯
         await expect(page.locator(".olf-player-pic .olf-cut-layer")).toBeVisible();
-        const [approveBox, playBox] = [await approve.boundingBox(), await play.boundingBox()];
+        const place = () => (wide ? null : approve.boundingBox());
+        const [approveBox, playBox] = [await place(), await play.boundingBox()];
         await page.route("**/vinci-api/olf/take", (route) => route.fulfill({ status: 500, json: { detail: "disk full" } }), { times: 1 });
-        await approve.tap();
+        await approveTake(page);
         await expect(alert).toContainText("disk full");
         // All of its words are on screen, and no button moved.
         expect(await alert.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight), `${size.width}`).toBe(true);
         const box = (await alert.boundingBox())!;
         expect(box.x >= 0 && box.x + box.width <= size.width).toBe(true);
-        expect([await approve.boundingBox(), await play.boundingBox()]).toEqual([approveBox, playBox]);
+        expect([await place(), await play.boundingBox()]).toEqual([approveBox, playBox]);
         await page.screenshot({ path: path.join(shots, `small_alert_${size.width}.png`) });
         await page.getByTestId("direct-alert-dismiss").tap();
-        await approve.tap();
+        await approveTake(page);
         await expect(page.getByTestId("direct-done")).toHaveText(/^✓ Approved (v|kf)\d$/);
         await expect(page.getByTestId("direct-shot-state")).toHaveText(wide ? "Approved" : "Approved · cut unchanged");
         await page.screenshot({ path: path.join(shots, `small_approved_${size.width}.png`) });

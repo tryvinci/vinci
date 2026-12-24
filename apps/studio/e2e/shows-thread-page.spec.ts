@@ -2,7 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { appendFileSync, cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { copyLampOil, shots, showKey } from "./lamp-oil";
-import { citeFrom, openViewer } from "./cite";
+import { approveTake, citeFrom, openViewer } from "./cite";
 
 /**
  * A review thread on its own page (COREPRODUC-872) and the panel of the unapproved takes that it touched
@@ -122,8 +122,8 @@ test("a thread on three shots in two episodes: Activity opens its page, one appr
   await page.getByTestId("takes-open-shot").click();
   await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${id}$`));
   await framed(page);
-  await page.getByTestId("direct-approve").click();
-  await expect(page.getByTestId("direct-approve")).toHaveCount(0);
+  await approveTake(page);
+  await expect(page.getByTestId("direct-shot-state")).toContainText("Approved");
   await page.goBack();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator(`[data-shot="${shotOf(LAMP)}"]`)).toHaveCount(0);

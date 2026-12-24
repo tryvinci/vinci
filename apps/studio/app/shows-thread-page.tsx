@@ -95,7 +95,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
   const bar = thread ? (
     <StageBar
       back={back}
-      still={stillOf(show, row?.shot)}
+      still={stillOf(show, row?.shot, row?.take.id)}
       title={row ? `${place(row.shot)} · ${shotTitle(show, row.shot)}` : "No unapproved takes"}
       line={row ? `${count}${row.words ? ` · ${row.words}` : ""}` : why}
       count={rows.length}
@@ -108,7 +108,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
     <ReviewPage
       stage={stage}
       className="olf-thread-page"
-      still={stillOf(show, row?.shot || (thread && threadShot(show, agent.tree, thread)))}
+      still={stillOf(show, row?.shot || (thread && threadShot(show, agent.tree, thread)), row?.take.id)}
       shown={shown}
       bar={bar}
       data-thread={thread && id}
@@ -211,7 +211,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
 
 /** One video of the list: its still, its shot and its state. Only the chosen one loads its video, in the viewer. */
 function AssetRow({ show, asset, place, on, onPick }: { show: OlfShow; asset: ThreadAsset; place: string; on: boolean; onPick: () => void }): ReactNode {
-  const still = stillOf(show, asset.shot);
+  const still = stillOf(show, asset.shot, asset.take.id);
   return (
     <button
       type="button"

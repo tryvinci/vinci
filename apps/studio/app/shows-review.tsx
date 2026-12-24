@@ -11,7 +11,7 @@ import "./shows-review.css";
  * narrow page the picture is in a drawer: one bar at the top, closed at the start.
  */
 
-const NARROW = 760; // px of this page below which the picture and the words do not fit side by side
+const NARROW = 784; // px of the window beside the rail below which the picture and the words do not fit side by side
 
 /** The viewer of a page: beside the conversation, or (`narrow`) in the drawer above it. */
 export type Stage = { root: RefObject<HTMLDivElement | null>; /** The ref of the page: it can come later than the hook (a cut that loads). */ attach: (node: HTMLDivElement | null) => void; narrow: boolean; open: boolean; set: (open: boolean) => void; /** Close it and give the focus to its button. */ close: () => void; /** The next page opens its drawer too: a step to another shot. */ keep: () => void };
@@ -41,10 +41,13 @@ export function useStage(key = ""): Stage {
   useLayoutEffect(() => {
     if (!node) return;
     carried = false;
-    const measure = () => setNarrow(node.clientWidth < NARROW);
+    // The width around the page, not of the page: a narrow page has less padding, so at 784-811 px its own width
+    // changed the layout, and the layout changed its width, without end (COREPRODUC-953).
+    const room = node.closest<HTMLElement>(".shows-main") ?? node;
+    const measure = () => setNarrow(room.offsetWidth < NARROW);
     measure();
     const watch = new ResizeObserver(measure);
-    watch.observe(node);
+    watch.observe(room);
     return () => watch.disconnect();
   }, [node]);
   const set = (next: boolean) => {

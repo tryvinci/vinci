@@ -1070,22 +1070,14 @@ img + .olf-pills-tag {
 .olf-direct, .olf-direct-shot { grid-template-columns: minmax(0, 1fr); }
 .olf-direct { display: grid; gap: 16px; max-width: 1440px; }
 .olf-direct .olf-head { margin-bottom: 0; }
-.olf-direct-check {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  font-size: 12px;
-  color: var(--bg); /* light on the Paper green, dark on the Graphite green */
-  background: var(--status-approved);
-}
 /* A state is coloured words everywhere in the view: the grid, the shot header, the take strip. */
 .olf-direct-state { font-size: 12px; color: var(--dim); white-space: nowrap; }
 .olf-direct-state.status-approved { color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); }
 .olf-direct-state.status-candidate { color: color-mix(in srgb, var(--status-candidate) 75%, var(--ink)); }
 .olf-direct-state.status-rejected { color: var(--status-rejected); }
-.olf-play-cut { min-width: 160px; } /* "Play cut · 0:45.0": the length arrives with the cut, the button keeps its size */
+.olf-play-cut { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 160px; } /* the length arrives with the cut, the button keeps its size */
+.olf-play-cut .muted { font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .olf-play-cut { min-width: 0; } .olf-play-cut .muted { display: none; } }
 .olf-direct-steps { display: inline-flex; flex: none; gap: 2px; white-space: nowrap; }
 .olf-direct-scene { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .olf-direct-scene .olf-link { color: var(--dim); font-size: 13px; font-weight: 400; }
@@ -1125,7 +1117,8 @@ img + .olf-pills-tag {
 /* The viewer with one picture (a shot, or the director's cut). */
 .olf-cut-previews.is-one { grid-template-columns: minmax(0, 1fr); }
 .olf-player-pic { position: relative; min-width: 0; border-radius: var(--radius-lg); }
-.olf-player-pic:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+.olf-player-pic:focus { outline: 0; }
+[data-keys] .olf-player-pic:focus { outline: 2px solid var(--teal); outline-offset: 3px; } /* the page gives it the focus: the frame is for a person who uses the keys (ui/focus.ts) */
 .olf-player-flag { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 6px; }
 .olf-player .olf-cut-ph { justify-items: center; align-content: center; gap: 8px; }
 .olf-frame-step { font: 12px var(--font-mono); }

@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { projectKey, withProject } from "../lib/projects";
 import { type OlfShow, episodeShots, fileUrl, partRoute, updatedText } from "../lib/shows";
 import { ACTIVITY_GROUPS, type ActivityGroup, type ActivityRow, type ActivityScope, SNOOZE_CHOICES, type SnoozeChoice, activityGroup, activityNews, activityPlace, activityScopes, activityTitle, activityWords, agoText, matchActivity, snoozeUntil } from "../lib/shows-activity";
+import { stillOf } from "../lib/shows-assets";
 import { shotPlace } from "../lib/shows-recast";
 import { message, olf, send } from "./shows-api";
 import { Armed, More, TitleInput } from "./shows-threads";
@@ -14,16 +15,18 @@ import "./shows-activity.css";
 /**
  * Activity (COREPRODUC-864): the review threads of every show in one list beside the pages of the
  * director view, as the sidebar of T3 Code. It is open until the person closes it, and covers a phone.
- * A shot and the full cut have their own notes at the right, so there it opens over the page.
+ * In a small window a shot and the full cut have no room for it, so there it opens over the page.
  */
 
 const POLL_MS = 3000; // as the notes of one show
 const QUIET_MS = 15_000; // the number on the button, while the panel is closed
 const OPEN_KEY = "vinci-shows-activity-open-v1"; // "0" once the person closed it
 const PHONE = "(max-width: 559.98px)";
+const WIDE = "(min-width: 1280px)"; // the Studio rail, a picture with its conversation, and the panel
 const UNDO_MS = 5000; // how long Undo stays after a row action
 const HOLD_MS = 480; // a hold on a row opens its menu (Android sends its own `contextmenu` sooner)
-const ICON = { clock: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5v3.2l2.2 1.4", check: "M3.5 8.4l3 3 6-6.8" };
+const ICON = { clock: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5v3.2l2.2 1.4", check: "M3.5 8.4l3 3 6-6.8", work: "M2.5 7v2M5.2 5v6M8 6.2v3.6M10.8 4v8M13.5 7v2" };
+const GROUP_ICON: Record<string, string> = { working: ICON.work, snoozed: ICON.clock, settled: ICON.check };
 
 type Change = (row: ActivityRow, method: "PATCH" | "DELETE", body: Record<string, unknown>) => Promise<boolean>;
 
@@ -60,18 +63,24 @@ export type Activity = {
  */
 const menuOpen = () => !!document.querySelector('.olf-activity [role="menu"]');
 
-/** True on a narrow phone: the panel covers the screen. */
-export function usePhone(): boolean {
+/** True while the window matches a media query. */
+function useMedia(query: string): boolean {
   return useSyncExternalStore(
     (changed) => {
-      const media = window.matchMedia(PHONE);
+      const media = window.matchMedia(query);
       media.addEventListener("change", changed);
       return () => media.removeEventListener("change", changed);
     },
-    () => window.matchMedia(PHONE).matches,
+    () => window.matchMedia(query).matches,
     () => false, // the server's first draft has no screen
   );
 }
+
+/** True on a narrow phone: the panel covers the screen. */
+export const usePhone = () => useMedia(PHONE);
+
+/** True when the panel fits beside a picture and its conversation. */
+export const useWide = () => useMedia(WIDE);
 
 /**
  * Read the threads of all shows while the Studio is on screen.
@@ -344,6 +353,9 @@ function openMenu(el: HTMLElement): void {
 function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void }) {
   const { rows, scope, query, folded, scroll } = activity;
   const [renaming, setRenaming] = useState("");
+  // The search field, behind its icon as in the prototype. "asked": a press on the icon, which moves the focus to it;
+  // "open": the panel came back with its search, and the focus stays on the card of the page.
+  const [finding, setFinding] = useState(query ? "open" : "");
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [said, setSaid] = useState(""); // a delete: its row is gone, so no state says it
@@ -358,6 +370,8 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
     return () => window.clearTimeout(timer);
   }, [undo]);
   const scopes = useMemo(() => activityScopes(rows || [], show, scope.show), [rows, show, scope.show]);
+  // The colour of a show's name, one of four, so notes of two shows are easy to tell apart. The order is by path: it does not change with the news.
+  const tones = useMemo(() => new Map([...new Set((rows || []).map((row) => row.show))].sort().map((path, i) => [path, i % 4])), [rows]);
   const found = useMemo(() => matchActivity(rows || [], scope, query), [rows, scope, query]);
   // Bug fixed before release (1 of 3 test runs, 2026-12-23): a poll during a change left the row where it was for one more
   // render, so it took the focus and lost it when it moved. Now the focus waits until the change shows (`waits` is
@@ -376,7 +390,11 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
     // Too late, or the person went on to something else: leave the focus there.
     if (Date.now() < now.until && (!at || at === document.body || at.closest(`[data-row="${now.row.id}"]`))) focusRow(now.row.id, now.group);
   }, [rows]);
-  const follow = (row: ActivityRow, group: ActivityGroup, waits: (now: ActivityRow) => boolean) => void (goal.current = { row, group, waits, until: Date.now() + 10_000 });
+  /** Each change starts here. The Undo of the change before goes at once: a press during the save undid the wrong change. */
+  const follow = (row: ActivityRow, group: ActivityGroup, waits: (now: ActivityRow) => boolean) => {
+    setUndo(null);
+    goal.current = { row, group, waits, until: Date.now() + 10_000 };
+  };
   /** Settle or reopen; `back` is an Undo, which offers no Undo again. */
   const settle = async (row: ActivityRow, back = false) => {
     const settled = row.state !== "settled";
@@ -412,6 +430,8 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
   const episode = show && (show.episodes.find((one) => at?.view === "direct" && one.id === at.episode) || show.episodes[0]);
   const shots = episodeShots(episode || undefined);
   const shot = at?.view === "direct" && (at.at === "cut" || shots.includes(at.at)) ? at.at : shots[0] || "";
+  // The light behind the glass: the picture of the open shot, else of the first note, so the panel has the colours of the work.
+  const glow = (show && stillOf(show, shot === "cut" ? shots[0] : shot)) || rows?.flatMap((row) => (row.picture ? [fileUrl(row.show, row.picture)] : []))[0];
   const create = () => {
     if (!show || !episode || !shot) return;
     console.info("[activity] new thread", { show: show.path, at: shot });
@@ -458,7 +478,10 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
             </span>
             <b>{title}</b>
             <time dateTime={row.updated}>{agoText(row.updated)}</time>
-            <span className="olf-activity-place">{where}</span>
+            <span className="olf-activity-place">
+              <span className="olf-activity-show" data-tone={tones.get(row.show)}>{row.show_title}</span>
+              {place ? ` · ${place}` : ""}
+            </span>
             {words ? (
               <span className="olf-activity-state" data-state={row.state} data-why={row.why || undefined}>
                 {row.state === "working" ? <i className="olf-turn-dot" data-state={row.turn?.state} /> : null}
@@ -520,12 +543,13 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
   const [top, ...dock] = groups;
   return (
     <div className="olf-activity-in" ref={root}>
+      <div className="olf-activity-glow" aria-hidden>{glow ? <img src={glow} alt="" /> : null}</div>
       <h2 className="sr-only">Activity</h2>
       <p className="sr-only" role="status" data-testid="activity-news">
         {[activity.news, said].filter(Boolean).join(" ")}
       </p>
       <header>
-        <More label={`Show notes of: ${scope.label}`} menu="Show notes of" testId="activity-scope" className="olf-activity-scope" pop="olf-activity-scopes" trigger={<b>{scope.label}</b>}>
+        <More label={`Show notes of: ${scope.label}`} menu="Show notes of" testId="activity-scope" className="olf-activity-scope" pop="olf-activity-scopes" trigger={<><DockIcon d={DOCK_ICON.film} /><b>{scope.label}</b></>}>
           {(close) =>
             scopes.map((one) => (
               <button
@@ -543,20 +567,38 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
           }
         </More>
         <span className="olf-grow" />
+        <button
+          type="button"
+          className="olf-x"
+          aria-label="Search notes"
+          title="Search notes"
+          aria-expanded={!!finding}
+          onClick={() => {
+            if (finding) activity.setQuery("");
+            setFinding(finding ? "" : "asked");
+          }}
+          data-testid="activity-find"
+        >
+          <DockIcon d={DOCK_ICON.zoom} />
+        </button>
         <button type="button" className="olf-x" aria-label="New thread" title={shot ? "New thread" : "Open a show to start a thread"} aria-disabled={!shot} onClick={create} data-testid="activity-new">
           <DockIcon d={DOCK_ICON.pen} />
         </button>
         <button type="button" className="olf-x" aria-label="Close Activity" onClick={activity.close} data-testid="activity-close">
-          <span aria-hidden>×</span>
+          <DockIcon d={DOCK_ICON.close} />
         </button>
       </header>
-      <input type="search" className="olf-input" value={query} onChange={(event) => activity.setQuery(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Escape" || !query) return;
-          event.preventDefault(); // the first Escape clears the search, the next one closes the panel
-          activity.setQuery("");
-        }}
-        placeholder="Search notes" aria-label="Search notes" data-testid="activity-search" />
+      {finding ? (
+        <input type="search" className="olf-input" autoFocus={finding === "asked"} value={query} onChange={(event) => activity.setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault(); // the first Escape clears the search, the next one closes the field, then the panel
+            if (query) return activity.setQuery("");
+            setFinding("");
+            root.current?.querySelector<HTMLElement>('[data-testid="activity-find"]')?.focus();
+          }}
+          placeholder="Search notes" aria-label="Search notes" data-testid="activity-search" />
+      ) : null}
       {activity.error ? (
         <p className="olf-error" role="alert" data-testid="activity-error">
           {activity.error}{" "}
@@ -589,10 +631,11 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
             {dock.map((group) => (
               <div key={group.id} className="olf-activity-group" data-group={group.id} data-open={folded.has(group.id) ? undefined : "1"} data-testid={`activity-${group.id}`}>
                 <button type="button" className="olf-activity-head" aria-expanded={!folded.has(group.id)} onClick={() => activity.fold(group.id)}>
+                  <DockIcon d={GROUP_ICON[group.id]} />
                   <span>{group.label}</span>
-                  <span className="muted">{group.rows.length}</span>
+                  <span className="olf-activity-n">{group.rows.length}</span>
                   <span className="olf-helper-turn" aria-hidden>
-                    ›
+                    <DockIcon d={DOCK_ICON.down} />
                   </span>
                 </button>
                 {folded.has(group.id) || !group.rows.length ? null : (

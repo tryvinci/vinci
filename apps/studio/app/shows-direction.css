@@ -23,7 +23,7 @@
 .olf-dir-details[open] > summary { margin-bottom: 4px; }
 
 /* Review threads and the composer beside the viewer (shows-threads.tsx, COREPRODUC-851). */
-.olf-composer { display: grid; gap: 6px; }
+.olf-composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } /* a long title in it gets an ellipsis, and does not push the panel wide */
 .olf-composer .olf-composer-text { min-height: 72px; resize: vertical; font: 13.5px/1.5 var(--font-ui, inherit); }
 .olf-composer-text[readonly] { cursor: progress; }
 /* Chips in the text: the field's own text is clear, and a layer behind it draws the same text (same
@@ -49,8 +49,12 @@
 .olf-composer-foot > .muted { flex-basis: 100%; order: 1; } /* the hint is below the controls */
 .olf-attach { display: inline-grid; place-items: center; }
 .olf-mic { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; } /* a hold: no scroll, no text menu */
-.olf-composer-foot .olf-mic { margin-right: auto; }
-.olf-mic[aria-pressed="true"] { border-color: var(--teal); color: var(--teal); }
+.olf-composer-foot .olf-mic { margin-left: auto; }
+.olf-composer-foot .olf-mic ~ .run { margin-left: 0; }
+.olf-mic[aria-pressed="true"] { background: var(--teal-soft); color: var(--teal); }
+/* The controls of the text field: one quiet row, no glass on glass (as in the prototype). */
+.olf-quiet { min-width: 28px; min-height: 28px; padding: 0 6px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+.olf-quiet:is(:hover, [aria-expanded="true"]):not(:disabled) { background: var(--hover); color: var(--ink); }
 .olf-voice { flex-basis: 100%; order: -1; min-width: 0; display: grid; gap: 4px; }
 .olf-voice :is(p, .muted) { margin: 0; font-size: inherit; }
 .olf-voice > p:first-child { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -199,12 +203,12 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 @media (forced-colors: active) { .olf-sound svg { fill: CanvasText; } .olf-sound.is-alone { outline: 2px solid Highlight; } }
 /* The person's agent (COREPRODUC-861): its menu in the composer's footer, the question before its
    adapter installs, and its line in a thread (quiet while it works, as in T3 Code). */
-.olf-composer-foot .olf-agent-pick { margin-left: auto; }
-.olf-composer-foot .olf-agent-pick + .run { margin-left: 0; }
 .olf-agent-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; }
-.olf-agent-btn .muted { font-size: inherit; }
-.olf-agent-btn > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.olf-agent-pick .float-menu { min-width: 210px; }
+.olf-composer-foot .olf-agent-pick { flex: 1 1 60px; min-width: 0; } /* it gives its room first, so Send stays in the row at 320 px */
+.olf-agent-btn > svg { flex: none; }
+.olf-agent-btn > svg:last-child { width: 12px; height: 12px; }
+.olf-agent-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-agent-pick .float-menu { right: auto; left: 0; min-width: 210px; }
 .olf-agent-pick .float-menu button { align-items: center; white-space: nowrap; }
 .olf-agent-setup, .olf-proposal { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .olf-agent-setup p, .olf-proposal p { margin: 0; }
@@ -335,6 +339,7 @@ label.olf-recast-shot { color: inherit; font: inherit; letter-spacing: normal; }
 /* The quiet line of an agent that moved the view, or wants to (shows-view.tsx, COREPRODUC-861). It floats over
    the head of the page and takes no room, so nothing moves under the pointer. */
 .olf-view-line { position: sticky; top: 8px; z-index: 37; display: flex; justify-content: center; align-items: flex-start; height: 0; margin-bottom: -16px; pointer-events: none; }
+.olf-direct > .olf-view-line:not([data-moved]) + .olf-head { margin-top: -16px; } /* the empty line is a row of the grid: take its gap back */
 .olf-view-line .float-glass { position: relative; display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 6px 5px 14px; border-radius: 12px; font-size: 13px; color: var(--ink); pointer-events: auto; }
 .olf-view-line [role="status"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-view-line button { flex: none; }

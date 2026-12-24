@@ -66,8 +66,8 @@ eq(partRoute("direct/e01"), { view: "direct", episode: "e01", at: "" }, "an old 
 
 def test_card_words_and_steps() -> None:
     _run("""
-eq(tally(["decide", "decide", "work", "change", "approved"]), "2 to decide · 1 in work · 1 change asked", "the open work");
-eq(tally(["change", "change"]), "2 changes asked", "plural");
+eq(tally(["decide", "decide", "work", "change", "approved"]), "2 to decide · 1 in work · 1 change", "the open work");
+eq(tally(["change", "change"]), "2 changes", "plural");
 eq([tally(["approved", "approved"]), tally(["approved", "quiet"]), tally([])], ["All approved", "Nothing to decide", "No shots yet"], "no open work");
 eq([groupTone(["approved", "change", "decide"]), groupTone(["approved", "work"]), groupTone(["approved"]), groupTone(["approved", "quiet"]), groupTone([])],
    ["decide", "work", "approved", "quiet", "quiet"], "a group takes the first open tone; approved only when all are");

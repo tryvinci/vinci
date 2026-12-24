@@ -19,7 +19,9 @@ export const metadata = { title: "Vinci Studio" };
 export const viewport = { themeColor: "#f4f3f0" };
 
 // Restores the Settings > Appearance theme (ui/theme-toggle.tsx) before first paint: Paper unless "graphite" was saved.
-const THEME_BOOT = `try{if(localStorage.getItem("vinci-theme")==="graphite")document.documentElement.dataset.theme="graphite"}catch(e){}`;
+// With no choice saved, the director view of Shows (local Studio only) opens dark: the same rule as `showsTheme` there.
+const SHOWS_DARK = process.env.NEXT_PUBLIC_VINCI_STUDIO_HOST ? "" : `||!t&&s.getItem("vinci-shows-direct-v1")!=="0"&&/^#shows(\\/|$)/.test(location.hash)`;
+const THEME_BOOT = `try{var s=localStorage,t=s.getItem("vinci-theme");if(t==="graphite"${SHOWS_DARK})document.documentElement.dataset.theme="graphite"}catch(e){}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

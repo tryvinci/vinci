@@ -18,7 +18,7 @@ import {
   shownKeyframe,
   takesOf,
 } from "../lib/shows";
-import { usePhone } from "./shows-activity";
+import { FindEpisode } from "./shows-find";
 import { Crumbs } from "./shows-grids";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
 import { More } from "./shows-threads";
@@ -345,7 +345,6 @@ export function ShowTop({
   /** The Activity button (COREPRODUC-864), on every page, also with no show open. */
   activity?: ReactNode;
 }) {
-  const phone = usePhone();
   if (!show) {
     return (
       <>
@@ -429,18 +428,19 @@ export function ShowTop({
           : "";
   // The director pages (the grids, a shot, the cut): the breadcrumb `Show / S1 / E01` (shows-grids.tsx).
   const director = route.view === "direct" || route.view === "seasons" || route.view === "season";
-  const health = (
+  const checks = (role?: "menuitem", close?: () => void) => (
     <button
       type="button"
-      className={`shows-health ${errors ? "bad" : "ok"}`}
-      onClick={() => onRoute({ view: "issues" })}
+      role={role}
+      className={role ? undefined : `shows-health ${errors ? "bad" : "ok"}`}
+      onClick={() => (close?.(), onRoute({ view: "issues" }))}
       data-testid="shows-health"
     >
       {errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : "Valid OLF v0.1"}
       {warnings ? ` · ${warnings} ${warnings === 1 ? "warning" : "warnings"}` : ""}
     </button>
   );
-  /** Export, as a button of the top bar or a row of the phone's menu (`role`). */
+  /** Export, as a button of the top bar or a row of the ⋯ menu (`role`). */
   const share = (role?: "menuitem") =>
     onExport ? (
       <OlfOnly path="/olf/package">
@@ -470,11 +470,9 @@ export function ShowTop({
         </a>
       </OlfOnly>
     );
-  // On a phone the director pages have one row, as in the prototype: the sections, Export and Close show are in ⋯.
-  const small = phone && director;
   return (
     <>
-      {director && (route.view !== "direct" || route.at !== "thread") ? (
+      {director ? (
         <Crumbs show={show} route={route} onRoute={onRoute} />
       ) : (
         <span className="top-crumb" title={show.path}>
@@ -487,9 +485,8 @@ export function ShowTop({
           ) : null}
         </span>
       )}
-      {route.view === "cut" || (director && !small) ? (
-        // The design's Cut screen moves the sections into tabs, so the timeline gets the full width; the
-        // director view has no sidebar either, so it shows them too.
+      {route.view === "cut" ? (
+        // The design's Cut screen moves the sections into tabs, so the timeline gets the full width.
         <nav className="top-tabs" aria-label="Show sections">
           {sections(show, route, episodeId).map((row) => (
             <button
@@ -506,20 +503,26 @@ export function ShowTop({
         </nav>
       ) : null}
       <span className="top-actions">
-        {activity}
-        {small ? (
+        {director ? (
+          // The director pages, as in the prototype: Find episode, Activity, and all the rest in one ⋯. A file
+          // with errors keeps its red mark in the bar.
           <>
-            {errors ? health : null}
+            {errors ? checks() : null}
             {copy}
+            <FindEpisode show={show} here={route.view === "direct" ? episodeId : ""} onRoute={onRoute} />
+            {activity}
             <More label="More" menu="Show menu" testId="show-more">
               {(close) => (
                 <>
+                  {/* The way to the editor: the same places as its tabs. */}
                   {sections(show, route, episodeId).filter((row) => !row.on).map((row) => (
                     <button key={row.id} type="button" role="menuitem" onClick={() => (close(), onRoute(row.go as Route))} data-testid={`shows-tab-${row.id}`}>
                       {row.label}
                     </button>
                   ))}
-                  <button type="button" role="menuitem" onClick={() => (close(), onReload())}>
+                  <hr />
+                  {errors ? null : checks("menuitem", close)}
+                  <button type="button" role="menuitem" title="Reload from disk" onClick={() => (close(), onReload())}>
                     Reload
                   </button>
                   {copy ? null : share("menuitem")}
@@ -532,8 +535,9 @@ export function ShowTop({
           </>
         ) : (
           <>
+            {activity}
             <code className="top-file">{route.view === "cut" && ep?.file ? `${ep.file} · cut` : entry?.file || `spec: ${show.spec}`}</code>
-            {health}
+            {checks()}
             <button type="button" className="olf-x" title="Reload from disk" aria-label="Reload" onClick={onReload}>
               ↻
             </button>
