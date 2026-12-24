@@ -39,7 +39,7 @@ from vinci_storage.durable_journal import JournalConfigError, JournalError, jour
 from vinci_storage.home_persistence import persistence_from_env
 
 from vinci_daemon import projects
-from vinci_daemon.bridge_auth import BridgeAuthMiddleware
+from vinci_daemon.bridge_auth import BridgeAuthMiddleware, agent_token
 from vinci_daemon.durable_ops import client_operation_id, with_journal_ack
 from vinci_daemon.durable_receipts import commit_run_receipt_before_complete
 from vinci_daemon.journal_heartbeat import JournalWriterHeartbeat, attach_heartbeat
@@ -1375,6 +1375,12 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         from vinci_mcp.server import TOOL_NAMES, tool_schemas
 
         return {"name": "vinci", "tools": list(TOOL_NAMES), "schemas": tool_schemas()}
+
+    @app.get("/mcp/address")
+    def mcp_address(request: Request) -> dict[str, str]:
+        """Where the person's own agent connects, and its token ("" when it needs none)."""
+        port = (request.scope.get("server") or ("", eng.config.daemon_port))[1]
+        return {"url": f"http://127.0.0.1:{port}/mcp", "token": agent_token()}
 
     app.include_router(projects.router)  # Studio projects (COREPRODUC-702)
 

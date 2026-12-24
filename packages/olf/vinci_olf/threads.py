@@ -31,7 +31,7 @@ from ruamel.yaml.error import YAMLError
 from vinci_olf import attachments
 from vinci_olf import proposal as proposals
 from vinci_olf.marks import _mark, _seconds, _words
-from vinci_olf.project import EXTS, OlfError, Project, parsed, read, seconds, write
+from vinci_olf.project import EXTS, OlfError, Project, parsed, read, seconds, swap, write
 from vinci_olf.sounds import cited, heard, whole_sound
 
 log = logging.getLogger(__name__)
@@ -649,7 +649,7 @@ def _save(path: Path, data: dict[str, Any]) -> None:
             raise OlfError(f"{path.stem} is full ({MAX_BYTES // 1_000_000} MB): start a new thread")
         if not _whole(data, path.stem) or read(draft) != data:
             raise ValueError("it does not read back the same")
-        draft.replace(path)
+        swap(draft, path)
     except OlfError:
         raise
     except (OSError, ValueError, YAMLError) as exc:  # the log has no words of a message

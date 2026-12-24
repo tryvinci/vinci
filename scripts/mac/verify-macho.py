@@ -18,24 +18,25 @@ ALLOWED_PREFIXES = (
 
 
 def is_macho(path: Path) -> bool:
-    try:
-        out = subprocess.check_output(["file", "-b", str(path)], text=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-    return "Mach-O" in out
+    """True for a 64-bit or universal Mach-O file (its first 4 bytes; ``file`` took 40 s here)."""
+    with path.open("rb") as source:
+        return source.read(4) in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 
 
 def otool_deps(path: Path) -> list[str]:
-    out = subprocess.check_output(["otool", "-L", str(path)], text=True, errors="replace")
-    lines = out.splitlines()[1:]
-    deps: list[str] = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        dep = line.split(" (compat")[0].strip()
-        deps.append(dep)
-    return deps
+    """Return what the arm64 part of a Mach-O file loads, without the file's own install name.
+
+    A wheel's library keeps the install name of its build machine (``/DLC/PIL/...``). That is a
+    label, not a link: the files that load it use ``@loader_path``.
+    """
+
+    def lines(flag: str) -> list[str]:
+        cmd = ["otool", "-arch", "arm64", flag, str(path)]
+        return subprocess.check_output(cmd, text=True, errors="replace").splitlines()[1:]
+
+    own = {line.strip() for line in lines("-D")}
+    deps = [line.split(" (compat")[0].strip() for line in lines("-L") if line.strip()]
+    return [dep for dep in deps if dep not in own]
 
 
 def forbidden_dep(dep: str) -> bool:

@@ -50,7 +50,7 @@ test.describe("Rail menus", () => {
     // COREPRODUC-777: Agents points an agent at the daemon's /mcp; claude.ai cannot reach it.
     await nav.getByRole("button", { name: "Agents" }).click();
     const card = page.getByTestId("agent-connect");
-    await expect(card.locator('[data-agent="Claude Code"] pre')).toHaveText("claude mcp add --transport http vinci http://127.0.0.1:4310/mcp");
+    await expect(card.locator('[data-agent="Claude Code"] pre')).toHaveText(/^claude mcp add --transport http vinci http:\/\/127\.0\.0\.1:\d+\/mcp$/);
     await expect(card.locator('[data-agent="claude.ai"]')).toHaveCount(0);
   });
 

@@ -49,6 +49,25 @@ def test_handshake_requires_auth_in_desktop(desktop_client: TestClient) -> None:
     assert res.status_code == 401
 
 
+def test_an_agent_of_the_person_connects_with_its_own_token(desktop_client: TestClient) -> None:
+    """The app's daemon was closed to Claude Code and Cursor. Their token opens ``/mcp`` only."""
+    bridge = {"Authorization": "Bearer test-bridge-token-abc"}
+    assert desktop_client.get("/mcp/address").status_code == 401  # the Studio reads it, no website
+    address = desktop_client.get("/mcp/address", headers=bridge).json()
+    assert address["url"].endswith("/mcp") and len(address["token"]) >= 32
+    assert desktop_client.get("/mcp/address", headers=bridge).json() == address  # kept
+    agent = {"Authorization": f"Bearer {address['token']}"}
+    hello = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    assert desktop_client.post("/mcp", json=hello).status_code == 401
+    assert desktop_client.post("/mcp", json=hello, headers=agent).json()["result"]["tools"]
+    assert desktop_client.get("/settings", headers=agent).status_code == 401
+
+
+def test_the_provider_sign_in_comes_back_in_the_app(desktop_client: TestClient) -> None:
+    """The person's browser has no bridge token: the callback answered 401 in the app."""
+    assert desktop_client.get("/providers/oauth/callback").status_code != 401
+
+
 def test_redact_bridge_token() -> None:
     sample = "Authorization: Bearer secret-token-value"
     assert "secret-token-value" not in redact_text(sample)

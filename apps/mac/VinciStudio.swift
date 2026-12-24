@@ -92,6 +92,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   var smokeExportDownloadDone = false
   var smokeExportByteCount = 0
   let nativeBridge = VinciNativeBridge()
+  /// Open windows that show one Studio file (see `openFileWindow`).
+  var fileWindows: [NSWindow] = []
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     if let smokeHomeOverride, !smokeHomeOverride.isEmpty {
@@ -179,6 +181,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     return out
   }
 
+  /// The person's `PATH`. An app that starts from the Dock gets only the system folders, so a CLI
+  /// that a version manager (nvm, volta, bun) installed would be "not installed" in the Studio.
+  /// A login shell can take a second, so a start uses the answer of the last start and asks again
+  /// in the background. Only the first start waits.
+  private func loginPath() -> String {
+    let key = "loginPath"
+    let last = UserDefaults.standard.string(forKey: key)
+    DispatchQueue.global(qos: .utility).async {
+      if let path = self.askLoginPath(seconds: 30) { UserDefaults.standard.set(path, forKey: key) }
+    }
+    if let last { return last }
+    return askLoginPath(seconds: 3) ?? Self.usualPath
+  }
+
+  private static let usualPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+  /// Asks the login shell for `PATH` and adds the usual folders. Nil when it gives none in time.
+  /// It does not read to the end: a program that `.zshrc` starts can keep the pipe open for ever,
+  /// and an interactive shell ignores SIGTERM.
+  private func askLoginPath(seconds: Double) -> String? {
+    let shell = Process()
+    let out = Pipe()
+    let environment = ProcessInfo.processInfo.environment
+    shell.executableURL = URL(fileURLWithPath: environment["SHELL"] ?? "/bin/zsh")
+    shell.arguments = ["-ilc", "printf 'VINCI_PATH=%s\\n' \"$PATH\""]
+    shell.standardInput = FileHandle.nullDevice
+    shell.standardOutput = out
+    shell.standardError = FileHandle.nullDevice
+    guard (try? shell.run()) != nil else { return nil }
+    let lock = NSLock(), answered = DispatchSemaphore(value: 0)
+    var data = Data()
+    var path: Substring?
+    out.fileHandleForReading.readabilityHandler = { handle in
+      let chunk = handle.availableData
+      lock.lock()
+      defer { lock.unlock() }
+      data.append(chunk)
+      let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\n").dropLast()  // whole lines
+      if path == nil { path = lines.last { $0.hasPrefix("VINCI_PATH=/") }?.dropFirst("VINCI_PATH=".count) }
+      if path != nil || chunk.isEmpty {
+        handle.readabilityHandler = nil
+        answered.signal()
+      }
+    }
+    _ = answered.wait(timeout: .now() + seconds)
+    out.fileHandleForReading.readabilityHandler = nil
+    if shell.isRunning { kill(shell.processIdentifier, SIGKILL) }
+    lock.lock()
+    defer { lock.unlock() }
+    guard let path else {
+      NSLog("vinci: the login shell gave no PATH in \(seconds) s")
+      return nil
+    }
+    return path + ":" + Self.usualPath
+  }
+
   func readinessProof() -> String {
     let key = SymmetricKey(data: Data(studioSession.utf8))
     let mac = HMAC<SHA256>.authenticationCode(for: Data(launchNonce.utf8), using: key)
@@ -250,16 +308,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     appMenu.addItem(withTitle: "Open Data Folder", action: #selector(openDataFolder), keyEquivalent: "")
     appMenu.addItem(withTitle: "Open Logs", action: #selector(openLogs), keyEquivalent: "")
     appMenu.addItem(NSMenuItem.separator())
+    appMenu.addItem(withTitle: "Hide Vinci Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
     appMenu.addItem(withTitle: "Quit Vinci Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    // Without these items, Cmd+V, Cmd+C and Cmd+A do nothing in the web view (paste a key!).
+    let editItem = NSMenuItem()
+    mainMenu.addItem(editItem)
+    let editMenu = NSMenu(title: "Edit")
+    editItem.submenu = editMenu
+    editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+    editMenu.addItem(NSMenuItem.separator())
+    editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    let windowItem = NSMenuItem()
+    mainMenu.addItem(windowItem)
+    let windowMenu = NSMenu(title: "Window")
+    windowItem.submenu = windowMenu
+    windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    windowMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "")
+    windowMenu.addItem(withTitle: "Reload Studio", action: #selector(reloadStudio), keyEquivalent: "r")
     NSApp.mainMenu = mainMenu
   }
 
   @objc private func showAbout() {
     let alert = NSAlert()
-    alert.messageText = "Vinci Studio (alpha)"
-    alert.informativeText = "Unsigned arm64 alpha.\nData: \(dataHome)"
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    alert.messageText = "Vinci Studio \(version) (alpha)"
+    alert.informativeText = "Unsigned build for Apple silicon.\nData: \(dataHome)"
     alert.runModal()
   }
+
+  @objc private func reloadStudio() { webView.reload() }
 
   @objc private func openDataFolder() {
     NSWorkspace.shared.open(URL(fileURLWithPath: dataHome))
@@ -410,7 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       }
     }
     residentDaemon = setting == "1"
-    daemonPort = pickFreePort()
+    // The same port at each start, when it is free: the person's own agents keep this address.
+    daemonPort = portIsFree(4310) ? 4310 : pickFreePort()
     return false
   }
 
@@ -427,14 +510,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let python = bundleResource("runtime/bin/python3")
     var extra = [
       "VINCI_HOME": dataHome,
-      "VINCI_ALLOW_LIVE_SPEND": "0",
+      // Live providers work when the person connects a key. The smoke run never spends.
+      "VINCI_ALLOW_LIVE_SPEND": smokeMode ? "0" : "1",
       "VINCI_BRIDGE_TOKEN": bridgeToken,
       "VINCI_FFMPEG": bundleResource("bin/ffmpeg"),
       "VINCI_FFPROBE": bundleResource("bin/ffprobe"),
       // Built-in skills ship in the app; the default lookup is the source checkout.
       "VINCI_SKILLS_ROOT": bundleResource("skills"),
-      "PATH": bundleResource("bin"),
+      // Our FFmpeg first, then the person's own folders: a review thread starts their agent CLI.
+      "PATH": bundleResource("bin") + ":" + (smokeMode ? "/usr/bin:/bin" : loginPath()),
       "PYTHONDONTWRITEBYTECODE": "1",
+      "PYTHONNOUSERSITE": "1",  // a package of the person's own Python 3.12 must not replace ours
     ]
     var args = [
       "-m", "vinci_daemon.app",
@@ -473,7 +559,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       return
     }
     guard let ready = proc.readReadyLine(timeout: 25) else {
-      throw NSError(domain: "Vinci", code: 1, userInfo: [NSLocalizedDescriptionKey: "Daemon READY timeout"])
+      throw NSError(domain: "Vinci", code: 1, userInfo: [NSLocalizedDescriptionKey:
+        proc.isRunning ? "Daemon READY timeout" : "The Vinci daemon stopped: \(proc.lastLogLine())"])
     }
     let parts = ready.split(separator: " ")
     guard parts.count >= 3, parts[0] == "READY" else {
@@ -615,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.loadHTMLString(
       """
       <html><body style="font-family:-apple-system,sans-serif;background:#09090b;color:#fafafa;padding:2rem">
-      <h1>Could not start Vinci Studio</h1><p>\(message)</p></body></html>
+      <h1>Could not start Vinci Studio</h1><p>\(message.replacingOccurrences(of: "<", with: "&lt;"))</p></body></html>
       """,
       baseURL: nil
     )
@@ -642,9 +729,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   ) {
     if navigationAction.shouldPerformDownload {
       decisionHandler(.download, preferences)
+    } else if navigationAction.targetFrame?.isMainFrame == true, openOutside(navigationAction.request.url) {
+      decisionHandler(.cancel, preferences)
     } else {
       decisionHandler(.allow, preferences)
     }
+  }
+
+  /// Opens a page that is not the Studio in the person's browser. True when it did.
+  private func openOutside(_ url: URL?) -> Bool {
+    guard let url, ["http", "https", "mailto"].contains(url.scheme ?? ""),
+          !(url.host == "127.0.0.1" && url.port == studioPort) else { return false }
+    NSWorkspace.shared.open(url)
+    return true
+  }
+
+  /// `target="_blank"` and `window.open`: provider sign-in, "Get a key" and docs go to the browser.
+  /// Without this method the web view drops them. A Studio file has a session cookie that the
+  /// browser does not have, so it opens in a window of the app.
+  func webView(
+    _ webView: WKWebView,
+    createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction,
+    windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    if !openOutside(navigationAction.request.url) { openFileWindow(navigationAction.request, configuration) }
+    return nil
+  }
+
+  /// A finished video or picture of the Studio in a window of its own.
+  private func openFileWindow(_ request: URLRequest, _ configuration: WKWebViewConfiguration) {
+    let panel = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 960, height: 600),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    panel.isReleasedWhenClosed = false
+    panel.title = request.url?.lastPathComponent ?? "Vinci Studio"
+    let view = WKWebView(frame: .zero, configuration: configuration)
+    panel.contentView = view
+    fileWindows = fileWindows.filter(\.isVisible) + [panel]
+    panel.center()
+    panel.makeKeyAndOrderFront(nil)
+    view.load(request)
   }
 
   func webView(
@@ -831,13 +956,20 @@ final class ChildProcess {
     readyLock.unlock()
   }
 
+  /// What the program said last: the reason, when it stopped.
+  func lastLogLine() -> String {
+    Thread.sleep(forTimeInterval: 0.2)  // the pipe handler writes the last words
+    let text = (try? String(contentsOfFile: logPath, encoding: .utf8)) ?? ""
+    return text.split(separator: "\n").last.map(String.init) ?? "it said nothing"
+  }
+
   func readReadyLine(timeout: TimeInterval) -> String? {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
       readyLock.lock()
       let line = readyLine
       readyLock.unlock()
-      if let line { return line }
+      if line != nil || !isRunning { return line }
       Thread.sleep(forTimeInterval: 0.05)
     }
     return nil
@@ -883,6 +1015,23 @@ final class ChildProcess {
       queue.append(contentsOf: childPids(of: next))
     }
     return Array(seen)
+  }
+}
+
+/// True when nothing on this computer answers on the port. A connection finds a server on every
+/// address too (`vinci studio --lan`), and the end of the last start does not count as "in use".
+func portIsFree(_ port: Int) -> Bool {
+  let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+  defer { Darwin.close(fd) }
+  var addr = sockaddr_in()
+  addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+  addr.sin_family = sa_family_t(AF_INET)
+  addr.sin_port = UInt16(port).bigEndian
+  addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+  return withUnsafePointer(to: &addr) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) != 0
+    }
   }
 }
 

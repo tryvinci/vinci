@@ -39,6 +39,7 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/runtime" "$APP/Contents/Resources/studio" "$APP/Contents/Resources/bin" "$APP/Contents/Resources/legal"
 
 cp "$MAC/Info.plist" "$APP/Contents/Info.plist"
+cp "$MAC/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
   -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos \
   "$MAC/VinciStudio.swift" "$MAC/SmokeRunner.swift" "$MAC/NativeBridge.swift" -o "$APP/Contents/MacOS/VinciStudio"

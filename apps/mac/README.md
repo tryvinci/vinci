@@ -2,7 +2,7 @@
 
 WKWebView shell loads the **TypeScript Next.js Studio** from the bundled standalone server (full UI). The daemon HTML `/studio` is a deprecated CLI/browser fallback only.
 
-The Mac app does not store provider keys. Paste keys in Studio; they stay in `~/.vinci/keys` (0600) or the OS keychain on the daemon host.
+The Mac app does not store provider keys. Paste keys in Studio; they stay in `~/.vinci/keys` (0600).
 
 Alpha packaging: [docs/MAC_ALPHA.md](../../docs/MAC_ALPHA.md).
 

@@ -15,6 +15,7 @@ import os
 import queue
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections import deque
@@ -82,6 +83,13 @@ class AcpClient:
 
     def close(self) -> None:
         """End the agent and every process it started. Safe to call twice."""
+        if sys.platform == "win32":  # no process groups: taskkill ends the whole tree
+            if self._process.poll() is None:
+                tree = ["taskkill", "/T", "/F", "/PID", str(self._process.pid)]
+                subprocess.run(tree, capture_output=True, check=False)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._process.wait(timeout=3)
+            return
         for sig in (signal.SIGTERM, signal.SIGKILL):
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(self._process.pid, sig)

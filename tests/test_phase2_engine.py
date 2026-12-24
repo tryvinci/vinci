@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -160,3 +161,22 @@ def test_soul_character_workflow_is_zero_on_mock(
     assert run["nodes"]["lock"]["output"]
     assert run["nodes"]["sheet"]["output"] != run["nodes"]["lock"]["output"]
     assert run["nodes"]["lock"]["output"] == run["outputs"][0]
+
+
+def test_captions_on_a_clip_of_a_phone(tmp_path: Path) -> None:
+    """The picture is stored on its side, and the sound is one that MP4 does not hold."""
+    from vinci_media import burn_captions, probe
+    from vinci_media.ops import FFMPEG
+
+    def ffmpeg(*args: str) -> None:
+        subprocess.run([FFMPEG, "-v", "error", "-y", *args], check=True, cwd=tmp_path)
+
+    picture = ("-f", "lavfi", "-i", "color=navy:s=320x180:d=1", "-c:v", "mjpeg")
+    ffmpeg(*picture, "wide.mov")
+    ffmpeg("-display_rotation", "90", "-i", "wide.mov", "-c", "copy", "phone.mov")
+    ffmpeg(*picture, "-f", "lavfi", "-t", "1", "-i", "sine", "-c:a", "pcm_u8", "old.avi")
+    phone = probe(tmp_path / "phone.mov")
+    assert (phone["width"], phone["height"]) == (180, 320)
+    for name, size in (("phone.mov", (180, 320)), ("old.avi", (320, 180))):
+        out = probe(burn_captions(tmp_path / name, tmp_path / "out.mp4", "a caption of many words"))
+        assert (out["width"], out["height"]) == size

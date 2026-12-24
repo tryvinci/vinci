@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -133,7 +134,8 @@ def test_export_shows_the_matrix(tmp_path: Path, source: str) -> None:
 
     chart = _chart(tmp_path / source, tagged=source == "tagged.mp4")
     before = _patches(chart)
-    folder = tmp_path / "it's, a [b]: c;d"  # the LUT's path goes into an ffmpeg filter
+    # The LUT's path goes into an ffmpeg filter. Windows has its ":" in "C:" and allows no other.
+    folder = tmp_path / ("it's, a [b] c;d" if os.name == "nt" else "it's, a [b]: c;d")
 
     def worst_of(i: int) -> float:
         m = matrix(GRADES[i])

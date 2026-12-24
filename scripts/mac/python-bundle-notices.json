@@ -31,6 +31,12 @@
       "version": "workspace"
     },
     {
+      "license": "Apache-2.0",
+      "name": "packages/olf",
+      "source": "monorepo",
+      "version": "workspace"
+    },
+    {
       "license": "MIT",
       "name": "packages/protocol",
       "source": "monorepo",
@@ -109,7 +115,7 @@
       "version": "workspace"
     }
   ],
-  "lock_sha256": "c5edb81ebf7f388911aadf453fdcff44873d33e963614938c0cdb2591ae7cc20",
+  "lock_sha256": "f5f5f6034d10f807f67b53805ce69b00f8bc3d97cfb1e2100aea75947ae03686",
   "pypi": [
     {
       "license": "MIT",
@@ -130,10 +136,46 @@
       "version": "4.15.1"
     },
     {
+      "license": "MIT",
+      "name": "attrs",
+      "source": "pypi",
+      "version": "26.1.0"
+    },
+    {
+      "license": "MIT OR Apache-2.0",
+      "name": "c2pa-python",
+      "source": "pypi",
+      "version": "0.39.2"
+    },
+    {
+      "license": "MPL-2.0",
+      "name": "certifi",
+      "source": "pypi",
+      "version": "2026.11.20"
+    },
+    {
+      "license": "MIT-0",
+      "name": "cffi",
+      "source": "pypi",
+      "version": "2.1.1"
+    },
+    {
+      "license": "MIT",
+      "name": "charset-normalizer",
+      "source": "pypi",
+      "version": "3.5.3"
+    },
+    {
       "license": "BSD-3-Clause",
       "name": "click",
       "source": "pypi",
       "version": "8.5.0"
+    },
+    {
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "name": "cryptography",
+      "source": "pypi",
+      "version": "51.0.1"
     },
     {
       "license": "MIT",
@@ -149,9 +191,45 @@
     },
     {
       "license": "BSD-3-Clause",
+      "name": "httpcore",
+      "source": "pypi",
+      "version": "1.0.9"
+    },
+    {
+      "license": "BSD-3-Clause",
+      "name": "httpx",
+      "source": "pypi",
+      "version": "0.29.0"
+    },
+    {
+      "license": "MIT",
+      "name": "httpx-sse",
+      "source": "pypi",
+      "version": "0.4.3"
+    },
+    {
+      "license": "BSD-3-Clause",
       "name": "idna",
       "source": "pypi",
       "version": "3.20"
+    },
+    {
+      "license": "MIT",
+      "name": "jsonschema",
+      "source": "pypi",
+      "version": "4.26.0"
+    },
+    {
+      "license": "MIT",
+      "name": "jsonschema-specifications",
+      "source": "pypi",
+      "version": "2025.9.1"
+    },
+    {
+      "license": "MIT",
+      "name": "mcp",
+      "source": "pypi",
+      "version": "1.30.0"
     },
     {
       "license": "Apache-2.0",
@@ -160,10 +238,22 @@
       "version": "1.45.1"
     },
     {
+      "license": "MIT-CMU",
+      "name": "pillow",
+      "source": "pypi",
+      "version": "13.0.0"
+    },
+    {
       "license": "MIT",
       "name": "pip",
       "source": "pypi",
       "version": "24.3.1"
+    },
+    {
+      "license": "BSD-3-Clause",
+      "name": "pycparser",
+      "source": "pypi",
+      "version": "3.12"
     },
     {
       "license": "MIT",
@@ -178,16 +268,64 @@
       "version": "2.50.0"
     },
     {
+      "license": "MIT",
+      "name": "pydantic-settings",
+      "source": "pypi",
+      "version": "2.16.4"
+    },
+    {
+      "license": "MIT",
+      "name": "pyjwt",
+      "source": "pypi",
+      "version": "2.15.1"
+    },
+    {
+      "license": "BSD-3-Clause",
+      "name": "python-dotenv",
+      "source": "pypi",
+      "version": "1.2.4"
+    },
+    {
       "license": "Apache-2.0",
       "name": "python-multipart",
       "source": "pypi",
       "version": "0.0.32"
     },
     {
+      "license": "PSF",
+      "name": "pywin32",
+      "source": "pypi",
+      "version": "312"
+    },
+    {
       "license": "MIT",
       "name": "pyyaml",
       "source": "pypi",
       "version": "6.0.3"
+    },
+    {
+      "license": "MIT",
+      "name": "referencing",
+      "source": "pypi",
+      "version": "0.37.0"
+    },
+    {
+      "license": "Apache-2.0",
+      "name": "requests",
+      "source": "pypi",
+      "version": "2.34.2"
+    },
+    {
+      "license": "MIT",
+      "name": "rpds-py",
+      "source": "pypi",
+      "version": "2026.9.1"
+    },
+    {
+      "license": "MIT",
+      "name": "ruamel-yaml",
+      "source": "pypi",
+      "version": "0.19.1"
     },
     {
       "license": "OSI Approved :: MIT License",
@@ -197,9 +335,21 @@
     },
     {
       "license": "BSD-3-Clause",
+      "name": "sse-starlette",
+      "source": "pypi",
+      "version": "4.0.1"
+    },
+    {
+      "license": "BSD-3-Clause",
       "name": "starlette",
       "source": "pypi",
       "version": "1.7.0"
+    },
+    {
+      "license": "MIT",
+      "name": "toml",
+      "source": "pypi",
+      "version": "0.10.2"
     },
     {
       "license": "PSF-2.0",
@@ -212,6 +362,12 @@
       "name": "typing-inspection",
       "source": "pypi",
       "version": "0.4.4"
+    },
+    {
+      "license": "MIT",
+      "name": "urllib3",
+      "source": "pypi",
+      "version": "2.8.1"
     },
     {
       "license": "BSD-3-Clause",

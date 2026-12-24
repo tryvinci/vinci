@@ -33,6 +33,7 @@ LEAK_RES = (
 )
 
 SKIP_PARTS = {".git", "node_modules", ".venv", "venv", ".mypy_cache", ".ruff_cache", "dist"}
+SKIP_PARTS |= {".mac-bundle-cache"}  # third-party files of a local Mac build
 
 
 def _scrubbed(text: str) -> str:

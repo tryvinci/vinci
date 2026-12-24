@@ -380,12 +380,13 @@ def burn_cues(
     width: int,
     height: int,
     sound: bool = True,
+    audio: str = "copy",
 ) -> Path:
     """Burn subtitles into a video: each cue ``(start, end, text)`` shows between its times.
 
     Each cue is a caption image (white text on a dark box, bottom center) drawn with Pillow and
     laid over the video with ``overlay``. Without cues the video is copied as it is. With
-    ``sound=False`` the result has no audio stream.
+    ``sound=False`` the result has no audio stream; ``audio`` is its encoder.
     """
     from PIL import ImageFont  # imported here: only exports need Pillow
 
@@ -443,7 +444,7 @@ def burn_cues(
                 ";".join(graph),
                 "-map",
                 label,
-                *(["-map", "0:a?", "-c:a", "copy"] if sound else ["-an"]),
+                *(["-map", "0:a?", "-c:a", audio] if sound else ["-an"]),
                 "-c:v",
                 pick_video_encoder(),
                 "-b:v",
