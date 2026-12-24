@@ -223,7 +223,7 @@ export function useVoice(composer: Composer, see: () => Seen): Voice {
     <button
       ref={mic}
       type="button"
-      className="ghost olf-small olf-attach olf-mic"
+      className="olf-quiet olf-attach olf-mic"
       aria-label="Dictate"
       aria-pressed={on}
       aria-disabled={composer.busy}

@@ -1,4 +1,4 @@
-import { type OlfEpisode, type OlfSeason, type OlfShow, type OlfTake, type ReviewState, type ShowRoute, durationSeconds, episodeGroups, episodeShots, mediaMissing, shownKeyframe } from "./shows";
+import { type OlfEpisode, type OlfSeason, type OlfShow, type OlfTake, type ReviewState, type ShowRoute, durationSeconds, episodeGroups, episodeShots, filmKeyframe, mediaMissing } from "./shows";
 import { shotDecision } from "./shows-assets";
 
 /**
@@ -38,11 +38,11 @@ export function reviewTone(state: ReviewState): Tone {
   return state === "approved" ? "approved" : state === "empty" ? "quiet" : "decide";
 }
 
-/** The facts of a group in words: `2 to decide · 1 in work`, `All approved`, `Nothing to decide`. */
+/** The facts of a group in words: `2 to decide · 1 in work · 1 change`, `All approved`, `Nothing to decide`. A change is a note that is open. */
 export function tally(tones: readonly Tone[]): string {
   const n = (tone: Tone) => tones.filter((one) => one === tone).length;
   const change = n("change");
-  const parts = [n("decide") ? `${n("decide")} to decide` : "", n("work") ? `${n("work")} in work` : "", change ? `${change} ${change === 1 ? "change" : "changes"} asked` : ""].filter(Boolean);
+  const parts = [n("decide") ? `${n("decide")} to decide` : "", n("work") ? `${n("work")} in work` : "", change ? `${change} ${change === 1 ? "change" : "changes"}` : ""].filter(Boolean);
   if (parts.length) return parts.join(" · ");
   return !tones.length ? "No shots yet" : tones.every((tone) => tone === "approved") ? "All approved" : "Nothing to decide";
 }
@@ -55,7 +55,7 @@ export function episodeSteps(show: OlfShow, episode: OlfEpisode, ctx: GridContex
 /** The still of an episode: the first approved keyframe a shot shows, in story order, else the first one with a file. */
 export function episodeStill(show: OlfShow, episode: OlfEpisode | undefined): OlfTake | undefined {
   const shown = episodeShots(episode)
-    .map((id) => shownKeyframe(show, id))
+    .map((id) => filmKeyframe(show, id))
     .filter((take): take is OlfTake => Boolean(take?.file && !mediaMissing(show, take)));
   return shown.find((take) => take.status === "approved") || shown[0];
 }
@@ -78,6 +78,27 @@ export function seasonTitle(season: OlfSeason | null): string {
 /** The season group of an episode, or of a season ID ("" for the episodes in no season). */
 export function groupOf(show: OlfShow, find: { episode?: string; season?: string }) {
   return episodeGroups(show).find(({ season, episodes }) => (find.episode ? episodes.some((ep) => ep.id === find.episode) : (season?.id || "") === find.season));
+}
+
+/**
+ * The episodes that Find episode lists, by season: all of them for an empty search. A code names its
+ * season and episode (`s7e4`, `S7 E04`, `season 7`, `e4`); other words are in the title of the episode
+ * or of its season.
+ */
+export function findEpisodes(show: OlfShow, query: string) {
+  const bare = (words: string) => words.toLowerCase().replace(/season|episode/g, (word) => word[0]).replace(/[\s·.]/g, "").replace(/([se])0+(?=\d)/g, "$1");
+  const want = bare(query);
+  const code = /^(?:s(\d+))?(?:e(\d+))?$/.exec(want);
+  return episodeGroups(show)
+    .map(({ season, episodes }) => ({
+      season,
+      episodes: episodes.filter((ep) => {
+        if (!want) return true;
+        if (code) return (!code[1] || bare(seasonShort(season)) === `s${code[1]}`) && (!code[2] || bare(ep.id) === `e${code[2]}`);
+        return [ep.title || "Episode", season?.title || ""].some((words) => bare(words).includes(want));
+      }),
+    }))
+    .filter((group) => group.episodes.length);
 }
 
 /**

@@ -29,6 +29,7 @@ import {
   episodeOf,
   episodeShots,
   fileUrl,
+  filmKeyframe,
   findEntry,
   framingShort,
   mediaMissing,
@@ -43,7 +44,6 @@ import {
   sheetsOf,
   shotLabel,
   shotTitle,
-  shownKeyframe,
   takeCut,
   takeName,
   threadShot,
@@ -69,12 +69,14 @@ import { ThreadPage } from "./shows-thread-page";
 import { type Heard, SoundMenu, type SoundNumber, useCutSounds, useSoundTrack, useSounds } from "./shows-sounds";
 import { ComposerBox, More, ThreadPanel, type Threads, useDraft, useThreads } from "./shows-threads";
 import { useVoice } from "./shows-voice";
+import { DOCK_ICON, DockIcon } from "./ui/icons";
 import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./shows-view";
 
 /**
  * The director review view (COREPRODUC-850, switch `directOn`): an episode at a glance, one shot
  * with its takes, and the full cut, all in the one viewer. It reads, approves and changes the color of
- * a clip: renders, trims and the 3D stage stay in the editor, which **Open editor** opens at the same place.
+ * a clip: renders, trims and the 3D stage stay in the editor: the ⋯ of the top bar has its pages, and
+ * **Open editor** in the ⋯ of a shot or the cut opens it at the same place.
  */
 
 /**
@@ -447,11 +449,9 @@ export function DirectView({
             <div className="olf-head-actions">
               {/* A fixed width, so the button does not grow when the cut's length arrives. */}
               <button type="button" className="ghost olf-play-cut" onClick={() => (cut && !cut.clips.length ? leave({ view: "cut", episode: episode.id }) : go("cut"))} data-testid="direct-play-cut">
+                <DockIcon d={DOCK_ICON.start} />
                 {cut && !cut.clips.length ? "Build the cut" : "Play cut"}
-                {cut?.clips.length ? ` · ${clockText(cut.duration)}` : ""}
-              </button>
-              <button type="button" className="ghost" onClick={() => leave({ view: "storyboard", episode: episode.id })} data-testid="direct-editor">
-                Open editor
+                {cut?.clips.length ? <span className="muted">{clockText(cut.duration)}</span> : null}
               </button>
             </div>
           </header>
@@ -475,9 +475,10 @@ export function DirectView({
 
 /**
  * One shot of the grid, on the one card of every level: its still (or a placeholder), its name
- * (`shotTitle`), `Shot 07 · state`, and its place in the line of the episode. The description and the
- * file ID are in its accessible description and on the shot page; the note count, Not in the cut and
- * a missing still are quiet marks.
+ * (`shotTitle`), one line of facts, and its place in the line of the episode. As in the prototype the
+ * picture stays clean: a dot for a take in work or an open note, and the words are in the facts. An
+ * approved shot asks for nothing, so its line is only `Shot 01`. The description and the file ID are in its
+ * accessible description and on the shot page.
  */
 function ShotCard({
   show,
@@ -511,48 +512,39 @@ function ShotCard({
   onOpen: () => void;
 }) {
   const shot = show.shots[id];
-  const still = shownKeyframe(show, id);
+  const still = filmKeyframe(show, id);
   const { filter, defs } = useGradeFilter(cut?.clips.find((clip) => clip.shot === id)?.matrix);
   const outside = Boolean(cut?.clips.length) && !inCut; // an empty cut leaves no shot out
   const noted = notes ? `${notes} ${notes === 1 ? "note" : "notes"}` : "";
   const missing = Boolean(still?.file && mediaMissing(show, still)) || Boolean(still && !still.file);
   const name = shotTitle(show, id);
+  const plain = words === REVIEW_LABELS.approved;
+  const rest = [outside ? "Not in the cut" : "", noted, take?.stale ? "Stale" : "", missing ? "Missing still" : ""].filter(Boolean);
   return (
     <GridCard
       className={`olf-direct-card is-${working ? "working" : state}`}
       name={name}
       facts={
         <>
-          {label} ·{" "}
-          <StateText state={state} testId="direct-state">
-            {words}
-          </StateText>
+          {label}
+          {plain ? null : (
+            <>
+              {" · "}
+              <StateText state={state} testId="direct-state">
+                {words}
+              </StateText>
+            </>
+          )}
+          {rest.length ? <span className="olf-gcard-rest" data-testid="direct-facts">{rest.map((one) => ` · ${one.replaceAll(" ", "\u00a0")}`)}</span> : null}
         </>
       }
       still={still?.file && !missing ? { src: fileUrl(show.path, still.file), filter, defs } : null}
       placeholder={framingShort(shot.camera) || "No still yet"}
-      quiet={missing ? "Missing still" : undefined}
       steps={steps}
       mark={id}
-      label={`${label} · ${name} · ${words}${outside ? " · Not in the cut" : ""}${noted ? ` · ${noted}` : ""}`}
+      label={[label, name, words, ...rest].join(" · ")}
       describe={`${shot.error || shot.description || ""} ${shotLabel(id)}${take ? ` · ${takeName(take.id)}` : ""}`.trim()}
-      tags={
-        <>
-          {state === "approved" && !working ? <span className="olf-direct-check" aria-hidden>✓</span> : null}
-          {outside ? <span className="olf-gcard-tag" data-testid="direct-not-in-cut">Not in the cut</span> : null}
-          {noted ? <span className="olf-gcard-tag" data-testid="direct-notes">{noted}</span> : null}
-        </>
-      }
-      over={
-        <>
-          {take?.stale ? (
-            <span className="olf-card-stale">
-              <StalePill />
-            </span>
-          ) : null}
-          {working ? <span className="olf-busy">{busyText(working)}</span> : null}
-        </>
-      }
+      dot={working ? "work" : notes ? "change" : ""}
       onOpen={onOpen}
       testId="direct-card"
       data={{ shot: id, state: working ? "working" : state }}
@@ -597,9 +589,11 @@ const CiteHint = ({ space }: { space: boolean }) => (
 
 /**
  * One shot: the viewer plays the take on screen, the strip under its controls picks another take of
- * the shot, and Approve (or `Enter` on the stage) approves and chooses it. A press while a write of
+ * the shot, and Approve in the ⋯ menu (or `Enter` on the stage) approves and chooses it. On a narrow page
+ * the drawer covers ⋯, so it has its own Approve. A press while a write of
  * this shot runs does nothing; only **Withdraw approval** in the ⋯ menu sets an approved take back to
- * draft. A read-only sample offers Make a copy in place of Approve.
+ * draft. A read-only sample offers Make a copy in place of Approve. The description of the shot and its
+ * characters are behind **About this shot** in the same menu, as the prototype's page has none.
  */
 function DirectShot({
   agent,
@@ -680,6 +674,8 @@ function DirectShot({
   const plays = cut?.clips.filter((clip) => clip.take === shown?.id) || [];
   const used = cutTake(cut, id);
   const noColor = !used ? "This shot is not in the cut" : !plays.length ? `The cut plays ${takeName(used)} of this shot` : plays[0].missing ? "This clip has no file" : "";
+  const [told, setTold] = useState(false); // About this shot
+  const { error: broken, description: info } = show.shots[id] || {};
   const stage = useStage();
   const viewing = !stage.narrow || stage.open;
   const shell = stage.root;
@@ -726,7 +722,8 @@ function DirectShot({
     console.info("[shows] direct approve", { take: shown.id });
     onApprove(shown);
   };
-  // The decision sits in the viewer's control row, so it is on screen without a scroll. `aria-disabled`
+  const verb = !shown || shown.status !== "approved" ? "Approve" : `${choice(shown) ? "Keep" : "Use"} ${takeName(shown.id)}`;
+  // What an approval says is in the viewer's control row, so it is on screen without a scroll. `aria-disabled`
   // keeps a pressed button (and its focus) in place while the write runs. The slot also says how the
   // approval went ("✓ Approved v2" in place of the button, or an alert until Dismiss) and keeps its height.
   const decide = shown ? (
@@ -765,7 +762,9 @@ function DirectShot({
         <button type="button" className="run" disabled={copying} onClick={onCopy} data-testid="direct-copy">
           {copying ? "Copying…" : "Make a copy to approve"}
         </button>
-      ) : done || lost || stale ? null : (
+      ) : done || lost || stale ? null : !stage.narrow ? (
+        pending ? <span className="muted olf-small-text">Approving…</span> : null
+      ) : (
         <button
           type="button"
           className="run"
@@ -774,7 +773,7 @@ function DirectShot({
           onClick={approve}
           data-testid="direct-approve"
         >
-          {pending ? "Approving…" : shown.status === "approved" ? `${choice(shown) ? "Keep" : "Use"} ${takeName(shown.id)}` : `Approve ${label}`}
+          {pending ? "Approving…" : verb === "Approve" ? `Approve ${label}` : verb}
         </button>
       )}
       {stale ? (
@@ -842,9 +841,9 @@ function DirectShot({
     <ReviewPage
       stage={stage}
       className="olf-direct-shot"
-      still={stillOf(show, id)}
+      still={stillOf(show, id, shown?.id)}
       shown={viewing}
-      bar={<StageBar back={back} still={stillOf(show, id)} title={`${label} · ${title}`} line={`${shown ? `${takeName(shown.id)} · ` : ""}${place}`} open={viewing} onToggle={() => stage.set(!viewing)} />}
+      bar={<StageBar back={back} still={stillOf(show, id, shown?.id)} title={`${label} · ${title}`} line={`${shown ? `${takeName(shown.id)} · ` : ""}${place}`} open={viewing} onToggle={() => stage.set(!viewing)} />}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || !ownKeys(event)) return;
         event.preventDefault();
@@ -903,9 +902,10 @@ function DirectShot({
             <PageMenu
               label="Shot actions"
               actions={[
-                shown && !readOnly && { words: "Approve", testId: "direct-approve-menu", hint: "Enter", off: off || (viewing ? "" : "Open the picture above first") || (pending ? "An approval of this shot is being saved" : done ? `${takeName(shown.id)} is approved` : ""), run: approve },
+                shown && !readOnly && { words: verb, testId: "direct-approve-menu", hint: "Enter", off: off || (viewing ? "" : "Open the picture above first") || (pending ? "An approval of this shot is being saved" : done ? `${takeName(shown.id)} is approved` : ""), run: approve },
                 gradeAction(grading, plays[0], noColor),
                 shown && !readOnly && { words: "Withdraw approval", testId: "direct-withdraw", off: pending ? "An approval of this shot is being saved" : shown.status === "approved" ? "" : `${takeName(shown.id)} is not approved`, run: () => onWithdraw(shown) },
+                Boolean(info || inScene.length) && { words: told ? "Hide the description" : "About this shot", testId: "direct-about", run: () => setTold(!told) },
                 { words: "Open editor", testId: "direct-editor", run: onEditor },
               ]}
             />
@@ -913,8 +913,9 @@ function DirectShot({
         }
         intro={
           <>
-            <p className="olf-direct-desc">{show.shots[id]?.error || show.shots[id]?.description}</p>
-            {inScene.length ? (
+            {broken ? <p className="olf-error" data-testid="direct-shot-error">{broken}</p> : null}
+            {told && info ? <p className="olf-direct-desc" data-testid="direct-desc">{info}</p> : null}
+            {told && inScene.length ? (
               // The characters and the location of the shot's scene, in the Bible; the browser's Back returns here (COREPRODUC-878).
               <nav className="olf-direct-scene" aria-label="In this scene" data-testid="direct-scene">
                 {inScene.map((entry) => (
@@ -1688,7 +1689,7 @@ function DirectCut({
           </p>
           <ol className="olf-direct-order">
             {ids.map((id) => {
-              const still = shownKeyframe(show, id);
+              const still = filmKeyframe(show, id);
               return (
                 <li key={id}>
                   <span className="olf-direct-thumb">

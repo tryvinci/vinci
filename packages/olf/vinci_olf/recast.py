@@ -57,7 +57,7 @@ from vinci_olf.render import (
     take_license,
 )
 from vinci_olf.resolve import from_keyframe, inputs_hash, resolve
-from vinci_olf.retake import _LOCK, _drop_keyframe, _plan, offer_of
+from vinci_olf.retake import _LOCK, _plan, _start_from, offer_of
 from vinci_olf.threads import post
 from vinci_olf.validate import validate
 
@@ -438,7 +438,7 @@ def _run(
                     new = _with(p, offer["entry"], offer["changes"] | looks, files)
                     limit = limits[step]
                     if limit["redraw"]:
-                        _drop_keyframe(new, step)
+                        _start_from(new, step, None)
                     opts = {"yes": True, "max_total": limit["total"], "retake": mine}
                     render(new, step, **opts, **limit["options"])
                 else:
@@ -553,7 +553,7 @@ def _row(
     elif kind == "video" and not redraw and str(control.get("first_frame")).startswith("asset/"):
         row["notes"] = ["its video starts from a picture of its own, which keeps the old look"]
     if redraw:
-        _drop_keyframe(new, shot)
+        _start_from(new, shot, None)
     if row["kind"] == "keyframe":  # the last step of this render draws the picture
         picks = (picks[1], None)
     try:

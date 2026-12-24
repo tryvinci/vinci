@@ -565,6 +565,17 @@ export function shownKeyframe(show: OlfShow, shotId: string): OlfTake | undefine
   return keyframes.find((take) => takeName(take.id) === picked) || keyframes[0];
 }
 
+/**
+ * The picture of a take in the director view: the first frame of a video, else `shownKeyframe` (the editor pages show
+ * that one: it is the picked keyframe). Without `takeId`: the picked video of the shot. Bug fixed (first occurrence,
+ * 2026-12-24 usage test, 0 reports, COREPRODUC-953): a new take with a new picture showed the old one, also approved.
+ */
+export function filmKeyframe(show: OlfShow, shotId: string, takeId = `${shotId}/${show.shots[shotId]?.select?.video}`): OlfTake | undefined {
+  const take = show.takes[takeId];
+  const own = take?.kind === "keyframe" ? take.id : take?.inputs?.first_frame;
+  return takesOf(show, shotId, "keyframe").find((one) => one.id === own) || shownKeyframe(show, shotId);
+}
+
 /** Card state: error (cannot resolve), empty (no takes), stale (any take stale), fresh. */
 export function shotState(show: OlfShow, shotId: string): ShotState {
   const shot = show.shots[shotId];

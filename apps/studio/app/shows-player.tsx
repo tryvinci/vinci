@@ -463,7 +463,7 @@ export function Player({
             const words = clipLabel(clip);
             const on = selected === undefined ? clip === here : clip.index === selected;
             const named = names?.(clip);
-            const still = named && !clip.missing ? stillOf(show, clip.shot) : ""; // the filmstrip
+            const still = named && !clip.missing ? stillOf(show, clip.shot, clip.take) : ""; // the filmstrip
             return (
               <button
                 key={clip.index}

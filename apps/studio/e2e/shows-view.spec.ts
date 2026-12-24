@@ -2,7 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { lampOil as sample, shots } from "./lamp-oil";
-import { openViewer, pageMenu } from "./cite";
+import { approveTake, openViewer, pageMenu } from "./cite";
 
 /**
  * An agent shows the director a place in the open director view, and reads what is on the screen
@@ -261,12 +261,12 @@ test("the agent reads the screen, and a press just after a move approves nothing
   await expect.poll(async () => (await view(page, dir)).open).toBe(true);
   await quiet(page);
   await page.evaluate((id) => {
-    // As soon as the shot is there: a press that was on its way.
+    // As soon as the shot is there: an Enter that was on its way.
     new MutationObserver((_, watch) => {
-      const button = document.querySelector<HTMLElement>('[data-testid="direct-approve"]');
-      if (!button || !document.querySelector(`[data-at="${id}"]`)) return;
+      const picture = document.querySelector<HTMLElement>("[data-viewer]");
+      if (!picture || !document.querySelector(`[data-at="${id}"]`)) return;
       watch.disconnect();
-      button.click();
+      picture.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       (window as any).pressed = true;
     }).observe(document.body, { childList: true, subtree: true, attributes: true });
   }, S2);
@@ -274,7 +274,7 @@ test("the agent reads the screen, and a press just after a move approves nothing
   await expect.poll(() => page.evaluate(() => (window as any).pressed)).toBe(true);
   await page.waitForTimeout(1000);
   expect(writes).toEqual([]);
-  await page.getByTestId("direct-approve").click(); // now it is a decision
+  await approveTake(page); // now it is a decision
   await expect.poll(() => writes.length).toBeGreaterThan(0);
   expect(show.errors).toEqual([]);
 });

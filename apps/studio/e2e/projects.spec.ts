@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
+import { showAction } from "./cite";
 
 // Studio projects (COREPRODUC-702): the tab's project is in the URL, its work stays in it, and a
 // second window cannot overwrite its board.
@@ -91,15 +92,15 @@ test("each project lists only its own shows, and Shows has the switcher", async 
 
   // The sample opens as this project's own copy; with a show open, the header has no switcher.
   await page.getByTestId("shows-open-sample").click();
-  await expect(page.getByTestId("shows-health")).toBeVisible();
+  await expect(page.getByTestId("show-more").or(page.getByTestId("shows-health")).first()).toBeVisible(); // a show is open
   await expect(page.getByTestId("project-switch")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close show" }).click();
+  await showAction(page, "Close show");
   // New show joins the tab's project too.
   await page.getByTestId("shows-new").click();
   await page.getByTestId("setup-title").fill(`Pilot ${id.slice(0, 6)}`);
   await page.getByRole("button", { name: "Skip to an empty project" }).click();
-  await expect(page.getByTestId("shows-health")).toBeVisible();
-  await page.getByRole("button", { name: "Close show" }).click();
+  await expect(page.getByTestId("show-more").or(page.getByTestId("shows-health")).first()).toBeVisible(); // a show is open
+  await showAction(page, "Close show");
   const grid = page.getByTestId("shows-grid");
   await expect(grid.locator(".show-card")).toHaveCount(2);
   await page.screenshot({ path: path.join(shots, "projects_shows_own_list.png") });
@@ -118,7 +119,7 @@ test("each project lists only its own shows, and Shows has the switcher", async 
   await page.getByRole("menu", { name: "Projects" }).getByRole("menuitem", { name: "My work" }).click();
   await back;
   await expect(page.getByTestId("project-switch")).toHaveText("My work");
-  await expect(page.getByTestId("shows-health")).toHaveCount(0); // the project's show does not open here by itself
+  await expect(page.getByTestId("show-more").or(page.getByTestId("shows-health"))).toHaveCount(0); // the project's show does not open here by itself
   await expect(page.locator(".show-card", { hasText: id.slice(0, 6) })).toHaveCount(0);
   await page.screenshot({ path: path.join(shots, "projects_shows_my_work.png") });
 });

@@ -48,7 +48,7 @@ import {
 } from "../lib/shows";
 import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
 import { setUrlPart, topWindow, urlParts } from "./url-part";
-import { ActivityButton, ActivityPanel, useActivity, usePhone } from "./shows-activity";
+import { ActivityButton, ActivityPanel, useActivity, usePhone, useWide } from "./shows-activity";
 import { BibleView, IssuesView } from "./shows-bible";
 import { OlfOnly } from "./shows-parts";
 import { type ActivityRow, activityRoute } from "../lib/shows-activity";
@@ -84,8 +84,10 @@ function markClosed(closed: boolean): void {
 }
 
 /**
- * Where a show opens: the storyboard of its first episode, else the issues page. A `direct` link the
- * show cannot open (with the director view on) opens the Direct grid of its episode, else the first one.
+ * Where a show opens. With the director view on, a show with a video opens on its top grid (`directTop`), with
+ * Activity beside it, as in the prototype (COREPRODUC-953). A show with no video has nothing to direct yet (Animate is
+ * on the Storyboard): it opens on the storyboard of its first episode, as every show does with the view off; with no episode, on the
+ * issues page. A `direct` link the show cannot open opens the Direct grid of its episode, else the first one.
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
@@ -94,6 +96,7 @@ function firstRoute(show: OlfShow, link: Route | null = null): Route {
   if (link?.view === "direct" && episode && directOn()) {
     return { view: "direct", episode: show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode, at: "" };
   }
+  if (!link && top && directOn() && Object.values(show.takes).some((take) => take.kind === "video")) return top;
   return episode ? { view: "storyboard", episode } : { view: "issues" };
 }
 
@@ -1114,13 +1117,15 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // Another show opens: neither the top bar nor the page keeps the previous one under the new link. Bug fixed (first
   // occurrence 2026-12-21, review of #894, COREPRODUC-879): its Storyboard, Cut and Shot page stayed, and took clicks.
   const switchingShow = switching || (loading && opening.current);
-  // Activity (COREPRODUC-864) is a column beside the open screen, the episode grid and a thread's own page (not on
-  // a phone: it would cover the thread). A page keeps its layout while another show opens.
+  // Activity (COREPRODUC-864) is a column beside the open screen and each director page. A thread's own page has it
+  // unless it is on a phone, where it would cover the thread; a shot and the full cut have it when the window is wide,
+  // so their picture stays in view. A page keeps its layout while another show opens.
   const activityOn = directOn() && Boolean(routes?.has("/olf/activity"));
   const column = useRef(true);
   const phone = usePhone();
+  const wide = useWide();
   const grid = route.view === "seasons" || route.view === "season";
-  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" && !phone))) : !creating;
+  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" ? !phone : wide))) : !creating;
   const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "new");
   /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
   const openThread = (row: ActivityRow) => {

@@ -77,6 +77,7 @@ test("the card sits above the composer: an option or own words, Submit answers, 
   const submit = card(page).getByTestId("question-submit");
   await expect(submit).toBeDisabled();
   const longer = card(page).getByRole("radio", { name: /Make it 10 s/ });
+  expect((await longer.boundingBox())!.width).toBe(16); // with no size of its own, the Mac app drew no mark (COREPRODUC-950)
   await longer.check();
   await expect(submit).toBeEnabled();
   await card(page).getByTestId("question-text").fill("Make it 9 s"); // own words clear the option

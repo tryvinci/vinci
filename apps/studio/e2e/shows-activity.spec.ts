@@ -1,6 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { showAction } from "./cite";
 
 /**
  * Activity (COREPRODUC-864): the review threads of every show in one panel, as the sidebar of T3 Code.
@@ -98,6 +99,7 @@ test("without the flag there is no Activity, and nothing reads the threads", asy
   await expect(page.getByTestId("shows-nav")).toBeVisible();
   await expect(button(page)).toHaveCount(0);
   await expect(panel(page)).toHaveCount(0);
+  await expect(page.getByTestId("spent")).toContainText("used"); // the bar of the website stays as it was
   expect(reads).toEqual([]);
   expect(world.errors).toEqual([]);
 });
@@ -129,13 +131,24 @@ test("open by default, open from page to page, closed until the person opens it 
   expect(cards.x + cards.width).toBeLessThanOrEqual(side.x + 1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
+  // A shot and the full cut have it too, beside the picture and its conversation; a window with no room for the three has it closed.
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page)).not.toHaveAttribute("data-over", "1");
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await expect(panel(page)).toHaveCount(0);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(panel(page)).toBeVisible();
+  await visit(page, world, grid(world.tide));
+
   // The open screen has it too. An editor page has its own columns: the button opens it over the page there.
-  await page.getByRole("button", { name: "Close show" }).click();
+  await showAction(page, "Close show");
   await expect(panel(page)).toBeVisible();
   await expect(row(page, "Warm the lamp")).toBeVisible();
   await visit(page, world, grid(world.tide));
   await expect(panel(page)).toBeVisible();
-  await page.getByRole("navigation", { name: "Show sections" }).getByRole("button", { name: "Bible" }).click();
+  await showAction(page, "Bible");
   await expect(panel(page)).toHaveCount(0);
   await button(page).click();
   await expect(panel(page)).toHaveAttribute("data-over", "1");
@@ -179,7 +192,7 @@ test("rows by state: each names its show and place, and moves to another group w
   await expect(row(page, "Think about the season").locator(".olf-activity-place")).toHaveText("Harbor"); // no citation: no place
   await expect(button(page)).toHaveAccessibleName("Activity, 4 for you");
   // Working, Snoozed and Settled wait folded at the bottom, with their counts; Settled is never "Approved".
-  for (const [id, count] of [["working", "0"], ["snoozed", "0"], ["settled", "1"]]) await expect(group(page, id).locator(".olf-activity-head .muted")).toHaveText(count);
+  for (const [id, count] of [["working", "0"], ["snoozed", "0"], ["settled", "1"]]) await expect(group(page, id).locator(".olf-activity-n")).toHaveText(count);
   await expect(group(page, "settled").getByTestId("activity-row")).toHaveCount(0);
   await unfold(page, "settled");
   await expect(row(page, "An old note")).toBeVisible();
@@ -234,6 +247,9 @@ test("one scope menu and a search over titles and last words", async ({ page }) 
   await expect(page.getByTestId("activity-row")).toHaveCount(2);
 
   const search = page.getByTestId("activity-search");
+  await expect(search).toHaveCount(0); // behind its icon, as in the prototype
+  await page.getByTestId("activity-find").click();
+  await expect(search).toBeFocused();
   await search.fill("GULLS loud"); // the last words; the title is "Sound"
   await expect(page.getByTestId("activity-row")).toHaveCount(1);
   await expect(row(page, "Sound")).toContainText("The gulls are loud");
@@ -249,6 +265,38 @@ test("one scope menu and a search over titles and last words", async ({ page }) 
   await expect(page.getByTestId("thread")).toHaveCount(2);
   await page.goBack();
   await expect(scope).toHaveText("Harbor");
+  expect(world.errors).toEqual([]);
+});
+
+test("Back from a shot gives the focus to its card, also while Activity has a search (COREPRODUC-953)", async ({ page }) => {
+  const world = await boot(page);
+  await note(page, world.tide, "Warm the lamp", { agent: false });
+  await page.setViewportSize({ width: 1100, height: 800 }); // Activity closes on a shot, and comes back with the grid
+  await visit(page, world, grid(world.tide));
+  const search = page.getByTestId("activity-search");
+  await page.getByTestId("activity-find").click();
+  await search.fill("lamp");
+  const card = page.locator(`[data-testid="direct-card"][data-shot="${LAMP}"]`);
+  await card.click();
+  await expect(panel(page)).toHaveCount(0);
+  await page.goBack();
+  await expect(search).toHaveValue("lamp");
+  await expect(card).toBeFocused();
+  expect(world.errors).toEqual([]);
+});
+
+test("the button has its word or its icon at each width, on the list of shows, a grid and an editor page (COREPRODUC-953)", async ({ page }) => {
+  const world = await boot(page);
+  for (const hash of ["", grid(world.tide), `/${world.tide.slug}/storyboard/e02`]) {
+    await visit(page, world, hash);
+    await expect(button(page)).toBeVisible();
+    await expect(page.getByTestId("spent")).toHaveText(""); // it counts Image and Video runs only
+    for (const width of [1440, 1100, 760, 500, 381, 380, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      const said = await button(page).evaluate((el) => [...el.children].filter((one) => one.getClientRects().length && !one.matches(".olf-activity-count")).length);
+      expect(said, `${hash || "the list"} at ${width} px`).toBeGreaterThan(0);
+    }
+  }
   expect(world.errors).toEqual([]);
 });
 
@@ -280,7 +328,7 @@ test("a row opens its note at the shot, also in another show; Back returns, and 
   await row(page, "Warm the lamp").getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/${LAMP}/${here}$`));
   await expect(page.locator(`[data-thread="${here}"]`)).toBeInViewport();
-  await expect(panel(page)).toHaveCount(0); // the shot's own notes are at the right
+  await expect(panel(page)).toBeVisible(); // beside the shot and its own notes
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/e02$`));
   await expect(panel(page)).toBeVisible();
@@ -300,7 +348,8 @@ test("a row opens its note at the shot, also in another show; Back returns, and 
   await expect(other.locator(`[data-thread="${there}"]`)).toBeInViewport();
   await other.close();
 
-  // Over a shot: the button opens it over the notes, a row closes it and goes there.
+  // Over a shot in a smaller window: the button opens it over the notes, a row closes it and goes there.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await visit(page, world, `/${world.tide.slug}/direct/${COAT}`);
   await expect(page.locator(".olf-direct")).toContainText("Shot 02");
   await expect(panel(page)).toHaveCount(0);
@@ -484,8 +533,8 @@ test("keyboard: the menus, Escape, and the way back to the button", async ({ pag
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("activity-scope")).toBeFocused();
   await expect(panel(page)).toBeVisible();
-  // Tab: scope, New thread, close, search, row, then its Snooze, Settle and menu (which show themselves when they have the focus).
-  for (const next of [page.getByTestId("activity-new"), page.getByTestId("activity-close"), page.getByTestId("activity-search"), mine.getByRole("button").first(), mine.getByTestId("activity-snooze"), mine.getByTestId("activity-settle-now"), mine.getByTestId("activity-more")]) {
+  // Tab: scope, search, New thread, close, row, then its Snooze, Settle and menu (which show themselves when they have the focus).
+  for (const next of [page.getByTestId("activity-find"), page.getByTestId("activity-new"), page.getByTestId("activity-close"), mine.getByRole("button").first(), mine.getByTestId("activity-snooze"), mine.getByTestId("activity-settle-now"), mine.getByTestId("activity-more")]) {
     await page.keyboard.press("Tab");
     await expect(next).toBeFocused();
   }
@@ -497,6 +546,20 @@ test("keyboard: the menus, Escape, and the way back to the button", async ({ pag
   await page.keyboard.press("Escape");
   await expect(panel(page)).toHaveCount(0);
   await expect(button(page)).toBeFocused();
+  expect(world.errors).toEqual([]);
+});
+
+test("forced colours: the panels are solid, and their icons have the colour of the text (COREPRODUC-953)", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", colorScheme: "light" });
+  const world = await boot(page);
+  await note(page, world.tide, "Warm the lamp", { agent: false });
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await expect(panel(page)).toBeVisible(); // beside the notes of the shot
+  await expect(page.getByTestId("thread")).toHaveCount(1);
+  for (const glass of [".olf-activity", ".olf-threads"])
+    expect(await page.locator(glass).evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el, "::before").display]), glass).toEqual(["rgb(255, 255, 255)", "none"]);
+  const icons = await panel(page).locator("svg").evaluateAll((all) => all.filter((one) => getComputedStyle(one).color !== getComputedStyle(one.parentElement!).color).length);
+  expect(icons).toBe(0);
   expect(world.errors).toEqual([]);
 });
 
@@ -525,7 +588,7 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   await mine.getByTestId("activity-snooze-hour").click();
   await expect(group(page, "you").locator(mine)).toHaveCount(0);
   await expect(group(page, "snoozed").getByRole("button").first()).toBeFocused();
-  await expect(group(page, "snoozed").locator(".olf-activity-head .muted")).toHaveText("1");
+  await expect(group(page, "snoozed").locator(".olf-activity-n")).toHaveText("1");
   await expect(page.getByTestId("activity-undo")).toHaveText(/Snoozed Warm the lamp for one hour\.\s*Undo/);
   expect(saved(world.tide, id)).toMatch(/snoozed: \{at: '20[^']+', until: '20/);
   expect(saved(world.tide, id)).not.toContain("settled_at: '20");
@@ -533,7 +596,7 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   const other = await page.context().newPage();
   await visit(other, world, grid(world.tide));
   await unfold(other, "snoozed");
-  await expect(other.locator(`[data-row="${id}"]`)).toContainText(/Until \d\d:\d\d/);
+  await expect(other.locator(`[data-row="${id}"]`)).toContainText(/Until (\d\d:\d\d|tomorrow)/);
   await other.close();
   await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
   await expect(group(page, "you").locator(mine)).toBeVisible();
@@ -553,8 +616,16 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   await unfold(page, "snoozed");
   await expect.poll(() => saved(world.tide, id)).toContain("snoozed:");
   const until = /snoozed: \{at: [^,]+, until: ('20[^']+')/.exec(saved(world.tide, id))![1];
+  // During the save there is no Undo: the one of the snooze would undo the wrong change.
+  let save = () => {};
+  const slow = new Promise<void>((done) => (save = done));
+  await page.route("**/vinci-api/olf/threads", async (route) => (await slow, route.continue()));
   await act(mine, "wake-menu");
+  await expect(page.getByTestId("activity-undo")).toHaveCount(0);
+  save();
   await expect.poll(() => saved(world.tide, id)).not.toContain("snoozed:");
+  await expect(page.getByTestId("activity-undo")).toContainText("is back");
+  await page.unroute("**/vinci-api/olf/threads");
   await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).click();
   await expect.poll(() => saved(world.tide, id)).toContain(`until: ${until}`);
   await unfold(page, "snoozed");
@@ -599,7 +670,8 @@ test("New thread opens the composer of the open shot, else of the episode's firs
   await page.getByTestId("activity-new").click();
   await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/${LAMP}$`)); // the episode's first shot
   await expect(page.getByTestId("composer-text")).toBeFocused();
-  // Over a shot: it stays on the shot and closes the panel.
+  // Over a shot in a smaller window: it stays on the shot and closes the panel.
+  await page.setViewportSize({ width: 1200, height: 800 });
   await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
   await expect(page.locator(".olf-direct")).toContainText("Shot 01");
   await button(page).click();
@@ -608,7 +680,7 @@ test("New thread opens the composer of the open shot, else of the episode's firs
   await expect(page).toHaveURL(new RegExp(`/direct/${LAMP}$`));
   await expect(page.getByTestId("composer-text")).toBeFocused();
   // With no show open there is no shot: the button says why and does nothing.
-  await page.getByRole("button", { name: "Close show" }).click();
+  await showAction(page, "Close show");
   await expect(page.getByTestId("activity-new")).toHaveAttribute("aria-disabled", "true");
   expect(world.errors).toEqual([]);
 });
@@ -670,7 +742,8 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("activity-row")).toHaveCount(1);
     for (const theme of ["", "graphite"]) {
       await page.evaluate((one) => (one ? document.documentElement.setAttribute("data-theme", one) : document.documentElement.removeAttribute("data-theme")), theme);
-      expect(await panel(page).evaluate((el) => [...el.querySelectorAll("*")].filter((one) => one.getBoundingClientRect().right > innerWidth + 0.5).length)).toBe(0);
+      // Without the picture behind the glass: it is larger than its box, which cuts it.
+      expect(await panel(page).evaluate((el) => [...el.querySelectorAll("*:not(.olf-activity-glow img)")].filter((one) => one.getBoundingClientRect().right > innerWidth + 0.5).length)).toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     }
   });
@@ -750,8 +823,8 @@ for (const width of [1440, 1160, 1024, 800]) {
     await expect(button(page)).toBeInViewport({ ratio: 1 });
     const at = await page.evaluate(() => {
       const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
-      const [name, tabs, tools, meta] = [box(".top-crumb"), box(".top-tabs"), box(".top-actions"), box(".top-meta")];
-      return { name: name.width, tabs: tabs.right <= tools.left, meta: tools.right <= meta.left || tools.top >= meta.bottom || meta.top >= tools.bottom, wide: document.documentElement.scrollWidth - innerWidth };
+      const [name, tools, meta] = [box(".top-crumb"), box(".top-actions"), box(".top-meta")];
+      return { name: name.width, tabs: name.right <= tools.left, meta: tools.right <= meta.left || tools.top >= meta.bottom || meta.top >= tools.bottom, wide: document.documentElement.scrollWidth - innerWidth };
     });
     expect(at.name).toBeGreaterThan(60);
     expect(at).toMatchObject({ tabs: true, meta: true, wide: 0 });

@@ -51,3 +51,31 @@ export async function unfoldThreads(page: Page) {
   const folded = page.locator('[data-testid="thread-row"][aria-expanded="false"]');
   for (let n = await folded.count(); n > 0; n -= 1) await folded.first().click();
 }
+
+/**
+ * Press an item of the show's actions: in ⋯ of the top bar on a director page, a button of the bar on the
+ * editor's pages (`Close show`, `Reload`).
+ */
+export async function showAction(page: Page, name: string) {
+  const more = page.getByTestId("show-more");
+  const plain = page.locator(".top-actions").getByRole("button", { name, exact: true });
+  await expect(more.or(plain).first()).toBeVisible();
+  if (await more.count()) {
+    await more.click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  } else await plain.click();
+}
+
+/** Approve the take on screen: in ⋯ of a wide page, with the drawer's button on a narrow one. */
+export async function approveTake(page: Page) {
+  const button = page.getByTestId("direct-approve");
+  if (await button.count()) await button.click();
+  else await pageMenu(page, "direct-approve-menu");
+}
+
+/** What ⋯ of a wide shot page says about the decision: "Approve", "Keep v2" or "Use v1", or why it is off. */
+export async function expectDecision(page: Page, words: string | RegExp) {
+  await page.getByTestId("viewer-more").click();
+  await expect(page.getByTestId("direct-approve-menu")).toContainText(words);
+  await page.keyboard.press("Escape");
+}

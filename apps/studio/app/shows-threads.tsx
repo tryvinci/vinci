@@ -36,6 +36,8 @@ const AGENT_KEY = "vinci-shows-agent"; // the agent this computer chose last (""
 export type Threads = {
   /** False on a host: it has no review threads yet (COREPRODUC-887), so no list and no composer. */
   on: boolean;
+  /** The first read is done: before it, no threads means "not known yet". */
+  known: boolean;
   threads: OlfThread[];
   /** One for each picture that a message cites, the newest first; only pictures that their take still has. */
   notes: OlfNote[];
@@ -259,6 +261,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
   const live = on ? rows : [];
   return {
     on,
+    known: read,
     threads: live,
     notes: threadNotes(live).filter((note) => noteLive(show, note)).reverse(), // the newest first: its marks win on a shared frame
     error,
@@ -759,10 +762,10 @@ export function ComposerBox({ show, composer, threads, chip, about, voice, onSen
         {failed}
       </p>
       <div className="olf-composer-foot">
-        <button ref={clip} type="button" className="ghost olf-small olf-attach" aria-label="Add files" title="Add pictures, videos or sounds" onClick={() => picker.current?.click()} data-testid="composer-clip">
+        <button ref={clip} type="button" className="olf-quiet olf-attach" aria-label="Add files" title="Add pictures, videos or sounds" onClick={() => picker.current?.click()} data-testid="composer-clip">
           <DockIcon d={DOCK_ICON.clip} />
         </button>
-        {voice.button}
+        {threads.agents.length ? <AgentMenu threads={threads} composer={composer} /> : null}
         <input
           ref={picker}
           type="file"
@@ -777,7 +780,7 @@ export function ComposerBox({ show, composer, threads, chip, about, voice, onSen
         />
         {/* Above the controls: the composer grows upward, so they stay under the finger. */}
         {voice.line((cite) => citeWords(show, cite, chip(cite)))}
-        {threads.agents.length ? <AgentMenu threads={threads} composer={composer} /> : null}
+        {voice.button}
         <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" aria-busy={busy} aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
           <DockIcon d={DOCK_ICON.up} />
         </button>
@@ -835,7 +838,8 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
     <span
       className={`float-pop olf-thread-more ${pop}`}
       ref={root}
-      onBlur={(event) => event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && setOpen(false)} // Tab left it
+      // Tab left it. Safari and the Mac app do not focus a pressed button: they focus a parent of the menu (the thread's row), and the click must still come.
+      onBlur={(event) => event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !event.relatedTarget.contains(event.currentTarget) && setOpen(false)}
     >
       <button type="button" className={className} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} data-testid={testId}>
         {trigger || <span aria-hidden>⋯</span>}
@@ -884,12 +888,13 @@ function AgentMenu({ threads, composer }: { threads: Threads; composer: Composer
       label={`Agent: ${name}`}
       menu="Agent that answers"
       testId="agent-menu"
-      className="ghost olf-small olf-agent-btn"
+      className="olf-quiet olf-agent-btn"
       pop="olf-agent-pick"
       trigger={
         <>
-          <span className="muted">Agent</span>
+          <DockIcon d={DOCK_ICON.agent} />
           <span data-testid="agent-chosen">{name}</span>
+          <DockIcon d={DOCK_ICON.down} />
         </>
       }
     >
@@ -1740,7 +1745,7 @@ export function ThreadPanel({
               </p>
               <ul>{open.map(item)}</ul>
             </>
-          ) : !settled.length && threads.on ? (
+          ) : !settled.length && threads.on && threads.known ? (
             <p className="muted olf-small-text" data-testid="threads-empty">
               No threads on {where} yet.
             </p>

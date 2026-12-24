@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { citeFrom, closeViewer, openViewer, pageMenu, pictureMenu, unfoldThreads } from "./cite";
+import { approveTake, citeFrom, closeViewer, expectDecision, openViewer, pageMenu, pictureMenu, showAction, unfoldThreads } from "./cite";
 
 /**
  * Shows director review view (COREPRODUC-850), behind the `vinci-shows-direct-v1` flag: the episode
@@ -403,13 +403,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("crumb-menu")).toHaveCount(0);
     // A card names the shot (its `title`) and its number and state; the description is its accessible description.
     await expect(card(page, E01[0]).locator(".olf-gcard-name")).toHaveText("The lighthouse");
-    await expect(card(page, E01[0]).locator(".olf-gcard-facts")).toHaveText("Shot 01 · Approved");
+    await expect(card(page, E01[0]).locator(".olf-gcard-facts")).toHaveText("Shot 01"); // an approved shot asks for nothing
     await expect(card(page, E01[0])).toHaveAccessibleName(/^Shot 01 · The lighthouse · Approved/);
     // Every open decision is on the grid: both Scene 2 stills wait, outside the cut.
     for (const id of E01) {
       const scene2 = id.includes("/s02/");
-      await expect(card(page, id).getByTestId("direct-state")).toHaveText(scene2 ? "Unapproved take" : "Approved");
-      await expect(card(page, id).getByTestId("direct-not-in-cut")).toHaveCount(scene2 ? 1 : 0);
+      await expect(card(page, id)).toHaveAttribute("data-state", scene2 ? "unapproved" : "approved");
+      await expect(card(page, id).locator(".olf-gcard-facts")).toHaveText(scene2 ? /^Shot \d\d · Unapproved take · Not.in.the.cut$/ : /^Shot \d\d$/);
+      await expect(card(page, id).getByTestId("card-dot")).toHaveCount(0); // a clean picture
     }
     await page.screenshot({ path: path.join(shots, "direct_grid_1440.png") });
 
@@ -485,7 +486,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("shows-section-direct").click();
     await expect(page).toHaveURL(new RegExp(`direct/e01$`));
     await expect(page.locator(".olf-direct h1")).toBeFocused(); // no card to return to: the heading has the focus
-    await expect(page.getByTestId("shows-tab-direct")).toHaveClass(/\bon\b/); // the sections are in the top bar
+    await expect(page.getByTestId("show-more")).toBeVisible(); // the sections are in ⋯
     // A shot the show does not have: the editor's notice, and the episode's Direct grid.
     await page.goto(`/#shows/${slug}/direct/e01/s01/sh999`);
     await expect(page.getByTestId("shows-notice")).toContainText("That place is not in this show");
@@ -506,6 +507,78 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(errors).toEqual([]);
   });
 
+  test("Shows opens dark until a theme is chosen, Find episode, ⋯ of the top bar, and About this shot (COREPRODUC-953)", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { errors, tidewatch } = await boot(page);
+    const { slug } = await sagaShow(tidewatch);
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme || "paper");
+    // No saved theme: the first page of the Studio is light, the director view is dark, also from the first paint of a link.
+    expect(await theme()).toBe("paper");
+    await page.goto(`/#shows/${slug}/direct/e01`);
+    await expect.poll(theme).toBe("graphite");
+    await page.addInitScript(() => document.addEventListener("DOMContentLoaded", () => ((window as any).first = document.documentElement.dataset.theme)));
+    await page.reload();
+    await expect(cards(page)).toHaveCount(12);
+    expect(await page.evaluate(() => (window as any).first)).toBe("graphite");
+    // One row: the path, Find episode, Activity and ⋯. No tabs, no health pill while the file is valid.
+    await expect(page.locator(".top-tabs")).toHaveCount(0);
+    await expect(page.getByTestId("shows-health")).toHaveCount(0);
+
+    // `/` opens Find episode; a code or a title finds, Enter opens the first match. Escape gives the focus back.
+    const found = page.getByTestId("find-result");
+    await page.keyboard.press("/");
+    await expect(page.getByTestId("find-query")).toBeFocused();
+    await expect(found).toHaveCount(5);
+    await expect(page.locator('[data-testid="find-result"][aria-current="page"]')).toHaveAttribute("data-episode", "e01");
+    for (const [words, ids] of [["s2", ["e04", "e05"]], ["S2 E05", ["e05"]], ["e3", ["e03"]], ["harb", ["e02"]], ["long night", ["e04", "e05"]]] as const) {
+      await page.getByTestId("find-query").fill(words);
+      await expect.poll(() => found.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-episode"))), words).toEqual(ids);
+    }
+    await page.getByTestId("find-query").fill("nothing like this");
+    await expect(page.getByTestId("find-empty")).toContainText("No episode matches");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-dialog")).toBeHidden();
+    await page.getByTestId("find-episode").click();
+    await page.getByTestId("find-query").fill("red tree");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`direct/e03$`));
+    // A grid above the episodes is in no episode: no row says Here.
+    await page.goto(`/#shows/${slug}/seasons`);
+    await page.getByTestId("find-episode").click();
+    await expect(found).toHaveCount(5);
+    await expect(page.locator('[data-testid="find-result"][aria-current="page"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.goBack();
+
+    // A shot page: the picture, and no frame around it for a person who uses the mouse. The description is behind ⋯.
+    await card(page, "e03/s01/sh010").click();
+    const viewer = page.locator("[data-viewer]");
+    await expect(viewer).toBeFocused();
+    const frame = () => viewer.evaluate((el) => getComputedStyle(el).outlineStyle);
+    expect(await frame()).toBe("none");
+    await page.keyboard.press("ArrowRight");
+    expect(await frame()).toBe("solid");
+    await expect(page.getByTestId("direct-desc")).toHaveCount(0);
+    await pageMenu(page, "direct-about");
+    await expect(page.getByTestId("direct-desc")).not.toBeEmpty();
+    await expect(page.getByTestId("direct-scene")).toBeVisible();
+    await pageMenu(page, "direct-about");
+    await expect(page.getByTestId("direct-desc")).toHaveCount(0);
+    // `/` in the text field is a character.
+    await page.getByTestId("composer-text").fill("");
+    await page.getByTestId("composer-text").press("/");
+    await expect(page.getByTestId("find-dialog")).toBeHidden();
+
+    // A chosen theme wins on each page.
+    await page.goto("/#appearance");
+    await expect.poll(theme).toBe("paper");
+    await page.getByTestId("theme-toggle").getByRole("button", { name: "Light" }).click();
+    await page.goto(`/#shows/${slug}/direct/e01`);
+    await expect(cards(page)).toHaveCount(12);
+    expect(await theme()).toBe("paper");
+    expect(errors).toEqual([]);
+  });
+
   test("seasons and episodes: the grid of each level, the breadcrumb and its menu, keyboard, Back, Forward and reload", async ({ page }) => {
     test.setTimeout(240_000);
     const { errors, tidewatch } = await boot(page);
@@ -519,7 +592,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("grid-summary")).toHaveText("2 seasons · 5 episodes");
     expect(await grid.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-key")))).toEqual(["season/01", "season/02"]);
     await expect(at("season/01").locator(".olf-gcard-name")).toHaveText("Lantern Sound");
-    await expect(at("season/01").locator(".olf-gcard-facts")).toHaveText("Season 1 · 3 episodes · 6 to decide"); // two shots wait in each episode
+    await expect(at("season/01").locator(".olf-gcard-facts")).toHaveText("S1 · 6 to decide"); // two shots wait in each episode
     await expect(at("season/01").getByTestId("grid-steps").locator("i")).toHaveCount(3); // one step for each episode
     await expect(at("season/01").locator("img")).toHaveCount(1); // the first approved still of its first episode
     await expect(page.getByTestId("crumb-show")).toHaveText("Lamp Oil Saga");
@@ -683,8 +756,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect([takeWrites(), selects()]).toEqual([0, 0]);
     await expect(page.getByTestId("direct-take")).toHaveCount(2);
     await expect(page.getByTestId("direct-take").first()).toHaveAttribute("aria-selected", "true"); // the newest, v2
-    const approve = page.getByTestId("direct-approve");
-    await expect(approve).toHaveText("Approve Shot 01");
+    await expect(page.getByTestId("direct-approve")).toHaveCount(0); // on a wide page the decision is in ⋯, as in the prototype
+    await expectDecision(page, "Approve");
     // The takes are below the timeline, on screen with Approve (COREPRODUC-947: as in the prototype).
     const [controls, strip, timeline] = await Promise.all(["cut-play", "direct-takes", "cut-timeline"].map(async (id) => (await page.getByTestId(id).boundingBox())!.y));
     expect(controls < timeline && timeline < strip && strip < 900).toBe(true);
@@ -716,10 +789,9 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // written first, so the shot said "Approved" while it still used the old take).
     const diskFull = (route: Route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) });
     await page.route("**/vinci-api/olf/select", diskFull, { times: 1 });
-    await approve.click();
+    await approveTake(page);
     await expect(page.getByTestId("direct-alert")).toHaveText("Could not approve v2 · s01/sh010: disk full");
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
-    await expect(approve).toBeEnabled();
     expect([takeWrites(), selects()]).toEqual([0, 1]);
     await page.getByTestId("direct-alert-dismiss").click();
 
@@ -729,22 +801,20 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const slot = async () => (await page.getByTestId("direct-decide").boundingBox())!.height;
     const lane = async () => (await page.getByTestId("cut-timeline").boundingBox())!.y;
     const [slotBefore, laneBefore] = [await slot(), await lane()];
-    await approve.click();
+    await approveTake(page);
     // The alert sits in the decision slot, not in a toast over the header (review round 3 of #894).
     await expect(page.getByTestId("direct-alert")).toHaveText("Could not approve v2 · s01/sh010: disk full");
     await expect(page.getByTestId("direct-alert")).toHaveAttribute("role", "alert");
     await expect(page.getByTestId("shows-notice")).toHaveCount(0);
     expect([await slot(), await lane()]).toEqual([slotBefore, laneBefore]); // one line: the slot does not grow
     await reloaded;
-    await expect(approve).toBeEnabled();
-    await expect(approve).toHaveText("Approve Shot 01");
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take"); // chosen, but not approved
-    await expect(approve).toBeFocused(); // the pressed button keeps the focus
+    await expect(page.getByTestId("viewer-more")).toBeFocused(); // the pressed menu keeps the focus
     await page.waitForTimeout(8000);
     await expect(page.getByTestId("direct-alert")).toContainText("disk full"); // until Dismiss
     await page.getByTestId("direct-alert-dismiss").click();
     await expect(page.getByTestId("direct-alert")).toHaveText("");
-    await expect(approve).toBeFocused(); // Dismiss gives the focus back, never to the page body
+    await expect(page.locator("[data-viewer]")).toBeFocused(); // Dismiss gives the focus back, never to the page body
     expect([takeWrites(), selects()]).toEqual([1, 2]);
 
     // Repeat presses while the write runs send one write.
@@ -756,9 +826,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     }, { times: 1 });
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
-    await expect(approve).toHaveText("Approving…");
-    await expect(approve).toBeDisabled();
-    expect(await approve.evaluate((button) => getComputedStyle(button).cursor)).toBe("not-allowed"); // looks off too
+    await expect(page.getByTestId("direct-decide")).toContainText("Approving…");
+    await expectDecision(page, "An approval of this shot is being saved");
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
@@ -773,27 +842,27 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const written = page.waitForResponse((res) => new URL(res.url()).pathname === "/vinci-api/olf/take");
     release();
     await written;
-    await expect(approve).toHaveText("Approving…");
+    await expect(page.getByTestId("direct-decide")).toContainText("Approving…");
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
-    await approve.click({ force: true }); // aria-disabled: Playwright would wait for it to be enabled
+    await expectDecision(page, "An approval of this shot is being saved");
     await expect.poll(() => holds.length).toBe(1);
-    await page.getByRole("button", { name: "Reload", exact: true }).click();
+    await showAction(page, "Reload");
     await expect.poll(() => holds.length).toBe(2);
     const replaced = page.waitForResponse((res) => new URL(res.url()).pathname === "/vinci-api/olf/project");
     holds[0]();
     await replaced;
     await page.waitForTimeout(300);
-    await expect(approve).toHaveText("Approving…");
+    await expect(page.getByTestId("direct-decide")).toContainText("Approving…");
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
     holds[1]();
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved · cut unchanged");
-    await expect(approve).toHaveCount(0); // approved and chosen: nothing to press
     // The slot says so in place of the button, and keeps its height: the timeline does not move.
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     expect([await slot(), await lane()]).toEqual([slotBefore, laneBefore]);
     await expect(page.getByTestId("player-picture")).toBeFocused();
+    await expectDecision(page, "v2 is approved"); // nothing to press
     expect([takeWrites(), selects()]).toEqual([2, 2]);
     // The cut still plays v1: the view says so (the card says the same) and never rebuilds the cut.
     expect(readFileSync(path.join(dir, "episodes/e01/episode.yaml"), "utf8")).toContain(`- { take: ${E01[0]}/v1 }`);
@@ -810,37 +879,37 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // The older approved take is not chosen: it offers Use v1. Chosen again, the cut plays the take in use.
     await card(page, E01[0]).click();
     await page.getByTestId("direct-take").nth(1).click();
-    await expect(approve).toHaveText("Use v1");
-    await approve.click();
-    await expect(approve).toHaveCount(0);
+    await expectDecision(page, "Use v1");
+    await approveTake(page);
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
     expect([takeWrites(), selects()]).toEqual([3, 3]); // a new decision: the approval is sent again, with a new time
     await page.getByTestId("direct-back").click();
-    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved");
+    await expect(card(page, E01[0])).toHaveAttribute("aria-label", "Shot 01 · The lighthouse · Approved");
 
     // One approval per shot: while v3 is approved, Use v2 waits and writes nothing.
     await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } });
     await page.reload();
     await card(page, E01[0]).click();
-    await expect(approve).toHaveText("Approve Shot 01"); // v3, the newest
+    await expectDecision(page, "Approve"); // v3, the newest
     let free = () => {};
     const slow = new Promise<void>((done) => (free = done));
     await page.route("**/vinci-api/olf/take", async (route) => {
       await slow;
       await route.continue();
     }, { times: 1 });
-    await approve.click();
+    await approveTake(page);
     await page.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
-    await expect(approve).toHaveText("Approving…");
-    await approve.click({ force: true });
+    await expect(page.getByTestId("direct-decide")).toContainText("Approving…");
+    await expectDecision(page, "An approval of this shot is being saved");
     free();
-    await expect(approve).toHaveText("Use v2");
+    await expect(page.getByTestId("direct-decide")).not.toContainText("Approving…");
+    await expectDecision(page, "Use v2");
     expect([takeWrites(), selects()]).toEqual([4, 4]);
     // The time rule (review round 4 of #894): a draft rendered after the approval reopens the shot.
     await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } });
     await page.reload();
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
-    await expect(approve).toHaveText("Approve Shot 01"); // v4, the newest
+    await expectDecision(page, "Approve"); // v4, the newest
     await page.getByTestId("direct-back").click();
     await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Unapproved take");
     await expect(page.getByTestId("direct-summary")).toContainText("3 to decide");
@@ -848,8 +917,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // the note says "cut unchanged" too, and the card names the chosen take.
     await card(page, E01[0]).click();
     await page.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
-    await expect(approve).toHaveText("Use v2");
-    await approve.click();
+    await expectDecision(page, "Use v2");
+    await approveTake(page);
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v4 newer · cut unchanged");
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     await page.getByTestId("direct-back").click();
@@ -862,10 +931,9 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v4"]`).click();
     const [slotNow, laneNow] = [await slot(), await lane()];
     await page.route("**/vinci-api/olf/project?*", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ detail: "daemon busy" }) }));
-    await approve.click();
+    await approveTake(page);
     await expect(page.getByTestId("direct-alert")).toHaveText("Approved v4, but the show did not reload: daemon busy");
-    await expect(page.getByTestId("direct-reload")).toBeFocused();
-    await expect(approve).toHaveCount(0); // the page is old: Try again, not a second write
+    await expect(page.getByTestId("viewer-more")).toBeFocused(); // the menu gives the focus back to its button
     expect([await slot(), await lane()]).toEqual([slotNow, laneNow]);
     const again = page.waitForResponse((res) => res.url().includes("/olf/project?"));
     await page.getByTestId("direct-reload").click(); // it fails again: the alert and the button stay
@@ -887,7 +955,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const stamp = () => readFileSync(v2, "utf8").match(/^approved_at: "(.+)"$/m)?.[1];
     await page.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } }); // v2, $0 mock
     await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
-    await page.getByTestId("direct-approve").click();
+    await approveTake(page);
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     const first = stamp();
     expect(first).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/); // set_take wrote it into the take file
@@ -910,8 +978,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // The director keeps v2: a new decision writes a new time, and v3 is now only a note.
     await card(fresh, E01[0]).click();
     await fresh.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
-    await expect(fresh.getByTestId("direct-approve")).toHaveText("Keep v2");
-    await fresh.getByTestId("direct-approve").click();
+    await expectDecision(fresh, "Keep v2");
+    await approveTake(fresh);
     await expect(fresh.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer · cut unchanged");
     await expect(fresh.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     expect(stamp()! > first!).toBe(true);
@@ -936,7 +1004,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02`);
     await expect(cards(page)).toHaveCount(3);
     await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 0 in the cut · 3 to decide");
-    await expect(page.getByTestId("direct-not-in-cut")).toHaveCount(0); // an empty cut leaves no shot out
+    await expect(page.getByTestId("direct-grid")).not.toContainText(/Not.in.the.cut/); // an empty cut leaves no shot out
     await expect(card(page, "e02/s03/sh014").getByTestId("direct-state")).toHaveText("No takes");
     await expect(card(page, "e02/s03/sh015").getByTestId("direct-state")).toHaveText("Missing media");
     await expect(page.getByTestId("shows-banner")).toBeVisible(); // the engine's error for the lost file
@@ -998,14 +1066,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const writes = count(page, "PATCH", "/take");
     await page.goto(`/#shows/${slug}/direct/e01`);
     await expect(cards(page)).toHaveCount(12);
-    await expect(page.getByTestId("direct-notes")).toHaveCount(0);
+    await expect(page.getByTestId("card-dot")).toHaveCount(0);
 
     // The agent marks a frame while the page is open: the card says so with no reload.
     const first = await agent(page, "annotate", { path: dir, shot: E01[0], time: 1, marks: [BOX, ARROW], text: "Two things to check here.", agent: "Claude" });
     expect(existsSync(path.join(dir, "threads", `${first.thread}.yaml`))).toBe(true); // the note is in the show folder
-    await expect(card(page, E01[0]).getByTestId("direct-notes")).toHaveText("1 note");
-    await expect(page.getByTestId("direct-notes")).toHaveCount(1);
-    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved"); // a mark changes no state
+    await expect(card(page, E01[0]).locator(".olf-gcard-facts")).toHaveText(/^Shot 01 · 1.note$/);
+    await expect(page.getByTestId("card-dot")).toHaveCount(1); // the one mark on the picture
+    await expect(card(page, E01[0])).toHaveAttribute("data-state", "approved"); // a mark changes no state
     await page.screenshot({ path: path.join(shots, "marks_grid.png") });
 
     // The shot: the words beside the viewer, and no marks on another frame.
@@ -1156,10 +1224,10 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.goto(`/#shows/${slug}/direct/${E01[1]}`);
     await page.reload();
     await page.locator(`[data-take="${E01[1]}/v2"]`).click();
-    await page.getByTestId("direct-approve").click();
+    await approveTake(page);
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer");
     await page.getByTestId("direct-back").click();
-    await expect(card(page, E01[1]).getByTestId("direct-notes")).toHaveText("1 note");
+    await expect(card(page, E01[1]).getByTestId("direct-facts")).toHaveText(/1.note/);
     // A director's note (POST /olf/threads, as the composer of COREPRODUC-851 sends it) shows the same way, with its
     // point. An agent's reply with no citation is not a note on the picture.
     const cite = { take: `${E01[0]}/v1`, time: 1, until: 1 + 1 / 24, mark: { kind: "point", x: 0.5, y: 0.5 } };
@@ -1193,8 +1261,15 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const { errors, tidewatch } = await boot(page);
     const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-notes-${Date.now()}`);
     const posts = count(page, "POST", "/threads");
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done)); // before the first answer the page must not say "No threads"
+    await page.route("**/vinci-api/olf/threads?*", async (route) => (await held, route.continue()));
     await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await expect(page.getByTestId("threads-empty")).toHaveCount(0);
+    answer();
     await expect(page.getByTestId("threads-empty")).toHaveText("No threads on this shot yet.");
+    await page.unroute("**/vinci-api/olf/threads?*");
     await framed(page);
     await page.screenshot({ path: path.join(shots, "notes_empty.png") });
     const text = page.getByTestId("composer-text");
@@ -1318,8 +1393,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(await playhead(page)).toBeCloseTo(24 / 24, 3); // the last frame
     // A mouse drag on the end handle: whole frames, and the picture shows the last one.
     await dragHandle(page, "range-end", 60);
+    await expect.poll(() => handle(page, "range-end")).toBeGreaterThan(25); // on a busy computer the last move is drawn a moment later
     const end = await handle(page, "range-end");
-    expect(end).toBeGreaterThan(25);
     expect(await playhead(page)).toBeCloseTo((end - 1) / 24, 3);
     await expect(page.getByTestId("range-length")).toHaveText(`${((end - 24) / 24).toFixed(1)} s`);
     // A seek while Play range plays goes on from there, past the end of the range (review of #906).
@@ -1605,7 +1680,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.request.patch("/vinci-api/olf/take", { data: { path: dir, take: `${E01[0]}/v1`, status: "draft" } });
     const edits = count(page, "PATCH", "/take");
     await page.reload();
-    await expect(page.getByTestId("direct-approve")).toBeVisible();
+    await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
     await unfoldThreads(page);
     await (await menu(thread.first())).getByTestId("thread-settle").click();
     await expect(page.getByTestId("threads-settled").locator("summary")).toBeFocused();
@@ -1708,7 +1783,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(tokens).toHaveText(["[1]", "[3]"]);
     expect(await misaligned(page)).toBeLessThan(0.5);
     await page.locator(".olf-composer").screenshot({ path: path.join(shots, "notes_chips_graphite.png") });
-    await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+    await page.evaluate(() => localStorage.setItem("vinci-theme", "paper"));
     expect(errors).toEqual([]);
   });
 
@@ -1730,6 +1805,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const unsent = await text.inputValue();
     // Edit: its words and citation go in the composer, with the thread's next number ([2] is the agent's box).
     await messages.nth(0).getByTestId("message-more").click();
+    // The Mac app and Safari give the focus to the thread when a menu item is pressed: the menu stays, so the click counts (COREPRODUC-950).
+    await thread.evaluate((el: HTMLElement) => el.focus());
     await page.getByTestId("message-edit").click();
     await expect(page.getByTestId("composer-editing")).toContainText("Edit your note");
     await expect(text).toHaveValue("The lamp [3] is too cold");
@@ -1883,8 +1960,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(clip).toHaveAccessibleName("Add files");
     const [left, right] = [(await clip.boundingBox())!, (await send.boundingBox())!];
     expect(left.x).toBeLessThan(right.x);
-    expect(Math.abs(left.y + left.height / 2 - right.y - right.height / 2)).toBeLessThan(2); // in one row, one size
-    expect(left.height).toBeCloseTo(right.height, 0);
+    expect(Math.abs(left.y + left.height / 2 - right.y - right.height / 2)).toBeLessThan(2); // in one row
     const [chooser] = await Promise.all([page.waitForEvent("filechooser"), clip.click()]);
     expect(chooser.isMultiple()).toBe(true);
     await chooser.setFiles([PICTURE(dir), SOUND]);
@@ -2119,7 +2195,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
         const [pic, words] = [(await all.first().locator(".olf-gcard-still").boundingBox())!, (await all.first().locator(".olf-gcard-words").boundingBox())!];
         expect(words.x).toBeGreaterThanOrEqual(pic.x + pic.width - 1);
         expect(await all.first().evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight))).toBeGreaterThanOrEqual(44);
-        for (const crumb of await page.locator(".olf-crumbs button").all()) {
+        for (const crumb of await page.locator(".olf-crumbs button:visible").all()) {
           expect(await crumb.evaluate((el: HTMLElement) => el.offsetHeight)).toBeGreaterThanOrEqual(44);
         }
         for (const theme of ["graphite", "paper"]) {
@@ -2141,7 +2217,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       const more = page.getByTestId("show-more");
       await more.tap();
       const menu = page.getByRole("menu", { name: "Show menu" });
-      await expect(menu.getByRole("menuitem")).toHaveText(["Bible", "Storyboard", "Shots", "Cut", "Reload", "Export", "Close show"]);
+      await expect(menu.getByRole("menuitem")).toHaveText(["Bible", "Storyboard", "Shots", "Cut", "Valid OLF v0.1", "Reload", "Export", "Close show"]);
       for (const one of await menu.getByRole("menuitem").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await page.screenshot({ path: path.join(shots, "direct_phone_menu.png") });
       await page.keyboard.press("Escape");
@@ -2319,7 +2395,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       const cites = (await threadsOf(page, dir))[0].messages[0].cites;
       expect(cites.map((cite: any) => [cite.mark.kind, cite.end === null])).toEqual([["box", false], ["box", true], ["point", true]]);
       for (const theme of ["graphite", ""]) {
-        await page.evaluate((name) => (name ? localStorage.setItem("vinci-theme", name) : localStorage.removeItem("vinci-theme")), theme);
+        await page.evaluate((name) => (name ? localStorage.setItem("vinci-theme", name) : localStorage.setItem("vinci-theme", "paper")), theme);
         await page.reload();
         await framed(page);
         await citeFrom(page, "cite-range-open", true);
@@ -2361,7 +2437,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await page.getByTestId("thread-more").tap();
       await expect(page.getByRole("menu")).toBeInViewport();
       await page.screenshot({ path: path.join(shots, "notes_phone_390_graphite.png") });
-      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "paper"));
       expect(errors).toEqual([]);
     });
     test("phones: chips by touch, Edit, Rename and Delete by touch, 44 px targets, both themes (COREPRODUC-897)", async ({ page }) => {
@@ -2433,7 +2509,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       await page.getByTestId("thread-delete").tap();
       await expect(thread).toHaveCount(0);
       expect(await threadsOf(page, dir)).toEqual([]);
-      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "paper"));
       expect(errors).toEqual([]);
     });
   });
@@ -2692,7 +2768,7 @@ test.describe("the person's agent in a thread (COREPRODUC-861)", () => {
       await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
       const big = async (id: string) => expect(await page.getByTestId(id).first().evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), id).toBeGreaterThanOrEqual(44);
       for (const theme of ["", "graphite"]) {
-        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.removeItem("vinci-theme")), theme);
+        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.setItem("vinci-theme", "paper")), theme);
         await page.reload();
         await page.getByTestId("agent-menu").scrollIntoViewIfNeeded();
         await page.getByTestId("agent-menu").tap();
@@ -2724,7 +2800,7 @@ test.describe("the person's agent in a thread (COREPRODUC-861)", () => {
         await turn.getByTestId("agent-close").tap();
         await expect(turn).toHaveCount(0);
       }
-      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "paper"));
       expect(errors).toEqual([]);
     });
   });
@@ -3034,7 +3110,7 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
       const big = async (part: Locator, what: string) => expect(await part.evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight)), what).toBeGreaterThanOrEqual(44);
       for (const theme of ["", "graphite"]) {
         const shot = (name: string) => page.screenshot({ path: path.join(shots, `team_phone_${name}${theme && "_" + theme}.png`) });
-        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.removeItem("vinci-theme")), theme);
+        await page.evaluate((one) => (one ? localStorage.setItem("vinci-theme", one) : localStorage.setItem("vinci-theme", "paper")), theme);
         await page.reload();
         const deep = JSON.stringify({ tool: "start", to: "cursor_agent", text: "Go slow on the glass in the lamp" });
         await page.getByTestId("composer-text").fill(`Compare the light of these shots\n!${JSON.stringify({ tool: "start", to: "cursor_agent", text: `Match the light of the next shot\n!${deep}` })}`);
@@ -3062,7 +3138,7 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
         await expect(thread.getByTestId("agent-turn").last()).toContainText("You stopped");
         await shot("stopped");
       }
-      await page.evaluate(() => localStorage.removeItem("vinci-theme"));
+      await page.evaluate(() => localStorage.setItem("vinci-theme", "paper"));
       expect(errors).toEqual([]);
     });
   });

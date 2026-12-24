@@ -98,7 +98,8 @@ def try_take(
         raise OlfError(f"clip {index} of {episode} plays {played or 'nothing'}: it is missing")
     kind, view = str(doc.data.get("kind")), resolve(p, shot)
     out = {"episode": episode, "clip": index, "take": played, "shot": shot, "kind": kind}
-    out |= _directions(p, view, kind)
+    starts = _first_picture(p, played)
+    out |= _directions(p, view, kind, starts)
     if changes is None:
         if propose is True:
             raise OlfError("a proposal needs changes: the directions of the shot to change")
@@ -126,8 +127,7 @@ def try_take(
         if new_keyframe is True:
             raise OlfError(f"{shot} follows a reference video: it keeps its chosen keyframe")
         redraw = False
-    if redraw:
-        _drop_keyframe(new, shot)
+    _start_from(new, shot, None if redraw else starts)
     offer: dict[str, Any] = {"kind": "take", "changes": after, "before": before}
     offer |= {"new_keyframe": True} if redraw else {}
     out |= {"changes": after, "before": before, "new_keyframe": redraw}
@@ -217,8 +217,7 @@ def confirm(
         old_take = offer["clip"]["take"]
         shot = old_take.rsplit("/", 1)[0]
         new = _directed(p, shot, offer["changes"])
-        if offer.get("new_keyframe"):
-            _drop_keyframe(new, shot)
+        _start_from(new, shot, None if offer.get("new_keyframe") else _first_picture(p, old_take))
         plan, options = _plan(p, new, old_take, engine, model, keyframe_model)
         if dry_run:
             kinds = ("keyframe", "video", "audio")
@@ -284,7 +283,7 @@ def offer_of(
     raise OlfError(f"no proposed {what} in this message: load the thread again")
 
 
-def _directions(p: Project, view: dict[str, Any], kind: str) -> dict[str, Any]:
+def _directions(p: Project, view: dict[str, Any], kind: str, starts: str | None) -> dict[str, Any]:
     """What a shot says now and what can change for a take of ``kind``, for an agent."""
     camera = view.get("camera") or {}
     bible = {key: sorted(p.of_kind(what)) for key, what in SHOT_LISTS.items()}
@@ -303,9 +302,8 @@ def _directions(p: Project, view: dict[str, Any], kind: str) -> dict[str, Any]:
     fixed |= {key: camera[key] for key in FIXED if key in camera}
     if isinstance(fixed.get("template"), dict):
         fixed["template"] = fixed["template"]["id"]
-    starts = (view.get("select") or {}).get("keyframe") if from_keyframe(view) else None
     return {
-        "starts_from": starts if kind == "video" else None,
+        "starts_from": starts if kind == "video" and from_keyframe(view) else None,
         "directions": fields,
         "fixed": fixed,
     }
@@ -318,10 +316,39 @@ def _directed(p: Project, shot: str, changes: dict[str, Any]) -> Project:
     return new
 
 
-def _drop_keyframe(new: Project, shot: str) -> None:
-    """Leave out the chosen keyframe in memory, so a video render draws a new one first."""
+def _first_picture(p: Project, take: str) -> str | None:
+    """The keyframe that a video in the place of ``take`` starts from: the first picture of
+    ``take``, or the chosen keyframe when the director approved it after ``take`` was made.
+    Never a rejected one; with none left, None: the render draws a new one.
+
+    A chosen keyframe with no approval is no newer decision: **Withdraw approval** leaves
+    ``select.keyframe`` as it is, so the files cannot tell the two apart.
+
+    Bugs fixed (first occurrences, reviews of #954 on 2026-12-24 and 25, 0 reports, COREPRODUC-953):
+    it was always the chosen one, so after a take with a new picture the next note paid for a take
+    with the old picture; and a chosen keyframe that was rejected, or whose approval was withdrawn,
+    came back.
+    """
+    shot, made = take.rsplit("/", 1)[0], p.docs[take].data
+    chosen: str | None = (p.docs[shot].data.get("select") or {}).get("keyframe")
+    own = str((made.get("inputs") or {}).get("first_frame") or "")
+    first = p.docs[own].data if own in p.docs and own.rsplit("/", 1)[0] == shot else {}
+    picked = p.docs[f"{shot}/{chosen}"].data if f"{shot}/{chosen}" in p.docs else {}
+    if first.get("kind") != "keyframe" or first.get("status") == "rejected":
+        return None if picked.get("status") == "rejected" else chosen
+    drawn, made_at = (str((d.get("provenance") or {}).get("created") or "") for d in (picked, made))
+    # An approval with no time was typed in the file, or is from before 2026-12-22, when the engine
+    # began to write it: it is not before the keyframe was drawn.
+    approved_at = str(picked.get("approved_at") or max(drawn, "2026-12-22"))
+    newer = picked.get("status") == "approved" and approved_at > made_at
+    return chosen if newer else own.rsplit("/", 1)[1]
+
+
+def _start_from(new: Project, shot: str, keyframe: str | None) -> None:
+    """Choose the keyframe of a video render in memory. With None the render draws a new one."""
     doc = new.docs[shot]
-    select = {k: v for k, v in (doc.data.get("select") or {}).items() if k != "keyframe"}
+    select = {**(doc.data.get("select") or {}), "keyframe": keyframe}
+    select = {key: name for key, name in select.items() if name}
     new.docs[shot] = Doc({**doc.data, "select": select}, doc.path)  # not a change of the old data
 
 

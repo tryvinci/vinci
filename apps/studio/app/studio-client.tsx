@@ -175,8 +175,9 @@ import {
   type LibraryTab,
 } from "../lib/library";
 import { topWindow, useUrlPart } from "./url-part";
-import { ThemeChoice } from "./ui/theme-toggle";
-import { usePasteFile } from "./ui/focus";
+import { ThemeChoice, showsTheme } from "./ui/theme-toggle";
+import { directOn } from "../lib/shows";
+import { useButtonFocus, useKeyboardMark, usePasteFile } from "./ui/focus";
 import { templateTile } from "../lib/tiles";
 
 // Shows (and its scene lab) loads only when the Shows page opens; boot starts it early for a #shows link.
@@ -1025,6 +1026,11 @@ export function StudioClient() {
     [composeModels, galleryQuery],
   );
 
+  useButtonFocus();
+  useKeyboardMark();
+  useEffect(() => {
+    if (booted) showsTheme(page === "shows" && directOn()); // before boot the page is not known yet
+  }, [page, booted]);
   useEffect(() => {
     setGalleryQuery("");
   }, [page]);
@@ -4507,7 +4513,9 @@ export function StudioClient() {
     main = (
       <div className="keys connect">
         <h2>Appearance</h2>
-        <p className="muted lede">The theme of the Studio in this browser.</p>
+        <p className="muted lede">
+          The theme of the Studio in this browser.{directOn() ? " Until you choose one, Shows opens dark and the other pages open light." : ""}
+        </p>
         <ThemeChoice />
       </div>
     );
@@ -5253,7 +5261,9 @@ export function StudioClient() {
               // "≈ 0 credits" alone read like the balance; it is this project's estimated spend.
               <span className="muted" title="Estimated cost of this project's runs" data-testid="spent">
                 {/* Hidden until /doctor names the unit: before, it read "$0" on a host that bills credits. */}
-                {doctor.providers ? `≈ ${spentText} used` : ""}
+                {/* Not on Shows with the director view: it counts Image and Video runs only. Bug fixed (first occurrence,
+                    2026-12-24 usage test, 0 reports, COREPRODUC-953): it read "≈ $0 used" just after a paid render of a shot. */}
+                {doctor.providers && !(page === "shows" && directOn()) ? `≈ ${spentText} used` : ""}
               </span>
             )}
             {/* Find is a search, not a setting: it left the rail for the top bar (2026-12-21). */}

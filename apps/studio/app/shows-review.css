@@ -44,7 +44,7 @@
 /* With a mouse the frame steps show on the control row; ← → do the same from the picture. */
 @media (hover: hover) and (pointer: fine) {
   .olf-stage .olf-frame-step { opacity: 0; transition: opacity 0.12s; }
-  .olf-stage :is(.olf-cut-transport:hover, .olf-player:focus-within) .olf-frame-step { opacity: 1; }
+  .olf-stage .olf-cut-transport:hover .olf-frame-step, [data-keys] .olf-stage .olf-player:focus-within .olf-frame-step { opacity: 1; }
 }
 /* The filmstrip: no card, a flag with the time on the playhead. */
 .olf-stage .olf-timeline { row-gap: 4px; padding: 0 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
@@ -98,6 +98,7 @@
 .olf-thread-row .olf-thread-title { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .olf-thread-fold { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .olf-notes .olf-thread > .olf-note-head > .olf-thread-fold { flex: 1; white-space: normal; } /* a long title wraps: ⋯ stays at its right */
+.olf-notes .olf-note-head > .olf-thread-fold ~ .olf-grow { display: none; } /* the title has all the room */
 .olf-stage-thumb { flex: none; width: 52px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--media); }
 .olf-stage-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .olf-stage-words { display: grid; flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; }
@@ -121,7 +122,6 @@
 .olf-composer .olf-composer-field { background: none; }
 .olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; resize: none; field-sizing: content; max-height: min(30svh, 220px); }
 .olf-composer .olf-composer-foot { gap: 6px; }
-.olf-composer-foot button { min-height: 32px; }
 .olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .olf-thread-copy { align-self: flex-start; }
 
@@ -148,8 +148,11 @@
 .olf-takes-write { width: 100%; margin-top: 10px; }
 @keyframes olf-stage-in { from { opacity: 0; transform: translateY(-8px); } }
 @media (prefers-reduced-motion: reduce) { [data-narrow] .olf-stage { animation: none; } .olf-stage-turn { transition: none; } }
-/* A phone: these pages give the row of section tabs to the conversation. The grid, one step back, has the tabs. */
-@media (max-width: 760px) { .main:has(.olf-review) .top-tabs { display: none; } }
+/* A phone: one bar above the conversation. The grids, one step back, have the Studio's own row (menu, Find, All tools). */
+@media (max-width: 760px) {
+  .main:has(.olf-review) .top :is(.top-logo, .rail-menu, .top-meta > :not(.top-log)) { display: none; }
+  .main:has(.olf-review) .top:has(.top-shows > .top-crumb) .top-shows { padding-top: 0; border-top: 0; }
+}
 /* A low window (a phone held sideways): less around the picture. */
 @media (max-height: 560px) {
   .shows-main:has(> .olf-direct > .olf-review) { padding: 8px 12px; }

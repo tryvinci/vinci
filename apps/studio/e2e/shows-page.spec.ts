@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { showAction } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -222,7 +223,7 @@ test.describe("Shows (OLF movie engine)", () => {
     // A bible edit on disk makes every take that shows Mira stale; select never does.
     const mira = path.join(sample, "bible/characters/mira/mira.yaml");
     writeFileSync(mira, readFileSync(mira, "utf8").replace("large tail.", "large white tail."));
-    await page.getByRole("button", { name: "Reload" }).click();
+    await showAction(page, "Reload");
     await page.getByTestId("shows-section-storyboard").click();
     await expect(card).toHaveAttribute("data-state", "stale");
     await expect(page.getByTestId("shows-stats")).toContainText("Stale takes2");
@@ -398,7 +399,7 @@ test.describe("Shows (OLF movie engine)", () => {
       scene,
       readFileSync(scene, "utf8").replace("toward the door.", "toward the open door.").replace('"You kept the key?"', '"You kept it?"'),
     );
-    await page.getByRole("button", { name: "Reload" }).click();
+    await showAction(page, "Reload");
     await expect(page.getByTestId("batch-stale")).toHaveText("Re-render 2 stale");
     await page.screenshot({ path: path.join(shots, "shows_storyboard_stale_batch.png") });
     await page.getByTestId("batch-stale").click();
@@ -634,6 +635,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
       localStorage.setItem("vinci-shows-guide-v1", "done");
+      localStorage.setItem("vinci-theme", "paper"); // Shows opens dark; the colour below is of the light theme
       localStorage.removeItem("vinci-shows-recent-v1");
     });
     await page.goto("/");
@@ -669,7 +671,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("shows-notice")).toContainText("Replaced ref.png");
     await added.getByTestId("remove-reference").click();
     await expect(added.getByTestId("remove-reference")).toHaveText("Delete file");
-    await expect(added.getByTestId("remove-reference")).toHaveCSS("color", "rgb(168, 64, 47)"); // --danger of the default Paper theme, after the 140 ms fade (COREPRODUC-810)
+    await expect(added.getByTestId("remove-reference")).toHaveCSS("color", "rgb(168, 64, 47)"); // --danger of the Paper theme, after the 140 ms fade (COREPRODUC-810)
     await page.screenshot({ path: path.join(shots, "shows_bible_location_remove.png") });
     await added.getByTestId("remove-reference").click();
     await expect(page.getByTestId("shows-notice")).toContainText("Removed ref.png");
@@ -1022,7 +1024,7 @@ test.describe("Shows (OLF movie engine)", () => {
     // An edit to the template (on disk) makes the video of its shot stale, and the banner names it.
     const file = path.join(sample, "bible/camerawork/tu-to-eyes/tu-to-eyes.yaml");
     writeFileSync(file, readFileSync(file, "utf8").replace("ease: in_out", "ease: out"));
-    await page.getByRole("button", { name: "Reload" }).click();
+    await showAction(page, "Reload");
     await page.getByTestId("shows-section-storyboard").click();
     await card.click();
     await expect(shot.getByTestId("stale-banner")).toContainText("Stale: cam/tu-to-eyes (camera.ease) changed after v1 was rendered.");
@@ -1489,7 +1491,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(crumb).toContainText("Tidewatch"); // the newest show opens again on the next visit
 
     let before = loads.length;
-    await page.getByRole("button", { name: "Close show" }).click();
+    await showAction(page, "Close show");
     await stays(before);
     before = loads.length;
     await away();
@@ -1518,9 +1520,9 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       await hold;
       await route.continue();
     });
-    await page.getByRole("button", { name: "Reload" }).click();
+    await showAction(page, "Reload");
     await asked;
-    await page.getByRole("button", { name: "Close show" }).click();
+    await showAction(page, "Close show");
     await expect(page).toHaveURL(/#shows$/);
     const late = page.waitForResponse((res) => res.url().includes("/olf/project?"));
     release();
@@ -1565,7 +1567,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       await expect(crumb).toContainText(`${name} show`);
       await expect(page).toHaveURL(/#shows\/.+\/storyboard\/e02/);
       links.push(new URL(page.url()).hash);
-      if (name === "first") await page.getByRole("button", { name: "Close show" }).click();
+      if (name === "first") await showAction(page, "Close show");
     }
     const visit = (hash: string) => page.evaluate((to) => void (location.hash = to), hash);
 
@@ -1882,7 +1884,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.getByTestId("shows-guide-close").click();
     await expect(guide).toHaveCount(0);
     // Guide on the Shows screen opens it again, from step 1.
-    await page.getByRole("button", { name: "Close show" }).click();
+    await showAction(page, "Close show");
     await page.getByTestId("shows-guide-open").click();
     await expect(guide).toHaveAttribute("data-step", "1");
     await snap("shows_guide_14_reopen_home");
@@ -1902,6 +1904,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
       localStorage.setItem("vinci-shows-guide-v1", "done");
+      localStorage.setItem("vinci-shows-activity-open-v1", "0"); // on a phone it covers the page when other tests left notes
       localStorage.removeItem("vinci-shows-recent-v1");
     });
 
@@ -2140,7 +2143,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
 
     // Open screen + New Show wizard on mobile: stacked 1-column form with full-width inputs.
     await page.getByTestId("shot-back").click();
-    await page.getByRole("button", { name: "Close show" }).click();
+    await showAction(page, "Close show");
     await checkTopAndOverflow("mobile shows home");
     await page.getByTestId("shows-new").click();
     await expect(page.getByTestId("shows-setup")).toBeVisible();

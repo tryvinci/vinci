@@ -2,7 +2,7 @@ import { type Locator, type Page, type Request, expect, test } from "@playwright
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, clips, lampOil, shots } from "./lamp-oil";
-import { citeFrom } from "./cite";
+import { approveTake, citeFrom } from "./cite";
 
 /**
  * The card of a new take that an agent proposes (COREPRODUC-911): what changes, the exact price, one render,
@@ -340,6 +340,37 @@ test("replaced and stale proposals are quiet; a new composition draws a new pict
   await expect(state(last)).toHaveText("The clip or its directions changed after this proposal");
   await expect(last.locator("button")).toHaveCount(0);
   await page.screenshot({ path: path.join(shots, "take_stale.png") });
+  expect(errors).toEqual([]);
+});
+
+test("a new take with a new picture: the drawer, the card of the shot and the next note use that picture (COREPRODUC-953)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const { dir, slug, errors } = await lampOil(page);
+  const thread = await ask(page, dir, V2, "She must walk on the path, not on the wall");
+  const message = await propose(page, dir, thread, { changes: { framing: "medium" } }, "A new first picture.");
+  const made = await page.request.post(`${API}/retake`, { data: { path: dir, thread, message, max_total: 0 } });
+  expect((await made.json()).proposal.new_take).toBe(V3);
+  const still = async (at: Locator, name: string) => expect(at.locator("img")).toHaveAttribute("src", new RegExp(`sh020%2F${name}\\.`));
+  // Before the decision: the row of v3 shows its own picture, and the card shows the picture of the film (v2).
+  await goTo(page, slug, `thread/${thread}`);
+  await still(page.locator(`[data-testid="takes-row"][data-take="${V3}"]`), "kf5");
+  const shot = page.locator(`[data-testid="direct-card"][data-shot="${SHOT}"]`);
+  await goTo(page, slug, "e01");
+  await still(shot, "kf4");
+  await goTo(page, slug);
+  await button(page, "use").click();
+  await expect(state(page)).toHaveText("✓ In the film");
+  await approveTake(page);
+  await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
+  await goTo(page, slug, "e01");
+  await still(shot, "kf5");
+  await page.screenshot({ path: path.join(shots, "take_new_picture.png") });
+  // The editor shows the picked keyframe, as before. The next note on v3 starts from the picture of v3.
+  await page.goto(`/#shows/${slug}/storyboard/e01`);
+  await still(page.locator(`[data-testid="shot-card"][data-shot="${SHOT}"]`), "kf4");
+  const look = { name: "vinci.olf_retake", arguments: { path: dir, take: V3 } };
+  const { result } = await (await page.request.post("/vinci-api/mcp", { data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: look } })).json();
+  expect(JSON.parse(result.content[0].text).starts_from).toBe("kf5");
   expect(errors).toEqual([]);
 });
 
