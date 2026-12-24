@@ -36,7 +36,8 @@ if olf_tools.NAMES:
         "place in its picture with vinci.olf_annotate: when the person asks, and on your own when "
         "a take you rendered has a fault that the director must see. The director's notes are in "
         "review threads: read them with vinci.olf_threads and answer with vinci.olf_reply, or with "
-        "vinci.olf_annotate and its thread. For a note about color or light, try a grade with "
+        "vinci.olf_annotate and its thread. When only the director can choose (two ways, or a "
+        "price), ask with vinci.olf_ask. For a note about color or light, try a grade with "
         "vinci.olf_grade, look at the picture, and propose it in the thread. For new motion or "
         "another composition, propose changed directions with vinci.olf_retake. For another "
         "look of a character, a place, a prop or the style, propose changed words of its bible "
@@ -366,7 +367,7 @@ def handle_rpc(
             "result": {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "vinci", "version": "0.2.1"},
+                "serverInfo": {"name": "vinci", "version": "0.3.0"},
                 "instructions": INSTRUCTIONS,
             },
         }

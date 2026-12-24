@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   REVIEW_LABELS,
   NUDGE,
@@ -23,6 +23,7 @@ import {
   clipStart,
   clockText,
   cutTake,
+  durationSeconds,
   draftStart,
   entryName,
   episodeOf,
@@ -41,16 +42,19 @@ import {
   reviewTakes,
   sheetsOf,
   shotLabel,
+  shotTitle,
   shownKeyframe,
   takeCut,
   takeName,
   threadShot,
   threadsAbove,
 } from "../lib/shows";
-import { shotDecision, shotNumber } from "../lib/shows-assets";
+import { shotDecision, shotNumber, shotSetting, stillOf } from "../lib/shows-assets";
 import { proposedClip } from "../lib/shows-grade";
 import { titleOf } from "../lib/shows-markdown";
-import { type OlfSound, citedSound, inCut, soundName, soundPlace, soundRef, soundSpan, takeCaptions, takeSounds } from "../lib/shows-sounds";
+import { groupOf, seasonShort, shotTone } from "../lib/shows-grids";
+import { GridCard } from "./shows-grids";
+import { type OlfSound, citedSound, inCut, soundName, soundAt, soundPlace, soundRef, soundSpan, takeCaptions, takeSounds } from "../lib/shows-sounds";
 import { toldCut } from "../lib/shows-recast";
 import { type TakePair, inPlace, pageThreads, takeClip } from "../lib/shows-take";
 import { GradeLine, GradePanel, type Grading, useGradeFilter, useGrading } from "./shows-grade";
@@ -59,9 +63,10 @@ import { CutPending, StalePill } from "./shows-parts";
 import { ProposalCard } from "./shows-proposal";
 import { RecastCard } from "./shows-recast-proposal";
 import { CompareLine, TakeCard } from "./shows-take-proposal";
-import { type Clock, Player, ownKeys, pictureOf, stopOnLeave, useClock } from "./shows-player";
+import { type Clock, type PictureMenu, Player, ownKeys, pictureOf, stopOnLeave, useClock } from "./shows-player";
+import { BackButton, PanelHead, ReviewPage, type Stage, StageBar, StagePane, useStage } from "./shows-review";
 import { ThreadPage } from "./shows-thread-page";
-import { type Heard, type SoundNumber, useCutSounds, useSoundTrack, useSounds } from "./shows-sounds";
+import { type Heard, SoundMenu, type SoundNumber, useCutSounds, useSoundTrack, useSounds } from "./shows-sounds";
 import { ComposerBox, More, ThreadPanel, type Threads, useDraft, useThreads } from "./shows-threads";
 import { useVoice } from "./shows-voice";
 import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./shows-view";
@@ -76,8 +81,8 @@ import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./sh
  * The page heading takes the focus (never a Tab stop) when a place has no other target (WCAG 2.4.3).
  * A page with no heading (the editor's shot page: its back button is in the top bar) gives it to the page itself.
  */
-function focusHeading(root: HTMLElement | null | undefined) {
-  const head = root?.querySelector<HTMLElement>("h1, h2") || root;
+export function focusHeading(root: HTMLElement | null | undefined) {
+  const head = root?.querySelector<HTMLElement>("h1") || root?.querySelector<HTMLElement>("h2") || root;
   if (!head) return;
   if (!head.matches("button")) head.tabIndex = -1;
   head.focus({ preventScroll: true });
@@ -362,12 +367,16 @@ export function DirectView({
     const other = stepped.current === "next" ? "prev" : "next";
     const step = stepped.current && (find(`[data-testid="direct-${stepped.current}"]:not(:disabled)`) || find(`[data-testid="direct-${other}"]:not(:disabled)`));
     stepped.current = "";
-    const target = step ? step : at === "thread" ? null : at ? find("[data-viewer]") : from === "cut" ? find('[data-testid="direct-play-cut"]') : from ? find(`[data-testid="direct-card"][data-shot="${from}"]`) : null;
+    const target = step ? step : at === "thread" ? null : at ? find("[data-viewer]") || find('[data-testid="takes-toggle"]') : from === "cut" ? find('[data-testid="direct-play-cut"]') : from ? find(`[data-testid="direct-card"][data-shot="${from}"]`) : null;
     if (target) target.focus({ preventScroll: false });
     else focusHeading(root.current);
   }, [at, viewerUp]);
   const rows = ids.map((id) => ({ id, ...shotDecision(show, id, cut, Boolean(busy[id])), working: busy[id] || "", inCut: cutTake(cut, id) }));
   const waiting = rows.filter((row) => row.open).length;
+  const season = groupOf(show, { episode: episode.id })?.season || null;
+  const noted = (id: string) => agent.notes.filter((note) => note.shot === id && !note.hidden && !note.settled).length;
+  // The line of the episode: one step for each shot, as long as the shot; each card marks its own.
+  const steps = rows.map((row) => ({ id: row.id, tone: shotTone(show, row.id, { busy, notes: noted }), weight: durationSeconds(show.shots[row.id]?.duration) || 1 }));
   return (
     <ViewDesk.Provider value={desk}>
     <section
@@ -424,18 +433,20 @@ export function DirectView({
         <>
           <header className="olf-head">
             <div>
-              <h1>
-                {episode.id.toUpperCase()} · {episode.title || "Episode"}
-              </h1>
-              <p className="muted" data-testid="direct-summary">
-                {ids.length} {ids.length === 1 ? "shot" : "shots"}
-                {cut ? ` · ${cut.clips.length} in the cut` : cutError ? " · the cut did not load" : ""} ·{" "}
-                {waiting ? `${waiting} to decide` : "Nothing to decide"}
+              <h1>{episode.title || "Episode"}</h1>
+              <p className="muted">
+                {/* The place, as the prototype's title row: `S1 E01 · 12 shots …`. */}
+                {`${season ? `${seasonShort(season)} ` : ""}${episode.id.toUpperCase()} · `}
+                <span data-testid="direct-summary">
+                  {ids.length} {ids.length === 1 ? "shot" : "shots"}
+                  {cut ? ` · ${cut.clips.length} in the cut` : cutError ? " · the cut did not load" : ""} ·{" "}
+                  {waiting ? `${waiting} to decide` : "Nothing to decide"}
+                </span>
               </p>
             </div>
             <div className="olf-head-actions">
               {/* A fixed width, so the button does not grow when the cut's length arrives. */}
-              <button type="button" className="run olf-play-cut" onClick={() => (cut && !cut.clips.length ? leave({ view: "cut", episode: episode.id }) : go("cut"))} data-testid="direct-play-cut">
+              <button type="button" className="ghost olf-play-cut" onClick={() => (cut && !cut.clips.length ? leave({ view: "cut", episode: episode.id }) : go("cut"))} data-testid="direct-play-cut">
                 {cut && !cut.clips.length ? "Build the cut" : "Play cut"}
                 {cut?.clips.length ? ` · ${clockText(cut.duration)}` : ""}
               </button>
@@ -445,9 +456,9 @@ export function DirectView({
             </div>
           </header>
           {ids.length ? (
-            <div className="olf-board olf-direct-grid" role="group" aria-label="Shots" onKeyDown={(event) => arrowFocus(event, '[data-testid="direct-card"]')} data-testid="direct-grid">
+            <div className="olf-ggrid olf-direct-grid" role="group" aria-label="Shots" onKeyDown={(event) => arrowFocus(event, '[data-testid="direct-card"]')} data-testid="direct-grid">
               {rows.map((row) => (
-                <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={agent.notes.filter((note) => note.shot === row.id && !note.hidden && !note.settled).length} onOpen={() => go(row.id)} />
+                <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={noted(row.id)} steps={steps} onOpen={() => go(row.id)} />
               ))}
             </div>
           ) : (
@@ -463,8 +474,10 @@ export function DirectView({
 }
 
 /**
- * One shot of the grid: its still (or a placeholder), its number and description, and its state.
- * Every state that waits for the director is on the card, so the grid lists all open decisions.
+ * One shot of the grid, on the one card of every level: its still (or a placeholder), its name
+ * (`shotTitle`), `Shot 07 · state`, and its place in the line of the episode. The description and the
+ * file ID are in its accessible description and on the shot page; the note count, Not in the cut and
+ * a missing still are quiet marks.
  */
 function ShotCard({
   show,
@@ -477,6 +490,7 @@ function ShotCard({
   cut,
   inCut,
   notes,
+  steps,
   onOpen,
 }: {
   show: OlfShow;
@@ -492,97 +506,94 @@ function ShotCard({
   inCut?: string;
   /** Notes on the take that the card's state is about. */
   notes: number;
+  /** The line of the episode; the card marks its own step. */
+  steps: Parameters<typeof GridCard>[0]["steps"];
   onOpen: () => void;
 }) {
   const shot = show.shots[id];
   const still = shownKeyframe(show, id);
-  const desc = useId();
   const { filter, defs } = useGradeFilter(cut?.clips.find((clip) => clip.shot === id)?.matrix);
   const outside = Boolean(cut?.clips.length) && !inCut; // an empty cut leaves no shot out
   const noted = notes ? `${notes} ${notes === 1 ? "note" : "notes"}` : "";
+  const missing = Boolean(still?.file && mediaMissing(show, still)) || Boolean(still && !still.file);
+  const name = shotTitle(show, id);
   return (
-    <button
-      type="button"
-      className={`olf-card olf-direct-card is-${working ? "working" : state}`}
-      onClick={onOpen}
-      aria-label={`${label} · ${words}${outside ? " · Not in the cut" : ""}${noted ? ` · ${noted}` : ""}`}
-      aria-describedby={desc}
-      data-testid="direct-card"
-      data-shot={id}
-      data-state={working ? "working" : state}
-    >
-      <span className="olf-card-thumb">
-        {still?.file && !mediaMissing(show, still) ? (
-          <>
-            {defs}
-            <img src={fileUrl(show.path, still.file)} alt="" loading="lazy" decoding="async" style={{ filter }} />
-          </>
-        ) : (
-          <span className="olf-card-ph">{still ? "Missing still" : framingShort(shot.camera) || "No still yet"}</span>
-        )}
-        <span className="olf-card-tags">
-          {state === "approved" && !working ? <span className="olf-direct-check" aria-hidden>✓</span> : null}
-          {outside ? <span className="olf-pill" data-testid="direct-not-in-cut">Not in the cut</span> : null}
-          {noted ? <span className="olf-pill" data-testid="direct-notes">{noted}</span> : null}
-        </span>
-        {take?.stale ? (
-          <span className="olf-card-stale">
-            <StalePill />
-          </span>
-        ) : null}
-        {working ? <span className="olf-busy">{busyText(working)}</span> : null}
-      </span>
-      <span className="olf-card-body">
-        <span className="olf-card-line">
-          <b>{label}</b>
+    <GridCard
+      className={`olf-direct-card is-${working ? "working" : state}`}
+      name={name}
+      facts={
+        <>
+          {label} ·{" "}
           <StateText state={state} testId="direct-state">
             {words}
           </StateText>
-        </span>
-        <span className="olf-card-desc" id={desc}>
-          {shot.error || shot.description}
-        </span>
-        <span className="olf-card-meta">
-          {shotLabel(id)}
-          {take ? ` · ${takeName(take.id)}` : ""}
-        </span>
-      </span>
-    </button>
+        </>
+      }
+      still={still?.file && !missing ? { src: fileUrl(show.path, still.file), filter, defs } : null}
+      placeholder={framingShort(shot.camera) || "No still yet"}
+      quiet={missing ? "Missing still" : undefined}
+      steps={steps}
+      mark={id}
+      label={`${label} · ${name} · ${words}${outside ? " · Not in the cut" : ""}${noted ? ` · ${noted}` : ""}`}
+      describe={`${shot.error || shot.description || ""} ${shotLabel(id)}${take ? ` · ${takeName(take.id)}` : ""}`.trim()}
+      tags={
+        <>
+          {state === "approved" && !working ? <span className="olf-direct-check" aria-hidden>✓</span> : null}
+          {outside ? <span className="olf-gcard-tag" data-testid="direct-not-in-cut">Not in the cut</span> : null}
+          {noted ? <span className="olf-gcard-tag" data-testid="direct-notes">{noted}</span> : null}
+        </>
+      }
+      over={
+        <>
+          {take?.stale ? (
+            <span className="olf-card-stale">
+              <StalePill />
+            </span>
+          ) : null}
+          {working ? <span className="olf-busy">{busyText(working)}</span> : null}
+        </>
+      }
+      onOpen={onOpen}
+      testId="direct-card"
+      data={{ shot: id, state: working ? "working" : state }}
+    />
   );
 }
 
-/**
- * The viewer's ⋯ menu: **Color and light** of the clip on screen (COREPRODUC-905), not on a host that
- * cannot grade clips, and on a shot **Withdraw approval** of the take on screen (COREPRODUC-927). An
- * action that is off says why.
- */
-function ViewerMenu({ grading, clip, off, withdraw }: { grading: Grading; clip?: OlfClip; /** Why Color and light is off, else "". */ off: string; withdraw?: { off: string; run: () => void } }) {
-  const color = Boolean(grading.cut && grading.on);
-  return color || withdraw ? (
-    <More label="More actions" testId="viewer-more">
-      {(close) => (
-        <>
-          {color ? (
-            <button type="button" role="menuitem" aria-disabled={Boolean(off)} onClick={() => !off && clip && (close(), grading.open(clip))} data-testid="grade-open">
+/** One action of a viewer page's ⋯ menu; `off` says why it does nothing now. */
+type PageAction = { words: string; testId: string; run: () => void; off?: string; hint?: string };
+
+/** The ⋯ menu in the head of a shot and of the full cut. An action that is off says why. */
+function PageMenu({ label, actions }: { label: string; actions: (PageAction | false | undefined)[] }) {
+  return (
+    <More label={label} testId="viewer-more">
+      {(close) =>
+        actions.map((one) =>
+          one ? (
+            <button key={one.testId} type="button" role="menuitem" aria-disabled={Boolean(one.off)} onClick={() => one.off || (close(), one.run())} data-testid={one.testId}>
               <span>
-                Color and light
-                {off ? <span className="olf-menu-why">{off}</span> : null}
+                {one.words}
+                {one.off ? <span className="olf-menu-why">{one.off}</span> : null}
               </span>
+              {one.hint && !one.off ? <kbd>{one.hint}</kbd> : null}
             </button>
-          ) : null}
-          {withdraw ? (
-            <button type="button" role="menuitem" aria-disabled={Boolean(withdraw.off)} onClick={() => !withdraw.off && (close(), withdraw.run())} data-testid="direct-withdraw">
-              <span>
-                Withdraw approval
-                {withdraw.off ? <span className="olf-menu-why">{withdraw.off}</span> : null}
-              </span>
-            </button>
-          ) : null}
-        </>
-      )}
+          ) : null,
+        )
+      }
     </More>
-  ) : null;
+  );
 }
+
+/** Color and light of the clip on screen (COREPRODUC-905); nothing on a host that cannot grade clips. */
+const gradeAction = (grading: Grading, clip: OlfClip | undefined, off: string): PageAction | false => Boolean(grading.cut && grading.on) && { words: "Color and light", testId: "grade-open", off, run: () => clip && grading.open(clip) };
+
+/** How to cite on a viewer page, above its threads. */
+const CiteHint = ({ space }: { space: boolean }) => (
+  <p className="olf-hint" data-testid="cite-hint">
+    <span className="olf-key-hint">Click the picture to pin a point. Right-click it to cite a frame or a range. Click a sound to cite it.{space ? " Hold Space on the picture to dictate." : ""}</span>
+    <span className="olf-touch-only">Tap the picture to pin a point. Hold it to cite a frame or a range. Tap a sound to cite it.</span>
+  </p>
+);
 
 /**
  * One shot: the viewer plays the take on screen, the strip under its controls picks another take of
@@ -669,7 +680,14 @@ function DirectShot({
   const plays = cut?.clips.filter((clip) => clip.take === shown?.id) || [];
   const used = cutTake(cut, id);
   const noColor = !used ? "This shot is not in the cut" : !plays.length ? `The cut plays ${takeName(used)} of this shot` : plays[0].missing ? "This clip has no file" : "";
-  const shell = useRef<HTMLDivElement>(null);
+  const stage = useStage();
+  const viewing = !stage.narrow || stage.open;
+  const shell = stage.root;
+  // A color to see, two takes to compare: the drawer of a narrow page opens for them.
+  const wanted = Boolean(aim || pair || grading.opened);
+  useEffect(() => {
+    if (wanted && stage.narrow) stage.set(true);
+  }, [wanted, stage.narrow]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is asked for, not at each change
   const pickTake = (take: string) => {
     if (take !== shown?.id) grading.close(false); // an unsaved color stays with no other take
     if (pair && take !== pair.old && take !== pair.made) onPair(null);
@@ -678,7 +696,6 @@ function DirectShot({
   useEffect(() => {
     if (!pair) return;
     pickTake(pair.shown);
-    shell.current?.querySelector("[data-viewer]")?.scrollIntoView({ block: "nearest" }); // on a phone the card is below the picture
   }, [pair]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each press
   // The clip gets another take: the viewer goes on to show what the film plays, if it did so before.
   const played = useRef(used);
@@ -705,7 +722,7 @@ function DirectShot({
     }
   }, [done, stale]);
   const approve = () => {
-    if (!shown || done || pending || off || justMoved()) return; // one write per shot at a time; an approved take stays approved
+    if (!shown || !viewing || done || pending || off || justMoved()) return; // one write per shot at a time; an approved take stays approved
     console.info("[shows] direct approve", { take: shown.id });
     onApprove(shown);
   };
@@ -721,7 +738,7 @@ function DirectShot({
         </span>
       ) : null}
       {/* Live regions that stay while the shot is open, so a change in them is read out. */}
-      <span className="olf-direct-said" role="status" data-testid="direct-done">
+      <span className="sr-only" role="status" data-testid="direct-done">
         {done && !lost ? `✓ Approved ${takeName(shown.id)}` : ""}
       </span>
       {/* One line, so the slot never grows: the whole text is in the title and is read out. */}
@@ -813,10 +830,21 @@ function DirectShot({
         })}
       </div>
     ) : null;
+  const place = `${episode.id.toUpperCase()} · ${label}`;
+  const title = shotTitle(show, id) || label;
+  const names = (clip: OlfClip) => ({ n: shotNumber(ids, clip.shot).slice(5), words: `${shotNumber(ids, clip.shot)} · ${shotTitle(show, clip.shot)}` });
+  const back = <BackButton label="All shots" onBack={onBack} />;
+  const step = (to: string, via: string) => {
+    stage.keep();
+    onShot(to, via);
+  };
   return (
-    <div
+    <ReviewPage
+      stage={stage}
       className="olf-direct-shot"
-      ref={shell}
+      still={stillOf(show, id)}
+      shown={viewing}
+      bar={<StageBar back={back} still={stillOf(show, id)} title={`${label} · ${title}`} line={`${shown ? `${takeName(shown.id)} · ` : ""}${place}`} open={viewing} onToggle={() => stage.set(!viewing)} />}
       onKeyDown={(event) => {
         if (event.key !== "Enter" || !ownKeys(event)) return;
         event.preventDefault();
@@ -825,93 +853,103 @@ function DirectShot({
         approve();
       }}
     >
-      <header className="olf-direct-bar">
-        <button type="button" className="olf-back" onClick={onBack} data-testid="direct-back">
-          ‹ All shots
-        </button>
-        <h1>
-          {label} <code>{shotLabel(id)}</code>
-        </h1>
-        <span title={state.words.endsWith("cut unchanged") ? `The cut still plays ${takeName(cutTake(cut, id) || "")}. Change it in the Cut editor.` : undefined}>
-          <StateText state={state.state} testId="direct-shot-state">
-            {state.words}
-          </StateText>
-        </span>
-        <span className="olf-grow" />
-        <span className="olf-direct-steps">
-          <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && onShot(prev, "prev")} aria-label="Previous shot" data-testid="direct-prev">
-            ‹
-          </button>
-          <button type="button" className="olf-x" disabled={!next} onClick={() => next && onShot(next, "next")} aria-label="Next shot" data-testid="direct-next">
-            ›
-          </button>
-        </span>
-        <button type="button" className="ghost" onClick={onEditor} data-testid="direct-editor">
-          Open editor
-        </button>
-        <ViewerMenu
-          grading={grading}
-          clip={plays[0]}
-          off={noColor}
-          withdraw={
-            shown && !readOnly
-              ? { off: pending ? "An approval of this shot is being saved" : shown.status === "approved" ? "" : `${takeName(shown.id)} is not approved`, run: () => onWithdraw(shown) }
-              : undefined
-          }
-        />
-      </header>
-      <p className="muted olf-direct-desc">{show.shots[id]?.error || show.shots[id]?.description}</p>
-      {inScene.length ? (
-        // The characters and the location of the shot's scene, in the Bible; the browser's Back returns here (COREPRODUC-878).
-        <nav className="olf-direct-scene" aria-label="In this scene" data-testid="direct-scene">
-          {inScene.map((entry) => (
-            <button key={entry.id} type="button" className="olf-link" onClick={() => onEntry(entry.id)} title={sheetsOf(entry).length ? "Open the character sheet" : "Open in the Bible"}>
-              {entryName(entry)}
-            </button>
-          ))}
-        </nav>
-      ) : null}
-      {shown ? (
-        <TakeViewer
-          agent={agent}
-          film={film}
-          show={show}
-          take={shown}
-          takes={takes}
-          onTake={pickTake}
-          pair={pair}
-          cut={cut}
-          label={`${label} · ${takeName(shown.id)}`}
-          onEditor={onEditor}
-          actions={decide}
-          between={
-            <>
-              <GradeLine grading={grading} shot={id} />
-              {pair ? <CompareLine pair={pair} shown={shown.id} inFilm={used} onShow={pickTake} onClose={() => (onPair(null), shell.current?.querySelector<HTMLElement>("[data-viewer]")?.focus({ preventScroll: true }))} /> : null}
-              {strip}
-            </>
-          }
-          side={
-            grading.opened ? (
-              <GradePanel
-                grading={grading}
-                name={`${label}${grading.clip ? ` · clip ${grading.clip.index + 1} of ${cut?.clips.length}` : ""}`}
-                note={plays.length > 1 ? `This take plays ${plays.length} times in the cut. This changes the first one.` : undefined}
-                away={Boolean(grading.clip && grading.clip.take !== shown.id)}
-                onShow={() => grading.clip && setShownId(grading.clip.take)}
-                readOnly={readOnly}
-                copying={copying}
-                onCopy={onCopy}
-              />
-            ) : null
-          }
-        />
-      ) : (
-        <div className="olf-direct-empty" data-testid="direct-shot-empty">
-          <p>No take yet. Draw a keyframe for this shot in the editor (Open editor, above).</p>
-        </div>
-      )}
-    </div>
+      <TakeViewer
+        agent={agent}
+        film={film}
+        show={show}
+        shot={id}
+        take={shown}
+        takes={takes}
+        onTake={pickTake}
+        pair={pair}
+        cut={cut}
+        label={shown ? `${label} · ${takeName(shown.id)}` : label}
+        names={names}
+        stage={stage}
+        onEditor={onEditor}
+        pane={(player) => (
+          <StagePane
+            stage={stage}
+            back={back}
+            eyebrow={shotSetting(show, id)}
+            title={title}
+            label="Viewer"
+            more={
+              <span className="olf-direct-steps">
+                <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && step(prev, "prev")} aria-label="Previous shot" data-testid="direct-prev">
+                  ‹
+                </button>
+                <button type="button" className="olf-x" disabled={!next} onClick={() => next && step(next, "next")} aria-label="Next shot" data-testid="direct-next">
+                  ›
+                </button>
+              </span>
+            }
+          >
+            {player}
+          </StagePane>
+        )}
+        head={
+          <PanelHead
+            title={title}
+            state={
+              <span title={state.words.endsWith("cut unchanged") ? `The cut still plays ${takeName(cutTake(cut, id) || "")}. Change it in the Cut editor.` : undefined}>
+                <StateText state={state.state} testId="direct-shot-state">
+                  {state.words}
+                </StateText>
+              </span>
+            }
+            place={place}
+          >
+            <PageMenu
+              label="Shot actions"
+              actions={[
+                shown && !readOnly && { words: "Approve", testId: "direct-approve-menu", hint: "Enter", off: off || (viewing ? "" : "Open the picture above first") || (pending ? "An approval of this shot is being saved" : done ? `${takeName(shown.id)} is approved` : ""), run: approve },
+                gradeAction(grading, plays[0], noColor),
+                shown && !readOnly && { words: "Withdraw approval", testId: "direct-withdraw", off: pending ? "An approval of this shot is being saved" : shown.status === "approved" ? "" : `${takeName(shown.id)} is not approved`, run: () => onWithdraw(shown) },
+                { words: "Open editor", testId: "direct-editor", run: onEditor },
+              ]}
+            />
+          </PanelHead>
+        }
+        intro={
+          <>
+            <p className="olf-direct-desc">{show.shots[id]?.error || show.shots[id]?.description}</p>
+            {inScene.length ? (
+              // The characters and the location of the shot's scene, in the Bible; the browser's Back returns here (COREPRODUC-878).
+              <nav className="olf-direct-scene" aria-label="In this scene" data-testid="direct-scene">
+                {inScene.map((entry) => (
+                  <button key={entry.id} type="button" className="olf-link" onClick={() => onEntry(entry.id)} title={sheetsOf(entry).length ? "Open the character sheet" : "Open in the Bible"}>
+                    {entryName(entry)}
+                  </button>
+                ))}
+              </nav>
+            ) : null}
+          </>
+        }
+        actions={decide}
+        between={
+          <>
+            <GradeLine grading={grading} shot={id} />
+            {pair && shown ? <CompareLine pair={pair} shown={shown.id} inFilm={used} onShow={pickTake} onClose={() => (onPair(null), shell.current?.querySelector<HTMLElement>("[data-viewer]")?.focus({ preventScroll: true }))} /> : null}
+            {strip}
+          </>
+        }
+        side={
+          grading.opened ? (
+            <GradePanel
+              grading={grading}
+              name={`${label}${grading.clip ? ` · clip ${grading.clip.index + 1} of ${cut?.clips.length}` : ""}`}
+              note={plays.length > 1 ? `This take plays ${plays.length} times in the cut. This changes the first one.` : undefined}
+              away={Boolean(grading.clip && grading.clip.take !== shown?.id)}
+              onShow={() => grading.clip && setShownId(grading.clip.take)}
+              readOnly={readOnly}
+              copying={copying}
+              onCopy={onCopy}
+            />
+          ) : null
+        }
+      />
+    </ReviewPage>
   );
 }
 
@@ -968,13 +1006,19 @@ function TakeViewer({
   agent,
   film,
   show,
+  shot,
   take,
   takes,
   onTake,
   pair,
   cut,
   label,
+  names,
+  stage,
   onEditor,
+  pane,
+  head,
+  intro,
   actions,
   between,
   side,
@@ -982,7 +1026,9 @@ function TakeViewer({
   agent: Threads;
   film: Heard;
   show: OlfShow;
-  take: OlfTake;
+  shot: string;
+  /** Unset: the shot has no take, and the page says so in place of the picture. */
+  take?: OlfTake;
   /** The takes this page can show; a mark on another one opens it (`onTake`). */
   takes: OlfTake[];
   onTake: (id: string) => void;
@@ -990,7 +1036,13 @@ function TakeViewer({
   pair: TakePair | null;
   cut: OlfCut | null;
   label: string;
+  names: Parameters<typeof Player>[0]["names"];
+  stage: Stage;
   onEditor: () => void;
+  /** The viewer's side of the page around the player. */
+  pane: (player: ReactNode) => ReactNode;
+  head: ReactNode;
+  intro: ReactNode;
   actions: ReactNode;
   between: ReactNode;
   /** The color panel, above the notes. */
@@ -999,11 +1051,18 @@ function TakeViewer({
   const { one, clock, real, goTo, sounds, captions } = useTake(agent, show, film, take, cut, onTake, pair);
   // A voice is on no take of the picture: it plays with the one on screen, else with the one in the cut.
   const viewed = (note: OlfNote) => takes.find((other) => other.id === note.take) || (note.sound && (soundSpan(sounds(one), note) ? take : takes.find((other) => other.id === cutTake(cut, note.shot))));
-  const shot = one.clips[0].shot;
   return (
     <Marked
       agent={agent}
       show={show}
+      stage={stage}
+      viewing={!stage.narrow || stage.open}
+      head={head}
+      intro={intro}
+      where="this shot"
+      about={label.split(" · ")[0]}
+      foot={take ? null : <p className="muted olf-small-text">A note points at a picture. This shot has none yet.</p>}
+      writes={Boolean(take)}
       list={pageThreads(agent.threads, agent.tree, (cite) => cite.shot === shot, (one) => (one.kind === "entry" ? shot in one.clips : one.clip.take.startsWith(`${shot}/`)))}
       notes={agent.notes.filter((note) => note.shot === shot)}
       cut={(note) => {
@@ -1017,23 +1076,34 @@ function TakeViewer({
       side={side}
       onGo={(note, at) => goTo(note.take, at)}
     >
-      {({ over, onPin, onSpace, range, track, cite: citeButton }) => (
-        <Player show={show} cut={one} clock={clock} captions={captions} sounds={track} label={label} recover={{ label: "Open editor", run: onEditor }} over={over} onPin={onPin} onSpace={onSpace} range={range} actions={<>{citeButton}{actions}</>} between={between} />
-      )}
+      {({ player, write }) =>
+        pane(
+          take ? (
+            <Player show={show} cut={one} clock={clock} captions={captions} label={label} names={names} recover={{ label: "Open editor", run: onEditor }} {...player} actions={<>{player.actions}{actions}</>} between={<>{write}{between}</>} />
+          ) : (
+            <div className="olf-direct-empty" data-testid="direct-shot-empty">
+              <p>No take yet. Draw a keyframe for this shot in the editor.</p>
+              <button type="button" className="run" onClick={onEditor}>
+                Open editor
+              </button>
+            </div>
+          ),
+        )
+      }
     </Marked>
   );
 }
 
-/** What a viewer page draws in its player: the marks, a pin or a box on the picture, the range on the timeline, and the cite buttons. */
-export type MarkedView = { over: (take: string, offset: number) => ReactNode; onPin?: Parameters<typeof Player>[0]["onPin"]; onSpace?: Parameters<typeof Player>[0]["onSpace"]; range?: Parameters<typeof Player>[0]["range"]; track: Parameters<typeof Player>[0]["sounds"]; cite: ReactNode; /** How many citations the draft has, and how to go on writing it. */ cited: number; write: () => void };
+/** What a viewer page gives to its player: the marks, a pin or a box on the picture, its menu, the range on the timeline and its buttons, the sound track. `write`: in the drawer, the way back to the draft. */
+export type MarkedView = { player: Pick<Parameters<typeof Player>[0], "over" | "onPin" | "onMenu" | "onSpace" | "range" | "sounds" | "actions">; write: ReactNode };
 
 /** A mark of the director (a point or a box). */
 type DraftMark = NonNullable<OlfDraftCite["mark"]>;
 
 /**
  * A viewer with its threads and the composer beside it: it keeps the mark that the person picked, and
- * cites the frame on screen (Cite this frame, `C`, a press on the paused picture for a point, a drag
- * for a box) or a range (**Range**, `R`: a band on the timeline, then Cite range). A range of the full
+ * cites from the picture: a press while it is paused for a point, a drag for a box, and its menu (a
+ * right-click, a hold, the menu key) for the frame (`C`), the sound at the playhead or a range (`R`: a band on the timeline, then Cite range). A range of the full
  * cut is one citation for each clip in it. A press on a sound of the sound track cites that sound. A host (no thread routes) and a read-only sample write
  * nothing, so they get no composer and none of these controls.
  * A thread's own page (`home`) has that one thread, and a viewer that can be closed (`viewing` false).
@@ -1052,7 +1122,13 @@ export function Marked({
   heading,
   side,
   home,
-  viewing = true,
+  stage,
+  viewing,
+  head,
+  intro,
+  where,
+  about,
+  writes = true,
   foot,
   onGo,
   children,
@@ -1060,7 +1136,17 @@ export function Marked({
   agent: Threads;
   show: OlfShow;
   home?: string;
-  viewing?: boolean;
+  /** The viewer's place on the page; a note opens its drawer. */
+  stage: Stage;
+  /** The viewer is on screen. */
+  viewing: boolean;
+  /** The conversation panel: its head, the words above the threads, what they are on (`this shot`) and what a note is about (`Shot 07`). */
+  head: ReactNode;
+  intro?: ReactNode;
+  where?: string;
+  about: string;
+  /** False: a new note has nothing to point at. */
+  writes?: boolean;
   /** What takes the place of the composer when the person cannot write here. */
   foot?: ReactNode;
   /** The threads of this page. */
@@ -1086,7 +1172,16 @@ export function Marked({
   const [picked, setPicked] = useState<Picked>(null);
   const root = useRef<HTMLDivElement>(null);
   const viewer = () => root.current?.querySelector<HTMLElement>("[data-viewer]");
+  const [menu, setMenu] = useState<PictureMenu | null>(null); // the picture's menu
   const writable = agent.on && !show.read_only;
+  useEffect(() => {
+    if (!viewing) clock.setPlaying(false);
+  }, [viewing]); // eslint-disable-line react-hooks/exhaustive-deps -- the film stops with its viewer
+  /** Go to a frame; the drawer opens for it. */
+  const go = (note: OlfNote, at: number) => {
+    if (stage.narrow && !home) stage.set(true); // a thread's page opens it itself: not every note has its video there
+    onGo(note, at);
+  };
   const composer = useDraft(show.path, place, agent.threads, home);
   const { draft, uploads } = composer;
   // A deleted thread takes no reply: the composer stays only for words that were not sent.
@@ -1153,7 +1248,7 @@ export function Marked({
     console.info("[shows] range opened", { from: from / fps, to: to / fps });
     if (focus) window.setTimeout(() => root.current?.querySelector<HTMLElement>('[data-testid="range-start"]')?.focus({ preventScroll: true }), 0);
   };
-  /** Close the range; `back`: the frame from before it is on screen again. Range then has the focus, unless the composer took it. */
+  /** Close the range; `back`: the frame from before it is on screen again. The picture then has the focus, unless the composer took it. */
   const closeRange = (back: boolean) => {
     if (!range) return;
     setRange(null);
@@ -1163,7 +1258,7 @@ export function Marked({
     }
     window.setTimeout(() => {
       const now = document.activeElement;
-      if (!now || now === document.body || !now.isConnected) root.current?.querySelector<HTMLElement>('[data-testid="cite-range-open"]')?.focus({ preventScroll: true });
+      if (!now || now === document.body || !now.isConnected) viewer()?.focus({ preventScroll: true });
     }, 0);
   };
   /** The open range as citations (paused): one for each clip in it, with the range's mark. */
@@ -1208,7 +1303,7 @@ export function Marked({
     const from = heard?.line ? heard.from : (heard?.at ?? spanOf(note, shown)?.[0]);
     if (from === undefined) return;
     const take = clipAt(shown, from)?.clip.take || note.take;
-    onGo({ ...note, take }, from); // the viewer shows takes of the picture
+    go({ ...note, take }, from); // the viewer shows takes of the picture
     if (heard) setReplay({ take, from, to: heard.line ? heard.to : Math.min(heard.to, from + 5) });
   };
   /** A citation of a range plays from `at` through its last frame, then stops there. */
@@ -1224,7 +1319,7 @@ export function Marked({
     const start = shown && draftStart(shown, one);
     if (!shown || start === null) return console.info("[shows] this citation is not in this viewer", { take: one.take });
     setPicked(null);
-    onGo(note, start);
+    go(note, start);
     replayRange(note, shown, start);
   };
   /** Cite a sound at a second of the viewer: its take and the second in that take's file. */
@@ -1268,9 +1363,8 @@ export function Marked({
       if (!shown || (time === undefined && view.clips[0]?.take === take)) return; // it is on screen
       const from = Math.min(Math.max((time || 0) - (full ? 0 : shown.clips[0].in), 0), shown.duration);
       setPicked(null);
-      onGo(note, from);
+      go(note, from);
       if (play) setReplay({ take: clipAt(shown, from)?.clip.take || take, from, to: shown.duration });
-      viewer()?.scrollIntoView({ block: "nearest" }); // on a phone the notes are below the picture
     },
   );
   const latest = useRef({ cite, citeRange, openRange, range });
@@ -1317,38 +1411,40 @@ export function Marked({
   const keyed = (event: { nativeEvent: Event }) => (event.nativeEvent as globalThis.PointerEvent).pointerType !== "touch"; // a touch opens no keyboard
   // A take without its file shows no picture, so there is nothing to cite.
   const blank = clipAt(view, Math.min(clock.time, Math.max(view.duration - 0.001, 0)))?.clip.missing;
-  const citeButton = !writable ? null : range ? (
-    <>
-      <button type="button" className="ghost" aria-label="Play range" title="Play the range, then stop at its end" onClick={() => (clock.setTime(range.from / fps), clock.playTo((range.to - 1) / fps))} data-testid="range-play">
+  const rangeButtons = range ? (
+    <span className="olf-range-row">
+      <button type="button" className="ghost olf-small" title="Play the range, then stop at its end" onClick={() => (clock.setTime(range.from / fps), clock.playTo((range.to - 1) / fps))} data-testid="range-play">
         Play range
       </button>
       <code className="muted olf-small-text" data-testid="range-length">
         {((range.to - range.from) / fps).toFixed(1)} s
       </code>
-      <button type="button" className="ghost olf-cite-frame" aria-label="Cite range" aria-keyshortcuts="C" title="Cite this range in your note (C)" onClick={(event) => citeRange(keyed(event))} data-testid="range-cite">
+      <button type="button" className="run olf-small" aria-keyshortcuts="C" title="Cite this range in your note (C)" onClick={(event) => citeRange(keyed(event))} data-testid="range-cite">
         Cite range
       </button>
       <button type="button" className="olf-x" aria-label="Close the range" aria-keyshortcuts="Escape" title="Close the range (Escape)" onClick={() => closeRange(true)} data-testid="range-cancel">
         <span aria-hidden>×</span>
       </button>
-    </>
-  ) : (
-    <>
-      <button type="button" className="ghost olf-cite-frame" aria-label="Cite this frame" aria-keyshortcuts="C" title="Cite this frame in your note (C)" disabled={blank} onClick={(event) => cite(keyed(event))} data-testid="cite-frame">
-        Cite<span className="olf-wide-only"> this frame</span>
-      </button>
-      {ranged ? (
-        <button type="button" className="ghost" aria-label="Cite a range" aria-keyshortcuts="R" title="Choose a range of the video to cite (R)" disabled={blank} onClick={(event) => openRange(keyed(event))} data-testid="cite-range-open">
-          Range
-        </button>
-      ) : null}
-    </>
-  );
+    </span>
+  ) : null;
   /** A point or a box on the picture: on a frame of the open range it is the range's mark, else a citation of the frame on screen. */
   const onPin = (mark: DraftMark, focus: boolean) => {
     if (!range || !inRange) return cite(focus, mark);
     setRange({ ...range, mark, size: pictureOf(root.current).size });
     console.info("[shows] range mark", { kind: mark.kind });
+  };
+  /** The items of the picture's menu, at the frame on screen. */
+  const menuItems = ({ mark, touch }: PictureMenu) => {
+    const gone = blank ? "This take has no file" : "";
+    const sound = soundAt(onView, clock.time);
+    const pin = { words: "Pin this point", testId: "cite-point", off: gone || (mark ? "" : "The press was beside the picture"), run: () => mark && onPin(mark, !touch) };
+    if (range) return [pin, { words: "Cite this range", testId: "cite-range", hint: "C", run: () => citeRange(!touch) }];
+    return [
+      pin,
+      { words: "Cite this frame", testId: "cite-frame", hint: "C", off: gone, run: () => cite(!touch) },
+      ...(sound ? [{ words: `Cite this sound: ${soundName(sound)}`, testId: "cite-sound", run: () => citeSound(sound, clock.time, !touch) }] : []),
+      { words: "Cite a range", testId: "cite-range-open", hint: "R", off: gone || (ranged ? "" : "A still has no range"), run: () => openRange(!touch) },
+    ];
   };
   return (
     <div
@@ -1364,16 +1460,37 @@ export function Marked({
         stopSound ? stopSound() : closeRange(true);
       }}
     >
-      {children({
-        over,
-        onPin: writable ? onPin : undefined,
-        onSpace: writable ? voice.onSpace : undefined,
-        range: range ? { from: range.from, to: range.to, onChange: (from, to) => setRange({ ...range, from, to }) } : undefined,
-        track,
-        cite: citeButton,
-        cited: draft.cites.length,
-        write: () => composer.box.current?.focus(),
+      {viewing && children({
+        player: {
+          over,
+          onPin: writable ? onPin : undefined,
+          onMenu: writable ? (at) => (clock.setPlaying(false), setMenu(at)) : undefined,
+          onSpace: writable ? voice.onSpace : undefined,
+          range: range ? { from: range.from, to: range.to, onChange: (from, to) => setRange({ ...range, from, to }) } : undefined,
+          sounds: track,
+          actions: rangeButtons,
+        },
+        // The composer is under the drawer: this says that the citation is in it. Its focus closes the drawer.
+        write:
+          stage.narrow && draft.cites.length ? (
+            <button type="button" className="ghost olf-takes-write" onClick={() => composer.box.current?.focus()} data-testid="takes-write">
+              Write your note · {draft.cites.length} {draft.cites.length === 1 ? "citation" : "citations"}
+            </button>
+          ) : null,
       })}
+      {menu ? (
+        <SoundMenu
+          label="Cite from the picture"
+          testId="picture-menu"
+          x={menu.x}
+          y={menu.y}
+          items={menuItems(menu)}
+          onClose={(focus) => {
+            setMenu(null);
+            if (focus) menu.back?.focus({ preventScroll: true });
+          }}
+        />
+      ) : null}
       <div className="olf-marked-side">
         {side}
         <ThreadPanel
@@ -1386,13 +1503,23 @@ export function Marked({
           picked={picked}
           heading={heading}
           home={home}
+          head={head}
+          where={where}
+          intro={
+            home ? null : (
+              <>
+                {intro}
+                {writable && writes ? <CiteHint space={Boolean(voice.onSpace)} /> : null}
+              </>
+            )
+          }
           composer={
-            writable && !gone ? (
+            writable && !gone && (writes || draft.thread) ? (
               <ComposerBox
                 show={show}
                 composer={composer}
                 threads={agent}
-                viewing={viewing}
+                about={about}
                 chip={(one) => {
                   const shown = cut({ ...one, id: "draft" } as unknown as OlfNote);
                   if (one.sound) return `${home && heading ? soundPlace(one, heading) : ""}${soundName(one.sound)} · ${clockText((shown && spanOf(one as unknown as OlfNote, shown)?.[0]) ?? one.time)}`;
@@ -1416,11 +1543,10 @@ export function Marked({
             setPicked({ note: note.id, n });
             if (note.sound) goSound(note, cut(note) || view);
             else {
-              onGo(note, at);
+              go(note, at);
               replayRange(note, cut(note) || view, at);
             }
-            viewer()?.scrollIntoView({ block: "nearest" }); // on a phone the notes are below the picture
-          }}
+                }}
         />
       </div>
     </div>
@@ -1469,36 +1595,43 @@ function DirectCut({
   onEditor: () => void;
 }) {
   const clock = useClock(cut?.duration || 0);
+  const stage = useStage();
+  const viewing = !stage.narrow || stage.open;
   const here = cut ? clipAt(cut, Math.min(clock.time, Math.max(cut.duration - 0.001, 0)))?.clip : undefined;
   useEffect(() => {
     if (!aim) return;
     clock.setPlaying(false);
     if (here?.index !== aim.index) clock.setTime(clipStart(aim));
   }, [aim]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each preview
+  const wanted = Boolean(aim || grading.opened); // a color to see: the drawer of a narrow page opens for it
+  useEffect(() => {
+    if (wanted && stage.narrow) stage.set(true);
+  }, [wanted, stage.narrow]); // eslint-disable-line react-hooks/exhaustive-deps -- when it is asked for, not at each change
   // The panel goes with the playhead while nothing is changed in it; an unsaved color stays on its clip.
   const follows = grading.clip && !grading.dirty && !grading.saving && here && !here.missing && here.index !== grading.clip.index;
   useEffect(() => {
     if (follows) grading.open(here, undefined, false);
   });
+  const place = `${episode.id.toUpperCase()} · Full cut`;
+  const names = (clip: OlfClip) => ({ n: shotNumber(ids, clip.shot).slice(5), words: `${shotNumber(ids, clip.shot)} · ${shotTitle(show, clip.shot)}` });
+  const back = <BackButton label="All shots" onBack={onBack} />;
+  const counts = cut?.clips.length ? `${cut.clips.length} ${cut.clips.length === 1 ? "clip" : "clips"} · ${clockText(cut.duration)}` : "";
+  const menu = <PageMenu label="Cut actions" actions={[here && gradeAction(grading, here, here.missing ? "This clip has no file" : ""), { words: "Open editor", testId: "direct-editor", run: onEditor }]} />;
+  // No cut to play: one column that says why.
+  const bare = (content: ReactNode) => (
+    <>
+      <PanelHead back={back} title={place} place="">
+        {menu}
+      </PanelHead>
+      {content}
+    </>
+  );
+  if (!cut) return bare(<CutPending error={error} onRetry={onRetry} />);
+  const first = stillOf(show, cut.clips[0]?.shot);
   return (
     <>
-      <header className="olf-direct-bar">
-        <button type="button" className="olf-back" onClick={onBack} data-testid="direct-back">
-          ‹ All shots
-        </button>
-        <h1>
-          {episode.id.toUpperCase()} · Full cut
-        </h1>
-        {cut?.clips.length ? <span className="muted">{cut.clips.length} clips · {clockText(cut.duration)}</span> : null}
-        <span className="olf-grow" />
-        <button type="button" className="ghost" onClick={onEditor} data-testid="direct-editor">
-          Open editor
-        </button>
-        {here ? <ViewerMenu grading={grading} clip={here} off={here.missing ? "This clip has no file" : ""} /> : null}
-      </header>
-      {!cut ? (
-        <CutPending error={error} onRetry={onRetry} />
-      ) : cut.clips.length ? (
+      {cut.clips.length ? (
+        <ReviewPage stage={stage} still={stillOf(show, here?.shot) || first} shown={viewing} bar={<StageBar back={back} still={first} title="Full cut" line={`${episode.id.toUpperCase()} · ${counts}`} open={viewing} onToggle={() => stage.set(!viewing)} />}>
         <Marked
           agent={agent}
           show={show}
@@ -1510,6 +1643,15 @@ function DirectCut({
           clock={clock}
           place={`cut:${episode.id}`}
           full
+          stage={stage}
+          viewing={viewing}
+          where="this cut"
+          about="the full cut"
+          head={
+            <PanelHead title="Full cut" state={<span className="olf-direct-state">{counts}</span>} place={place}>
+              {menu}
+            </PanelHead>
+          }
           heading={(shot) => shotNumber(ids, shot)}
           side={
             grading.opened ? (
@@ -1532,9 +1674,14 @@ function DirectCut({
             clock.setTime(at);
           }}
         >
-          {({ over, onPin, onSpace, range, track, cite }) => <Player show={show} cut={cut} clock={clock} captions={film.captions} sounds={track} label={`${episode.id.toUpperCase()} · Full cut`} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} over={over} onPin={onPin} onSpace={onSpace} range={range} actions={cite} between={<GradeLine grading={grading} />} />}
+          {({ player, write }) => (
+            <StagePane stage={stage} back={back} eyebrow={`${episode.title || "Episode"} · ${episode.id.toUpperCase()}`} title="Full cut" label="Viewer">
+              <Player show={show} cut={cut} clock={clock} captions={film.captions} label={place} names={names} recover={{ label: "Open shot", run: (clip) => onShot(clip.shot) }} {...player} between={<>{write}<GradeLine grading={grading} /></>} />
+            </StagePane>
+          )}
         </Marked>
-      ) : (
+        </ReviewPage>
+      ) : bare(
         <div className="olf-direct-empty" data-testid="direct-cut-empty">
           <p>
             No cut yet. These are the shots in episode order. Build the cut in the editor from the approved takes.
@@ -1560,7 +1707,7 @@ function DirectCut({
               );
             })}
           </ol>
-        </div>
+        </div>,
       )}
     </>
   );

@@ -600,6 +600,7 @@
         "id": { "$ref": "#/$defs/shotId" },
         "duration": { "$ref": "#/$defs/duration" },
         "description": { "type": "string" },
+        "title": { "type": "string", "minLength": 1, "description": "A short name for people (The lighthouse). Not in inputs_hash: a new title never makes a take stale." },
         "camera": { "required": ["framing"] },
         "layout": { "$ref": "#/$defs/layout" },
         "select": {

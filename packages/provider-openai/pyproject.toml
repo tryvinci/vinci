@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-provider-openai"
-version = "0.2.1"
+version = "0.3.0"
 description = "OpenAI Images API plugin (GPT Image family)."
 requires-python = ">=3.12"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.2.1", "vinci-provider-sdk==0.2.1", "vinci-core==0.2.1"]
+dependencies = ["vinci-protocol==0.3.0", "vinci-provider-sdk==0.3.0", "vinci-core==0.3.0"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_provider_openai*"]

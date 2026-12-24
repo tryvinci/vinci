@@ -15,13 +15,16 @@ import {
   dialogueLabel,
   fadeAt,
   fileUrl,
+  frameClock,
   takeName,
   timelineTicks,
   upcomingVideos,
 } from "../lib/shows";
+import { stillOf } from "../lib/shows-assets";
 import { type OlfCaption, captionAt } from "../lib/shows-sounds";
 import { useGradeFilter } from "./shows-grade";
 import { type Track, useFollow } from "./shows-sounds";
+import { DOCK_ICON, DockIcon } from "./ui/icons";
 
 /**
  * The one viewer of Shows (COREPRODUC-850): the Cut editor and the director view play a cut, and a
@@ -135,8 +138,10 @@ function toggle(clock: Clock, duration: number) {
  *   onSpace: Takes a press of Space (a hold dictates a note). Unset: Space plays and pauses.
  *   captions: When each subtitle shows, as the export has them; unset: `cueAt` shares the clip's time.
  *   sounds: The sound track of the director view (`useSoundTrack`) in place of the Dialogue and Music
- *     lanes. The timeline then has no labels, and with touch it is longer than the screen: it moves to
- *     the side, and the ruler scrubs.
+ *     lanes. The timeline then is a filmstrip with no labels and a flag with the time on the playhead,
+ *     and with touch it is longer than the screen: it moves to the side, and the ruler scrubs.
+ *   names: The number of a clip's shot (`07`, on the filmstrip) and its name (`Shot 07 · Mira looks up`, beside play).
+ *   onMenu: A right-click, a hold or the menu key on the picture: where, and the point on the picture (null: on the bars).
  *   range: A range on the timeline (Cite a range), in the cut's frames: a band over the ruler and the
  *     video track with two handles. A handle shows its frame (the start, or the last frame).
  */
@@ -158,6 +163,8 @@ export function Player({
   sounds,
   range,
   label,
+  names,
+  onMenu,
 }: {
   show: OlfShow;
   cut: OlfCut;
@@ -177,6 +184,8 @@ export function Player({
   range?: { from: number; to: number; onChange: (from: number, to: number) => void };
   /** The viewer's name for assistive technology (`Viewer · Shot 03`). */
   label?: string;
+  names?: (clip: OlfClip) => { n: string; words: string };
+  onMenu?: (menu: PictureMenu) => void;
 }) {
   const { time, setTime, playing, loading } = clock;
   const duration = cut.duration;
@@ -237,6 +246,8 @@ export function Player({
     watch.observe(node);
     return () => watch.disconnect();
   }, []);
+  // In the director view a label is beside its mark: the last mark drops when it would touch the end's label, or says the same second.
+  const ticks = timelineTicks(duration, room).filter((mark, i, all) => !sounds || !i || i === all.length - 1 || (Math.floor(mark) < Math.floor(all[all.length - 1]) && ((duration - mark) / duration) * room > 90));
   const step = (seconds: number) => {
     clock.setPlaying(false);
     // The end shows the last frame, so one frame back from there starts at that frame, not after it.
@@ -283,6 +294,15 @@ export function Player({
   const drawing = useRef<{ id: number; x: number; y: number; from: { x: number; y: number }; on: boolean; touch: boolean; box?: Box } | null>(null);
   const [drawn, setDrawn] = useState<Box | null>(null);
   const dragged = useRef(false);
+  const hold = useRef({ timer: 0, x: 0, y: 0, held: false, touch: false }); // a hold with touch opens the menu
+  useEffect(() => () => window.clearTimeout(hold.current.timer), []);
+  const openMenu = (x: number, y: number) => {
+    window.clearTimeout(hold.current.timer);
+    stopDrawing();
+    dragged.current = false;
+    const at = spot({ clientX: x, clientY: y });
+    onMenu?.({ x, y, mark: at && { kind: "point", x: at.x, y: at.y }, back: pic.current, touch: hold.current.touch });
+  };
   const stopDrawing = () => {
     if (drawing.current?.on) {
       console.info("[shows] box drawing cancelled");
@@ -294,6 +314,11 @@ export function Player({
   const draw = {
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => {
       dragged.current = false;
+      window.clearTimeout(hold.current.timer);
+      const { clientX: x, clientY: y } = event;
+      hold.current = { x, y, held: false, touch: event.pointerType === "touch", timer: 0 };
+      // iOS has no `contextmenu` for a hold; where there is one, it comes first and clears this (as a sound's block).
+      if (onMenu && event.pointerType === "touch") hold.current.timer = window.setTimeout(() => ((hold.current.held = true), openMenu(x, y)), HOLD_MS);
       if (event.defaultPrevented || !onPin || playing || event.button !== 0 || (event.target as HTMLElement).closest("button")) return;
       const from = spot(event);
       if (!from) return;
@@ -303,6 +328,7 @@ export function Player({
       pic.current?.focus({ preventScroll: true });
     },
     onPointerMove: (event: PointerEvent<HTMLDivElement>) => {
+      if (Math.hypot(event.clientX - hold.current.x, event.clientY - hold.current.y) > 8) window.clearTimeout(hold.current.timer);
       const now = drawing.current;
       if (!now || now.id !== event.pointerId) return;
       const [dx, dy] = [event.clientX - now.x, event.clientY - now.y];
@@ -318,6 +344,7 @@ export function Player({
       setDrawn(now.box);
     },
     onPointerUp: (event: PointerEvent<HTMLDivElement>) => {
+      window.clearTimeout(hold.current.timer);
       const now = drawing.current;
       if (!now || now.id !== event.pointerId) return;
       drawing.current = null;
@@ -328,19 +355,31 @@ export function Player({
       // A box under 1 % of the picture on a side is a point, at the press.
       onPin(w < 0.01 || h < 0.01 ? { kind: "point", ...now.from } : { kind: "box", x, y, w, h }, !now.touch);
     },
-    onPointerCancel: stopDrawing,
+    onPointerCancel: () => (window.clearTimeout(hold.current.timer), stopDrawing()),
+    onContextMenu: (event: MouseEvent<HTMLDivElement>) => {
+      if (!onMenu) return;
+      event.preventDefault();
+      if (hold.current.held) return; // the hold opened it
+      hold.current.held = hold.current.touch;
+      const box = event.currentTarget.getBoundingClientRect();
+      const typed = event.button !== 2 && !hold.current.touch; // the menu key: the middle of the picture
+      openMenu(typed ? box.left + box.width / 2 : event.clientX, typed ? box.top + box.height / 2 : event.clientY);
+    },
   };
   const here = at?.clip;
+  const [muted, setMuted] = useState(quiet);
+  const name = here && names ? names(here).words : "";
+  const frameNo = Math.min(Math.floor(time / frame + 1e-6), Math.max(Math.round(duration / frame) - 1, 0)) + 1;
   return (
     <div className="olf-player" onKeyDown={onKey} data-testid="player">
       <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} ref={clock.stage}>
         {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses (or pins a point: `onPin`). */}
         <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1"
           {...draw}
-          onClick={(event) => (dragged.current ? void (dragged.current = false) : onPin && !playing ? pin(event) : toggle(clock, duration))}
+          onClick={(event) => (hold.current.held ? void (hold.current.held = false) : dragged.current ? void (dragged.current = false) : onPin && !playing ? pin(event) : toggle(clock, duration))}
           data-testid="player-picture"
         >
-          <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound className="olf-cut-wide" testId="cut-preview" />
+          <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound={!muted} className="olf-cut-wide" testId="cut-preview" />
           {over && at && !(fade && playing) && !at.clip.missing ? over(at.clip.take, at.offset) : null}
           {drawn ? (
             <div className="olf-marks" data-testid="draw-box">
@@ -359,9 +398,9 @@ export function Player({
           ) : null}
         </div>
         {tall ? <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} className="olf-cut-tall" testId="cut-preview-tall" /> : null}
-        <DialogueSound show={show} at={at} playing={rolling} />
+        <DialogueSound show={show} at={at} playing={rolling} muted={muted} />
         {cut.audio.map((row) => (
-          <CueSound key={row.take} show={show} row={row} time={time} playing={rolling} />
+          <CueSound key={row.take} show={show} row={row} time={time} playing={rolling} muted={muted} />
         ))}
         {/* The next clips load before the playhead reaches them; their clip then plays at once. */}
         {upcomingVideos(cut, time).map((file) => (
@@ -372,6 +411,7 @@ export function Player({
         <button type="button" className="olf-play" aria-label={playing ? "Pause" : "Play"} onClick={() => toggle(clock, duration)} data-testid="cut-play">
           {playing ? "❚❚" : "▶"}
         </button>
+        {sounds?.line(name)}
         {/* Visible frame steps: the same as ← → for touch and pointer (COREPRODUC-850). */}
         <button type="button" className="olf-x olf-frame-step" aria-label="Previous frame (−1f)" onClick={() => step(-frame)} data-testid="player-back">
           −1f
@@ -379,13 +419,15 @@ export function Player({
         <button type="button" className="olf-x olf-frame-step" aria-label="Next frame (+1f)" onClick={() => step(frame)} data-testid="player-forward">
           +1f
         </button>
-        <code data-testid="cut-time" data-time={time.toFixed(3)}>
-          {clockText(time)} / {clockText(duration)}
-        </code>
-        {/* Paused, the frame number shows each frame step (the clock only counts tenths); the end is the last frame. */}
-        {playing ? null : (
-          <code className="muted olf-small-text olf-frame-no" data-testid="cut-frame">
-            frame {Math.min(Math.floor(time / frame + 1e-6), Math.max(Math.round(duration / frame) - 1, 0)) + 1}
+        {/* The director view has the time on the playhead's flag. Paused, the frame number shows each frame step (the clock only counts tenths); the end is the last frame. */}
+        {sounds ? null : (
+          <code data-testid="cut-time" data-time={time.toFixed(3)}>
+            {clockText(time)} / {clockText(duration)}
+          </code>
+        )}
+        {playing || sounds ? null : (
+          <code className="muted olf-small-text" data-testid="cut-frame">
+            frame {frameNo}
           </code>
         )}
         {playing && loading ? (
@@ -395,9 +437,12 @@ export function Player({
         ) : null}
         <span className="olf-grow" />
         {actions}
+        {sounds ? (
+          <button type="button" className="olf-x olf-volume" aria-label={muted ? "Sound on" : "Sound off"} title={muted ? "Sound on" : "Sound off"} onClick={() => setMuted((quiet = !muted))} data-testid="player-mute">
+            <DockIcon d={muted ? DOCK_ICON.muted : DOCK_ICON.volume} />
+          </button>
+        ) : null}
       </div>
-      {between}
-      {sounds?.line}
       <div
         className={`olf-timeline${sounds ? " is-long" : ""}`}
         {...(sounds ? { ...follow, style: { "--olf-seconds": duration, "--olf-touch-px": sounds.px } as CSSProperties } : {})}
@@ -406,9 +451,9 @@ export function Player({
         {sounds ? null : <span className="olf-track-label" />}
         {/* The empty click: Chrome moves a touch near the edge to an element that listens for one, here the clip below. */}
         <div className="olf-ruler" ref={ruler} onClick={() => undefined} {...track(true)} data-testid="cut-ruler">
-          {timelineTicks(duration, room).map((mark) => (
+          {ticks.map((mark) => (
             <span key={mark} style={{ left: pct(mark) }}>
-              {clockText(mark).replace(/\.0$/, "")}
+              {sounds ? frameClock(mark, 1).slice(0, 5) : clockText(mark).replace(/\.0$/, "")}
             </span>
           ))}
         </div>
@@ -417,14 +462,16 @@ export function Player({
           {cut.clips.map((clip) => {
             const words = clipLabel(clip);
             const on = selected === undefined ? clip === here : clip.index === selected;
+            const named = names?.(clip);
+            const still = named && !clip.missing ? stillOf(show, clip.shot) : ""; // the filmstrip
             return (
               <button
                 key={clip.index}
                 type="button"
                 className={`olf-clip${on ? " on" : ""}${clip.stale ? " is-stale" : ""}${clip.missing ? " is-missing" : ""}`}
-                style={{ left: pct(clip.start), width: pct(clip.length) }}
+                style={{ left: pct(clip.start), width: pct(clip.length), backgroundImage: still ? `url("${still}")` : undefined }}
                 title={`${clip.take} · ${clip.length.toFixed(1)} s`}
-                aria-label={`${words.shot} · ${words.take}, at ${clockText(clip.start)}`}
+                aria-label={`${named?.words || words.shot} · ${words.take}, at ${clockText(clip.start)}`}
                 onClick={(event) => {
                   event.stopPropagation();
                   // The review viewer (no clip to select) goes to the pressed moment (a key press: the clip's start); the editor opens the clip at its start.
@@ -435,8 +482,8 @@ export function Player({
                 data-testid="cut-clip"
                 data-shot={clip.shot}
               >
-                <code>{words.shot}</code>
-                <span>{words.take}</span>
+                <code>{named?.n || words.shot}</code>
+                {named && !clip.missing && !clip.stale ? null : <span>{words.take}</span>}
               </button>
             );
           })}
@@ -489,14 +536,25 @@ export function Player({
         {range ? <RangeBand range={range} duration={duration} fps={cut.format.fps || 24} clock={clock} /> : null}
         <div className="olf-playhead-lane" aria-hidden>
           <span className="olf-playhead" style={{ left: pct(time) }} />
+          {sounds ? (
+            // It stays inside the timeline: at the start it is right of the line, at the end left of it.
+            <span className="olf-flag" style={{ left: pct(time), transform: `translateX(-${(time / (duration || 1)) * 100}%)` }} data-testid="cut-time" data-time={time.toFixed(3)} data-frame={frameNo}>
+              {frameClock(time, cut.format.fps || 24)}
+            </span>
+          ) : null}
         </div>
       </div>
+      {between}
     </div>
   );
 }
 
 /** A director's mark from the picture: a point, or a box (fractions of the picture from its top left). */
 type Mark = NonNullable<OlfDraftCite["mark"]>;
+/** A press for the menu of the picture: its place on the page, the point on the picture, and where the focus goes back to. */
+export type PictureMenu = { x: number; y: number; mark: Mark | null; back: HTMLElement | null; touch: boolean };
+const HOLD_MS = 500;
+let quiet = false; // the sound is off, also in the next viewer
 /** A box while it is drawn, with the picture's pixels for its shape. */
 type Box = { x: number; y: number; w: number; h: number; size: [number, number] };
 
@@ -567,7 +625,7 @@ function RangeBand({ range, duration, fps, clock }: { range: NonNullable<Paramet
  * The separate dialogue of the clip under the playhead, on the clock: it starts with its clip
  * (as in the export) and stops at its end.
  */
-function DialogueSound({ show, at, playing }: { show: OlfShow; at: { clip: OlfClip; offset: number } | null; playing: boolean }) {
+function DialogueSound({ show, at, playing, muted }: { show: OlfShow; at: { clip: OlfClip; offset: number } | null; playing: boolean; muted: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
   const take = at?.clip.audio === "separate" ? at.clip.dialogue_take : null;
   useEffect(() => {
@@ -580,12 +638,12 @@ function DialogueSound({ show, at, playing }: { show: OlfShow; at: { clip: OlfCl
     if (!live && !audio.paused) audio.pause();
   });
   return take?.file ? (
-    <audio key={take.take} ref={ref} src={fileUrl(show.path, take.file)} preload="auto" data-testid="cut-dialogue-audio" />
+    <audio key={take.take} ref={ref} src={fileUrl(show.path, take.file)} preload="auto" muted={muted} data-testid="cut-dialogue-audio" />
   ) : null;
 }
 
 /** A music or SFX cue on the clock: it plays from its start for its length, at its volume. */
-function CueSound({ show, row, time, playing }: { show: OlfShow; row: OlfCueRow; time: number; playing: boolean }) {
+function CueSound({ show, row, time, playing, muted }: { show: OlfShow; row: OlfCueRow; time: number; playing: boolean; muted: boolean }) {
   const ref = useRef<HTMLAudioElement>(null);
   useEffect(() => {
     const audio = ref.current;
@@ -597,7 +655,7 @@ function CueSound({ show, row, time, playing }: { show: OlfShow; row: OlfCueRow;
     if (live && audio.paused) void audio.play().catch(() => undefined);
     if (!live && !audio.paused) audio.pause();
   });
-  return row.file ? <audio ref={ref} src={fileUrl(show.path, row.file)} preload="auto" data-testid="cut-cue-audio" /> : null;
+  return row.file ? <audio ref={ref} src={fileUrl(show.path, row.file)} preload="auto" muted={muted} data-testid="cut-cue-audio" /> : null;
 }
 
 type At = { clip: OlfClip; offset: number };

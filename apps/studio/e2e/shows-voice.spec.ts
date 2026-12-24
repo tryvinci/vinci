@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
+import { closeViewer, openViewer } from "./cite";
 
 /**
  * Dictate a review note (COREPRODUC-851): hold Space on the viewer or the microphone button, or press the
@@ -79,7 +80,10 @@ const playing = (page: Page) => expect(page.getByTestId("cut-play")).toHaveAttri
 const paused = (page: Page) => expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
 const playhead = async (page: Page) => Number(await page.getByTestId("cut-time").getAttribute("data-time"));
 const notes = async (page: Page, dir: string): Promise<any[]> => (await (await page.request.get(`${API}/threads`, { params: { path: dir } })).json()).threads;
-const framed = (page: Page) => expect.poll(() => page.locator(".olf-player-pic video").evaluateAll((all) => all.some((el) => (el as HTMLVideoElement).readyState >= 2 && !(el as HTMLVideoElement).seeking))).toBe(true);
+const framed = async (page: Page) => {
+  await openViewer(page);
+  await expect.poll(() => page.locator(".olf-player-pic video").evaluateAll((all) => all.some((el) => (el as HTMLVideoElement).readyState >= 2 && !(el as HTMLVideoElement).seeking))).toBe(true);
+};
 
 /** The microphone is off, and looks so (its color fades). */
 async function off(page: Page) {
@@ -98,13 +102,14 @@ async function open(page: Page, { choice = "1" as string | null, at = S1 } = {})
   await page.goto(`/#shows/${show.slug}/direct/${at}`);
   await expect(field(page)).toBeVisible();
   await framed(page);
+  await closeViewer(page); // a phone: the conversation is under the drawer
   return { ...show, logs };
 }
 
 test("Space: a tap plays and pauses, a hold dictates and never plays the film (COREPRODUC-851)", async ({ page }) => {
   test.setTimeout(120_000);
   const { dir, errors, logs } = await open(page);
-  await expect(page.getByTestId("composer")).toContainText("Hold Space on the picture to dictate.");
+  await expect(page.getByTestId("cite-hint")).toContainText("Hold Space on the picture to dictate.");
   await picture(page).focus();
 
   // Taps: play when the key comes up, pause when it goes down.
@@ -540,7 +545,7 @@ test("the question before the first use, No thanks, and a browser that cannot (C
   await page.getByTestId("voice-no").click();
   await expect(card).toHaveCount(0);
   await expect(picture(page)).toBeFocused();
-  await expect(page.getByTestId("composer")).not.toContainText("Hold Space");
+  await expect(page.getByTestId("cite-hint")).not.toContainText("Hold Space");
   await page.keyboard.down("Space");
   await playing(page);
   await page.waitForTimeout(450);
@@ -550,7 +555,7 @@ test("the question before the first use, No thanks, and a browser that cannot (C
   await paused(page);
   await page.reload(); // the answer stays
   await expect(field(page)).toBeVisible();
-  await expect(page.getByTestId("composer")).not.toContainText("Hold Space");
+  await expect(page.getByTestId("cite-hint")).not.toContainText("Hold Space");
   await mic(page).click();
   await expect(card).toBeVisible();
   await page.getByTestId("voice-yes").press("Enter");
@@ -559,7 +564,7 @@ test("the question before the first use, No thanks, and a browser that cannot (C
   await say(page, "yes");
   await page.keyboard.press("Escape");
   await page.reload();
-  await expect(page.getByTestId("composer")).toContainText("Hold Space on the picture to dictate.");
+  await expect(page.getByTestId("cite-hint")).toContainText("Hold Space on the picture to dictate.");
   await mic(page).click();
   await listening(page); // and it does not ask again
   await page.keyboard.press("Escape");
@@ -572,7 +577,7 @@ test("the question before the first use, No thanks, and a browser that cannot (C
   await other.goto(`/#shows/${slug}/direct/${S1}`);
   await expect(field(other)).toBeVisible();
   await expect(mic(other)).toHaveCount(0);
-  await expect(other.getByTestId("composer")).not.toContainText("Hold Space");
+  await expect(other.getByTestId("cite-hint")).not.toContainText("Hold Space");
   await picture(other).focus();
   await other.keyboard.down("Space");
   await playing(other);
@@ -649,7 +654,7 @@ test.describe("phone", () => {
       await page.screenshot({ path: path.join(shots, `voice_phone_${theme}.png`) });
     }
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect(field(page)).toHaveValue("[1] she must turn to the window before the lamp goes out, and hold there");
+    await expect(field(page)).toHaveValue("she must turn to the window before the lamp goes out, and hold there");
     await expect(field(page)).not.toBeFocused(); // the focus would open the keyboard over the picture
 
     // A tap: hands-free, with × in place of Escape.

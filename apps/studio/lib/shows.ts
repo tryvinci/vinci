@@ -62,6 +62,8 @@ export type OlfShot = {
   scene: string;
   error: string | null;
   takes: string[];
+  /** A short name for people (SPEC.md, Shot fields); none: `shotTitle` makes one from the description. */
+  title?: string | null;
   duration?: number | string;
   description?: string;
   camera?: OlfCamera;
@@ -174,7 +176,19 @@ export type OlfShow = {
   stamp?: string;
 };
 /** A row of `GET /olf/shows`: the open screen lists the daemon's (or the host's) shows. */
-export type OlfShowRow = { path: string; title: string; updated_at?: string };
+export type OlfShowRow = {
+  path: string;
+  title: string;
+  updated_at?: string;
+  /** The card facts of a local daemon (`vinci_olf.api.show_card`); a host may send none. */
+  seasons?: number;
+  episodes?: number;
+  shots?: number;
+  /** The first approved keyframe of the first episode, relative to the show; none: a placeholder. */
+  still?: string | null;
+  /** The state of each episode, in story order. */
+  steps?: ReviewState[];
+};
 /**
  * A model a person may pick for a step (design: the video model menu). Currency `PLAN` is an agent
  * CLI (Claude Code, Codex...): it bills the person's own sign-in, so Vinci shows no price for it.
@@ -510,6 +524,21 @@ export function shotLabel(id: string): string {
   return id.split("/").slice(1).join("/") || id;
 }
 
+/**
+ * A shot's name for people: its `title`, else the first words of its description (the first clause,
+ * cut at a word to about 28 characters with `…`, and no final full stop), else its file label.
+ * `The cliff path at dusk. The white lighthouse…` -> `The cliff path at dusk`.
+ */
+export function shotTitle(show: OlfShow, id: string): string {
+  const shot = show.shots[id];
+  const own = (shot?.title || "").replace(/\s+/g, " ").trim();
+  if (own) return own;
+  const clause = (shot?.description || "").replace(/\s+/g, " ").trim().split(/[.!?;:,](?:\s|$)/)[0].replace(/^["“]+|["”]+$/g, "");
+  if (!clause) return shotLabel(id);
+  const cut = clause.length <= 28 ? clause : clause.slice(0, 29).replace(/\s+\S*$/, "") || clause.slice(0, 28);
+  return cut.replace(/[\s.,;:!?—–-]+$/, "") + (cut === clause ? "" : "…");
+}
+
 /** Last segment of a take ID: `e02/s03/sh014/kf1` -> `kf1`. */
 export function takeName(id: string): string {
   return id.slice(id.lastIndexOf("/") + 1);
@@ -795,6 +824,13 @@ export function clockText(seconds: number): string {
   return `${Math.floor(tenths / 600)}:${((tenths % 600) / 10).toFixed(1).padStart(4, "0")}`;
 }
 
+/** The time of a playhead with its frame, as `minutes:seconds:frame`: 1.5 s at 24 fps is `00:01:12`. */
+export function frameClock(seconds: number, fps: number): string {
+  const frames = Math.max(0, Math.floor(seconds * fps + 1e-6));
+  const whole = Math.floor(frames / fps + 1e-6);
+  return [Math.floor(whole / 60), whole % 60, Math.floor(frames - whole * fps + 1e-6)].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
 /** The clip under the playhead (inside a fade the later clip wins), and the second inside its take. */
 export function clipAt(cut: OlfCut, seconds: number): { clip: OlfClip; offset: number } | null {
   const clip = [...cut.clips].reverse().find((row) => seconds >= row.start) || cut.clips[0];
@@ -900,7 +936,11 @@ export type ShowRoute =
    * Director review (flag-gated): the episode grid (`at` ""), its full cut ("cut"), one shot (its ID), or a
    * review thread on its own page ("thread": it is in no episode, so its address names none).
    */
-  | { view: "direct"; episode: string; at: string; /** The review thread to open there (a link from Activity). */ thread?: string };
+  | { view: "direct"; episode: string; at: string; /** The review thread to open there (a link from Activity). */ thread?: string }
+  /** The grid of a show's seasons (flag-gated, as `direct`): `direct` with no episode opens it for a show of two or more seasons. */
+  | { view: "seasons" }
+  /** The grid of one season's episodes (its ID, `season/01`); "" lists the episodes in no season. */
+  | { view: "season"; season: string };
 
 /**
  * The 8 characters that pick a show out in a URL: a host's show id (`show:<id>`), else a hash of the
@@ -928,7 +968,8 @@ export function slugKey(slug: string): string {
 export function routePart(route: ShowRoute): string {
   if (route.view === "shot") return `shot/${route.shot}`;
   if (route.view === "bible") return `bible/${route.entry}`;
-  if (route.view === "issues") return "issues";
+  if (route.view === "issues" || route.view === "seasons") return route.view;
+  if (route.view === "season") return route.season || "season"; // a season ID starts with `season/`
   if (route.view === "direct" && route.at === "thread") return `direct/thread/${route.thread}`;
   // A shot ID starts with its episode, so `direct/e01/s01/sh010` names the episode and the shot.
   if (route.view === "direct") return ["direct", ...(route.at.includes("/") ? [route.at] : [route.episode, route.at]), route.thread].filter(Boolean).join("/");
@@ -939,7 +980,8 @@ export function routePart(route: ShowRoute): string {
 export function partRoute(part: string): ShowRoute | null {
   const [view, ...rest] = part.split("/");
   const arg = rest.join("/");
-  if (view === "issues") return { view: "issues" };
+  if (view === "issues" || view === "seasons") return { view };
+  if (view === "season") return { view, season: arg ? `season/${arg}` : "" };
   // `direct` alone: the page picks the active or first episode.
   // A place the show may not have (`direct/e01/zzz`) stays in the route, so the page can say it is unknown.
   if (view === "direct") {

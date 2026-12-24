@@ -2,6 +2,7 @@ import { type Locator, type Page, expect, test } from "@playwright/test";
 import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, clips, lampOil, shots } from "./lamp-oil";
+import { citeFrom, closeViewer, openViewer } from "./cite";
 
 /**
  * Color and light of one clip (COREPRODUC-905): the live preview in the one viewer, Compare, Use it, Undo,
@@ -28,6 +29,7 @@ const filters = (page: Page, root = ".olf-player-pic") =>
 
 /** How far the picture on screen is from gray: the mean distance between its color channels (0 to 255). */
 async function chroma(page: Page): Promise<number> {
+  await openViewer(page);
   await expect.poll(() => page.locator(".olf-player-pic video").first().evaluate((el: HTMLVideoElement) => el.readyState >= 2 && !el.seeking)).toBe(true);
   const box = (await page.locator(".olf-player-pic").first().boundingBox())!;
   const clip = { x: box.x + box.width * 0.3, y: box.y + box.height * 0.35, width: box.width * 0.4, height: box.height * 0.2 };
@@ -45,6 +47,7 @@ async function chroma(page: Page): Promise<number> {
 /** Open the panel from the viewer's ⋯ menu. */
 async function openPanel(page: Page, touch = false) {
   const press = touch ? "tap" : "click";
+  await closeViewer(page); // the menu is on the conversation; the color opens the drawer again
   await page.getByTestId("viewer-more")[press]();
   await page.getByTestId("grade-open")[press]();
   await expect(page.getByTestId("grade-panel")).toBeVisible();
@@ -242,7 +245,10 @@ test("where the color cannot change: a shot not in the cut, another take, no fil
   await page.reload();
   await expect(page.getByTestId("cut-play")).toBeVisible();
   await chroma(page);
-  await expect(page.getByTestId("viewer-more")).toHaveCount(0);
+  await page.getByTestId("viewer-more").click();
+  await expect(page.getByTestId("direct-editor")).toBeVisible();
+  await expect(page.getByTestId("grade-open")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   expect(await filters(page)).toEqual([""]);
   await page.unrouteAll({ behavior: "ignoreErrors" }); // a poll of the cut can be on its way
   expect(saves()).toBe(0);
@@ -537,7 +543,7 @@ test("from the note to the film: the person's agent looks, proposes, and the dir
   await chroma(page);
   await page.getByTestId("agent-menu").click();
   await page.locator('[data-testid="agent-option"][data-agent="cursor_agent"]').click();
-  await page.getByTestId("cite-frame").click();
+  await citeFrom(page);
   await page.keyboard.type("Make this feel like a warm evening");
   await page.getByTestId("composer-send").click();
   await expect(card(page)).toContainText("Shot 01 · clip 1");
@@ -596,7 +602,6 @@ test.describe("phone", () => {
     const { dir, slug, errors } = await lampOil(page);
     await propose(page, dir, await ask(page, dir, V1), { take: V1, grade: WARM });
     await page.goto(`/#shows/${slug}/direct/${SHOT}`);
-    await chroma(page);
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       for (const control of await card(page).locator("button").all()) expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -615,6 +620,7 @@ test.describe("phone", () => {
     expect(pic.y >= 0 && pic.y + pic.height <= sheet.y).toBe(true);
     await page.screenshot({ path: path.join(shots, "proposal_phone_preview.png") });
     await page.getByTestId("grade-cancel").tap();
+    await closeViewer(page);
     await use(page).tap();
     await expect(state(page)).toHaveText("✓ In the film");
     expect((await clips(page, dir))[0].grade).toEqual(WARM);

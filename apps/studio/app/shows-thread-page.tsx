@@ -1,15 +1,15 @@
 "use client";
 
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { projectKey } from "../lib/projects";
-import { type OlfCut, type OlfNote, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, cutTake, episodeOf, episodeShots, fileUrl, mediaMissing, reviewTakes, shotLabel, shownKeyframe, takeCut, takeName, threadShot } from "../lib/shows";
-import { type ThreadAsset, shotNumber, threadAssets } from "../lib/shows-assets";
+import { type ReactNode, useEffect, useState } from "react";
+import { type OlfCut, type OlfNote, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, cutTake, episodeOf, episodeShots, reviewTakes, shotLabel, shotTitle, takeCut, takeName, threadShot } from "../lib/shows";
+import { type ThreadAsset, shotNumber, stillOf, threadAssets, threadPlace } from "../lib/shows-assets";
 import { isCue, soundSpan } from "../lib/shows-sounds";
 import { Marked, StateText, arrowFocus, useTake } from "./shows-direct";
 import { Player } from "./shows-player";
+import { BackButton, PanelHead, ReviewPage, StageBar, StagePane, useStage } from "./shows-review";
 import type { Heard } from "./shows-sounds";
-import { ThreadMenu, ThreadTitle, type Threads, useKeptFocus } from "./shows-threads";
-import "./shows-thread-page.css";
+import { ThreadMenu, ThreadTitle, type Threads, threadStand, useKeptFocus } from "./shows-threads";
+import { DOCK_ICON, DockIcon } from "./ui/icons";
 
 /**
  * A review thread on its own page (COREPRODUC-872): its conversation with room to read, and beside it a
@@ -18,44 +18,9 @@ import "./shows-thread-page.css";
  * drawer at the top, closed at the start.
  */
 
-const OPEN_KEY = "vinci-shows-takes-open-v1"; // "0" once the person closed the side panel
-const NARROW = 760; // px of this page below which the viewer and the words do not fit side by side
+const OPEN_KEY = "vinci-shows-takes-open-v1"; // "0" once the person closed the viewer beside the words
 
 const shotOf = (take: string) => take.slice(0, take.lastIndexOf("/"));
-
-/** The side panel, open until the person closes it (kept as Activity keeps its state), and the drawer of a narrow page. */
-function usePanel() {
-  const [open, setOpen] = useState(() => {
-    try {
-      return window.localStorage.getItem(projectKey(OPEN_KEY)) !== "0";
-    } catch {
-      return true; // no storage: open, as on the first visit
-    }
-  });
-  const [drawer, setDrawer] = useState(false);
-  const [narrow, setNarrow] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const node = root.current;
-    if (!node) return;
-    const measure = () => setNarrow(node.clientWidth < NARROW);
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, []);
-  const set = (next: boolean) => {
-    console.info("[shows] takes panel", { open: next, drawer: narrow });
-    if (narrow) return setDrawer(next);
-    setOpen(next);
-    try {
-      window.localStorage.setItem(projectKey(OPEN_KEY), next ? "1" : "0");
-    } catch {
-      // no storage: the choice lives while the page does
-    }
-  };
-  return { root, narrow, open: narrow ? drawer : open, set };
-}
 
 /** The words of the way back: the page that the person came from. */
 function backWords(show: OlfShow, from?: ShowRoute): string {
@@ -94,20 +59,18 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
     const heard = note.sound && [isCue(note.sound) ? cut : null, alone(take), alone(show.takes[cutTake(cut, shotOf(note.take)) || ""])].find((shown) => shown && soundSpan(sounds(shown), note));
     return heard || alone(show.takes[note.take]);
   };
-  const panel = usePanel();
-  const shown = Boolean(take) && panel.open;
-  const toggle = (next: boolean) => {
-    if (!next) clock.setPlaying(false);
-    panel.set(next);
-  };
+  const stage = useStage(OPEN_KEY);
+  const shown = Boolean(take) && stage.open;
   const [renaming, setRenaming] = useState(false);
-  const find = (selector: string) => panel.root.current?.querySelector<HTMLElement>(selector);
-  // A poll can take away what has the focus: a video that was approved, a message, the whole thread.
-  useKeptFocus(panel.root, (was) => (was.closest('.olf-takes, [data-testid="takes-row"]') && (find("[data-viewer]") || find('[data-testid="takes-toggle"]'))) || find('[data-testid="composer-text"]') || find('[data-testid="direct-back"]'));
-  const close = () => {
-    toggle(false);
-    find('[data-testid="takes-toggle"]')?.focus();
+  const find = (selector: string) => stage.root.current?.querySelector<HTMLElement>(selector);
+  /** The page's heading, ready for the focus: "Loading the note…" had it. */
+  const heading = () => {
+    const head = find("h1");
+    if (head) head.tabIndex = -1;
+    return head;
   };
+  // A poll can take away what has the focus: a video that was approved, a message, the whole thread.
+  useKeptFocus(stage.root, (was) => (was.matches("h1") && heading()) || (was.closest('.olf-stage, [data-testid="takes-row"]') && (find("[data-viewer]") || find('[data-testid="takes-toggle"]'))) || find('[data-testid="composer-text"]') || find('[data-testid="direct-back"]'));
   const episodes = show.episodes.length > 1;
   /** `Shot 03`, with its episode when the show has more than one. */
   const place = (shot: string) => {
@@ -127,47 +90,37 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
       ))}
     </div>
   );
-  /** The composer is under the drawer: this says that the citation is in it. */
-  const writeButton = (cited: number, write: () => void) => (
-    <button type="button" className="ghost olf-takes-write" onClick={write} data-testid="takes-write">
-      Write your note · {cited} {cited === 1 ? "citation" : "citations"}
-    </button>
-  );
+  const back = <BackButton label={backWords(show, from)} onBack={onBack} />;
+  const stand = thread && threadStand(thread, agent);
+  const bar = thread ? (
+    <StageBar
+      back={back}
+      still={stillOf(show, row?.shot)}
+      title={row ? `${place(row.shot)} · ${shotTitle(show, row.shot)}` : "No unapproved takes"}
+      line={row ? `${count}${row.words ? ` · ${row.words}` : ""}` : why}
+      count={rows.length}
+      open={shown}
+      off={!rows.length}
+      onToggle={() => stage.set(!shown)}
+    />
+  ) : null;
   return (
-    <div
-      ref={panel.root}
+    <ReviewPage
+      stage={stage}
       className="olf-thread-page"
+      still={stillOf(show, row?.shot || (thread && threadShot(show, agent.tree, thread)))}
+      shown={shown}
+      bar={bar}
       data-thread={thread && id}
       data-settled={thread?.settled_at ? "1" : undefined}
-      data-narrow={panel.narrow || undefined}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !panel.narrow || !shown || (event.target as HTMLElement).closest("input, textarea, [role=menu]")) return;
-        event.preventDefault(); // the drawer first, then the page
-        close();
-      }}
-      onFocus={(event) => panel.narrow && shown && event.target.closest(".olf-composer") && toggle(false)} // the keyboard needs the room
       data-testid="thread-page"
     >
-      <header className="olf-direct-bar olf-thread-bar">
-        <button type="button" className="olf-back" onClick={onBack} data-testid="direct-back">
-          ‹ {backWords(show, from)}
-        </button>
-        <h1>{thread ? <ThreadTitle thread={thread} threads={agent} renaming={renaming} onDone={() => setRenaming(false)} /> : agent.on && !agent.read ? "Loading the note…" : "Note"}</h1>
-        {thread?.settled_at ? <span className="olf-pill">Settled</span> : null}
-        {thread ? <ThreadMenu thread={thread} threads={agent} readOnly={Boolean(show.read_only)} onRename={() => setRenaming(true)} /> : null}
-        <span className="olf-grow" />
-        {thread && !rows.length && !panel.narrow ? <span className="muted olf-small-text" data-testid="takes-why">{why}</span> : null}
-        {thread ? (
-          <button type="button" className="ghost olf-small olf-takes-btn" aria-label={rows.length ? count : `No unapproved takes. ${why}`} aria-expanded={shown} aria-disabled={!rows.length} onClick={() => rows.length && toggle(!shown)} data-testid="takes-toggle">
-            <b>{rows.length ? "Unapproved takes" : "No unapproved takes"}</b>
-            {rows.length ? <span className="olf-activity-count">{rows.length}</span> : null}
-            {panel.narrow ? <span className="muted olf-takes-line">{rows.length ? rows.map((asset) => place(asset.shot)).join(", ") : why}</span> : null}
-          </button>
-        ) : null}
-      </header>
       <p className="sr-only" role="status" data-testid="takes-said">
         {said}
       </p>
+      {thread && agent.read ? null : (
+        <PanelHead back={back} title={agent.on && !agent.read ? "Loading the note…" : "Note"} place="" />
+      )}
       {thread || (agent.on && !agent.read) ? null : (
         <p className="muted" role="status" data-testid="thread-gone">
           {agent.on ? "This note was deleted." : "This Studio has no notes yet."}
@@ -178,7 +131,9 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
           agent={agent}
           show={show}
           home={id}
+          stage={stage}
           viewing={shown}
+          about={thread ? threadPlace(show, agent.tree, thread).replace(/^E\d+ · /, "") : ""}
           list={thread ? [thread] : []}
           notes={agent.notes.filter((note) => family.has(note.thread))}
           cut={playing}
@@ -187,6 +142,26 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
           clock={clock}
           place={`thread:${id}`}
           heading={place}
+          head={
+            thread && stand ? (
+              <PanelHead
+                back={shown || stage.narrow ? null : back}
+                title={<ThreadTitle thread={thread} threads={agent} renaming={renaming} onDone={() => setRenaming(false)} />}
+                state={<span className="olf-stand" data-tone={stand.tone} data-testid="thread-state">{stand.words}</span>}
+                place={threadPlace(show, agent.tree, thread)}
+              >
+                {stage.narrow ? null : rows.length ? (
+                  <button type="button" className="ghost olf-small olf-takes-btn" aria-label={count} title={count} aria-expanded={shown} onClick={() => stage.set(!shown)} data-testid="takes-toggle">
+                    <DockIcon d={DOCK_ICON.film} />
+                    <span className="olf-activity-count">{rows.length}</span>
+                  </button>
+                ) : (
+                  <span className="muted olf-small-text olf-takes-why" data-testid="takes-why">{why}</span>
+                )}
+                <ThreadMenu thread={thread} threads={agent} readOnly={Boolean(show.read_only)} onRename={() => setRenaming(true)} />
+              </PanelHead>
+            ) : null
+          }
           foot={
             thread && show.read_only && onCopy ? (
               // A host's sample is read-only (COREPRODUC-818): a reply needs the person's own copy.
@@ -199,46 +174,44 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
             const shot = shotOf(note.take);
             if (isCue(note.sound)) return onRoute({ view: "direct", episode: note.cut?.episode || episode, at: "cut", thread: id });
             const asset = rows.find((other) => other.shot === shot);
-            // Approved, or a voice that the panel cannot play now (its cut is not open): its own page has it.
+            // Approved, or a voice that the viewer cannot play now (its cut is not open): its own page has it.
             if (!asset || (note.sound && show.takes[note.take]?.kind === "audio")) return openShot(shot);
-            if (!shown) toggle(true);
+            stage.set(true);
             goTo(note.take, at);
             choose(asset, note.take);
           }}
         >
-          {({ over, onPin, onSpace, range, track, cite, cited, write }) =>
+          {({ player, write }) =>
             shown && row && take ? (
-              <>
-                {panel.narrow ? <div className="olf-takes-dim" onClick={close} data-testid="takes-dim" /> : null}
-                <section className="olf-takes" aria-label="Unapproved takes" data-testid="takes">
-                  <header>
-                    <div>
-                      <h2>
-                        {place(row.shot)} · <code>{takeName(take.id)}</code>
-                      </h2>
-                      <StateText state={take.id === row.take.id ? row.state : take.status === "approved" ? "approved" : "unapproved"}>{take.id === row.take.id ? row.words : "Older take"}</StateText>
-                    </div>
+              <StagePane
+                stage={stage}
+                back={back}
+                eyebrow={`${place(row.shot)} · ${takeName(take.id)}`}
+                title={shotTitle(show, row.shot)}
+                label="Unapproved takes"
+                closes
+                more={
+                  <>
+                    <StateText state={take.id === row.take.id ? row.state : take.status === "approved" ? "approved" : "unapproved"}>{take.id === row.take.id ? row.words : "Older take"}</StateText>
                     <button type="button" className="ghost olf-small" onClick={() => openShot(row.shot)} data-testid="takes-open-shot">
                       Open shot page
                     </button>
-                    <button type="button" className="olf-x" aria-label="Close the unapproved takes" onClick={close} data-testid="takes-close">
-                      <span aria-hidden>×</span>
-                    </button>
-                  </header>
-                  <Player show={show} cut={one} clock={clock} captions={captions} sounds={track} label={`${place(row.shot)} · ${takeName(take.id)}`} recover={{ label: "Open shot page", run: () => openShot(row.shot) }} over={over} onPin={onPin} onSpace={onSpace} range={range} actions={cite} between={<>{panel.narrow && cited ? writeButton(cited, write) : null}{list}</>} />
-                </section>
-              </>
+                  </>
+                }
+              >
+                <Player show={show} cut={one} clock={clock} captions={captions} label={`${place(row.shot)} · ${takeName(take.id)}`} names={(clip) => ({ n: shotNumber(episodeShots(episodeOf(show, clip.shot)), clip.shot).slice(5), words: `${place(clip.shot)} · ${shotTitle(show, clip.shot)}` })} recover={{ label: "Open shot page", run: () => openShot(row.shot) }} {...player} between={<>{write}{list}</>} />
+              </StagePane>
             ) : null
           }
         </Marked>
       ) : null}
-    </div>
+    </ReviewPage>
   );
 }
 
 /** One video of the list: its still, its shot and its state. Only the chosen one loads its video, in the viewer. */
 function AssetRow({ show, asset, place, on, onPick }: { show: OlfShow; asset: ThreadAsset; place: string; on: boolean; onPick: () => void }): ReactNode {
-  const still = asset.take.kind === "keyframe" ? asset.take : shownKeyframe(show, asset.shot);
+  const still = stillOf(show, asset.shot);
   return (
     <button
       type="button"
@@ -253,7 +226,7 @@ function AssetRow({ show, asset, place, on, onPick }: { show: OlfShow; asset: Th
       data-take={asset.take.id}
     >
       <span className="olf-strip-media">
-        {still?.file && !mediaMissing(show, still) ? <img src={fileUrl(show.path, still.file)} alt="" loading="lazy" decoding="async" /> : <span className="olf-card-ph">No still</span>}
+        {still ? <img src={still} alt="" loading="lazy" decoding="async" /> : <span className="olf-card-ph">No still</span>}
         <code>{takeName(asset.take.id)}</code>
       </span>
       <span className="olf-strip-meta">

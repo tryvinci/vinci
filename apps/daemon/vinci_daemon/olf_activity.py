@@ -6,13 +6,20 @@ count in the row of the thread above them. ``olf_routes`` has the route.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from vinci_daemon import olf_agents
 
 LIVE = ("starting", "working", "waiting")  # as turnLive in the Studio
+IMAGES = (".png", ".jpg", ".jpeg", ".webp")
+_STILLS: dict[
+    Path, tuple[int, list[str]]
+] = {}  # a shot's takes folder: its stamp, pictures (oldest first)
 # What a row keeps of vinci_olf.activity's summary.
 FIELDS = "id title agent_title created updated count last by agent words episode shot cut".split()
 
@@ -35,14 +42,18 @@ def rows(shows: Iterable[dict[str, str]], engine: Any = None) -> dict[str, Any]:
           many shots the thread and its helpers name (not one: it opens on its own page).
         * ``state``: ``working`` (its agent or a helper works, or a proposed take renders),
           ``settled``, ``done`` (the agent's last answer waits for the director) or
-          ``needs_you``, with ``why``: ``failed``, ``stopped``, ``proposal`` or ``no_answer``.
+          ``needs_you``, with ``why``: ``question`` (an agent of it asks, ``vinci.olf_ask``),
+          ``failed``, ``stopped``, ``proposal`` or ``no_answer``.
         * ``turn``: its agent's turn, or None. ``agents``: ``[ended, total]`` when helpers work.
+        * ``snoozed``: ``{at, until}`` while the director snoozed it (``until`` None: until a new
+          message), else None. ``picture``: a picture of its first citation in the show (the
+          cited keyframe, else the newest keyframe of that shot), else "".
     """
     from vinci_olf import activity  # not at daemon start, as olf_routes._load_olf
 
     listed = {show["path"]: show["title"] for show in shows}
     found, late = activity.summaries(listed)
-    out = []
+    out, now = [], datetime.now(UTC)
     for path, title in listed.items():
         threads, turns = found[path], olf_agents.turns(path)
         above = {key: _above(threads, row) for key, row in threads.items()}
@@ -56,21 +67,30 @@ def rows(shows: Iterable[dict[str, str]], engine: Any = None) -> dict[str, Any]:
             turn = turns.get(row["id"])
             team = _team(kids, turns, row) if busy else []
             live = sum(_live(turns, one) for one in team)
-            state, why = _state(row, turn, live, partial(activity.proposal, path, row, engine))
+            asks = _asks(kids, row)
+            state, why = _state(
+                row, turn, live, bool(asks), partial(activity.proposal, path, row, engine)
+            )
+            snoozed = _snoozed(row["snoozed"], now)
+            if snoozed and asks >= snoozed["at"]:
+                snoozed = None  # a helper asked after the snooze: only its own thread woke
             out.append(
                 {"show": path, "show_title": title, "state": state, "why": why, "turn": turn}
                 | {key: row[key] for key in FIELDS}
                 | {"shots": len(_shots(kids, row))}
                 | {"agents": [len(team) - live, len(team)] if live and len(team) > 1 else None}
+                | {"snoozed": snoozed, "picture": _picture(path, row)}
             )
     out.sort(key=lambda row: (row["updated"], row["id"]), reverse=True)
     return {"threads": out, "loading": sum(map(len, late.values()))}
 
 
-def _state(row: dict[str, Any], turn: Any, live: int, proposal: Any) -> tuple[str, str]:
+def _state(row: dict[str, Any], turn: Any, live: int, asks: bool, proposal: Any) -> tuple[str, str]:
     """The group of a row, and why it needs the director."""
     if row["settled"]:  # also while its agent works: a press of Settle always shows
         return "settled", ""
+    if asks:  # a question waits, also while other helpers work
+        return "needs_you", "question"
     if live:
         return "working", ""
     if turn:
@@ -78,6 +98,47 @@ def _state(row: dict[str, Any], turn: Any, live: int, proposal: Any) -> tuple[st
     if asked := proposal():  # only here: it reads more files
         return ("needs_you", "proposal") if asked == "waits" else ("working", "")
     return ("done", "") if row["answered"] else ("needs_you", "no_answer")
+
+
+def _asks(kids: dict[str, list[dict[str, Any]]], row: dict[str, Any]) -> str:
+    """When the thread, or one below it, asked a question that still waits; "" for none."""
+    return max([row["asks"], *(_asks(kids, kid) for kid in kids.get(row["id"], ()))])
+
+
+def _snoozed(value: Any, now: datetime) -> dict[str, Any] | None:
+    """The snooze of a thread while it holds: a new message removed it from the file already."""
+    if not value:
+        return None
+    try:
+        over = value["until"] is not None and datetime.fromisoformat(value["until"]) <= now
+    except (TypeError, ValueError):
+        return None  # a hand-edited time: the row shows
+    return None if over else {"at": value["at"], "until": value["until"]}
+
+
+def _picture(root: str, row: dict[str, Any]) -> str:
+    """A picture for the row, as a path in the show: the cited keyframe's file, else the newest
+    keyframe of the cited shot, else "". It lists one folder only when that folder changed."""
+    shot, _, name = row["take"].rpartition("/")
+    # A thread file can be edited by hand: a path never leaves the show.
+    if not shot or shot.startswith("/") or ".." in shot.split("/"):
+        return ""
+    folder = Path(root) / "takes" / shot
+    try:
+        stamp = folder.stat().st_mtime_ns
+        kept = _STILLS.get(folder)
+        if not kept or kept[0] != stamp:
+            with os.scandir(folder) as entries:
+                found = [e for e in entries if e.name.lower().endswith(IMAGES) and e.is_file()]
+            found.sort(key=lambda entry: entry.stat().st_mtime_ns)
+            if len(_STILLS) > 5000:
+                _STILLS.clear()
+            kept = _STILLS[folder] = (stamp, [entry.name for entry in found])
+    except OSError:
+        return ""  # no takes of this shot on this computer
+    own = [one for one in kept[1] if one.rpartition(".")[0] == name and row["kind"] == "keyframe"]
+    pick = own[-1] if own else kept[1][-1] if kept[1] else ""
+    return f"takes/{shot}/{pick}" if pick else ""
 
 
 def _live(turns: dict[str, Any], thread: str) -> bool:

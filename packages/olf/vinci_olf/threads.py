@@ -9,6 +9,9 @@ again in its thread, also after a delete: ``last_cite`` keeps the highest one (o
 A message can also have ``files`` (``vinci_olf.attachments``), which old files and readers lack.
 A citation can point at a sound: ``sound`` says which one (``vinci_olf.sounds.cited``), and its
 ``take`` can be an audio take. Old readers see it as a moment of that take.
+An agent's message can ask the director short ``questions`` with options (``ask``); its text says
+the same, so old readers show it as words. A thread can be ``snoozed`` in the Studio's Activity
+panel until a time or a new message (``snooze``). Both are optional; neither changes a take.
 
 The daemon routes and the MCP tools run in one process, so one lock covers every writer. A file that
 is hand-edited into a wrong shape is skipped with a warning: it never stops the list.
@@ -22,7 +25,7 @@ import re
 import threading
 import uuid
 from collections.abc import Collection
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +45,9 @@ EVENTS = ("done", "failed", "stopped")  # how the work of a thread ended
 MAX_THREADS, MAX_MESSAGES, MAX_CITES, MAX_PARTS = 500, 200, 20, 100  # per show, thread, message
 MAX_TEXT, MAX_TITLE, MAX_NAME, MAX_ID = 4000, 60, 40, 200  # characters
 MAX_BYTES = 2_000_000  # a larger thread file is not written, and not read
+MAX_QUESTIONS, MAX_OPTIONS, MAX_QUESTION, MAX_LABEL, MAX_DETAIL = 3, 4, 300, 60, 120
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # never in stored words
+MAX_SNOOZE = timedelta(days=30)
 _LOCK = threading.Lock()
 
 
@@ -123,8 +129,10 @@ def post(
     reopen: bool = True,
     proposal: dict[str, Any] | None = None,
     files: list[attachments.Checked] | tuple[()] = (),
+    questions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Add a message: to ``thread``, else in a new thread. A settled thread opens again.
+    """Add a message: to ``thread``, else in a new thread. A settled thread opens again, and a
+    snoozed one wakes (``snooze``).
 
     Args:
         p: The show.
@@ -153,6 +161,7 @@ def post(
         proposal: A color grade or a new take for one clip (``proposal.make``), which the director
             can accept. Optional in the file, as ``interim``.
         files: Checked files (``check_files``): they are copied into the show with the message.
+        questions: Checked questions of an agent (``check_questions``); only ``ask`` gives them.
 
     Returns:
         ``{"thread": ..., "message": ...}``; the message has its numbered citations.
@@ -168,6 +177,8 @@ def post(
         raise OlfError(f"{len(cites)} citations on one message: at most {MAX_CITES}")
     if role == "agent" and name.casefold() == "director":
         raise OlfError("agent is your own name, for example Claude: the director is the person")
+    if questions and role != "agent":
+        raise OlfError("only an agent asks questions in a thread")
     clean = _parts(parts if parts is not None else [text or ""], range(1, len(cites) + 1))
     if not _text(clean).strip():
         clean = []
@@ -219,11 +230,14 @@ def post(
         message |= {"interim": True} if interim else {}
         message |= {"proposal": proposal} if proposal else {}
         message |= {"files": [row for row, _ in files]} if files else {}
+        message |= {"questions": questions} if questions else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
         data["messages"].append(message)
         data["last_cite"] = first - 1 + len(numbered)
         if reopen:
             data["settled_at"] = None  # a new message opens a settled thread again
+        if data.pop("snoozed", None):  # news: the row comes back in Activity
+            log.info("thread %s: woke from its snooze for a new message", thread)
         data["title"] = data["title"] or _title(message)
         if old is not None:
             old["replaced_by"] = message["id"]
@@ -255,6 +269,115 @@ def settle(root: Path | str, thread: str, settled: bool) -> dict[str, Any]:
         OlfError: No such thread.
     """
     return _change(root, thread, lambda data: data.update(settled_at=_now() if settled else None))
+
+
+def ask(
+    p: Project, *, by: dict[str, str], thread: str, questions: Any, reopen: bool = True
+) -> dict[str, Any]:
+    """Ask the director one to three short questions in a thread, each with two to four options
+    (``vinci.olf_ask``). The director picks an option or types an answer in the Studio; the answer
+    is a director's message, so it starts the agent's next turn. A question never approves a take,
+    confirms a price or starts a render.
+
+    Args:
+        p: The show.
+        by: The agent, as ``post`` takes it.
+        thread: The thread to ask in.
+        questions: ``[{"question": ..., "options": [{"label": ..., "detail": ...}]}]``.
+        reopen: As ``post``.
+
+    Returns:
+        ``post``'s answer.
+
+    Raises:
+        OlfError: No thread, or a question or option that is empty, too long or too many.
+    """
+    if not thread:
+        raise OlfError("give thread: a question goes in a thread (vinci.olf_threads lists them)")
+    asked = check_questions(questions)
+    text = "\n\n".join(
+        one["question"]
+        + "".join(
+            f"\n- {o['label']}" + (f": {o['detail']}" if o["detail"] else "")
+            for o in one["options"]
+        )
+        for one in asked
+    )
+    log.info("thread %s: %s asks %d questions", thread, by.get("name") or "-", len(asked))
+    return post(p, by=by, thread=thread, text=text, reopen=reopen, questions=asked)
+
+
+def check_questions(questions: Any) -> list[dict[str, Any]]:
+    """The questions of ``ask`` in the shape of the file: words trimmed, ``detail`` always there.
+
+    Raises:
+        OlfError: What is wrong, with what to change.
+    """
+    if not isinstance(questions, list) or not 1 <= len(questions) <= MAX_QUESTIONS:
+        raise OlfError(f"questions: give 1 to {MAX_QUESTIONS} questions")
+
+    def words_of(value: Any, most: int, name: str) -> str:
+        return _words(CONTROL.sub("", str(value or "")), most, name)
+
+    out = []
+    for n, one in enumerate(questions, 1):
+        options = one.get("options") if isinstance(one, dict) else None
+        if not isinstance(options, list) or not 2 <= len(options) <= MAX_OPTIONS:
+            raise OlfError(f"question {n}: give 2 to {MAX_OPTIONS} options")
+        words = words_of(one.get("question"), MAX_QUESTION, f"question {n}")
+        if not words:
+            raise OlfError(f"question {n}: the question is empty")
+        rows = []
+        for k, option in enumerate(options, 1):
+            got = option if isinstance(option, dict) else {}
+            label = words_of(got.get("label"), MAX_LABEL, f"question {n}, option {k}: label")
+            if not label:
+                raise OlfError(f"question {n}, option {k}: the label is empty")
+            detail = words_of(got.get("detail"), MAX_DETAIL, f"question {n}, option {k}: detail")
+            rows.append({"label": label, "detail": detail})
+        if len({row["label"].casefold() for row in rows}) < len(rows):
+            raise OlfError(f"question {n}: two options have the same label")
+        out.append({"question": words, "options": rows})
+    return out
+
+
+def snooze(root: Path | str, thread: str, snoozed: bool, until: Any = None) -> dict[str, Any]:
+    """Snooze a thread in the Studio's Activity panel, or wake it (COREPRODUC-913). Changes no take.
+
+    A new message wakes it (``post``), and so does the end of ``until``.
+
+    Args:
+        root: The show folder.
+        thread: The thread.
+        snoozed: True snoozes, False wakes.
+        until: An ISO time with its zone, at most 30 days away; None: until a new message.
+
+    Raises:
+        OlfError: No such thread, or ``until`` is not a time in the next 30 days.
+    """
+    end = None
+    if snoozed and until is not None:
+        try:
+            at = datetime.fromisoformat(str(until))
+        except ValueError as exc:
+            raise OlfError("until must be an ISO time, for example 2026-12-24T09:00:00Z") from exc
+        if at.tzinfo is None:
+            raise OlfError("until needs its time zone, for example Z")
+        if not timedelta(0) < at - datetime.now(UTC) <= MAX_SNOOZE:
+            raise OlfError("until must be in the next 30 days")
+        end = at.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+    def apply(data: dict[str, Any]) -> None:
+        if snoozed:
+            data["snoozed"] = {"at": _now(), "until": end}
+        else:
+            data.pop("snoozed", None)
+
+    data = _change(root, thread, apply)
+    log.info(
+        "thread %s: %s", thread, f"snoozed until {end or 'a new message'}" if snoozed else "woke"
+    )
+    return data
 
 
 def hide(root: Path | str, thread: str, message: str, hidden: bool) -> dict[str, Any]:
@@ -495,6 +618,7 @@ def _whole(data: Any, stem: str) -> bool:
             and isinstance(data.get("episode", ""), str)
             and type(data.get("last_cite", 0)) is int  # not True, which Python counts as 1
             and all(isinstance(data.get("started_by", {}).get(k, ""), str) for k in STARTER)
+            and _whole_snooze(data.get("snoozed", {"at": "", "until": None}))
             and isinstance(messages, list)
             and 0 < len(messages) <= MAX_MESSAGES
             and all(_whole_message(row) for row in messages)
@@ -520,6 +644,8 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and isinstance(row.get("interim", False), bool)
         and ("proposal" not in row or proposals.whole(row["proposal"]))
         and ("proposal" not in row or row["by"]["role"] == "agent")
+        and ("questions" not in row or row["by"]["role"] == "agent")
+        and ("questions" not in row or check_questions(row["questions"]) == row["questions"])
         and isinstance(row["created"], str)
         and isinstance(row["hidden"], bool)
         and isinstance(row.get("replaced_by", ""), str)
@@ -530,6 +656,14 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and isinstance(files, list)
         and len(files) <= attachments.MAX_FILES
         and all(attachments.whole(file) for file in files)
+    )
+
+
+def _whole_snooze(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, dict)
+        and isinstance(value.get("at"), str)
+        and isinstance(value.get("until"), str | None)
     )
 
 
@@ -558,7 +692,7 @@ def _parts(parts: Any, places: Collection[int]) -> list[Any]:
     for part in parts:
         if isinstance(part, str):
             # Line breaks stay; other control characters and half an emoji do not.
-            words = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", part.replace("\r\n", "\n"))
+            words = CONTROL.sub("", part.replace("\r\n", "\n"))
             words = words.encode("utf-8", "replace").decode()
             if words:  # a space between two citations stays
                 out.append(words)

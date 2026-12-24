@@ -151,6 +151,29 @@ def test_its_own_reply_is_not_posted_twice(show: Show, note: Callable[..., str])
     assert messages[1]["by"]["name"] == "Cursor Agent"
 
 
+def test_the_agent_asks_and_the_answer_starts_its_next_turn(
+    show: Show, note: Callable[..., str]
+) -> None:
+    """vinci.olf_ask: the question is the agent's answer (no last words after it), and the
+    director's answer starts the next turn as a reply does."""
+    client, path, home = show
+    thread = note("Which length? ask me")
+    messages, turn = wait(show, thread)
+    assert turn is None and len(messages) == 2
+    options = messages[1]["questions"][0]["options"]
+    assert options[1] == {"label": "Make it 10 s", "detail": "+6 credits · 51 credits in all"}
+
+    def row() -> dict[str, Any]:
+        return client.get("/olf/activity", params={"path": path}).json()["threads"][0]
+
+    assert (row()["state"], row()["why"]) == ("needs_you", "question")
+    note("Make the shot 10 seconds?\nMake it 10 s", thread)
+    messages, turn = wait(show, thread)
+    assert turn is None and messages[-1]["by"]["role"] == "agent"
+    assert row()["state"] == "done"
+    assert "Make it 10 s" in prompts(home, thread)["s1"][-1]
+
+
 PROPOSAL = {"propose": True, "text": "A new look."}
 BOX = {"kind": "box", "x": 0.1, "y": 0.1, "w": 0.3, "h": 0.3, "label": "Lamp"}
 

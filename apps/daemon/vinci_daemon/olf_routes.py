@@ -53,6 +53,7 @@ def _load_olf() -> None:
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
     global preview, split_with_model, check_cites, hide_message, post_message, settle, read_threads
     global rename_thread, delete_thread, check_files, parsed, confirm_take, confirm_entry
+    global snooze_thread
     global use_entry, stamp, sound_view
     if _olf_loaded:
         return
@@ -104,6 +105,7 @@ def _load_olf() -> None:
     from vinci_olf.threads import hide as hide_message
     from vinci_olf.threads import post as post_message
     from vinci_olf.threads import rename as rename_thread
+    from vinci_olf.threads import snooze as snooze_thread
     from vinci_olf.threads import threads as read_threads
 
     _olf_loaded = True
@@ -222,12 +224,15 @@ class ThreadPost(BaseModel):
 
 
 class ThreadPatch(BaseModel):
-    """Settle or open a thread again (``settled``), hide a message's marks (``message``), or
+    """Settle or open a thread again (``settled``), snooze or wake it in Activity (``snoozed``, with
+    ``until``: an ISO time, none until a new message), hide a message's marks (``message``), or
     rename it (``title``; empty: its first words)."""
 
     path: str
     thread: str
     settled: bool | None = None
+    snoozed: bool | None = None
+    until: str | None = None
     message: str | None = None
     hidden: bool | None = None
     title: str | None = None
@@ -520,7 +525,7 @@ def _olf(fn: Callable[[], T]) -> T:
 
 
 @router.get("/shows")
-def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, str]]]:
+def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, Any]]]:
     """The shows in ``$VINCI_HOME/shows``, last changed first, for the open screen's list.
 
     A folder counts when it has a manifest (``project.yaml``, ``.yml`` or ``.json``); its
@@ -532,7 +537,7 @@ def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, 
     return {"shows": rows}
 
 
-def _shows(request: Request, project: str) -> list[dict[str, str]]:
+def _shows(request: Request, project: str) -> list[dict[str, Any]]:
     """The rows of ``GET /olf/shows``. A manifest is parsed again only when it changed."""
     engine = request.app.state.engine
     if project:
@@ -552,10 +557,38 @@ def _shows(request: Request, project: str) -> list[dict[str, str]]:
                 "path": str(manifest.parent.resolve()),
                 "title": _show_title(manifest),
                 "updated_at": datetime.fromtimestamp(changed, UTC).isoformat(),
+                **_card(manifest.parent),  # the still, counts and steps of the show's card
             }
         )
     rows.sort(key=lambda row: row["updated_at"], reverse=True)
     return rows
+
+
+_CARDS: dict[Path, tuple[str, dict[str, Any]]] = {}  # show folder -> (files key, card facts)
+
+
+def _card(root: Path) -> dict[str, Any]:
+    """A show card's facts (``vinci_olf.api.show_card``), read again only after a file changed.
+
+    The key is the take and shot files (``stamp``) and the season and episode files. A show that
+    does not load has no facts: its card shows the title and a placeholder.
+    """
+    from vinci_olf.api import show_card  # `load` and `stamp` are bound by _load_olf
+
+    lists = []
+    for file in sorted([*root.glob("seasons/*"), *root.glob("episodes/*/episode.*")]):
+        with suppress(FileNotFoundError):  # deleted while this reads
+            lists.append((str(file), file.stat().st_mtime_ns))
+    key = f"{stamp(root)} {lists}"
+    if (kept := _CARDS.get(root)) and kept[0] == key:
+        return kept[1]
+    try:
+        facts = show_card(load(root))
+    except Exception as exc:  # noqa: BLE001 - a broken show still lists
+        log.warning("olf: no card facts for %s: %r", root, exc)
+        facts = {}
+    _CARDS[root] = (key, facts)
+    return facts
 
 
 def _show_title(manifest: Path) -> str:
@@ -587,9 +620,7 @@ def open_sample(request: Request, body: SampleBody | None = None) -> dict[str, s
     project_id = projects.stamp(engine, body.project_id if body else None)
     source = sample_path()
     if source is None:
-        raise HTTPException(
-            status_code=404, detail="this install has no sample show"
-        )
+        raise HTTPException(status_code=404, detail="this install has no sample show")
     named = project_id and project_id != projects.DEFAULT_ID
     folder = f"tidewatch-{project_id[:8]}" if named else "tidewatch"
     ours = projects.member(engine, "show", project_id or projects.DEFAULT_ID)
@@ -1074,7 +1105,12 @@ def post_thread(body: ThreadPost, request: Request) -> dict[str, Any]:
 
 @router.patch("/threads")
 def change_thread(body: ThreadPatch) -> dict[str, Any]:
-    """Settle a thread or open it again, hide or show the marks of one message, or rename it."""
+    """Settle a thread or open it again, snooze or wake it, hide or show the marks of one message,
+    or rename it. A snooze is the Activity panel's only: it changes no take, approval or hash."""
+    if body.snoozed is not None:
+        return {
+            "thread": _olf(lambda: snooze_thread(body.path, body.thread, body.snoozed, body.until))
+        }
     if body.title is not None:
         return {"thread": _olf(lambda: rename_thread(body.path, body.thread, body.title))}
     if body.message is not None and body.hidden is not None:
@@ -1082,7 +1118,9 @@ def change_thread(body: ThreadPatch) -> dict[str, Any]:
             "thread": _olf(lambda: hide_message(body.path, body.thread, body.message, body.hidden))
         }
     if body.settled is None:
-        raise HTTPException(status_code=400, detail="give settled, title, or message and hidden")
+        raise HTTPException(
+            status_code=400, detail="give settled, snoozed, title, or message and hidden"
+        )
     return {"thread": _olf(lambda: settle(body.path, body.thread, bool(body.settled)))}
 
 

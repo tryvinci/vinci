@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -298,3 +299,102 @@ def test_the_stamp_changes_with_a_take_and_a_shot_only(client: TestClient) -> No
     assert client.patch("/olf/take", json=body).status_code == 200
     after = stamps()
     assert after[0] == after[1] != made[0]
+
+
+ASKED = [
+    {
+        "question": "Make the shot 10 seconds?",
+        "options": [{"label": "Keep 8 s"}, {"label": "Make it 10 s", "detail": "+6 credits"}],
+    }
+]
+
+
+def test_an_open_question_needs_the_director_until_an_answer(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """vinci.olf_ask: the row needs the director, also for a helper's question, until a note."""
+    lamp = new_show(tmp_path, "lamp")
+    warm = say(lamp, "Warmer", cites=[cite(kind="keyframe")])
+    say(lamp, "Working on it.", warm, AGENT)
+    threads.ask(lamp, by=AGENT, thread=warm, questions=ASKED)
+    row = read(client)["Warmer"]
+    assert (row["state"], row["why"]) == ("needs_you", "question")
+    say(lamp, "Make the shot 10 seconds?\nMake it 10 s", warm)  # the answer is a director's note
+    assert read(client)["Warmer"]["why"] == "no_answer"
+    # A helper's question counts in the row of the thread above it.
+    started = {"thread": warm, "agent": "cursor_agent"}
+    helper = say(lamp, "Time the warm-up", by=AGENT, started_by=started)
+    threads.ask(lamp, by=AGENT, thread=helper, questions=ASKED)
+    assert (read(client)["Warmer"]["why"], len(read(client))) == ("question", 1)
+    threads.settle(lamp.root, warm, True)
+    assert read(client)["Warmer"]["state"] == "settled"  # Settle wins: the director is done
+
+
+def test_a_snooze_holds_until_its_time_or_a_new_message(client: TestClient, tmp_path: Path) -> None:
+    """COREPRODUC-913: the snooze is in the thread's file, so every browser agrees. It changes no
+    take: the thread file is the only file that changes."""
+    lamp = new_show(tmp_path, "lamp")
+    warm = say(lamp, "Warmer")
+    body = {"path": str(lamp.root), "thread": warm}
+
+    def patch(**more: Any) -> Any:
+        return client.patch("/olf/threads", json=body | more)
+
+    soon = (datetime.now(UTC) + timedelta(hours=1)).isoformat()
+    assert patch(snoozed=True, until=soon).status_code == 200
+    row = read(client)["Warmer"]
+    assert row["snoozed"]["until"].endswith("Z") and row["state"] == "needs_you"
+    say(lamp, "I made it warmer.", warm, AGENT)  # an answer wakes it
+    assert read(client)["Warmer"]["snoozed"] is None
+    assert patch(snoozed=True).json()["thread"]["snoozed"]["until"] is None  # until a new message
+    assert read(client)["Warmer"]["snoozed"]["until"] is None
+    assert patch(snoozed=False).status_code == 200 and read(client)["Warmer"]["snoozed"] is None
+    # The end of its time wakes it, with no write.
+    late = {"at": "2026-01-01T08:00:00Z", "until": "2026-01-01T09:00:00Z"}
+    threads._change(lamp.root, warm, lambda data: data.update(snoozed=late))
+    assert read(client)["Warmer"]["snoozed"] is None
+    far = (datetime.now(UTC) + timedelta(days=31)).isoformat()
+    for end in ("tomorrow", "2027-01-01T09:00:00", "2020-01-01T09:00:00Z", far):
+        assert patch(snoozed=True, until=end).status_code == 400, end
+    assert patch().status_code == 400  # nothing to change
+
+
+def test_a_helpers_question_shows_its_snoozed_parent(client: TestClient, tmp_path: Path) -> None:
+    """The question wakes only the helper's thread, so the row of the parent shows it too."""
+    lamp = new_show(tmp_path, "lamp")
+    warm = say(lamp, "Warmer")
+    helper = say(lamp, "Time it", by=AGENT, started_by={"thread": warm, "agent": "cursor_agent"})
+    threads.snooze(lamp.root, warm, True)
+    assert read(client)["Warmer"]["snoozed"]
+    threads.ask(lamp, by=AGENT, thread=helper, questions=ASKED)
+    row = read(client)["Warmer"]
+    assert (row["why"], row["snoozed"]) == ("question", None)
+    # A snooze after the question holds: the director saw it.
+    late = (datetime.now(UTC) + timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    snoozed = {"at": late, "until": None}
+    threads._change(lamp.root, warm, lambda data: data.update(snoozed=snoozed))
+    assert read(client)["Warmer"]["snoozed"] == snoozed
+
+
+def test_a_hand_edited_snooze_never_hides_a_thread(client: TestClient, tmp_path: Path) -> None:
+    lamp = new_show(tmp_path, "lamp")
+    warm = say(lamp, "Warmer")
+    file = lamp.root / "threads" / f"{warm}.yaml"
+    file.write_text(file.read_text() + "snoozed: null\n")
+    assert read(client)["Warmer"]["snoozed"] is None
+
+
+def test_a_row_has_the_picture_of_its_first_citation(client: TestClient, tmp_path: Path) -> None:
+    lamp = new_show(tmp_path, "lamp")
+    folder = lamp.root / "takes/e01/s01/sh010"
+    folder.mkdir(parents=True)
+    for n, name in enumerate(("kf1.png", "kf2.png"), 1):
+        (folder / name).write_bytes(b"x")
+        os.utime(folder / name, (n, n))
+    say(lamp, "Warmer", cites=[cite(take="e01/s01/sh010/kf1", kind="keyframe")])
+    say(lamp, "Slower", cites=[cite()])
+    say(lamp, "Outside", cites=[cite(take=f"{folder}/kf1", kind="keyframe")])
+    rows = read(client)
+    assert rows["Warmer"]["picture"] == "takes/e01/s01/sh010/kf1.png"  # the cited still
+    assert rows["Slower"]["picture"] == "takes/e01/s01/sh010/kf2.png"  # a video: the newest still
+    assert rows["Outside"]["picture"] == ""  # a hand-edited path never leaves the show

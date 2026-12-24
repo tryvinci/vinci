@@ -2,6 +2,7 @@ import { type Locator, type Page, expect, test } from "@playwright/test";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
+import { citeFrom } from "./cite";
 
 /**
  * The card of a changed bible entry that an agent proposes (COREPRODUC-912): each shot that uses it, in two
@@ -114,7 +115,7 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await goTo(page, slug);
   await page.getByTestId("agent-menu").click();
   await page.locator('[data-testid="agent-option"][data-agent="cursor_agent"]').click();
-  await page.getByTestId("cite-frame").click();
+  await citeFrom(page);
   await page.keyboard.type("Mira needs a yellow coat");
   await page.getByTestId("composer-send").click();
   await expect(card(page)).toContainText("New look · Mira · character");
@@ -245,7 +246,7 @@ test("a higher price renders nothing; a double click and a held Enter spend once
   await goTo(page, slug, WICK);
   await expect(card(page)).toContainText("New look · Lamp room · location");
   await page.getByTestId("activity-button").click();
-  await expect(page.getByTestId("activity-needs_you").getByTestId("activity-row").filter({ hasText: "Give it a red floor" }).first()).toBeVisible();
+  await expect(page.getByTestId("activity-you").getByTestId("activity-row").filter({ hasText: "Give it a red floor" }).first()).toBeVisible();
   await page.getByTestId("activity-button").click();
   await button(page, "price").dblclick();
   await expect(button(page, "render")).toHaveText("Render 3 shots for $0.76");

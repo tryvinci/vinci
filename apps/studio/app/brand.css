@@ -257,7 +257,7 @@ input[type="file"]::-webkit-file-upload-button {
   .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
   .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
-  .model-card, .show-card, .node, .node .node-ui
+  .model-card, .node, .node .node-ui
 ) {
   --tint: var(--glass); --drop: var(--glass-drop); --rim: var(--glass-rim);
 }
@@ -279,7 +279,7 @@ input[type="file"]::-webkit-file-upload-button {
   .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
   .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
-  .model-card, .show-card, .node, .node .node-ui
+  .model-card, .node, .node .node-ui
 ) {
   background: var(--glass-sheen) var(--tint);
   border: 1px solid; border-color: var(--rim);
@@ -317,7 +317,7 @@ input[type="file"]::-webkit-file-upload-button {
   .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
   .shows-banner, .collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card,
-  .model-card, .show-card, .node, .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .model-combo-list, .float-menu,
+  .model-card, .node, .add-menu, .ctx-menu, .image-picker, .image-chip-menu, .model-combo-list, .float-menu,
   .dock-pop, .account-popover, .project-menu, .image-mention, .video-overlay, .preset-picker, .edge-btn,
   .zoom-pct, .image-card-hover :is(button, a), .assets-hover :is(button, a)
 ) :is(
@@ -344,8 +344,8 @@ input[type="file"]::-webkit-file-upload-button {
 .cats button.on { --tint: var(--teal-soft); --rim: var(--teal); color: var(--teal); }
 :is(.insp, .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline) { --tint: var(--glass-panel); }
-:is(.collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card, .model-card, .show-card, .shows-notice, .shows-banner) { --tint: var(--glass-callout); }
-:is(.image-how-step, .video-how-card, .first-node-card, .model-card, .show-card:not(:disabled)):hover,
+:is(.collab-card, .agent-log, .image-how-step, .video-how-card, .first-node-card, .model-card, .shows-notice, .shows-banner) { --tint: var(--glass-callout); }
+:is(.image-how-step, .video-how-card, .first-node-card, .model-card):hover,
 .model-card.on { --tint: var(--glass-callout-hover); }
 :is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list, .float-menu,
   .dock-pop, .dock-tip, .account-popover, .node-pill-menu, .project-menu, .image-mention, .assets-more, .video-overlay,

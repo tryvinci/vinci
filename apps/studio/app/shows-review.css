@@ -1,0 +1,170 @@
+/* The frame of a shot, the full cut and a thread (shows-review.tsx, COREPRODUC-947): the page is as high as the
+   window, the picture at the left takes the height that is left, and the conversation panel at the right scrolls inside. */
+.shows-main:has(> .olf-direct > .olf-review) { position: relative; display: flex; flex-direction: column; padding: 22px 24px 20px 28px; }
+.shows-main > .olf-direct:has(> .olf-review) { display: flex; flex: 1 0 auto; flex-direction: column; gap: 0; height: 0; min-height: 440px; }
+.olf-direct > .olf-view-line:has(~ .olf-review) { flex: none; margin-bottom: 0; }
+.olf-direct > .olf-view-line[data-moved]:has(~ .olf-review) { height: auto; margin-bottom: 10px; } /* over the title it would hide the words */
+.olf-review { display: flex; flex: 1; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; }
+.olf-review > :not(.olf-marked, .olf-review-glow, .sr-only) { flex: none; }
+.olf-review > .olf-marked { position: relative; display: flex; flex: 1; justify-content: center; gap: 24px; min-height: 0; }
+/* The picture's still, far out of focus: the panel's glass takes its light. */
+.olf-review-glow { position: absolute; z-index: -1; inset: 0; overflow: hidden; pointer-events: none; opacity: 0.12; }
+[data-theme="graphite"] .olf-review-glow { opacity: 0.3; }
+.olf-review-glow img { width: 100%; height: 100%; object-fit: cover; filter: blur(70px) saturate(1.3); transform: scale(1.2); }
+.shows-main:has(> .olf-direct > .olf-review) { isolation: isolate; }
+
+/* The viewer. */
+.olf-stage { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden auto; margin: -4px; padding: 4px; scrollbar-width: thin; } /* room for a focus ring */
+.olf-stage > * { flex: none; }
+.olf-stage > header { display: flex; align-items: flex-end; gap: 8px 12px; margin-bottom: 14px; }
+.olf-stage > header > div { flex: 1; min-width: 0; }
+.olf-stage > header > :not(div) { flex: none; }
+.olf-eyebrow { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--teal-text); font-size: 12px; font-weight: 500; }
+.olf-eyebrow > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-stage h2 { margin: 0; overflow: hidden; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
+.olf-direct .olf-back-arrow { display: inline-grid; flex: none; place-items: center; min-width: 0; min-height: 0; width: 28px; height: 28px; margin-left: -8px; border-radius: 50%; color: var(--ink); }
+.olf-back-arrow:hover { background: var(--hover); }
+.olf-stage > .olf-player { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; container: olf-player / inline-size; }
+.olf-stage .olf-player > * { flex: none; }
+.olf-stage .olf-cut-previews { display: block; flex: 0 1 auto; width: 100%; min-height: 150px; aspect-ratio: 16 / 9; }
+.olf-stage .olf-player-pic { height: 100%; -webkit-touch-callout: none; }
+.olf-stage .olf-player-pic .olf-cut-wide { height: 100%; aspect-ratio: auto; }
+.olf-stage .olf-cut-wide:not(:has(.olf-cut-ph)) { background: #000; }
+.olf-stage .olf-cut-transport { gap: 6px 8px; margin: 8px 0 6px; }
+.olf-stage .olf-play { width: 32px; height: 32px; background: none; color: var(--ink); }
+.olf-stage .olf-play:hover { background: var(--hover); }
+.olf-sound-line p { color: var(--dim); }
+.olf-sound-line p b { color: var(--ink); }
+.olf-sound-line + .olf-frame-step { margin-left: auto; }
+.olf-stage .olf-cut-transport > .olf-grow { display: none; }
+.olf-direct-decide:not(:has(button, .muted, [role="alert"]:not(:empty))) { flex: none; min-width: 0; width: 0; }
+.olf-stage .olf-lane-note { padding-left: 6px; }
+.olf-volume { display: inline-grid; place-items: center; }
+.olf-range-row { display: inline-flex; align-items: center; gap: 8px; }
+/* With a mouse the frame steps show on the control row; ← → do the same from the picture. */
+@media (hover: hover) and (pointer: fine) {
+  .olf-stage .olf-frame-step { opacity: 0; transition: opacity 0.12s; }
+  .olf-stage :is(.olf-cut-transport:hover, .olf-player:focus-within) .olf-frame-step { opacity: 1; }
+}
+/* The filmstrip: no card, a flag with the time on the playhead. */
+.olf-stage .olf-timeline { row-gap: 4px; padding: 0 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.olf-stage .olf-ruler span { padding-left: 6px; border-left: 1px solid var(--line-2); transform: none; line-height: 16px; }
+.olf-stage .olf-ruler span:first-child { border-color: transparent; }
+.olf-stage .olf-ruler span:last-child { padding: 0 6px 0 0; border: 0; border-right: 1px solid var(--line-2); transform: translateX(-100%); }
+.olf-stage .olf-lane-video { min-height: 40px; }
+.olf-stage .olf-clip { align-content: end; justify-content: start; padding: 0; border-color: var(--line-2); background-color: var(--media); background-position: 0 0; background-repeat: repeat-x; background-size: auto 100%; }
+.olf-stage .olf-clip > * { padding: 1px 4px; background: rgb(0 0 0 / 0.62); color: #fff; font-size: 11px; line-height: 14px; }
+.olf-stage .olf-clip > code { border-top-right-radius: 4px; }
+.olf-stage .olf-playhead-lane { top: 0; bottom: 0; }
+.olf-stage .olf-playhead { top: 6px; background: var(--ink); }
+.olf-flag { position: absolute; top: 2px; padding: 0 6px; border-radius: 5px; background: var(--teal); color: var(--bg); font: 600 11px/18px var(--font-ui, inherit); font-variant-numeric: tabular-nums; }
+/* The takes of a shot, and the unapproved ones of a thread: pills with a small picture. */
+.olf-stage .olf-direct-takes { gap: 8px; margin: 8px -4px 0; padding: 4px; }
+.olf-stage .olf-strip-item { display: inline-flex; flex: none; align-items: center; gap: 8px; width: auto; padding: 3px 12px 3px 4px; border-radius: 10px; }
+.olf-stage .olf-strip-media { width: 48px; }
+.olf-stage .olf-strip-media code { display: none; }
+.olf-stage .olf-strip-meta { display: flex; align-items: center; gap: 8px; padding: 0; white-space: nowrap; }
+.olf-stage .olf-strip-meta b { color: var(--ink); font-weight: 500; }
+.olf-stage > .olf-direct-empty { flex: 1; align-content: center; justify-items: center; }
+
+/* The conversation panel: glass over the page's still (as a HOST of brand.css: its menus blur too). */
+.olf-marked-side { display: flex; flex: 0 0 clamp(330px, 32%, 400px); flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+.olf-marked-side:only-child { flex: 0 1 760px; }
+.olf-marked-side > .olf-grade { flex: none; max-height: 60%; overflow-y: auto; }
+.olf-threads { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 16px 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; box-shadow: var(--glass-drop); }
+.olf-threads::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--glass-sheen) var(--glass-panel); box-shadow: var(--glass-inset); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); pointer-events: none; }
+.olf-threads > * { flex: none; }
+.olf-panel-head { display: flex; align-items: center; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.olf-panel-head > div { flex: 1; min-width: 0; }
+.olf-panel-head > :not(div) { flex: none; }
+.olf-panel-head h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+.olf-panel-head h1 .olf-thread-rename { width: 100%; }
+.olf-panel-head p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; margin: 2px 0 0; color: var(--dim); font-size: 12px; }
+.olf-panel-head .olf-direct-state { white-space: normal; }
+.olf-review > .olf-panel-head { padding: 0; border: 0; }
+.olf-panel-head .olf-takes-why { flex: 0 1 160px; text-align: right; }
+.olf-takes-btn { display: inline-flex; align-items: center; gap: 6px; }
+.olf-threads > .olf-talk { display: flex; flex: 1; flex-direction: column; gap: 14px; min-height: 60px; margin: 0 -8px; padding: 2px 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.olf-talk > * { flex: none; }
+.olf-talk p { margin: 0; font-size: 13.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.olf-direct-desc { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; color: var(--dim); }
+.olf-hint { color: var(--dim); }
+.olf-talk .olf-threads-count { font-size: 12px; font-weight: 500; color: var(--dim); }
+.olf-talk .olf-threads-count + ul { margin-top: -6px; }
+/* A thread of the list: a row, and open in place a card. */
+.olf-notes .olf-thread:not([data-open]) { display: block; padding: 0; border: 0; }
+.olf-thread-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.olf-thread-row:hover { background: var(--hover); }
+.olf-thread-row .olf-thread-title { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.olf-thread-fold { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.olf-notes .olf-thread > .olf-note-head > .olf-thread-fold { flex: 1; white-space: normal; } /* a long title wraps: ⋯ stays at its right */
+.olf-stage-thumb { flex: none; width: 52px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; background: var(--media); }
+.olf-stage-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.olf-stage-words { display: grid; flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; }
+.olf-stage-words > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-stage-words > b { font-weight: 500; }
+.olf-stage-words > span { color: var(--dim); font-size: 12px; }
+.olf-stand { flex: none; color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); font-size: 12px; }
+.olf-stand[data-tone="wait"] { color: var(--stale); }
+.olf-stand[data-tone="live"] { color: var(--teal-text); }
+.olf-stand[data-tone="off"] { color: var(--dim); }
+.olf-stand[data-tone="bad"] { color: var(--danger); }
+/* The director's words are a card, the agent's are not. */
+.olf-message[data-by="director"] { padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--hover); }
+.olf-message + .olf-message { padding-top: 0; border-top: 0; }
+.olf-message[data-by="director"] + .olf-message[data-by="director"], .olf-message + .olf-message[data-by="director"] { padding-top: 10px; border-top: 1px solid var(--line); }
+/* The composer: one box, its controls inside. */
+.olf-threads .olf-composer { padding: 4px 6px 6px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--field); }
+.olf-threads .olf-composer:focus-within { border-color: var(--teal); }
+.olf-composer > .olf-composer-to, .olf-composer > .olf-cite-row, .olf-composer > .olf-files, .olf-composer > .olf-error { margin-inline: 6px; }
+.olf-composer > :first-child:not(.olf-composer-field) { margin-top: 6px; }
+.olf-composer .olf-composer-field { background: none; }
+.olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; resize: none; field-sizing: content; max-height: min(30svh, 220px); }
+.olf-composer .olf-composer-foot { gap: 6px; }
+.olf-composer-foot button { min-height: 32px; }
+.olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.olf-thread-copy { align-self: flex-start; }
+
+/* A narrow page: the picture is a drawer below its bar, over the conversation. */
+.olf-stage-row { display: flex; align-items: center; gap: 6px; }
+.olf-direct .olf-stage-row .olf-back-arrow { margin: 0 -6px 0 -12px; }
+.olf-stage-bar { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 6px 12px 6px 8px; border: 1px solid; border-color: var(--glass-rim); border-radius: 14px; background: var(--glass-sheen) var(--glass-panel); box-shadow: var(--glass-inset); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.olf-stage-bar[aria-disabled="true"] { padding-left: 14px; cursor: default; }
+.olf-stage-bar[aria-disabled="true"] .olf-stage-words > span { white-space: normal; }
+.olf-stage-turn { display: inline-grid; flex: none; transition: transform 0.18s; }
+.olf-stage-bar[aria-expanded="true"] .olf-stage-turn { transform: rotate(180deg); }
+.shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 10px 12px 12px; }
+[data-narrow] > .olf-marked > .olf-marked-side { flex: 1 1 100%; }
+[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0; border-radius: 20px; background: rgb(0 0 0 / 0.45); }
+[data-narrow] .olf-stage { position: absolute; z-index: 5; inset: 0 0 auto; max-height: 100%; margin: 0; padding: 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; background: var(--glass-sheen) var(--glass-fallback); box-shadow: var(--glass-inset), var(--glass-drop-menu); animation: olf-stage-in 0.18s ease-out; }
+[data-narrow] .olf-stage > header { align-items: center; margin-bottom: 10px; }
+[data-narrow] .olf-stage h2 { font-size: 17px; }
+[data-narrow] .olf-stage > .olf-player { flex: none; }
+[data-narrow] .olf-direct-decide:has(button, .muted, [role="alert"]:not(:empty)) { flex: 1 0 100%; order: 1; }
+[data-narrow] .olf-range-row { flex: 1 0 100%; order: 1; }
+[data-narrow] .olf-sound-line { flex-basis: 60px; } /* one row of controls, down to 320 px */
+/* The color sheet is over the foot of the page: only the picture is above it, so each change is seen. */
+[data-narrow]:has(.olf-grade) :is(.olf-stage-row, .olf-stage > header) { display: none; }
+.olf-takes-write { width: 100%; margin-top: 10px; }
+@keyframes olf-stage-in { from { opacity: 0; transform: translateY(-8px); } }
+@media (prefers-reduced-motion: reduce) { [data-narrow] .olf-stage { animation: none; } .olf-stage-turn { transition: none; } }
+/* A phone: these pages give the row of section tabs to the conversation. The grid, one step back, has the tabs. */
+@media (max-width: 760px) { .main:has(.olf-review) .top-tabs { display: none; } }
+/* A low window (a phone held sideways): less around the picture. */
+@media (max-height: 560px) {
+  .shows-main:has(> .olf-direct > .olf-review) { padding: 8px 12px; }
+  .shows-main > .olf-direct:has(> .olf-review) { min-height: 230px; }
+  .olf-stage > header { margin-bottom: 6px; }
+  .olf-stage h2 { font-size: 17px; }
+  .olf-direct-desc, .olf-hint { display: none; }
+  [data-narrow] .olf-stage .olf-cut-previews { height: 45svh; aspect-ratio: auto; }
+}
+@media (pointer: coarse) {
+  .olf-thread-row, .olf-thread-fold { min-height: 44px; }
+  .olf-stage .olf-lane-video { min-height: 44px; }
+  .olf-composer-foot .olf-send { width: 44px; height: 44px; }
+  .olf-direct .olf-back-arrow { justify-content: center; width: 44px; height: 44px; }
+  .olf-stage > header .olf-back-arrow { margin-block: -8px; }
+}
+@media (prefers-reduced-transparency: reduce) { .olf-threads::before { -webkit-backdrop-filter: none; backdrop-filter: none; } .olf-review-glow { display: none; } }
+@media (forced-colors: active) { .olf-review-glow { display: none; } .olf-threads .olf-composer { border-color: CanvasText; } .olf-flag { border: 1px solid CanvasText; } }

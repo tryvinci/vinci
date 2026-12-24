@@ -90,7 +90,7 @@ test("a predicted note: Tab takes it, typing hides it, Escape dismisses it, a fi
   await field.fill("");
   await expect(hint).toBeVisible();
   await field.press("Escape");
-  await expect(field).toHaveAttribute("placeholder", "Write a reply");
+  await expect(field).toHaveAttribute("placeholder", "Reply about Shot 01…");
   await expect(field).toBeFocused();
   await expect(page).toHaveURL(new RegExp(`/direct/${SHOT}$`));
   await field.press("Tab");
@@ -99,7 +99,7 @@ test("a predicted note: Tab takes it, typing hides it, Escape dismisses it, a fi
   await page.reload();
   await expect(page.getByTestId("composer")).toContainText("Reply to The lamp is too cold");
   await expect(page.getByTestId("thread-message")).toHaveCount(2);
-  await expect(field).toHaveAttribute("placeholder", "Write a reply");
+  await expect(field).toHaveAttribute("placeholder", "Reply about Shot 01…");
 
   // A long prediction is all in view: the field grows (globals.css holds a textarea at 88 px).
   const long = Array(12).fill("Hold the last frame a little longer.").join(" ");
@@ -127,7 +127,7 @@ test("a predicted note: Tab takes it, typing hides it, Escape dismisses it, a fi
   await field.press("Tab");
   await page.getByTestId("composer-send").click();
   await expect(page.getByTestId("thread-message")).toHaveCount(5);
-  await expect(field).toHaveAttribute("placeholder", "Write a reply");
+  await expect(field).toHaveAttribute("placeholder", "Reply about Shot 01…");
   expect(errors).toEqual([]);
 });
 
@@ -165,7 +165,7 @@ test("Settings > Agents turns predictions off: the agent is not asked for one", 
     const { dir } = await answered(page, false);
     await page.waitForTimeout(3500); // longer than the fake agent needs to predict, and one more read
     expect((await threadOf(page, dir)).next).toBeUndefined();
-    await expect(page.getByTestId("composer-text")).toHaveAttribute("placeholder", "Write a reply");
+    await expect(page.getByTestId("composer-text")).toHaveAttribute("placeholder", "Reply about Shot 01…");
     await expect(page.getByTestId("next-use")).toHaveCount(0);
   } finally {
     await page.request.patch(`${API}/agents`, { data: { suggest: true } });

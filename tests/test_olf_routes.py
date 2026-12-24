@@ -73,6 +73,12 @@ def test_the_open_screen_lists_the_shows(client: TestClient) -> None:
     assert [row["updated_at"] for row in rows] == sorted(
         (r["updated_at"] for r in rows), reverse=True
     )
+    # The card facts of each show (one card at every level): counts, a still, a step per episode.
+    tide = next(row for row in rows if row["path"] == sample)
+    assert (tide["seasons"], tide["episodes"], tide["shots"]) == (1, 1, 3)
+    assert tide["still"] is None and tide["steps"] == ["empty"]  # no approved keyframe yet
+    blank = next(row for row in rows if row["path"] == made)
+    assert (blank["episodes"], blank["shots"], blank["steps"]) == (0, 0, [])
 
 
 def test_shows_flow(client: TestClient) -> None:
@@ -92,6 +98,13 @@ def test_shows_flow(client: TestClient) -> None:
     assert done["takes"] == [f"{SHOT}/kf1", f"{SHOT}/v1"]
     why = client.get("/olf/stale", params={"path": path, "take": f"{SHOT}/kf1"}).json()
     assert (why["stale"], why["known"], why["changes"]) == (False, True, [])
+    # The show's card reads the files again after a take and after an approval.
+    assert client.get("/olf/shows").json()["shows"][0]["steps"] == ["unapproved"]
+    body = {"path": path, "take": f"{SHOT}/kf1"}
+    assert client.patch("/olf/take", json=body | {"status": "approved"}).status_code == 200
+    assert client.get("/olf/shows").json()["shows"][0]["still"].startswith(f"takes/{SHOT}/kf1")
+    assert client.patch("/olf/take", json=body | {"status": "draft"}).status_code == 200
+    assert client.get("/olf/shows").json()["shows"][0]["still"] is None
     kept = client.post("/olf/keep", json={"path": path, "take": f"{SHOT}/kf1"}).json()
     assert kept["kept"] is False  # a fresh take has nothing to keep
     speech = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "audio"})

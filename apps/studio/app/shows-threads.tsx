@@ -2,6 +2,8 @@
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, latest, nextCite, noteLive, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
+import { openQuestion } from "../lib/shows-activity";
+import { stillOf, threadPlace } from "../lib/shows-assets";
 import { soundName, soundPlace } from "../lib/shows-sounds";
 import { colorWaits } from "../lib/shows-grade";
 import { takeWaits } from "../lib/shows-take";
@@ -12,6 +14,7 @@ import { FileChips, MAX_FILES, NOTE_ACCEPT, fileRefused, filesIn } from "./shows
 import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
+import { QuestionCard } from "./shows-question";
 import type { Voice } from "./shows-voice";
 import { useMenuEscape } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
@@ -610,13 +613,13 @@ function citeWords(show: OlfShow, cite: Pick<OlfCite, "take" | "output">, place:
 const PLACE = ["font-family", "font-size", "font-weight", "font-style", "font-stretch", "font-feature-settings", "font-variant-ligatures", "line-height", "letter-spacing", "word-spacing", "tab-size", "text-indent", "text-transform", "text-rendering", "white-space", "overflow-wrap", "word-break", "padding-top", "padding-left", "padding-bottom", "border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
 
 /**
- * The composer: a row of chips (one for each citation: a press shows its frame, × removes it), the files,
+ * The composer, one box with its controls inside: a row of chips (one for each citation: a press shows its frame, × removes it), the files,
  * the text field, the paper clip and Send. The field stays a native `<textarea>` (undo, spelling, input methods and screen readers
  * work in it): its own text is clear, and a layer behind it draws the same text with a chip on each `[n]`
  * of a citation. A chip acts as one character (`chipKey`, `chipCaret`). ⌘ Enter or Ctrl Enter sends.
- * `viewing`: a viewer is on screen, so the hint says how to cite.
+ * `about`: what the page shows (`Shot 07`, `the full cut`), "" for nothing.
  */
-export function ComposerBox({ show, composer, threads, chip, viewing, voice, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; viewing: boolean; voice: Voice; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
+export function ComposerBox({ show, composer, threads, chip, about, voice, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; about: string; voice: Voice; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
   const { draft, change, target, first, failed, busy, box, cursor } = composer;
   const empty = !draft.text.trim() && !draft.cites.length && !draft.files.length;
   const picker = useRef<HTMLInputElement>(null);
@@ -722,13 +725,13 @@ export function ComposerBox({ show, composer, threads, chip, viewing, voice, onS
         </div>
         <textarea
           ref={box}
-          className={`olf-input olf-composer-text${next.text ? " is-next" : ""}`}
-          rows={3}
+          className={`olf-input olf-composer-text${next.text ? " is-next" : target?.next ? " has-next" : ""}`}
+          rows={2}
           maxLength={MAX_TEXT}
           value={draft.text}
           readOnly={busy} // a send in flight clears the field: no words typed meanwhile are lost
           aria-label={label}
-          placeholder={next.text || (draft.replaces ? "Correct your note" : draft.thread ? "Write a reply" : "Write a note about this take")}
+          placeholder={next.text || (draft.replaces ? "Correct your note" : `${draft.thread ? "Reply" : "Start a new thread"}${about && ` about ${about}`}…`)}
           onChange={(event) => (change({ text: event.target.value }), voice.hush())}
           onBlur={(event) => void (cursor.current = [event.target.selectionStart, event.target.selectionEnd])}
           onSelect={(event) => {
@@ -752,6 +755,9 @@ export function ComposerBox({ show, composer, threads, chip, viewing, voice, onS
       </div>
       <AgentSetup threads={threads} composer={composer} />
       {voice.ask}
+      <p className="olf-error" role="alert" data-testid="composer-error">
+        {failed}
+      </p>
       <div className="olf-composer-foot">
         <button ref={clip} type="button" className="ghost olf-small olf-attach" aria-label="Add files" title="Add pictures, videos or sounds" onClick={() => picker.current?.click()} data-testid="composer-clip">
           <DockIcon d={DOCK_ICON.clip} />
@@ -769,20 +775,13 @@ export function ComposerBox({ show, composer, threads, chip, viewing, voice, onS
           }}
           data-testid="composer-files"
         />
-        {/* The live line is in the place of the hint, so the buttons stay where they are. */}
-        {voice.line((cite) => citeWords(show, cite, chip(cite))) || (viewing ? (
-          <span className="muted olf-small-text">
-            <span className="olf-key-hint">C cites the frame, R a range. {voice.onSpace ? "Hold Space on the picture to dictate. " : ""}</span>A press on the paused picture pins a point, a drag draws a box. A press on a sound cites the sound.
-          </span>
-        ) : null)}
+        {/* Above the controls: the composer grows upward, so they stay under the finger. */}
+        {voice.line((cite) => citeWords(show, cite, chip(cite)))}
         {threads.agents.length ? <AgentMenu threads={threads} composer={composer} /> : null}
-        <button type="submit" className="run olf-small" aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
-          {busy ? "Sending…" : "Send"}
+        <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" aria-busy={busy} aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
+          <DockIcon d={DOCK_ICON.up} />
         </button>
       </div>
-      <p className="olf-error" role="alert" data-testid="composer-error">
-        {failed}
-      </p>
       {voice.status}
     </form>
   );
@@ -811,7 +810,7 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
     if (!open) return;
     // A list short enough not to scroll lets the menu out (else it cut the menu off); in a list that
     // scrolls, a menu with no room below opens upward, so the list does not scroll to it.
-    const [menu, list] = [root.current?.querySelector<HTMLElement>(".float-menu"), root.current?.closest<HTMLElement>("ul:not(.olf-helpers)")];
+    const [menu, list] = [root.current?.querySelector<HTMLElement>(".float-menu"), root.current?.closest<HTMLElement>(".olf-talk") || root.current?.closest<HTMLElement>("ul:not(.olf-helpers)")];
     if (menu) menu.style.display = "none"; // the open menu adds to the list's scroll height: measure without it
     const short = !!list && list.scrollHeight <= list.clientHeight + 1;
     if (menu) menu.style.display = "";
@@ -1360,6 +1359,36 @@ function StartedBy({ thread, up, onUp }: { thread: OlfThread; up?: OlfThread; on
   );
 }
 
+/** True when an agent of the thread, or of a thread below it, asks the director a question that waits. */
+const asks = (thread: OlfThread, tree: Threads["tree"]): boolean => Boolean(openQuestion([thread])) || (tree.kids.get(thread.id) || []).some((kid) => asks(kid, tree));
+
+/** How a thread stands, in one word: what it waits for the director with, else what its agent does. */
+export function threadStand(thread: OlfThread, threads: Threads): { words: string; tone: "" | "wait" | "live" | "bad" | "off" } {
+  if (thread.settled_at) return { words: "Settled", tone: "" };
+  if (asks(thread, threads.tree)) return { words: "Needs you", tone: "wait" }; // also while its helpers work, as in Activity
+  const turn = threads.turns[thread.id];
+  const state = agentState(thread, turn, threads.tree.above.get(thread.id));
+  if (turnLive(turn)) return { words: AGENT_LABELS[state], tone: "live" };
+  if (colorWaits(thread) || takeWaits(thread)) return { words: "Needs you", tone: "wait" };
+  return { words: AGENT_LABELS[state], tone: state === "failed" ? "bad" : state === "none" ? "off" : "wait" };
+}
+
+/** A thread as one row: its picture, its place and title, and its state. A press opens it. */
+function ThreadRow({ show, thread, threads, onOpen }: { show: OlfShow; thread: OlfThread; threads: Threads; onOpen: () => void }) {
+  const still = stillOf(show, threadShot(show, threads.tree, thread));
+  const { words, tone } = threadStand(thread, threads);
+  return (
+    <button type="button" className="olf-thread-row" aria-expanded={false} onClick={onOpen} data-testid="thread-row">
+      <span className="olf-stage-thumb">{still ? <img src={still} alt="" loading="lazy" decoding="async" /> : null}</span>
+      <span className="olf-stage-words">
+        <span>{threadPlace(show, threads.tree, thread)}</span>
+        <b className="olf-thread-title">{titleOf(thread)}</b>
+      </span>
+      <span className="olf-stand" data-tone={tone}>{words}</span>
+    </button>
+  );
+}
+
 /** The messages on a thread's own page: it opens at the newest words, and goes on to a new message while the person reads there. */
 function Talk({ count, children }: { count: number; children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
@@ -1380,14 +1409,15 @@ function Talk({ count, children }: { count: number; children: ReactNode }) {
 }
 
 /**
- * The threads of this page beside the viewer (below it on a narrow page), the newest first, with the
- * composer above them. A chip of a message goes to its frame; settled threads wait folded at the end.
+ * The conversation panel of a page: its head, the threads of this page (the newest first) and the composer at
+ * the bottom. A thread is one row (its picture, place, title and state) until a press opens it; the only thread
+ * of a page and one that comes while the page is on screen are open. A chip of a message goes to its frame;
+ * settled threads wait folded at the end.
  * A thread that an agent started is a row in that agent's thread, on each page that shows it. It stands
  * alone where only the thread itself is on the page. One that would be on no page (its parent is
  * deleted, or an agent outside the show started it, and it cites nothing) is in a fold on every page.
  * Files that are dropped or pasted anywhere on the panel go in the composer.
- * On a thread's own page (`home`, shows-thread-page.tsx) it is that conversation alone, with the composer below it;
- * the page has the title and the menu.
+ * On a thread's own page (`home`, shows-thread-page.tsx) it is that conversation alone; the head has the title and the menu.
  */
 export function ThreadPanel({
   show,
@@ -1405,10 +1435,19 @@ export function ThreadPanel({
   onEdit,
   onMark,
   home = "",
+  head,
+  intro,
+  where = "",
 }: {
   show: OlfShow;
   threads: Threads;
   home?: string;
+  /** The panel's head (`PanelHead`). */
+  head: ReactNode;
+  /** Words above the threads: the shot's description, how to cite. */
+  intro?: ReactNode;
+  /** What the threads are on: `this shot`. */
+  where?: string;
   /** The threads of this page: they cite this shot, or a take of this cut. */
   list: readonly OlfThread[];
   /** The notes of this page, for the frames that the chips go to. */
@@ -1432,6 +1471,16 @@ export function ThreadPanel({
   const [renaming, setRenaming] = useState(""); // the thread whose title is a field now
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set()); // the helpers' threads and the folds of work that are open
   const toggle = (id: string) => setUnfolded((old) => new Set(old.has(id) ? [...old].filter((one) => one !== id) : [...old, id]));
+  /** Open or fold a thread of the list. Its row and its head are two buttons: the focus goes from one to the other. */
+  const flip = (id: string) => {
+    toggle(id);
+    window.requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-thread="${id}"] [data-testid="thread-row"]`)?.focus({ preventScroll: true }));
+  };
+  // A press on a mark of the picture opens the thread that says what it is.
+  const pickedIn = notes.find((note) => note.id === picked?.note)?.thread;
+  useEffect(() => {
+    if (pickedIn) setUnfolded((old) => new Set([...old, ...way(pickedIn)]));
+  }, [picked]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each press
   const [dragged, setDragged] = useState(false); // files are over the panel
   const { tree, goal, goTo } = threads;
   const listed = new Set(list.map((thread) => thread.id));
@@ -1464,7 +1513,17 @@ export function ThreadPanel({
       }
     })();
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each goal
-  if (!threads.on || (!list.length && !onReply)) return null;
+  const open = tops.filter((thread) => !thread.settled_at);
+  // Open by itself: the only thread of the page, and one that comes while the page is on screen (the person's new one).
+  const known = useRef<Set<string> | null>(null);
+  const openIds = open.map((thread) => thread.id).join(" ");
+  useEffect(() => {
+    if (home || !threads.read) return;
+    const ids = openIds.split(" ").filter(Boolean);
+    const fresh = known.current ? ids.filter((id) => !known.current?.has(id)) : ids.length === 1 ? ids : [];
+    known.current = new Set([...(known.current || []), ...list.map((thread) => thread.id)]);
+    if (fresh.length) setUnfolded((old) => new Set([...old, ...fresh]));
+  }, [openIds, threads.read, home]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of the list
   const readOnly = !onReply;
   /** One citation: its number, and where it goes (or why it cannot go there). */
   const chip = (row: OlfMessage, cite: OlfCite) => {
@@ -1559,7 +1618,16 @@ export function ThreadPanel({
       <>
         {page ? null : (
           <div className="olf-note-head">
-            {row && renaming !== thread.id ? null : <ThreadTitle thread={thread} threads={threads} renaming={renaming === thread.id} onDone={() => setRenaming("")} />}
+            {renaming === thread.id ? (
+              <ThreadTitle thread={thread} threads={threads} renaming onDone={() => setRenaming("")} />
+            ) : row ? null : (
+              <button type="button" className="olf-thread-fold" aria-expanded onClick={() => flip(thread.id)} data-testid="thread-row">
+                <span className="olf-helper-turn" aria-hidden>
+                  ›
+                </span>
+                <ThreadTitle thread={thread} threads={threads} renaming={false} onDone={() => undefined} />
+              </button>
+            )}
             {thread.settled_at && !row ? <span className="olf-pill">Settled</span> : null}
             {row && renaming !== thread.id ? <StartedBy thread={thread} /> : null}
             <span className="olf-grow" />
@@ -1598,7 +1666,7 @@ export function ThreadPanel({
   };
   /** A message of the director, or of the thread's own agent. */
   const message = (thread: OlfThread, row: OlfMessage) => (
-    <div className="olf-message" data-message={row.id} data-editing={editing === row.id || undefined} data-testid="thread-message">
+    <div className="olf-message" data-by={row.by.role} data-message={row.id} data-editing={editing === row.id || undefined} data-testid="thread-message">
       <div className="olf-message-by olf-small-text">
         <b>{row.by.name || (row.by.role === "director" ? "Director" : "Agent")}</b>
         {row.by.name ? <span className="muted">{row.by.role === "director" ? "Director" : "Agent"}</span> : null}
@@ -1629,16 +1697,15 @@ export function ThreadPanel({
     </div>
   );
   const item = (thread: OlfThread) => (
-    <li key={thread.id} className="olf-thread" tabIndex={-1} data-thread={thread.id} data-settled={thread.settled_at ? "1" : undefined} data-testid="thread">
-      {body(thread)}
+    <li key={thread.id} className="olf-thread" tabIndex={-1} data-thread={thread.id} data-settled={thread.settled_at ? "1" : undefined} data-open={unfolded.has(thread.id) || undefined} data-testid="thread">
+      {unfolded.has(thread.id) ? body(thread) : <ThreadRow show={show} thread={thread} threads={threads} onOpen={() => flip(thread.id)} />}
     </li>
   );
-  const open = tops.filter((thread) => !thread.settled_at);
   const settled = home ? [] : tops.filter((thread) => thread.settled_at);
   return (
     <section
       className="olf-notes olf-threads"
-      aria-label={home ? "Conversation" : "Notes"}
+      aria-label="Conversation"
       data-dragged={dragged || undefined}
       onDragOver={(event) => {
         if (!onFiles || !event.dataTransfer.types.includes("Files")) return;
@@ -1660,7 +1727,38 @@ export function ThreadPanel({
       }}
       data-testid="threads"
     >
-      {home ? <Talk count={tops[0]?.messages.length || 0}>{tops[0] ? body(tops[0]) : null}</Talk> : <h2>Notes</h2>}
+      {head}
+      {home ? (
+        <Talk count={tops[0]?.messages.length || 0}>{tops[0] ? body(tops[0]) : null}</Talk>
+      ) : (
+        <div className="olf-talk">
+          {intro}
+          {open.length ? (
+            <>
+              <p className="olf-threads-count">
+                {open.length} {open.length === 1 ? "thread" : "threads"} on {where}
+              </p>
+              <ul>{open.map(item)}</ul>
+            </>
+          ) : !settled.length && threads.on ? (
+            <p className="muted olf-small-text" data-testid="threads-empty">
+              No threads on {where} yet.
+            </p>
+          ) : null}
+          {settled.length ? (
+            <details className="olf-settled" data-testid="threads-settled">
+              <summary>Settled · {settled.length}</summary>
+              <ul>{settled.map(item)}</ul>
+            </details>
+          ) : null}
+          {strays.length ? (
+            <details className="olf-settled" data-testid="threads-strays">
+              <summary>Started by agents · {strays.length}</summary>
+              <ul>{strays.map(item)}</ul>
+            </details>
+          ) : null}
+        </div>
+      )}
       <p className="sr-only" role="status" data-testid="agent-news">
         {threads.news}
       </p>
@@ -1670,20 +1768,8 @@ export function ThreadPanel({
         </p>
       ) : null}
       {readOnly ? null : <AgentsPill threads={threads} placeOf={placeOf} />}
+      {readOnly ? null : <QuestionCard threads={threads} ids={home ? list.map((thread) => thread.id) : [...unfolded]} />}
       {composer}
-      {home ? null : open.length ? <ul>{open.map(item)}</ul> : !settled.length ? <p className="muted olf-small-text" data-testid="threads-empty">No notes on this take yet.</p> : null}
-      {settled.length ? (
-        <details className="olf-settled" data-testid="threads-settled">
-          <summary>Settled · {settled.length}</summary>
-          <ul>{settled.map(item)}</ul>
-        </details>
-      ) : null}
-      {strays.length ? (
-        <details className="olf-settled" data-testid="threads-strays">
-          <summary>Started by agents · {strays.length}</summary>
-          <ul>{strays.map(item)}</ul>
-        </details>
-      ) : null}
     </section>
   );
 }

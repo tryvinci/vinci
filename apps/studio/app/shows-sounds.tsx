@@ -51,7 +51,7 @@ export function useCutSounds(show: OlfShow, cut: OlfCut | null): Heard {
 }
 
 /** What `Player` draws in place of its Dialogue and Music lanes. */
-export type Track = { /** Pixels for each second with touch. */ px: number; lanes: ReactNode; line: ReactNode };
+export type Track = { /** Pixels for each second with touch. */ px: number; lanes: ReactNode; /** The words beside play: the sound at the playhead, else `idle`. */ line: (idle: string) => ReactNode };
 /** The number of a citation on the sound track, at its second. */
 export type SoundNumber = { n: number; at: number; sound: OlfSound };
 type Menu = { sound: OlfSound; at: number; x: number; y: number; back: HTMLElement | null };
@@ -216,11 +216,11 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
         return (rows.length ? rows : [[]]).map((row, i) => (
           <div key={`${lane.name}${i}`} className="olf-lane olf-lane-sound" role="group" aria-label={lane.name} onKeyDown={onKey} data-testid="sound-lane">
             {row.map(block)}
-            {rows.length ? null : <span className="olf-lane-note">No sounds here</span>}
+            {rows.length ? null : <span className="olf-lane-note">{cut.clips.length > 1 ? "No sound in this cut" : "No sound in this shot"}</span>}
           </div>
         ));
       }),
-      line: (
+      line: (idle) => (
         <div className="olf-sound-line" data-testid="sound-line">
           <p>
             {now ? (
@@ -229,7 +229,9 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
                 {now.kind === "missing" ? <span className="muted"> · no voice yet</span> : null}
                 {solo ? <span className="muted"> · only this sound</span> : null}
               </>
-            ) : null}
+            ) : (
+              idle
+            )}
           </p>
           <button
             type="button"
@@ -256,8 +258,8 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
   };
 }
 
-/** The menu of a sound, at the press; on the page itself, because the timeline scrolls and cuts off what it holds. */
-function SoundMenu({ label, x, y, items, onClose }: { label: string; x: number; y: number; items: { words: string; testId: string; run: () => void; off?: string }[]; onClose: (focus: boolean) => void }) {
+/** The menu of a sound or of the picture, at the press; on the page itself, because the timeline scrolls and cuts off what it holds. */
+export function SoundMenu({ label, testId = "sound-menu", x, y, items, onClose }: { label: string; testId?: string; x: number; y: number; items: { words: string; testId: string; run: () => void; off?: string; /** Its key. */ hint?: string }[]; onClose: (focus: boolean) => void }) {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = root.current;
@@ -292,12 +294,12 @@ function SoundMenu({ label, x, y, items, onClose }: { label: string; x: number; 
         else return;
         event.preventDefault();
       }}
-      data-testid="sound-menu"
+      data-testid={testId}
     >
-      {items.map(({ words, testId, run, off }) => (
+      {items.map(({ words, testId, run, off, hint }) => (
         <button key={testId} type="button" role="menuitem" aria-disabled={Boolean(off)} onClick={() => off || (onClose(true), run())} data-testid={testId}>
           {words}
-          {off ? <span className="muted">{off}</span> : null}
+          {off ? <span className="muted">{off}</span> : hint ? <kbd>{hint}</kbd> : null}
         </button>
       ))}
     </div>,

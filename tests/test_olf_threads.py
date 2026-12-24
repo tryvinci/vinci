@@ -218,6 +218,39 @@ def test_settle_and_reopen(client: TestClient, call: Call, path: str) -> None:
     assert listed(client, path)[0]["settled_at"] is None
 
 
+def test_an_agent_asks_and_old_readers_see_words(client: TestClient, call: Call, path: str) -> None:
+    """vinci.olf_ask: questions with options in the file, and the same words as text."""
+    before = show_files(path)
+    thread = director(client, path, text="Make the lamp warmer.")["thread"]
+    keep, longer = {"label": "Keep 8 s", "detail": " 45 credits "}, {"label": "Make it 10 s"}
+    asked = [{"question": " Make the shot  10\x07 seconds? ", "options": [keep, longer]}]
+    message = call("ask", thread=thread, questions=asked, agent="Claude")["message"]
+    clean = [{"label": "Keep 8 s", "detail": "45 credits"}, {"label": "Make it 10 s", "detail": ""}]
+    assert message["questions"] == [{"question": "Make the shot 10 seconds?", "options": clean}]
+    assert message["text"] == "Make the shot 10 seconds?\n- Keep 8 s: 45 credits\n- Make it 10 s"
+    assert message["by"] == {"role": "agent", "name": "Claude"}
+    assert listed(client, path)[0]["messages"][-1]["questions"] == message["questions"]
+    assert show_files(path) == before  # no take, approval or hash changes
+    two = [{"label": "A"}, {"label": "B"}]
+    for bad, words in (
+        ([], "1 to 3 questions"),
+        ([{"question": "Which?", "options": two}] * 4, "1 to 3 questions"),
+        ([{"question": "Which?", "options": two[:1]}], "2 to 4 options"),
+        ([{"question": " ", "options": two}], "the question is empty"),
+        ([{"question": "Which?", "options": [{"label": "A"}, {"label": "a"}]}], "same label"),
+        ([{"question": "Which?", "options": [{"label": "A", "detail": "x" * 121}, *two]}], "120"),
+    ):
+        assert words in call("ask", thread=thread, questions=bad)["error"], words
+    with pytest.raises(engine_threads.OlfError, match="give thread"):
+        engine_threads.ask(
+            load(path), by={"role": "agent", "name": "C"}, thread="", questions=asked
+        )
+    with pytest.raises(engine_threads.OlfError, match="only an agent"):
+        engine_threads.post(
+            load(path), by={"role": "director", "name": ""}, text="x", questions=asked
+        )
+
+
 def test_a_cut_citation_names_its_take(client: TestClient, call: Call, path: str) -> None:
     v1 = f"{SHOT}/v1"
     cut = {"episode": "e02", "clip": 0, "time": 0.5}

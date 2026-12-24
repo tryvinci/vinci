@@ -3,7 +3,8 @@
 
 It keeps its sessions in its folder, asks the thread's MCP server for a frame, and answers. Words in
 the note change what it does: "refuse" (tries what it may not do), "crash", "slow", "write a file"
-(ends its turn on the refusal), "own reply" (answers with vinci.olf_reply). A line that starts with
+(ends its turn on the refusal), "own reply" (answers with vinci.olf_reply), "ask me" (asks the
+director with vinci.olf_ask; "ask me twice" asks again at once). A line that starts with
 "!" is a step to do: {"tool": "start", ...} ("$1" is the first thread that it started), {"sleep": 1},
 {"quiet": true} (no last words), {"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
 in "quotes" of the note (a task's own helpers are in ‘quotes’ inside it); "Take your time" works for
@@ -171,6 +172,15 @@ def turn(session: str, text: str) -> str:
             permission(session, "vinci_thread: vinci.olf_frame", "execute", command="rm -rf x"),
         ]
         say(session, json.dumps([names, "error" in paid, len(seen), asks]))
+        return "end_turn"
+    if "ask me" in note:
+        keep = {"label": "Keep 8 s", "detail": "No change · 45 credits in all"}
+        longer = {"label": "Make it 10 s", "detail": "+6 credits · 51 credits in all"}
+        asked = "The lamp needs 10 seconds to warm up. Make the shot 10 seconds?"
+        tool("ask", questions=[{"question": asked, "options": [keep, longer]}])
+        if "twice" in note:  # a newer question takes the place of the first
+            light = {"question": "Which light?", "options": [{"label": "Warm", "detail": ""}, {"label": "Cold", "detail": ""}]}
+            tool("ask", questions=[light, {"question": "And the coat?", "options": [keep, longer]}])
         return "end_turn"
     if "own reply" in note:
         tool("reply", text="I answered with my tool.")

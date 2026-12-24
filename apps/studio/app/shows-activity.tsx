@@ -1,10 +1,11 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { projectKey, withProject } from "../lib/projects";
-import { type OlfShow, updatedText } from "../lib/shows";
-import { ACTIVITY_GROUPS, type ActivityGroup, type ActivityRow, type ActivityScope, activityNews, activityPlace, activityScopes, activityTitle, activityWords, agoText, matchActivity } from "../lib/shows-activity";
+import { type OlfShow, episodeShots, fileUrl, partRoute, updatedText } from "../lib/shows";
+import { ACTIVITY_GROUPS, type ActivityGroup, type ActivityRow, type ActivityScope, SNOOZE_CHOICES, type SnoozeChoice, activityGroup, activityNews, activityPlace, activityScopes, activityTitle, activityWords, agoText, matchActivity, snoozeUntil } from "../lib/shows-activity";
+import { shotPlace } from "../lib/shows-recast";
 import { message, olf, send } from "./shows-api";
 import { Armed, More, TitleInput } from "./shows-threads";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
@@ -20,6 +21,9 @@ const POLL_MS = 3000; // as the notes of one show
 const QUIET_MS = 15_000; // the number on the button, while the panel is closed
 const OPEN_KEY = "vinci-shows-activity-open-v1"; // "0" once the person closed it
 const PHONE = "(max-width: 559.98px)";
+const UNDO_MS = 5000; // how long Undo stays after a row action
+const HOLD_MS = 480; // a hold on a row opens its menu (Android sends its own `contextmenu` sooner)
+const ICON = { clock: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5v3.2l2.2 1.4", check: "M3.5 8.4l3 3 6-6.8" };
 
 type Change = (row: ActivityRow, method: "PATCH" | "DELETE", body: Record<string, unknown>) => Promise<boolean>;
 
@@ -46,6 +50,8 @@ export type Activity = {
   fold: (group: ActivityGroup) => void;
   scroll: RefObject<number>;
   button: RefObject<HTMLButtonElement | null>;
+  /** Where the page is (`routePart`): New thread uses the composer of an open shot. */
+  place: string;
 };
 
 /**
@@ -93,7 +99,7 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   const [over, setOver] = useState("");
   const [scope, setScope] = useState<ActivityScope>({ show: "", episodes: [], label: "All shows" });
   const [query, setQuery] = useState("");
-  const [folded, setFolded] = useState<ReadonlySet<ActivityGroup>>(new Set(["settled"]));
+  const [folded, setFolded] = useState<ReadonlySet<ActivityGroup>>(new Set(["working", "snoozed", "settled"]));
   const scroll = useRef(0);
   const button = useRef<HTMLButtonElement>(null);
   const run = useRef(0);
@@ -179,12 +185,13 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
     fold: (group) => setFolded((old) => new Set(old.has(group) ? [...old].filter((one) => one !== group) : [...old, group])),
     scroll,
     button,
+    place,
   };
 }
 
 /** The button in the Studio's top bar, on every page of Shows: how many notes wait for the director. */
 export function ActivityButton({ activity }: { activity: Activity }) {
-  const waits = activity.rows?.filter((row) => row.state === "needs_you" || row.state === "done").length || 0;
+  const waits = activity.rows?.filter((row) => activityGroup(row) === "you").length || 0;
   return (
     <button
       ref={activity.button}
@@ -204,13 +211,14 @@ export function ActivityButton({ activity }: { activity: Activity }) {
 }
 
 /**
- * The panel: a scope, a search, and the threads by state. A row opens its thread.
+ * The panel: a scope, New thread, a search, and the threads by group. A row opens its thread.
  *
  * Args:
  *   show: The open show: its seasons and episodes are in the scope menu.
  *   onOpen: Go to the thread, also in another show.
  */
 export function ActivityPanel({ activity, show, onOpen }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void }) {
+  // New thread goes through the same way as a row: a row with no thread opens the shot's composer.
   const phone = usePhone();
   if (!activity.shown) return null;
   const body = (
@@ -263,16 +271,92 @@ function Cover({ children, onClose }: { children: ReactNode; onClose: () => void
   );
 }
 
+/** The composer of the page that New thread opened: it starts a new thread there, also when it answered one before. */
+async function focusComposer(): Promise<void> {
+  for (let tries = 0; tries < 90; tries += 1) {
+    await new Promise((done) => window.setTimeout(done, 16));
+    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="composer-text"]');
+    if (!box) continue;
+    document.querySelector<HTMLElement>('[data-testid="composer-new"][aria-label^="Write a new note"]')?.click();
+    window.setTimeout(() => box.focus(), 0);
+    return;
+  }
+  console.warn("[activity] new thread: the page has no composer");
+}
+
+/**
+ * Swipe and hold on a row with a finger (the prototype's "Keep controls off the screen"): the row follows
+ * the finger, and a release after a third of its width settles it (to the right) or snoozes it for an
+ * hour (to the left). A vertical move scrolls the list. A hold opens the row's menu.
+ */
+function useRowTouch(act: (row: ActivityRow, side: "right" | "left") => void) {
+  const now = useRef<{ row: ActivityRow; el: HTMLElement; x: number; y: number; dx: number; side: "" | "x" | "y"; timer: number; held: boolean } | null>(null);
+  const end = (run: boolean) => {
+    const one = now.current;
+    if (!one) return;
+    window.clearTimeout(one.timer);
+    now.current = null;
+    const armed = Math.abs(one.dx) > one.el.offsetWidth / 3;
+    one.el.style.transform = "";
+    delete one.el.dataset.swipe;
+    delete one.el.dataset.armed;
+    if (one.held) one.el.dataset.held = "1"; // for the touchend that comes next
+    if (run && one.side === "x" && armed) act(one.row, one.dx > 0 ? "right" : "left");
+  };
+  return (row: ActivityRow) => ({
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.pointerType !== "touch" || (event.target as HTMLElement).closest('[role="menu"], input')) return;
+      const el = event.currentTarget;
+      delete el.dataset.held;
+      const timer = window.setTimeout(() => {
+        if (!now.current || now.current.side) return;
+        now.current.held = true;
+        openMenu(el);
+      }, HOLD_MS);
+      now.current = { row, el, x: event.clientX, y: event.clientY, dx: 0, side: "", timer, held: false };
+    },
+    onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
+      const one = now.current;
+      if (!one || one.el !== event.currentTarget) return;
+      const [dx, dy] = [event.clientX - one.x, event.clientY - one.y];
+      if (!one.side && Math.hypot(dx, dy) > 8) {
+        one.side = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        window.clearTimeout(one.timer);
+      }
+      if (one.side !== "x") return;
+      one.dx = dx;
+      one.el.style.transform = `translateX(${dx}px)`;
+      one.el.dataset.swipe = dx > 0 ? "right" : "left";
+      if (Math.abs(dx) > one.el.offsetWidth / 3) one.el.dataset.armed = "1";
+      else delete one.el.dataset.armed;
+    },
+    onPointerUp: () => end(true),
+    onPointerCancel: () => end(false), // the browser took the move: a scroll
+  });
+}
+
+/** Open a row's ⋯ menu, unless it is open (Android's own `contextmenu` can come before the hold's timer). */
+function openMenu(el: HTMLElement): void {
+  const more = el.querySelector<HTMLElement>('[data-testid="activity-more"]');
+  if (more?.getAttribute("aria-expanded") === "false") more.click();
+}
+
 function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void }) {
   const { rows, scope, query, folded, scroll } = activity;
   const [renaming, setRenaming] = useState("");
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   const [said, setSaid] = useState(""); // a delete: its row is gone, so no state says it
+  const [undo, setUndo] = useState<{ words: string; run: () => void } | null>(null);
   const ready = rows !== null;
   useLayoutEffect(() => {
     if (ready && list.current) list.current.scrollTop = scroll.current; // the way back from a shot
   }, [ready, scroll]);
+  useEffect(() => {
+    if (!undo) return;
+    const timer = window.setTimeout(() => setUndo(null), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
   const scopes = useMemo(() => activityScopes(rows || [], show, scope.show), [rows, show, scope.show]);
   const found = useMemo(() => matchActivity(rows || [], scope, query), [rows, scope, query]);
   // Bug fixed before release (1 of 3 test runs, 2026-12-23): a poll during a change left the row where it was for one more
@@ -293,35 +377,69 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
     if (Date.now() < now.until && (!at || at === document.body || at.closest(`[data-row="${now.row.id}"]`))) focusRow(now.row.id, now.group);
   }, [rows]);
   const follow = (row: ActivityRow, group: ActivityGroup, waits: (now: ActivityRow) => boolean) => void (goal.current = { row, group, waits, until: Date.now() + 10_000 });
-  const settle = async (row: ActivityRow) => {
-    follow(row, "settled", (now) => (now.state === "settled") === (row.state === "settled"));
-    if (!(await activity.change(row, "PATCH", { settled: row.state !== "settled" }))) goal.current = null;
+  /** Settle or reopen; `back` is an Undo, which offers no Undo again. */
+  const settle = async (row: ActivityRow, back = false) => {
+    const settled = row.state !== "settled";
+    follow(row, settled ? "settled" : activityGroup({ ...row, state: "done" }), (now) => (now.state === "settled") === (row.state === "settled"));
+    if (!(await activity.change(row, "PATCH", { settled }))) return void (goal.current = null);
+    if (!back) setUndo({ words: `${settled ? "Settled" : "Reopened"} ${activityTitle(row)}.`, run: () => void settle({ ...row, state: settled ? "settled" : "done" }, true) });
+  };
+  /** Snooze (COREPRODUC-913), or wake with no choice. It is in the thread's file, so every browser agrees. An Undo of a wake gives the old `until`. */
+  const snooze = async (row: ActivityRow, choice: SnoozeChoice | null, back = false, until = choice && snoozeUntil(choice)) => {
+    follow(row, choice ? "snoozed" : activityGroup({ ...row, snoozed: null }), (now) => Boolean(now.snoozed) === Boolean(row.snoozed));
+    const body = choice ? { snoozed: true, until } : { snoozed: false };
+    if (!(await activity.change(row, "PATCH", body))) return void (goal.current = null);
+    const label = choice ? SNOOZE_CHOICES.find((one) => one.id === choice)?.label.toLowerCase() : "";
+    if (!back) setUndo({ words: choice ? `Snoozed ${activityTitle(row)} ${label}.` : `${activityTitle(row)} is back.`, run: () => void snooze({ ...row, snoozed: choice ? { at: "", until: null } : null }, row.snoozed ? "answer" : null, true, row.snoozed?.until) });
   };
   const remove = async (row: ActivityRow) => {
-    follow(row, row.state, () => true); // until it is gone
+    follow(row, activityGroup(row), () => true); // until it is gone
     if (await activity.change(row, "DELETE", { message: "", last: row.last })) setSaid(`Deleted ${activityTitle(row)}.`);
     else goal.current = null;
   };
   const rename = async (row: ActivityRow, title: string | null) => {
     setRenaming("");
     if (title !== null) await activity.change(row, "PATCH", { title });
-    window.requestAnimationFrame(() => focusRow(row.id, row.state));
+    window.requestAnimationFrame(() => focusRow(row.id, activityGroup(row)));
+  };
+  const touch = useRowTouch((row, side) => {
+    console.info("[activity] swipe", { thread: row.id, side });
+    if (side === "right") return void settle(row);
+    if (row.state !== "settled") void snooze(row, row.snoozed ? null : "hour");
+  });
+  /** New thread: the composer of the open shot or cut, else of the first shot of the open episode (a thread starts with its first note). */
+  const at = partRoute(activity.place);
+  const episode = show && (show.episodes.find((one) => at?.view === "direct" && one.id === at.episode) || show.episodes[0]);
+  const shots = episodeShots(episode || undefined);
+  const shot = at?.view === "direct" && (at.at === "cut" || shots.includes(at.at)) ? at.at : shots[0] || "";
+  const create = () => {
+    if (!show || !episode || !shot) return;
+    console.info("[activity] new thread", { show: show.path, at: shot });
+    if (!activity.docked) activity.close(); // over the shot: its composer is under the panel
+    onOpen({ show: show.path, show_title: show.title, id: "", episode: episode.id, shot: shot === "cut" ? "" : shot, cut: shot === "cut", shots: 1 } as ActivityRow);
+    void focusComposer();
   };
   const item = (row: ActivityRow) => {
-    const [title, place, words] = [activityTitle(row), activityPlace(row), activityWords(row)];
+    const [title, place, words] = [activityTitle(row), activityPlace(row, show?.path === row.show ? (shot) => shotPlace(show, shot) : undefined), activityWords(row)];
     const where = [row.show_title, place].filter(Boolean).join(" · ");
+    const settled = row.state === "settled";
     return (
-      <div
+      <li
         key={row.show + row.id}
-        role="listitem"
         className="olf-activity-row"
         data-row={row.id}
         data-state={row.state}
         onContextMenu={(event) => {
           if (renaming === row.id) return; // the field keeps the browser's own menu
           event.preventDefault();
-          event.currentTarget.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+          openMenu(event.currentTarget);
         }}
+        onTouchEnd={(event) => {
+          if (!event.currentTarget.dataset.held) return;
+          delete event.currentTarget.dataset.held;
+          event.preventDefault(); // a hold opened the menu: its release is no press (a press would take the focus and close the menu)
+        }}
+        {...touch(row)}
         data-testid="activity-row"
       >
         {renaming === row.id ? (
@@ -335,11 +453,14 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
             aria-description={query ? row.words : undefined}
             onClick={() => onOpen(row)}
           >
+            <span className="olf-activity-pic" aria-hidden>
+              {row.picture ? <img src={fileUrl(row.show, row.picture)} alt="" loading="lazy" decoding="async" onError={(event) => event.currentTarget.remove()} /> : null}
+            </span>
             <b>{title}</b>
             <time dateTime={row.updated}>{agoText(row.updated)}</time>
             <span className="olf-activity-place">{where}</span>
             {words ? (
-              <span className="olf-activity-state" data-why={row.why || undefined}>
+              <span className="olf-activity-state" data-state={row.state} data-why={row.why || undefined}>
                 {row.state === "working" ? <i className="olf-turn-dot" data-state={row.turn?.state} /> : null}
                 {words}
               </span>
@@ -347,23 +468,56 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
             {query && row.words ? <span className="olf-activity-said">{row.words}</span> : null}
           </button>
         )}
-        <More label={`More for ${title}`} testId="activity-more">
-          {(close) => (
-            <>
-              <button type="button" role="menuitem" onClick={() => (close(), void settle(row))} data-testid="activity-settle">
-                {row.state === "settled" ? "Reopen" : "Settle"}
-              </button>
-              <button type="button" role="menuitem" onClick={() => (close(), setRenaming(row.id))} data-testid="activity-rename">
-                Rename
-              </button>
-              <Armed label="Delete note" sure={row.count > 1 ? "Delete note and answers" : "Delete for good"} testId="activity-delete" onRun={() => (close(), void remove(row))} />
-            </>
+        {/* As the sidebar row of T3 Code: Snooze and Settle take the place of the age on hover or focus. */}
+        <span className="olf-activity-acts">
+          {settled ? null : row.snoozed ? (
+            <button type="button" className="olf-x" aria-label={`Wake ${title}`} title="Wake" onClick={() => void snooze(row, null)} data-testid="activity-wake">
+              <DockIcon d={DOCK_ICON.undo} />
+            </button>
+          ) : (
+            <More label={`Snooze ${title}`} menu="Snooze" testId="activity-snooze" trigger={<DockIcon d={ICON.clock} />}>
+              {(close) =>
+                SNOOZE_CHOICES.map((one) => (
+                  <button key={one.id} type="button" role="menuitem" onClick={() => (close(), void snooze(row, one.id))} data-testid={`activity-snooze-${one.id}`}>
+                    {one.label}
+                  </button>
+                ))
+              }
+            </More>
           )}
-        </More>
-      </div>
+          <button type="button" className="olf-x" aria-label={`${settled ? "Reopen" : "Settle"} ${title}`} title={settled ? "Reopen" : "Settle"} onClick={() => void settle(row)} data-testid="activity-settle-now">
+            <DockIcon d={settled ? DOCK_ICON.undo : ICON.check} />
+          </button>
+          <More label={`More for ${title}`} testId="activity-more">
+            {(close) => (
+              <>
+                <button type="button" role="menuitem" onClick={() => (close(), void settle(row))} data-testid="activity-settle">
+                  {settled ? "Reopen" : "Settle"}
+                </button>
+                {settled ? null : row.snoozed ? (
+                  <button type="button" role="menuitem" onClick={() => (close(), void snooze(row, null))} data-testid="activity-wake-menu">
+                    Wake
+                  </button>
+                ) : (
+                  SNOOZE_CHOICES.map((one) => (
+                    <button key={one.id} type="button" role="menuitem" onClick={() => (close(), void snooze(row, one.id))} data-testid={`activity-menu-snooze-${one.id}`}>
+                      {`Snooze ${one.label.toLowerCase()}`}
+                    </button>
+                  ))
+                )}
+                <button type="button" role="menuitem" onClick={() => (close(), setRenaming(row.id))} data-testid="activity-rename">
+                  Rename
+                </button>
+                <Armed label="Delete note" sure={row.count > 1 ? "Delete note and answers" : "Delete for good"} testId="activity-delete" onRun={() => (close(), void remove(row))} />
+              </>
+            )}
+          </More>
+        </span>
+      </li>
     );
   };
-  const groups = ACTIVITY_GROUPS.map((group) => ({ ...group, rows: found.filter((row) => row.state === group.id) })).filter((group) => group.rows.length);
+  const groups = ACTIVITY_GROUPS.map((group) => ({ ...group, rows: found.filter((row) => activityGroup(row) === group.id) }));
+  const [top, ...dock] = groups;
   return (
     <div className="olf-activity-in" ref={root}>
       <h2 className="sr-only">Activity</h2>
@@ -389,6 +543,9 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
           }
         </More>
         <span className="olf-grow" />
+        <button type="button" className="olf-x" aria-label="New thread" title={shot ? "New thread" : "Open a show to start a thread"} aria-disabled={!shot} onClick={create} data-testid="activity-new">
+          <DockIcon d={DOCK_ICON.pen} />
+        </button>
         <button type="button" className="olf-x" aria-label="Close Activity" onClick={activity.close} data-testid="activity-close">
           <span aria-hidden>×</span>
         </button>
@@ -410,33 +567,59 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
           )}
         </p>
       ) : null}
-      {groups.length ? (
-        <ul className="olf-activity-list" ref={list} onScroll={(event) => void (scroll.current = event.currentTarget.scrollTop)}>
-          {groups.map((group) => (
-            <li key={group.id} data-group={group.id} data-testid={`activity-${group.id}`}>
-              <button type="button" className="olf-activity-head" aria-expanded={!folded.has(group.id)} onClick={() => activity.fold(group.id)}>
-                <span>{group.label}</span>
-                <span className="muted">{group.rows.length}</span>
-                <span className="olf-helper-turn" aria-hidden>
-                  ›
-                </span>
-              </button>
-              {folded.has(group.id) ? null : (
-                <div role="list" aria-label={group.label}>
-                  {group.rows.map(item)}
-                </div>
-              )}
-            </li>
-          ))}
-        </ul>
+      {rows?.length ? (
+        <>
+          <section className="olf-activity-top" data-group="you" aria-labelledby="olf-activity-you" data-testid="activity-you">
+            <h3 id="olf-activity-you">
+              {top.label}
+              {top.rows.length ? <span className="olf-activity-amber">{top.rows.length}</span> : null}
+            </h3>
+            {top.rows.length ? (
+              <ul className="olf-activity-list" aria-label={top.label} ref={list} onScroll={(event) => void (scroll.current = event.currentTarget.scrollTop)}>
+                {top.rows.map(item)}
+              </ul>
+            ) : (
+              <p className="muted olf-activity-none" data-testid="activity-empty">
+                {found.length ? "Nothing waits for you." : "No note matches."}
+              </p>
+            )}
+          </section>
+          {/* Working, Snoozed and Settled sit at the bottom, folded; each list scrolls by itself, so the heads stay in reach. */}
+          <div className="olf-activity-dock">
+            {dock.map((group) => (
+              <div key={group.id} className="olf-activity-group" data-group={group.id} data-open={folded.has(group.id) ? undefined : "1"} data-testid={`activity-${group.id}`}>
+                <button type="button" className="olf-activity-head" aria-expanded={!folded.has(group.id)} onClick={() => activity.fold(group.id)}>
+                  <span>{group.label}</span>
+                  <span className="muted">{group.rows.length}</span>
+                  <span className="olf-helper-turn" aria-hidden>
+                    ›
+                  </span>
+                </button>
+                {folded.has(group.id) || !group.rows.length ? null : (
+                  <ul className="olf-activity-list" aria-label={group.label}>
+                    {group.rows.map(item)}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
       ) : rows ? (
         <p className="muted olf-activity-none" data-testid="activity-empty">
-          {rows.length ? "No note matches." : "No notes yet. Open a shot in Direct and write what you want to change."}
+          No notes yet. Open a shot in Direct and write what you want to change.
         </p>
       ) : activity.error ? null : (
         <p className="muted olf-activity-none">Loading the notes…</p>
       )}
       {activity.loading ? <p className="muted olf-small-text olf-activity-late">{`Reading ${activity.loading} more…`}</p> : null}
+      {undo ? (
+        <p className="olf-activity-undo" data-testid="activity-undo">
+          <span>{undo.words}</span>
+          <button type="button" className="ghost olf-small" onClick={() => (undo.run(), setUndo(null))}>
+            Undo
+          </button>
+        </p>
+      ) : null}
     </div>
   );
 }

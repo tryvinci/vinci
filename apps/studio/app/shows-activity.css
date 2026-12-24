@@ -21,29 +21,50 @@
 .olf-activity-scopes .float-menu button { overflow-wrap: anywhere; }
 .olf-activity-scopes [data-level="1"] { padding-left: 22px; }
 .olf-activity-scopes [data-level="2"] { padding-left: 36px; }
-/* One scroller; the settled notes wait at its end. */
-.olf-activity-list { flex: 1; display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0 6px 10px; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
-.olf-activity-list > li { flex: none; }
-.olf-activity-list > [data-group="settled"]:last-child { margin-top: auto; }
-.olf-activity-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+/* "For you" scrolls in the free room; Working, Snoozed and Settled sit folded at the bottom, each list its own scroller. */
+.olf-activity-top { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 96px; }
+.olf-activity-top > h3 { display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0; padding: 0 14px; font-size: 13px; font-weight: 600; }
+.olf-activity-amber { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--stale-soft); color: var(--stale); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
+.olf-activity-list { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0 6px 6px; overflow-x: hidden; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
+.olf-activity-dock { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; margin-top: auto; padding: 4px 6px; border-top: 1px solid var(--line); }
+.olf-activity-group { display: flex; flex-direction: column; min-height: 0; }
+.olf-activity-group[data-open] { flex: 0 1 auto; }
+.olf-activity-group > .olf-activity-list { padding: 0 0 4px; }
+.olf-activity-head { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .olf-activity-head:hover { background: var(--hover); }
 .olf-activity-head .muted { flex: 1; font-size: 12px; font-weight: 500; }
-.olf-activity-row { position: relative; border-radius: 8px; }
+.olf-activity-head[aria-expanded="true"] .olf-helper-turn { transform: rotate(90deg); }
+/* A row: picture | title, age | show and place, state. It follows a finger (touch-action pan-y keeps the scroll). */
+.olf-activity-row { position: relative; flex: none; border-radius: 8px; touch-action: pan-y; -webkit-touch-callout: none; transition: transform 0.18s ease; }
+.olf-activity-row[data-swipe] { transition: none; user-select: none; }
+.olf-activity-row[data-swipe] { background: var(--hover); }
+.olf-activity-row[data-swipe="right"][data-armed] { background: var(--teal-soft); } /* past a third: Settle */
+.olf-activity-row[data-swipe="left"][data-armed] { background: var(--stale-soft); } /* past a third: Snooze */
 .olf-activity-row:is(:hover, :focus-within) { background: var(--hover); }
-.olf-activity-open { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; width: 100%; min-height: 50px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 12px; line-height: 17px; text-align: left; align-content: center; cursor: pointer; }
+.olf-activity-open { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 1px 10px; width: 100%; min-height: 52px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 12px; line-height: 17px; text-align: left; align-content: center; cursor: pointer; }
 .olf-activity-open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-activity-pic { grid-row: 1 / 3; align-self: center; width: 48px; height: 32px; border-radius: 5px; background: linear-gradient(135deg, var(--line), var(--hover)); }
+.olf-activity-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .olf-activity-open b { color: var(--ink); font-size: 13.5px; font-weight: 500; line-height: 19px; }
 [data-state="settled"] .olf-activity-open b { color: var(--dim); }
 .olf-activity-open time { color: var(--mute); text-align: right; }
-.olf-activity-state { display: inline-flex; align-items: center; gap: 6px; }
+.olf-activity-place { grid-column: 2; }
+.olf-activity-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.olf-activity-state[data-state="needs_you"] { color: var(--stale); font-weight: 500; }
+.olf-activity-state[data-state="done"] { color: var(--teal); font-weight: 500; }
 .olf-activity-state[data-why="failed"] { color: var(--danger); }
-.olf-activity-said { grid-column: 1 / -1; color: var(--mute); }
-/* The menu takes the place of the age, as the row tools of T3 Code. */
-.olf-activity-row > .olf-thread-more { position: absolute; top: 5px; right: 4px; opacity: 0; }
-.olf-activity-row > .olf-thread-more:is(:focus-within, :has([aria-expanded="true"])), .olf-activity-row:hover > .olf-thread-more { z-index: 1; opacity: 1; }
-.olf-activity-row:is(:hover, :has(> .olf-thread-more:focus-within)) time { visibility: hidden; }
+.olf-activity-said { grid-column: 2 / -1; color: var(--mute); }
+/* Snooze, Settle and ⋯ take the place of the age on hover or focus, as the row tools of T3 Code. */
+.olf-activity-acts { position: absolute; top: 5px; right: 4px; display: flex; gap: 2px; opacity: 0; }
+.olf-activity-acts .olf-x { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; min-height: 26px; }
+.olf-activity-row:is(:hover, :focus-within) > .olf-activity-acts { z-index: 1; opacity: 1; }
+.olf-activity-row:is(:hover, :focus-within) time { visibility: hidden; }
 .olf-activity-row > .olf-thread-rename { width: 100%; margin: 8px 0; }
-.olf-activity-row:has(> .olf-thread-rename) > .olf-thread-more { display: none; }
+.olf-activity-row:has(> .olf-thread-rename) > .olf-activity-acts { display: none; }
+.olf-activity-undo { flex: none; display: flex; align-items: center; gap: 10px; margin: 0; padding: 6px 10px 6px 14px; border-top: 1px solid var(--line); background: var(--panel); font-size: 12.5px; }
+.olf-activity-undo > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-activity-in > header .olf-x[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .olf-activity-row, .olf-activity-head .olf-helper-turn { transition: none; } }
 .olf-activity-btn { display: inline-flex; align-items: center; gap: 6px; }
 .olf-activity-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--teal-soft); color: var(--teal); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 @media (max-width: 960px) { .olf-activity:not(.olf-activity-cover) { width: 300px; } }
@@ -71,7 +92,33 @@
 @media (pointer: coarse) {
   .olf-activity-in button, .olf-activity-btn { min-width: 44px; min-height: 44px; }
   .olf-activity-in > .olf-input { min-height: 44px; font-size: 16px; } /* 16 px: iOS does not zoom in on the field */
-  .olf-activity-open { min-height: 58px; padding-right: 46px; }
-  .olf-activity-row > .olf-thread-more { top: 7px; right: 0; opacity: 1; }
-  .olf-activity-row:hover time { visibility: visible; }
+  .olf-activity-open { min-height: 58px; padding-right: 50px; }
+  /* A finger swipes for Settle and Snooze; only ⋯ stays, for screen readers and for one who does not swipe. */
+  .olf-activity-acts { top: 7px; right: 0; opacity: 1; }
+  .olf-activity-acts .olf-x { min-width: 44px; min-height: 44px; }
+  .olf-activity-acts > :not(.olf-thread-more:last-child) { display: none; }
+  .olf-activity-row:is(:hover, :focus-within) time { visibility: visible; }
+}
+/* The question card of an agent (shows-question.tsx): directly above the composer, as in T3 Code. */
+.olf-question { display: flex; flex-direction: column; gap: 10px; margin: 0 0 8px; padding: 10px 12px 12px; border: 1px solid var(--stale-line); border-radius: 12px; background: var(--panel); font-size: 13px; }
+.olf-question > header { display: flex; align-items: center; gap: 8px; }
+.olf-question > header b { padding: 0 7px; border-radius: 9px; background: var(--stale-soft); color: var(--stale); font-size: 11.5px; font-weight: 600; line-height: 20px; }
+.olf-question > header .muted { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.olf-question fieldset { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.olf-question legend { margin-bottom: 4px; padding: 0; color: var(--ink); font-weight: 500; line-height: 1.45; overflow-wrap: anywhere; }
+.olf-question-option { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 10px; min-height: 40px; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); font: inherit; letter-spacing: normal; cursor: pointer; }
+.olf-question-option:hover { background: var(--hover); }
+.olf-question-option:has(:checked) { border-color: var(--teal); background: var(--teal-soft); }
+.olf-question-option input { grid-row: 1 / 3; margin: 0; accent-color: var(--teal); }
+.olf-question-option b { font-weight: 500; overflow-wrap: anywhere; }
+.olf-question-option span { grid-column: 2; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+.olf-question .olf-input { width: 100%; padding: 7px 10px; font-family: inherit; font-size: 13px; }
+.olf-question > footer { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.olf-question > footer .muted { flex: 1; min-width: 0; }
+.olf-question > .olf-error { margin: 0; }
+.olf-question-pill { align-self: flex-start; margin: 0 0 8px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--stale-soft); color: var(--stale); font-size: 12px; font-weight: 600; }
+@media (pointer: coarse) {
+  .olf-question-option { min-height: 48px; }
+  .olf-question .olf-input { min-height: 44px; font-size: 16px; }
+  .olf-question :is(button, .olf-x) { min-width: 44px; min-height: 44px; }
 }

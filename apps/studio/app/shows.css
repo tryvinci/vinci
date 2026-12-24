@@ -170,14 +170,14 @@
 .olf-pill.status-candidate { color: color-mix(in srgb, var(--status-candidate) 70%, var(--ink)); border-color: color-mix(in srgb, var(--status-candidate) 45%, transparent); }
 .olf-pill.status-rejected { color: color-mix(in srgb, var(--status-rejected) 70%, var(--ink)); border-color: color-mix(in srgb, var(--status-rejected) 45%, transparent); }
 .olf-pill.is-stale { color: color-mix(in srgb, var(--stale) 70%, var(--ink)); border-color: var(--stale-line); background: var(--stale-soft); }
-.olf-card-thumb .olf-pill {
+:is(.olf-card-thumb, .olf-gcard-still) .olf-pill {
   --ink: #f4f5f7; --dim: #f4f5f7;
   --status-approved: #6fbf98; --status-candidate: #8fa9d9; --status-rejected: #e07a6f; --stale: #d8a45c;
   background: var(--pin); /* opaque over the picture: no blur pass per card */
   border-color: color-mix(in srgb, currentColor 75%, transparent);
   box-shadow: 0 1px 5px #000a;
 }
-.olf-card-thumb .olf-pill.is-stale { background: rgb(36 24 10 / 0.86); }
+:is(.olf-card-thumb, .olf-gcard-still) .olf-pill.is-stale { background: rgb(36 24 10 / 0.86); }
 .status-text { text-transform: capitalize; color: var(--mute); }
 .status-text.status-approved { color: color-mix(in srgb, var(--status-approved) 70%, var(--ink)); }
 .status-text.status-candidate { color: var(--status-candidate); }
@@ -761,17 +761,9 @@ img + .olf-pills-tag {
   font-size: 13px;
 }
 .shows-home-tools input[type="search"]:focus { outline: 2px solid var(--focus); outline-offset: 1px; }
-.shows-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
-.show-card {
-  display: grid; gap: 4px; min-width: 0; padding: 14px; text-align: left;
-  border-radius: 0.9rem; color: var(--ink); /* STATIC callout glass (brand.css), no still */
-}
-.show-card:disabled { opacity: 0.6; cursor: default; }
-.show-card strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
-.show-card span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--mute); }
 /* Delete on a host's show (COREPRODUC-816): in the card's corner, dim until hovered or armed. */
+.shows-grid { display: grid; } /* columns: shows-grids.css (the card of every level) */
 .show-card-wrap { position: relative; display: grid; min-width: 0; }
-.show-card-wrap:has(.show-card-delete) .show-card strong { padding-right: 60px; }
 .show-card-delete { position: absolute; top: 10px; right: 10px; min-height: 24px; padding: 2px 8px; color: var(--dim); }
 .show-card-delete:hover:not(:disabled) { color: var(--ink); }
 .show-card-delete.olf-danger,
@@ -1078,14 +1070,6 @@ img + .olf-pills-tag {
 .olf-direct, .olf-direct-shot { grid-template-columns: minmax(0, 1fr); }
 .olf-direct { display: grid; gap: 16px; max-width: 1440px; }
 .olf-direct .olf-head { margin-bottom: 0; }
-.olf-direct-grid { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
-/* The card has no frame of its own (liquid glass): the picture's outline carries the state. */
-.olf-direct-card:is(.is-unapproved, .is-working) .olf-card-thumb { outline: 2px solid var(--status-candidate); outline-offset: -2px; }
-.olf-direct-card:is(.is-missing, .is-error) .olf-card-thumb { outline: 2px solid var(--status-rejected); outline-offset: -2px; }
-/* The number over the state: they never touch, and a long state never changes the row height. */
-.olf-direct-card .olf-card-line { flex-direction: column; gap: 2px; }
-.olf-direct-card .olf-card-line b { font-weight: 600; color: var(--ink); }
-.olf-direct-card .olf-direct-state { overflow: hidden; text-overflow: ellipsis; }
 .olf-direct-check {
   display: grid;
   place-items: center;
@@ -1102,13 +1086,8 @@ img + .olf-pills-tag {
 .olf-direct-state.status-candidate { color: color-mix(in srgb, var(--status-candidate) 75%, var(--ink)); }
 .olf-direct-state.status-rejected { color: var(--status-rejected); }
 .olf-play-cut { min-width: 160px; } /* "Play cut · 0:45.0": the length arrives with the cut, the button keeps its size */
-.olf-direct-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.olf-direct-bar h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.02em; }
-.olf-direct-bar h1 code { font: 13px var(--font-mono); color: var(--mute); letter-spacing: 0; }
 .olf-direct-steps { display: inline-flex; flex: none; gap: 2px; white-space: nowrap; }
-.olf-direct-shot { display: grid; gap: 12px; min-width: 0; }
-.olf-direct-desc { margin: 0; max-width: 60rem; }
-.olf-direct-scene { display: flex; flex-wrap: wrap; gap: 0 14px; margin-top: -6px; }
+.olf-direct-scene { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .olf-direct-scene .olf-link { color: var(--dim); font-size: 13px; font-weight: 400; }
 @media (pointer: coarse) { .olf-direct-scene { margin-block: -12px; } .olf-direct-scene .olf-link { min-width: 44px; min-height: 44px; text-align: left; } }
 /* The decision slot is one fixed box at every width: Approve, "✓ Approved v2" or an alert (one line, the
@@ -1118,7 +1097,6 @@ img + .olf-pills-tag {
 .olf-direct-decide > * { flex: none; }
 .olf-direct-decide > .olf-direct-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-direct-decide > .olf-direct-said.muted { line-height: 1.3; white-space: normal; } /* why Approve is off: two short lines */
-.olf-direct-said[role="status"] { font-size: 14px; color: var(--status-approved); }
 .olf-direct-said[role="alert"] { font-size: 14px; }
 .olf-direct-said[role="alert"] { color: var(--danger); }
 /* No room beside the buttons: the alert is a small card above them, with its whole text (COREPRODUC-885). */
@@ -1148,18 +1126,10 @@ img + .olf-pills-tag {
 .olf-cut-previews.is-one { grid-template-columns: minmax(0, 1fr); }
 .olf-player-pic { position: relative; min-width: 0; border-radius: var(--radius-lg); }
 .olf-player-pic:focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
-/* The picture is as tall as the window leaves after the header, the controls and the take strip, so Approve
-   and the takes need no scroll; the controls and the timeline share its left edge and its width (at least
-   600 px, so the control row stays one row beside a small picture). */
-.olf-direct { --pic-h: max(100svh - 400px, 200px); }
-.shows-main:has(> .shows-banner) :is(.olf-direct, .olf-direct-shot) { --pic-h: max(100svh - 465px, 200px); } /* the error banner's room */
-.olf-direct .olf-player { width: min(100%, max(600px, calc(var(--pic-h) * 16 / 9))); }
-.olf-direct .olf-player-pic { width: min(100%, calc(var(--pic-h) * 16 / 9)); }
 .olf-player-flag { position: absolute; top: 10px; left: 10px; display: flex; align-items: center; gap: 6px; }
 .olf-player .olf-cut-ph { justify-items: center; align-content: center; gap: 8px; }
 .olf-frame-step { font: 12px var(--font-mono); }
 /* Agent marks (shows-marks.tsx): white lines on a dark edge, so they read on every picture and in both themes. */
-.olf-marked { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 24px; }
 .olf-marks { position: absolute; inset: 1px; display: grid; place-items: center; container-type: size; overflow: clip; pointer-events: none; }
 .olf-marks > div { position: relative; }
 .olf-marks svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -1196,9 +1166,8 @@ img + .olf-pills-tag {
 .olf-mark-label.is-left { transform: translateX(-100%); margin-left: -16px; }
 .olf-mark-label.is-up { transform: translateY(-100%); margin-top: -6px; }
 .olf-mark-label.is-left.is-up { transform: translate(-100%, -100%); }
-.olf-notes { flex: 1 1 280px; min-width: 0; max-width: 460px; }
 .olf-notes h2 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
-.olf-notes ul { display: grid; gap: 10px; max-height: calc(var(--pic-h) + 60px); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.olf-notes ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .olf-notes li { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-md); }
 .olf-notes li p { margin: 0; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .olf-notes .olf-note-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
@@ -1209,30 +1178,12 @@ img + .olf-pills-tag {
 .olf-note-mark:hover:not([aria-disabled="true"]) { background: var(--hover); }
 .olf-note-mark[aria-pressed="true"] { background: var(--raised); }
 .olf-note-mark[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-@media (max-width: 760px) { .olf-notes ul { max-height: none; } .olf-notes { max-width: none; } }
 /* Scrub with touch: the ruler owns the pointer; the video track still lets the page scroll up and down. */
 .olf-ruler { touch-action: none; }
 .olf-lane-video { touch-action: pan-y; }
 .olf-clip { container-type: inline-size; }
 /* Phones: a clip too narrow for even one letter hides its words (wider screens draw clips as before). */
 @media (max-width: 760px) { @container (max-width: 14px) { .olf-clip > * { display: none; } } }
-/* Short windows (a phone held sideways): a compact header, and the picture fits what is left. */
-@media (max-height: 560px) {
-  .shows-main:has(> .olf-direct) { padding-top: 10px; }
-  .olf-direct, .olf-direct-shot { --pic-h: max(100svh - 250px, 110px); gap: 8px; }
-  .shows-main:has(> .shows-banner) :is(.olf-direct, .olf-direct-shot) { --pic-h: max(100svh - 290px, 90px); }
-  .shows-main:has(> .olf-direct) > .shows-banner { margin-bottom: 8px; padding: 4px 10px; font-size: 12px; }
-  /* Wide enough for one row of controls, also with 44 px buttons; the notes then go below it (COREPRODUC-927). */
-  .olf-direct .olf-player { width: min(100%, 780px); }
-  .olf-direct-takes .olf-strip-media { display: none; } /* a low strip of names, so it starts on screen */
-  /* The frame spans the controls' width; the take is letterboxed in it. */
-  .olf-direct .olf-player-pic { width: 100%; }
-  .olf-direct .olf-player-pic .olf-cut-wide { aspect-ratio: auto; height: var(--pic-h); }
-  .olf-direct-desc { display: none; }
-  .olf-direct-scene { order: 1; margin: 0; } /* below the viewer: Approve stays on screen */
-  .olf-direct .olf-cut-transport { margin: 8px 0; }
-}
-@media (max-width: 760px) and (max-height: 720px) { .olf-direct-desc { display: none; } .olf-direct-scene { order: 1; margin: 0; } }
 /* Touch: every control of the view and the viewer is at least 44 × 44 px (clips are sized by length). */
 @media (pointer: coarse) {
   :is(.olf-direct, .olf-player) button:not(.olf-clip, .olf-mark-tag),
@@ -1347,21 +1298,9 @@ img + .olf-pills-tag {
   .setup-form { max-width: none; }
   .script-label { flex-wrap: wrap; white-space: normal; }
   .olf-timeline { grid-template-columns: 64px minmax(0, 1fr); padding: 10px 12px; }
-  /* Director grid: two columns of cards on a phone, as the prototype (COREPRODUC-850). */
-  .olf-direct-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-  .olf-direct-card .olf-card-desc { display: none; }
-  .olf-direct-card .olf-card-body { padding: 8px 10px 10px; }
   /* Narrow lanes: clips lose their padding, so a short clip is as wide as its time, and the ruler drops the
      tick before the end, which the end label would cover. */
   .olf-clip { padding: 4px 2px; }
-  /* Phone: the shot header takes two rows and the controls fit one, so Approve stays on screen at 320 × 640. */
-  .olf-direct-bar h1 code { display: none; }
-  /* A longer state ("Approved · cut unchanged") takes two lines in its place; it makes no new row (COREPRODUC-885, 927). */
-  .olf-direct-bar > :has(> .olf-direct-state) { flex: 1 1 0; min-width: 70px; line-height: 1.25; }
-  .olf-direct-bar .olf-direct-state { white-space: normal; }
-  .olf-direct-bar > .olf-grow { display: none; }
-  .olf-direct .olf-cut-transport { gap: 8px; }
-  .olf-frame-no { display: none; } /* the control row stays one row; data-time still has the exact time */
   .olf-direct-order li { grid-template-columns: 72px minmax(0, 1fr) auto; }
   .olf-direct-order li code { display: none; }
   .olf-playhead-lane { left: calc(12px + 64px); right: 12px; }

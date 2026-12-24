@@ -361,6 +361,7 @@ shots:
 | `id` | Yes | See IDs |
 | `duration` | Yes | Seconds (`4s`) or seconds+frames (`3+12`). See Durations |
 | `description` | Yes | What happens, in plain words |
+| `title` | No | A short name for people (`The lighthouse`), one line. Not in `inputs_hash`, so a new title never makes a take stale. With no title, name the shot from the first words of its description. Readers from before 2026-12-24 (Vinci v0.2.1 and older) refuse the field and see the takes of that shot as stale: update them |
 | `camera.framing` | Yes | `extreme_wide`, `wide`, `medium`, `medium_close`, `close_up`, `extreme_close_up`, `insert` |
 | `camera.angle` | No | `eye_level`, `low`, `high`, `overhead`, `dutch` |
 | `camera.lens` | No | MUST be in `style.lenses` |
@@ -435,7 +436,7 @@ An engine SHOULD record which bible entries and assets each take used. When one 
 **Hash input**
 
 1. Resolve the shot as above.
-2. Remove `select` and `layout`. A choice between takes never makes a take stale, and pills are a plan.
+2. Remove `select`, `layout` and the shot's `title`. A choice between takes never makes a take stale, pills are a plan, and a title is a name for people.
 3. Keep only the fields that the take kind uses. Remove a map that becomes empty.
    - Keyframe takes leave out `duration`, `dialogue`, `audio`, `control.first_frame`, `control.last_frame`, `control.reference_video`, and the `voice` of each character. Of the camera they keep `framing`, `angle`, `lens`, `canvas` and the template's `keyframe` words, and leave out the rest: `move`, `direction`, `amount`, `ease`, `hold_start`, `hold_end`, `center`, `render`, and the template's `id`, `prompt` and `avoid`.
    - Video takes replace each `keyframe` value in `control` with the `output` of the keyframe take that they used (`inputs.first_frame` or `inputs.last_frame`). A shot with `camera.render: engine` or `reference` and no `control.first_frame` hashes as if it stated `first_frame: keyframe`, because an engine move animates the chosen keyframe and a reference render takes it as its look. A video's hash keeps `control.reference_video`, so a new reference video makes it stale. Video takes leave out the `voice` of each character: no video model gets a voice, so a voice pick leaves a clip fresh. An engine SHOULD also accept, for a video take, the hash with those voices kept: engines before 2026-11-25 stored that one.

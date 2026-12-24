@@ -173,7 +173,10 @@ def summary(p: Project) -> dict[str, Any]:
             "scene": shot_id.rsplit("/", 1)[0],
             "error": error,
             "takes": [t for t in take_ids if t.rsplit("/", 1)[0] == shot_id],
-            **{k: view.get(k) for k in ("duration", "description", "camera", "select", "control")},
+            **{
+                k: view.get(k)
+                for k in ("title", "duration", "description", "camera", "select", "control")
+            },
         }
         board = _map(_map(view).get("control")).get("storyboard")  # `control: x` is a schema error
         shots[shot_id]["storyboard"] = file_of(p, board) if isinstance(board, str) else None
@@ -286,6 +289,73 @@ def summary(p: Project) -> dict[str, Any]:
         "shots": shots,
         "takes": takes,
         "hashes": hashes,
+    }
+
+
+def _number(take_id: str) -> int:
+    """``e01/s01/sh010/kf12`` -> 12: the newest take of a kind has the largest number."""
+    tail = take_id.rsplit("/", 1)[-1]
+    return int("".join(ch for ch in tail if ch.isdigit()) or 0)
+
+
+def show_card(p: Project) -> dict[str, Any]:
+    """The facts of a show's card on the Studio's open screen (one card at every level).
+
+    It reads the loaded files only: no resolve, no hash. An episode counts as ``approved`` when
+    the newest picture take (a video, else a keyframe; not rejected) of each of its shots is
+    approved, ``unapproved`` when one waits for approval, and ``empty`` with no takes at all.
+
+    Returns:
+        ``seasons``, ``episodes`` and ``shots`` counts; ``still``: the file of the first approved
+        keyframe of the first episode, in story order (``None``: the card shows a placeholder);
+        ``steps``: the state of each episode in story order.
+    """
+    listed = [e for s in sorted(p.of_kind("season")) for e in _list(p.docs[s].data.get("episodes"))]
+    order = [e for e in dict.fromkeys(listed) if p.kind(e) == "episode" and e in p.docs]
+    episodes = order + sorted(e for e in p.of_kind("episode") if e not in order)
+    takes: dict[str, list[tuple[str, dict[str, Any]]]] = {}  # shot -> its takes, newest first
+    for take_id in sorted(p.of_kind("take"), key=_number, reverse=True):
+        takes.setdefault(take_id.rsplit("/", 1)[0], []).append((take_id, p.docs[take_id].data))
+    shots: dict[str, list[str]] = {}  # scene -> its shots
+    for shot_id in sorted(p.of_kind("shot")):
+        shots.setdefault(shot_id.rsplit("/", 1)[0], []).append(shot_id)
+    still, steps, count = None, [], 0
+    for episode in episodes:
+        scenes = [s for s in _list(p.docs[episode].data.get("scenes")) if isinstance(s, str)]
+        loose = (s for s in p.of_kind("scene") if s.startswith(f"{episode}/") and s not in scenes)
+        scenes += sorted(loose)
+        states = []
+        for shot in (s for scene in scenes for s in shots.get(scene, ())):
+            own = [(t, d) for t, d in takes.get(shot, ()) if d.get("status") != "rejected"]
+            kinds = [[d for _, d in own if d.get("kind") == kind] for kind in ("video", "keyframe")]
+            picture = kinds[0] or kinds[1]  # the newest video, else the newest keyframe
+            if not picture:
+                states.append("empty")
+            else:
+                ok = picture[0].get("status") == "approved"
+                states.append("approved" if ok else "unapproved")
+            if still is None and episode == episodes[0]:
+                picked = _map(p.docs[shot].data.get("select")).get("keyframe")
+                approved = [
+                    t
+                    for t, d in own
+                    if d.get("kind") == "keyframe" and d.get("status") == "approved"
+                ]
+                first = approved[0] if approved else None
+                take = next((t for t in approved if t.endswith(f"/{picked}")), first)
+                if take:
+                    rel = file_of(p, str(p.docs[take].data.get("output") or ""))
+                    still = rel if rel and (p.root / rel).is_file() else None  # never a 404 card
+        count += len(states)
+        done = bool(states) and "empty" not in states
+        steps.append("unapproved" if "unapproved" in states else "approved" if done else "empty")
+    seasons = len(p.of_kind("season"))
+    return {
+        "seasons": seasons,
+        "episodes": len(episodes),
+        "shots": count,
+        "still": still,
+        "steps": steps,
     }
 
 
