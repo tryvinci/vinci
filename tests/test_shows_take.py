@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from ts_module import run_ts
 
-NAMES = "takeChanges newWords takeClip takeWaits inPlace pageThreads threadTree"
+NAMES = "takeChanges newWords takeClip takeWaits inPlace pageThreads"
 HELPERS = """
+const { threadTree } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
   if (a !== b) throw new Error(`${what}: got ${a}, want ${b}`);

@@ -45,6 +45,7 @@ The full test suite is not in CI on Windows: many tests use Unix file modes, sig
 Build and test on Windows (Git Bash, .NET SDK, Inno Setup 6):
 
 ```bash
+bash scripts/windows/build-parts.sh   # Python with its packages, Node and the shell: they need no release file
 bash scripts/windows/build-app.sh vinci-X.Y.Z.tar.gz <folder with ffmpeg.exe and ffprobe.exe>
 pwsh scripts/windows/smoke-app.ps1 dist/windows/Vinci-Studio-X.Y.Z-x64-unsigned-setup.exe smoke
 ```

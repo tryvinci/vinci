@@ -246,17 +246,18 @@ def test_a_turn_is_never_shown_as_done_while_its_process_closes(
     show: Show, note: Callable[..., str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client, path, _home = show
-    close, closing = olf_agents.AcpClient.close, threading.Event()
+    close, closing, seen = olf_agents.AcpClient.close, threading.Event(), threading.Event()
 
-    def slow(self: olf_agents.AcpClient) -> None:
+    def held(self: olf_agents.AcpClient) -> None:
         closing.set()
-        time.sleep(1)
+        seen.wait(20)
         close(self)
 
-    monkeypatch.setattr(olf_agents.AcpClient, "close", slow)
+    monkeypatch.setattr(olf_agents.AcpClient, "close", held)
     thread = note("Hello")
     assert closing.wait(20)
     body = client.get("/olf/threads", params={"path": path}).json()
+    seen.set()
     assert body["turns"][thread]["state"] == "working"  # the Studio knows no "done"
     assert len(body["threads"][0]["messages"]) == 2
 

@@ -12,10 +12,20 @@ function Stop-Smoke([string]$why) {
   throw "smoke-app: $why"
 }
 function Leftover { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($app, 'OrdinalIgnoreCase') } }
+# Waits until the check is true, for 5 seconds at most.
+function Wait-Until([scriptblock]$check) {
+  $end = (Get-Date).AddSeconds(5)
+  while (-not (& $check)) {
+    if ((Get-Date) -gt $end) { return $false }
+    Start-Sleep -Milliseconds 100
+  }
+  return $true
+}
 
 $install = Start-Process $Setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "smoke-app: setup ended with $($install.ExitCode)" }
 if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Vinci Studio.lnk")) { throw 'smoke-app: no Start menu entry' }
+Write-Host 'smoke-app: installed'
 
 # The second start must find the runs of the first one.
 foreach ($start in 1, 2) {
@@ -27,13 +37,11 @@ foreach ($start in 1, 2) {
   $result = Get-Content $report -Raw | ConvertFrom-Json
   if (-not $result.ok) { Stop-Smoke "start $start failed" }
   if (($start -eq 1) -ne ($result.runs_before -eq 0)) { Stop-Smoke "start $start found $($result.runs_before) runs" }
-  Start-Sleep 2
-  if (Leftover) { Leftover | Out-Host; Stop-Smoke 'programs still run after the window closed' }
+  if (-not (Wait-Until { -not (Leftover) })) { Leftover | Out-Host; Stop-Smoke 'programs still run after the window closed' }
 }
 if (Select-String -Path "$data\app\Logs\*.log" -Pattern 'Bearer [0-9a-f]{20}|VINCI_BRIDGE_TOKEN' -Quiet) { throw 'smoke-app: a token is in the logs' }
 
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
-Start-Sleep 3
-if (Test-Path "$app\Vinci Studio.exe") { throw 'smoke-app: the uninstall left the app' }
+if (-not (Wait-Until { -not (Test-Path "$app\Vinci Studio.exe") })) { throw 'smoke-app: the uninstall left the app' }
 Remove-Item -Recurse -Force $data
 Write-Host 'smoke-app ok: installed, used twice at $0, and uninstalled'

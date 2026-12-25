@@ -1,6 +1,6 @@
 # Quickstart
 
-Needs Python 3.12+, Node 20+, and `ffmpeg`/`ffprobe` (`sudo apt-get install -y ffmpeg` or `brew install ffmpeg`).
+Needs Python 3.12+, Node 20+ (22.18+ for `make test`), and `ffmpeg`/`ffprobe` (`sudo apt-get install -y ffmpeg` or `brew install ffmpeg`).
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate

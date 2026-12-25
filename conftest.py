@@ -1,6 +1,22 @@
 """Settings for every test in the repo (packages and tests)."""
 
+import os
+
 import pytest
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Keep one part of the suite when CI splits it over its runners.
+
+    ``VINCI_TEST_PART=2/10`` keeps each tenth test, from the second. So the slow tests of one file
+    go to different parts, and the split needs no list of test times. It counts the sorted names:
+    each runner collects for itself, and in another order it would drop tests without a word.
+    """
+    part, parts = map(int, os.environ.get("VINCI_TEST_PART", "1/1").split("/"))
+    if not 1 <= part <= parts:
+        raise pytest.UsageError(f"VINCI_TEST_PART: there is no part {part} of {parts}")
+    mine = set(sorted(item.nodeid for item in items)[part - 1 :: parts])
+    items[:] = [item for item in items if item.nodeid in mine]
 
 
 @pytest.fixture(autouse=True)

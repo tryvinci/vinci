@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 from urllib import error, request
 
+import httpx
 import pytest
 from vinci_provider_sdk.mock import PNG_SWATCH
 from vinci_runtime.writer_effect_trace import count_writer_effects
@@ -21,6 +22,8 @@ from vinci_storage.backends import make_cas
 from vinci_storage.durable_journal import LocalDurableJournal
 
 from loopback_i2i_server import LoopbackI2IHandler, reset_loopback_state, start_loopback_i2i_server
+from test_durable_transaction_lease import _wait_lease_over
+from test_midcompute_takeover import _wait_stale_lease_over
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -82,7 +85,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 60.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("health timeout")
 
 
@@ -183,8 +186,6 @@ def test_generate_loopback_same_home_resumes_ref_without_resubmit(
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
         try:
-            import httpx
-
             with httpx.Client(timeout=60) as client:
                 client.post(
                     f"http://127.0.0.1:{port}/runs",
@@ -198,7 +199,7 @@ def test_generate_loopback_same_home_resumes_ref_without_resubmit(
             killer.wait(timeout=30)
         except subprocess.TimeoutExpired:
             killer.kill()
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
     assert LoopbackI2IHandler.state.submit_count == 1
     proc = _spawn(port, base)
     try:
@@ -238,7 +239,7 @@ def test_generate_loopback_takeover_after_submit_barrier(
         _enable_openai(stale_port)
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
 
     stale_env = {
         **_loopback_env(loopback_gate, role="stale"),
@@ -247,8 +248,6 @@ def test_generate_loopback_takeover_after_submit_barrier(
     }
 
     def _stale_run() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/runs",
@@ -261,7 +260,7 @@ def test_generate_loopback_takeover_after_submit_barrier(
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_run)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(loopback_gate["durable"] / "ledger.sqlite", op_id)
         owner = _spawn(
             owner_port,
             _loopback_env(loopback_gate, role="owner"),
@@ -304,8 +303,6 @@ def test_ai_extend_loopback_provider_branch_submit_once(
         _wait_health(port, setup)
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
-        import httpx
-
         with httpx.Client(timeout=60) as client:
             up = client.post(
                 f"http://127.0.0.1:{port}/assets",
@@ -347,8 +344,6 @@ def test_generate_home_wipe_resumes_via_ledger_provider_inflight(
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
         try:
-            import httpx
-
             with httpx.Client(timeout=60) as client:
                 client.post(
                     f"http://127.0.0.1:{port}/runs",
@@ -370,7 +365,7 @@ def test_generate_home_wipe_resumes_via_ledger_provider_inflight(
     assert journal.get_operation(op_id) is not None
     shutil.rmtree(loopback_gate["home"])
     Path(loopback_gate["home"]).mkdir()
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
     proc = _spawn(port, base)
     try:
         _wait_health(port, proc)
@@ -405,8 +400,6 @@ def test_generate_accept_before_ledger_commit_resumes_same_home(
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
         try:
-            import httpx
-
             with httpx.Client(timeout=60) as client:
                 client.post(
                     f"http://127.0.0.1:{port}/runs",
@@ -420,7 +413,7 @@ def test_generate_accept_before_ledger_commit_resumes_same_home(
             killer.wait(timeout=30)
         except subprocess.TimeoutExpired:
             killer.kill()
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
     assert LoopbackI2IHandler.state.submit_count == 1
     journal = LocalDurableJournal(loopback_gate["durable"] / "ledger.sqlite")
     inflight_op = f"{op_id}:provider_inflight:gen"
@@ -457,8 +450,6 @@ def test_generate_accept_before_ledger_commit_fail_closed_on_home_wipe(
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
         try:
-            import httpx
-
             with httpx.Client(timeout=60) as client:
                 client.post(
                     f"http://127.0.0.1:{port}/runs",
@@ -479,7 +470,7 @@ def test_generate_accept_before_ledger_commit_fail_closed_on_home_wipe(
         time.sleep(0.1)
     shutil.rmtree(loopback_gate["home"])
     Path(loopback_gate["home"]).mkdir()
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
     assert LoopbackI2IHandler.state.submit_count == 1
     proc = _spawn(port, base)
     try:
@@ -512,8 +503,6 @@ def test_ledger_inflight_fail_closed_without_reconciliation(
         _http(port, "POST", "/init", {"demo": True})
         _enable_openai(port)
         try:
-            import httpx
-
             with httpx.Client(timeout=60) as client:
                 client.post(
                     f"http://127.0.0.1:{port}/runs",
@@ -534,7 +523,7 @@ def test_ledger_inflight_fail_closed_without_reconciliation(
         time.sleep(0.1)
     shutil.rmtree(loopback_gate["home"])
     Path(loopback_gate["home"]).mkdir()
-    time.sleep(2)
+    _wait_lease_over(loopback_gate["durable"] / "ledger.sqlite")
     assert LoopbackI2IHandler.state.submit_count == 1
     proc = _spawn(
         port,

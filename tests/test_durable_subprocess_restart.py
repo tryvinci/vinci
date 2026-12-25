@@ -11,6 +11,8 @@ import time
 from pathlib import Path
 from urllib import error, request
 
+from test_durable_transaction_lease import _wait_lease_over
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -55,7 +57,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 30.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     logs = proc.stdout.read() if proc.stdout else ""
     raise AssertionError(f"daemon did not become healthy: {logs[-4000:]}")
 
@@ -120,7 +122,7 @@ def test_kill_before_commit_replays_on_fresh_home(tmp_path: Path) -> None:
         assert status == 200
     finally:
         _stop_daemon(seed)
-        time.sleep(3)
+        _wait_lease_over(journal_path)
 
     op_id = "settings-kill-replay-1"
     killer = _spawn_daemon(
@@ -148,7 +150,7 @@ def test_kill_before_commit_replays_on_fresh_home(tmp_path: Path) -> None:
         if killer.returncode != 137:
             logs = killer.stdout.read() if killer.stdout else ""
             raise AssertionError(f"expected exit 137, got {killer.returncode}: {logs[-2000:]}")
-    time.sleep(3)
+    _wait_lease_over(journal_path)
 
     replay = _spawn_daemon(
         port,

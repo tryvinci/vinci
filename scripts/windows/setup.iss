@@ -20,6 +20,7 @@ OutputBaseFilename=Vinci-Studio-{#Version}-x64-unsigned-setup
 SetupIconFile=..\..\apps\windows\app.ico
 UninstallDisplayIcon={app}\Vinci Studio.exe
 Compression=lzma2/fast
+LZMANumBlockThreads=4
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes

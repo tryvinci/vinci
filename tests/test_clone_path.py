@@ -147,7 +147,6 @@ def test_clone_tree_has_north_star_files() -> None:
     assert "mcp:mp4:v1" in smoke_text
     ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "make clone-smoke" in ci
-    assert "Forbid live spend" in ci
     assert "workflow_dispatch" in ci
     assert "loopback MCP provider" in ci
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")

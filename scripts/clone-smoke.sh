@@ -29,7 +29,7 @@ else
 fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
-make install
+make -j2 install # Python and npm at the same time
 python -m vinci_harness demo
 python -c '
 import json, os, sys

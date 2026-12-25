@@ -21,7 +21,13 @@ const staticExport = {
 const nextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.join(dir, "../.."),
+  // The bundle does not ship it (prune-studio-bundle.py), and to read it takes 2 s.
+  outputFileTracingExcludes: { "*": ["**/node_modules/typescript/**"] },
+  // CI checks the types in `make lint`, at the same time as this build.
+  typescript: { ignoreBuildErrors: process.env.CI === "true" },
   experimental: {
+    // Finds the files for the bundle while Next.js checks the types, not after it (23 s to 14 s).
+    parallelServerBuildTraces: true,
     // POST /runs blocks until a live job ends. The rewrite proxy default (30 s) turned every video into a 500.
     proxyTimeout: 15 * 60 * 1000,
     // The dev rewrite proxy clones each request body and stops at this size (default 10 MB): a

@@ -9,12 +9,14 @@ from pathlib import Path
 
 # __editable__: an editable install points at the build checkout (COREPRODUC-520).
 BANNED_NAME = re.compile(r"vinci[-_]?clips|\.env$|id_rsa|__editable__", re.I)
-BANNED_CONTENT = (
-    re.compile(r"AGPL-3\.0"),
+# Each pattern has a lower-case word that is part of every match. The scan decodes only a file with
+# such a word: to decode every file took 14 s of the release (COREPRODUC-956).
+BANNED_CONTENT = {
+    b"agpl-": re.compile(r"AGPL-3\.0"),
     # Only URLs that carry credentials (user:pass@); pydantic documents bare Mongo host URLs.
-    re.compile(r"mongodb(\+srv)?:\/\/[^\s/@:]+:[^\s/@]+@", re.I),
-    re.compile(r"\bClerk\b"),
-)
+    b"mongodb": re.compile(r"mongodb(\+srv)?:\/\/[^\s/@:]+:[^\s/@]+@", re.I),
+    b"clerk": re.compile(r"\bClerk\b"),
+}
 # SPDX license-ID tables list every license name (AGPL included); they are data, not AGPL code.
 LICENSE_ID_TABLES = ("packaging/licenses/_spdx.py",)
 
@@ -42,12 +44,18 @@ def main() -> int:
         }:
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="ignore")
+            data = path.read_bytes()
         except OSError:
             continue
+        # Without the non-ASCII bytes, because the decoding below also drops broken ones.
+        lower = data.translate(None, bytes(range(128, 256))).lower()
+        patterns = [pat for word, pat in BANNED_CONTENT.items() if word in lower]
+        if not patterns:
+            continue
+        text = data.decode("utf-8", errors="ignore")
         # A precompiled .pyc holds its .py's strings: check it under its source name.
         src = re.sub(r"__pycache__/(\w+)\.[\w-]+\.pyc$", r"\1.py", rel.as_posix())
-        for pat in BANNED_CONTENT:
+        for pat in patterns:
             if pat.pattern == r"AGPL-3\.0" and src.endswith(LICENSE_ID_TABLES):
                 continue
             if pat.search(text):

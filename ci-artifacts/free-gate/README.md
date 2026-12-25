@@ -1,6 +1,6 @@
 # Free acceptance gate artifacts
 
-CI and local runs write raw logs and exit codes under `ci-artifacts/free-gate/<git-head>/`:
+A local run writes raw logs and exit codes under `ci-artifacts/free-gate/<git-head>/`:
 
 - `HEAD.txt` — exact commit SHA
 - `summary.txt` — per-gate exit codes (includes `logs-manifest.txt` index)

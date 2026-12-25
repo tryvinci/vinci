@@ -2,7 +2,7 @@
 
 The panel asks every few seconds for every show, so a thread file is read once and only a short
 summary of it is kept, for as long as the file is the same. A quiet read is a folder list and a
-``stat`` per file. ``project.parsed`` keeps 1000 files, which many shows go over: hence this cache.
+``stat`` per file. ``project.read`` keeps 1000 files, which many shows go over: hence this cache.
 """
 
 from __future__ import annotations

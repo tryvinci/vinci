@@ -6,8 +6,9 @@ from __future__ import annotations
 from ts_module import run_ts
 
 LIB = "apps/studio/lib/shows-grids.ts"
-NAMES = ["shotTitle", "directTop", "routePart", "partRoute", "tally", "groupTone", "reviewTone", "seasonShort", "seasonTitle", "episodeSteps", "groupOf"]
+NAMES = ["directTop", "tally", "groupTone", "reviewTone", "seasonShort", "seasonTitle", "episodeSteps", "groupOf"]
 HELPERS = """
+const { shotTitle, routePart, partRoute } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
   if (a !== b) throw new Error(`${what}: got ${a}, want ${b}`);

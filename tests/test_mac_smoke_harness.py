@@ -6,9 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="what the script does on Linux")
 def test_smoke_app_linux_pending() -> None:
     script = ROOT / "scripts" / "mac" / "smoke-app.sh"
     proc = subprocess.run(

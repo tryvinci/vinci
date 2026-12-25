@@ -34,7 +34,7 @@ from ruamel.yaml.error import YAMLError
 from vinci_olf import attachments
 from vinci_olf import proposal as proposals
 from vinci_olf.marks import _mark, _seconds, _words
-from vinci_olf.project import EXTS, OlfError, Project, parsed, read, seconds, swap, write
+from vinci_olf.project import EXTS, OlfError, Project, read, seconds, swap, write
 from vinci_olf.sounds import cited, heard, whole_sound
 
 log = logging.getLogger(__name__)
@@ -595,7 +595,7 @@ def _read(path: Path) -> dict[str, Any] | None:
         if path.stat().st_size > MAX_BYTES:
             log.warning("skipped %s: larger than %d bytes", path, MAX_BYTES)
             return None
-        data = parsed(path)
+        data = read(path)
     except Exception as exc:  # noqa: BLE001 - a hand-edited file must not stop the list
         log.warning("skipped %s: it does not read (%s)", path, type(exc).__name__)
         return None

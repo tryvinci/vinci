@@ -82,7 +82,7 @@ def _wait_health(url: str, timeout: float = 15.0) -> dict[str, str]:
                 return res.json()
         except httpx.HTTPError:
             pass
-        time.sleep(0.2)
+        time.sleep(0.05)
     raise AssertionError(f"healthz not ready at {url}")
 
 
@@ -177,12 +177,13 @@ def test_home_lock_blocks_second_daemon(tmp_path: Path) -> None:
         stderr=subprocess.PIPE,
     )
     try:
-        time.sleep(2)
+        assert any(line.startswith(b"READY") for line in first.stdout or ())  # now it has the lock
         second = subprocess.run(
             [sys.executable, "-m", "vinci_daemon.app", "--host", "127.0.0.1", "--port", "0"],
             env=env,
             capture_output=True,
             text=True,
+            timeout=60,  # with the lock it would never end
         )
         assert second.returncode != 0
         assert "another Vinci daemon" in (second.stderr + second.stdout)

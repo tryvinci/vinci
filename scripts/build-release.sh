@@ -14,21 +14,23 @@ make proprietary-scan secret-scan
 rm -rf "$OUT"
 mkdir -p "$APP/scripts" "$APP/apps/cli" "$APP/dist" "$APP/legal/npm"
 
-echo "build-release: wheels"
-# pip builds in place: an old build/ would put deleted modules in the wheel.
-clean() { rm -rf packages/*/build apps/daemon/build; }
-trap clean EXIT
-clean
-trees=()
-for file in packages/*/pyproject.toml apps/daemon/pyproject.toml; do trees+=("./${file%/pyproject.toml}"); done
-python3 -m pip wheel --quiet --no-deps --wheel-dir "$APP/wheels" "${trees[@]}"
+packages=(packages/*/pyproject.toml apps/daemon/pyproject.toml)
+# The wheels do not need the CLI or the Studio, so both build at the same time.
+echo "build-release: wheels, CLI and Studio"
+{
+  npm run build --workspace @tryvinci/cli && FORCE_STUDIO_REBUILD=1 bash scripts/mac/prepare-studio-bundle.sh
+} > "$OUT/studio.log" 2>&1 & studio=$!
+{
+  python3 -m pip install --quiet --target "$OUT/setuptools" setuptools &&
+    PYTHONPATH="$OUT/setuptools" bash scripts/build-wheels.sh python3 "$APP/wheels" "${packages[@]%/pyproject.toml}"
+} || { wait "$studio"; exit 1; }
+rm -rf "$OUT/setuptools"
 # File paths, not names: pip never looks for a vinci-* name on PyPI, where we publish nothing.
 # [c2pa]: provenance in Shows exports, as `make install` has it.
 (cd "$APP" && printf './%s\n' wheels/*.whl | sed '/vinci_olf-/s/$/[c2pa]/') > "$APP/requirements.txt"
 
-echo "build-release: CLI and Studio"
-npm run build --workspace @tryvinci/cli
-FORCE_STUDIO_REBUILD=1 bash scripts/mac/prepare-studio-bundle.sh
+wait "$studio" || { cat "$OUT/studio.log"; echo "build-release: the CLI or the Studio build failed" >&2; exit 1; }
+rm "$OUT/studio.log"
 cp -R apps/cli/dist apps/cli/package.json "$APP/apps/cli/"
 cp -R dist/studio-bundle "$APP/dist/"
 # sharp has one binary for each OS. The Studio does not use next/image, so it never loads sharp.

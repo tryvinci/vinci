@@ -36,3 +36,9 @@ def npm_notice_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     for cmd in (["write-studio-bundle-npm-graph.py", str(nm.parent)], ["collect-npm-notices.py"]):
         subprocess.run([sys.executable, str(mac / cmd[0]), *cmd[1:]], env=env, check=True)
     return out
+
+
+@pytest.fixture(scope="session")
+def with_takes(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The show of the fixture ``path``: the first test renders its takes, and the others copy it."""
+    return tmp_path_factory.mktemp("takes") / "show"
