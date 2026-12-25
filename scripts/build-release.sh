@@ -81,6 +81,10 @@ xattr -dr com.apple.quarantine "/Applications/Vinci Studio.app"
 
 Both apps start with free test models. To make real pictures and videos, open **Settings** (the gear), then **Connect**, and paste the key of a provider, or sign in. The provider bills you. The Studio shows the price before each run.
 
+## New versions of the apps
+
+When a newer version is out, **Update** shows above **Settings** in both apps. Press it, then **Restart**. Your work and your keys stay. Version 0.3.0 and older cannot do this: install this version over the old one.
+
 ## Good to know
 
 - Check the download: \`sha256sum --check SHA256SUMS\` (on a Mac: \`shasum -a 256 --check SHA256SUMS\`).

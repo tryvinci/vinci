@@ -19,6 +19,7 @@ Report vulnerabilities to the Vinci maintainers via GitHub private vulnerability
 - Skill manifests declare permissions (`network`, `fs`, `subprocess`, `gpu`) and estimated cost. Inspect before install.
 - Treat third-party skill and MCP tool descriptions as untrusted.
 - Catalog refreshes are reviewable PRs, not live mutations.
+- The Mac and Windows apps update themselves from the GitHub releases of `tryvinci/vinci`, over HTTPS and only when the person presses **Update**. They check the SHA-256 of the file against `SHA256SUMS` of the same release. The files have no signature yet, so the trust is in GitHub and in the people who can publish a release there. To find a new version, an app reads `SHA256SUMS` of the newest release once an hour and sends nothing about the person.
 
 ## Scope
 

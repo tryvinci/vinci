@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-provider-magnific"
-version = "0.3.0"
+version = "0.4.0"
 description = "Magnific HTTP plugin (x-magnific-api-key). Not MCP."
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.3.0", "vinci-provider-sdk==0.3.0", "vinci-core==0.3.0"]
+dependencies = ["vinci-protocol==0.4.0", "vinci-provider-sdk==0.4.0", "vinci-core==0.4.0"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_provider_magnific*"]

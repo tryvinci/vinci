@@ -53,13 +53,10 @@ h1, h2 { color: var(--ink-strong); }
 .rail button.on { background: var(--hover); color: var(--teal); }
 .rail button:hover { background: var(--hover); color: var(--ink); }
 .rail button svg { flex: none; }
-.rail-label {
-  max-width: 0; min-width: 0; opacity: 0; overflow: hidden; white-space: nowrap;
-  font-size: 13px; font-weight: 500; line-height: 1;
-}
-/* Section labels keep their space in the narrow rail and only show when it widens, so the rail items do
-   not move under the pointer. Bug fixed (first occurrence 2026-11-12, live UI check): with display: none
-   the labels pushed the items down on hover, and a click on an icon opened the page below it. */
+/* No hidden overflow here: the line is as high as the font, so it cut the lower part of p, g and y.
+   Bug fixed (since 2026-10-28, always in view since 2026-11-16, 0 reports, COREPRODUC-966). */
+.rail-label { white-space: nowrap; font-size: 13px; font-weight: 500; line-height: 1; }
+/* The group names (Formats, Workflows) show in the phone drawer; the desktop rail keeps a small gap. */
 .rail-section {
   display: block;
   visibility: hidden;
@@ -198,12 +195,6 @@ kbd {
   .rail:has(button:focus-visible) button:not(.flyout-row) {
     width: auto; justify-content: flex-start; gap: 10px; padding: 0 12px; border-radius: 12px;
   }
-  .rail:hover button .rail-label,
-  .rail:has(button:focus-visible) button .rail-label { max-width: 140px; opacity: 1; font-size: 13px; }
-  .rail:hover .rail-section,
-  .rail:has(button:focus-visible) .rail-section { visibility: visible; }
-  .rail:hover .rail-entry,
-  .rail:has(button:focus-visible) .rail-entry { width: 100%; align-items: stretch; }
   .rail-flyout {
     display: grid;
     opacity: 0;
@@ -878,7 +869,6 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
     visibility: hidden;
   }
   .rail.open { transform: none; visibility: visible; }
-  .rail .rail-label { max-width: 180px; opacity: 1; font-size: 13px; }
   .rail .rail-section { visibility: visible; }
   .rail .rail-entry { width: 100%; align-items: stretch; }
   .rail button:not(.flyout-row) {

@@ -360,7 +360,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         if persistence is not None:
             persistence.stop()
 
-    app = FastAPI(title="vinci-daemon", version="0.3.0", lifespan=lifespan)
+    app = FastAPI(title="vinci-daemon", version="0.4.0", lifespan=lifespan)
     app.state.engine = eng
     app.state.olf_recover = None
     app.state.sheets_client = sheets_client
@@ -1383,6 +1383,15 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         return {"url": f"http://127.0.0.1:{port}/mcp", "token": agent_token()}
 
     app.include_router(projects.router)  # Studio projects (COREPRODUC-702)
+
+    if app_version := os.environ.get("VINCI_APP_VERSION"):  # the Mac or Windows app updates itself
+        from vinci_daemon import updates
+
+        bundle = os.environ.get("VINCI_APP_BUNDLE")
+        newer = updates.Updates(
+            app_version, Path(eng.config.home) / "updates", Path(bundle) if bundle else None
+        )
+        app.include_router(updates.routes(newer, lambda: _has_active_work(eng)))
 
     try:  # OLF movie engine (Studio Shows page); off when vinci-olf is not installed
         from vinci_daemon.olf_agents import router as olf_agents_router

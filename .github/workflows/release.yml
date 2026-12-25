@@ -160,6 +160,8 @@ jobs:
         run: |
           version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
           mv dist/Vinci-Studio-*.dmg "dist/Vinci-Studio-$version-arm64-unsigned.dmg"
+      - name: Update the app with its own button
+        run: python3 scripts/smoke-update.py "dist/Vinci Studio.app" dist/Vinci-Studio-*.dmg
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-mac
@@ -237,7 +239,7 @@ jobs:
           path: ffmpeg
       - name: Build the app and its setup file
         run: bash scripts/windows/build-app.sh release/vinci-*.tar.gz ffmpeg
-      - name: Install it, use it and uninstall it
+      - name: Install it, use it, update it and uninstall it
         shell: pwsh
         run: ./scripts/windows/smoke-app.ps1 (Get-Item dist/windows/*-setup.exe).FullName smoke
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

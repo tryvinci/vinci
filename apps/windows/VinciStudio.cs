@@ -28,16 +28,18 @@ namespace VinciStudio
         [STAThread]
         static int Main(string[] args)
         {
-            string smokeReport = null, smokeHome = null;
+            string smokeReport = null, smokeHome = null, smokeUpdate = null, newVersion;
+            int code;
             for (int i = 0; i + 1 < args.Length; i++)
             {
                 if (args[i] == "--smoke-report") smokeReport = Path.GetFullPath(args[i + 1]);
                 if (args[i] == "--smoke-home") smokeHome = Path.GetFullPath(args[i + 1]);
+                if (args[i] == "--smoke-update") smokeUpdate = args[i + 1];
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             using (new Mutex(false, "VinciStudio"))  // setup.iss: a setup or an uninstall asks to close the app
-            using (var app = new StudioWindow(smokeReport, smokeHome))
+            using (var app = new StudioWindow(smokeReport, smokeHome, smokeUpdate))
             {
                 // One window for each data folder: two daemons cannot share one.
                 using (var only = new Mutex(true, @"Local\VinciStudio-" + StudioWindow.Hash(app.DataHome), out bool first))
@@ -48,9 +50,18 @@ namespace VinciStudio
                         return 1;
                     }
                     Application.Run(app);
-                    return app.ExitCode;
+                    code = app.ExitCode;
+                    newVersion = app.NewVersion;
                 }
             }
+            // Now, because the setup waits for the end of the app: it shows its progress, replaces the
+            // files and starts the new version (setup.iss).
+            try { if (newVersion != null) Process.Start(newVersion, "/SILENT /NORESTART /RELAUNCH=1"); }
+            catch (Win32Exception error)  // for example, a virus scanner holds the file
+            {
+                MessageBox.Show("The new version could not start its setup: " + error.Message + "\n\nYour app did not change. Open it and try again, or run " + newVersion, "Vinci Studio");
+            }
+            return code;
         }
     }
 
@@ -58,8 +69,11 @@ namespace VinciStudio
     {
         public readonly string DataHome;
         public int ExitCode { get; private set; }
+        /// <summary>The setup file of a new version, when the person chose to restart into it.</summary>
+        public string NewVersion { get; private set; }
 
         readonly string smokeReport;
+        readonly string smokeUpdate;  // what takes the place of the GitHub releases (scripts/smoke-update.py)
         readonly string root = AppDomain.CurrentDomain.BaseDirectory;
         readonly string local;  // logs and the web view's own data
         readonly string bridgeToken = Secret(), session = Secret(), nonce = Secret();
@@ -72,9 +86,10 @@ namespace VinciStudio
 
         string Studio => "http://127.0.0.1:" + studioPort;
 
-        public StudioWindow(string smokeReport, string smokeHome)
+        public StudioWindow(string smokeReport, string smokeHome, string smokeUpdate)
         {
             this.smokeReport = smokeReport;
+            this.smokeUpdate = smokeUpdate;
             string chosen = smokeHome ?? Environment.GetEnvironmentVariable("VINCI_HOME");
             DataHome = string.IsNullOrEmpty(chosen)
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vinci")
@@ -119,6 +134,7 @@ namespace VinciStudio
                 cookies.AddOrUpdateCookie(cookie);
                 web.CoreWebView2.Navigate(Studio + "/");
                 if (smokeReport != null) await RunSmoke();
+                if (smokeUpdate != null) await PressUpdate();
             }
             catch (WebView2RuntimeNotFoundException)
             {
@@ -191,6 +207,9 @@ namespace VinciStudio
                 // Live providers work when the person connects a key. The smoke run never spends.
                 ["VINCI_ALLOW_LIVE_SPEND"] = smokeReport == null ? "1" : "0",
                 ["VINCI_BRIDGE_TOKEN"] = bridgeToken,
+                // The daemon finds and downloads new versions: vinci_daemon/updates.py.
+                ["VINCI_APP_VERSION"] = smokeReport == null ? Application.ProductVersion.Split('+')[0] : "",
+                ["VINCI_UPDATE_FEED"] = smokeUpdate ?? "",
                 ["VINCI_FFMPEG"] = Path.Combine(root, @"bin\ffmpeg.exe"),
                 ["VINCI_FFPROBE"] = Path.Combine(root, @"bin\ffprobe.exe"),
                 ["VINCI_SKILLS_ROOT"] = Path.Combine(root, "skills"),
@@ -238,7 +257,14 @@ namespace VinciStudio
             foreach (var pair in extra) info.EnvironmentVariables[pair.Key] = pair.Value;
             var log = TextWriter.Synchronized(new StreamWriter(Path.Combine(local, "Logs", name + ".log"), false) { AutoFlush = true });
             var process = new Process { StartInfo = info };
-            process.OutputDataReceived += (s, e) => { if (e.Data != null) log.WriteLine(e.Data); };
+            process.OutputDataReceived += (s, e) =>
+            {
+                if (e.Data == null) return;
+                log.WriteLine(e.Data);
+                string update = "UPDATE " + nonce + " ";  // the daemon: a new version is ready, close the app
+                if (IsHandleCreated && e.Data.StartsWith(update, StringComparison.Ordinal))
+                    BeginInvoke(new Action(() => { NewVersion = e.Data.Substring(update.Length); Close(); }));
+            };
             process.ErrorDataReceived += (s, e) => { if (e.Data != null) { log.WriteLine(e.Data); lastWords[process] = e.Data; } };
             process.Start();
             job.Add(process);
@@ -293,10 +319,7 @@ namespace VinciStudio
         /// <summary>Uses the app as a person does, at $0, and writes what happened to the report.</summary>
         async Task RunSmoke()
         {
-            // A script that runs while the page changes ends with "Class not registered".
-            var loaded = new TaskCompletionSource<bool>();
-            web.CoreWebView2.NavigationCompleted += (s, e) => { if (OfStudio(web.CoreWebView2.Source)) loaded.TrySetResult(true); };
-            await loaded.Task;
+            await StudioLoaded();
             var denied = await http.GetAsync(Studio + "/vinci-api/settings");  // no session cookie
             string raw = await Evaluate(SmokeScript);
             using (var picture = File.Create(Path.ChangeExtension(smokeReport, ".png")))
@@ -309,6 +332,22 @@ namespace VinciStudio
             File.WriteAllText(smokeReport, new JavaScriptSerializer().Serialize(report));
             ExitCode = ok ? 0 : 1;
             Close();
+        }
+
+        /// <summary>A script that runs while the page changes ends with "Class not registered".</summary>
+        Task StudioLoaded()
+        {
+            var loaded = new TaskCompletionSource<bool>();
+            web.CoreWebView2.NavigationCompleted += (s, e) => { if (OfStudio(web.CoreWebView2.Source)) loaded.TrySetResult(true); };
+            return loaded.Task;
+        }
+
+        /// <summary>Presses each button of app-update.tsx, until the app closes.</summary>
+        async Task PressUpdate()
+        {
+            await StudioLoaded();
+            await web.CoreWebView2.ExecuteScriptAsync(
+                "setInterval(() => [...document.querySelectorAll(':is(.rail, dialog[open]) .update-step')].pop()?.click(), 500); 0");
         }
 
         /// <summary>Runs an async script in the page and returns its string (ExecuteScriptAsync cannot wait).</summary>

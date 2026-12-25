@@ -1,0 +1,15 @@
+/* A newer version of the app (app-update.tsx): the step in the rail and its dialog. */
+.rail .update-step > * { color: var(--teal-text); } /* on the parts: the rail's own rules set the button */
+.rail .update-step.failed > * { color: var(--danger); }
+.update-step[aria-disabled="true"] { cursor: default; }
+.update-step circle { transition: stroke-dasharray 0.4s linear; }
+@media (forced-colors: active) { .rail .update-step svg { color: inherit !important; } } /* an icon with a colour of its own keeps it, also on another background */
+
+.update-box { width: min(420px, calc(100vw - 32px)); margin: auto; padding: 0; border: 1px solid; border-color: var(--glass-rim); border-radius: var(--r-float); background: var(--glass-sheen) var(--glass-modal); box-shadow: var(--glass-inset), var(--glass-drop-modal); color: var(--ink); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.update-box::backdrop { background: rgb(0 0 0 / 0.4); }
+.update-box > div { padding: 20px; } /* a press outside of it closes the dialog */
+.update-box h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
+.update-box p { margin: 0; color: var(--dim); font-size: 14px; line-height: 1.5; }
+.update-box p[role="alert"] { margin-top: 10px; color: var(--danger); }
+.update-box footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.update-box footer a { margin-right: auto; font-size: 13px; }

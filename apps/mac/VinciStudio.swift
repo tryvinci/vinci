@@ -13,6 +13,7 @@ enum VinciStudio {
     var smokeState: String?
     var smokeRelaunchReport: String?
     var smokeRelaunch = false
+    var smokeUpdateFeed: String?
     var index = 1
     while index < args.count {
       let arg = args[index]
@@ -38,6 +39,9 @@ enum VinciStudio {
       case "--smoke-relaunch-verify":
         smokeRelaunch = true
         index += 1
+      case "--smoke-update" where index + 1 < args.count:
+        smokeUpdateFeed = args[index + 1]
+        index += 2
       default:
         index += 1
       }
@@ -52,6 +56,7 @@ enum VinciStudio {
     delegate.smokeRelaunchReportPath = smokeRelaunchReport
     delegate.smokeRelaunchVerify = smokeRelaunch
     delegate.smokeMode = smokeReport != nil
+    delegate.smokeUpdateFeed = smokeUpdateFeed
     app.delegate = delegate
     app.setActivationPolicy(delegate.smokeMode ? .accessory : .regular)
     app.run()
@@ -91,6 +96,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   var studioReadinessVerified = false
   var smokeExportDownloadDone = false
   var smokeExportByteCount = 0
+  /// What takes the place of the GitHub releases (scripts/smoke-update.py).
+  var smokeUpdateFeed: String?
   let nativeBridge = VinciNativeBridge()
   /// Open windows that show one Studio file (see `openFileWindow`).
   var fileWindows: [NSWindow] = []
@@ -535,6 +542,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       extra["VINCI_DAEMON_FINGERPRINT"] = residentFingerprint()
     } else {
       args += ["--parent-pid", String(ProcessInfo.processInfo.processIdentifier)]
+      if !smokeMode {  // the daemon finds and installs new versions: vinci_daemon/updates.py
+        extra["VINCI_APP_VERSION"] = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
+        extra["VINCI_APP_BUNDLE"] = Bundle.main.bundlePath
+        extra["VINCI_UPDATE_FEED"] = smokeUpdateFeed
+      }
     }
     let logPath = NSHomeDirectory() + "/Library/Logs/Vinci/daemon.log"
     let proc = ChildProcess(
@@ -544,6 +556,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
       logPath: logPath,
       detached: residentDaemon
     )
+    let update = "UPDATE \(launchNonce) "
+    proc.onLine = { line in
+      if line.hasPrefix(update) { DispatchQueue.main.async { self.startNewVersion() } }
+    }
     try proc.start()
     daemon = proc
     if residentDaemon {
@@ -713,6 +729,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     )
   }
 
+  /// The daemon put a new version in the place of this app: closes this one and starts that one.
+  /// The new one takes the ports, the data folder and its lock, so this one lets them go first.
+  private func startNewVersion() {
+    showStarting("Restarting Vinci…")
+    DispatchQueue.global(qos: .userInitiated).async {  // the page above must draw
+      self.stopServices()
+      self.releaseInstanceLock()
+      let start = NSWorkspace.OpenConfiguration()
+      start.createsNewApplicationInstance = true
+      start.environment = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("VINCI_") }
+      NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: start) { _, error in
+        DispatchQueue.main.async {
+          if let error { return self.showError("Open Vinci Studio again. \(error.localizedDescription)") }
+          NSApp.terminate(nil)
+        }
+      }
+    }
+  }
+
   func stopServices() {
     studio?.terminateAndWait()
     // Keep a resident daemon alive only after its state file is saved; otherwise quitting mid-boot
@@ -795,6 +830,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     guard let url = webView.url?.absoluteString,
           url.contains("127.0.0.1:\(studioPort)") else { return }
+    if smokeUpdateFeed != nil {  // presses each button of app-update.tsx, until the app closes
+      webView.evaluateJavaScript(
+        "setInterval(() => [...document.querySelectorAll(':is(.rail, dialog[open]) .update-step')].pop()?.click(), 500); 0")
+    }
     guard smokeMode, smokeRunner == nil, let report = smokeReportPath else { return }
     let shot = smokeScreenshotPath ?? (NSTemporaryDirectory() + "vinci-smoke.png")
     let reportPath = smokeRelaunchVerify ? (smokeRelaunchReportPath ?? report) : report
@@ -878,8 +917,10 @@ final class ChildProcess {
   private var stderrPipe: Pipe?
   private var logHandle: FileHandle?
   private let readyLock = NSLock()
-  private var readyBuffer = Data()
+  private var unfinishedLine = Data()
   private var readyLine: String?
+  /// Gets each line that the program writes to stdout. Set it before `start()`.
+  var onLine: ((String) -> Void)?
   var pid: Int32 { process?.processIdentifier ?? 0 }
   var isRunning: Bool { process?.isRunning ?? false }
 
@@ -937,7 +978,7 @@ final class ChildProcess {
       let chunk = handle.availableData
       if chunk.isEmpty { return }
       self?.logHandle?.write(chunk)
-      self?.appendReady(chunk)
+      self?.readLines(chunk)
     }
     errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
       let chunk = handle.availableData
@@ -946,19 +987,16 @@ final class ChildProcess {
     }
   }
 
-  private func appendReady(_ chunk: Data) {
+  private func readLines(_ chunk: Data) {
     readyLock.lock()
-    readyBuffer.append(chunk)
-    if readyLine == nil, let text = String(data: readyBuffer, encoding: .utf8) {
-      for line in text.components(separatedBy: "\n") where line.hasPrefix("READY ") {
-        let parts = line.split(separator: " ")
-        if parts.count >= 3 {
-          readyLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
-          break
-        }
-      }
+    defer { readyLock.unlock() }
+    unfinishedLine.append(chunk)
+    while let end = unfinishedLine.firstIndex(of: 10) {
+      let line = String(decoding: unfinishedLine[..<end], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      unfinishedLine.removeSubrange(...end)
+      if readyLine == nil, line.hasPrefix("READY "), line.split(separator: " ").count >= 3 { readyLine = line }
+      onLine?(line)
     }
-    readyLock.unlock()
   }
 
   /// What the program said last: the reason, when it stopped.

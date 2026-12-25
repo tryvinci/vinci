@@ -31,6 +31,13 @@ function other(chip: string): string {
   return chip.includes("Mock Still B") ? "Mock PNG" : "Mock Still B";
 }
 
+/** The rail labels whose box cuts the lower part of p, g or y (COREPRODUC-966, since 2026-10-28, 0 reports). */
+function cutLabels(page: Page) {
+  return page.locator(".rail-label").evaluateAll((labels) =>
+    labels.filter((el) => getComputedStyle(el).overflowY !== "visible" && el.scrollHeight > el.clientHeight).map((el) => el.textContent),
+  );
+}
+
 test.describe("Rail menus", () => {
   // 2026-12-21: one Settings button holds Connect, Agents, Appearance and the rest (the footer and avatar menu left).
   test("the Settings button opens its sections", async ({ page }) => {
@@ -86,19 +93,32 @@ test.describe("Rail menus", () => {
   // Live UI check fixes (2026-11-12, app.tryvinci.com): the labels pushed the rail items down as it
   // widened, so a click hit the item below. Since the flat-glass theme (2026-11-15) the rail does not
   // widen at all: labels sit under the icons, so hover moves neither the items nor the page.
-  test("rail and page stay put on hover", async ({ page }) => {
+  // COREPRODUC-966 (first occurrence 2026-11-16): with the keyboard in the rail the labels grew, Image and
+  // Video moved, and the upper half of the hidden group names showed.
+  test("rail and page stay put on hover and with the keyboard", async ({ page }) => {
     await openImage(page);
     const rail = page.locator("nav#studio-rail");
-    const tops = () =>
-      rail.evaluate((nav) => [...nav.querySelectorAll(".rail-entry > button, :scope > button")].map((b) => Math.round(b.getBoundingClientRect().top)).join());
+    const places = () =>
+      rail.evaluate((nav) =>
+        [...nav.querySelectorAll(".rail-entry > button, :scope > button, .rail-label")].map((el) => {
+          const { left, top, width } = el.getBoundingClientRect();
+          return [left, top, width].map(Math.round).join();
+        }),
+      );
     const width = () => rail.evaluate((nav) => nav.getBoundingClientRect().width);
     const pageLeft = () => page.locator(".main").evaluate((el) => Math.round(el.getBoundingClientRect().left));
     await page.mouse.move(900, 450);
     await expect.poll(width).toBeLessThan(100);
-    const [w, before, left] = [await width(), await tops(), await pageLeft()];
+    const before = [await width(), await places(), await pageLeft()];
     await rail.hover({ position: { x: 20, y: 300 } });
     await expect(rail.locator(".rail-label").first()).toBeVisible();
-    expect([await width(), await tops(), await pageLeft()]).toEqual([w, before, left]);
+    expect([await width(), await places(), await pageLeft()]).toEqual(before);
+    expect(await cutLabels(page)).toEqual([]);
+    await page.mouse.move(900, 450);
+    await page.keyboard.press("Tab");
+    await expect(rail.locator("button:focus-visible")).toHaveCount(1);
+    expect([await width(), await places(), await pageLeft()]).toEqual(before);
+    await expect(rail.locator(".rail-section").first()).toBeHidden();
   });
 
   test("a rail click shuts its flyout until the pointer leaves", async ({ page }) => {
@@ -124,5 +144,6 @@ test.describe("Rail menus", () => {
     await expect(drawer.getByRole("button", { name: "Upscale Still" })).toBeVisible();
     await expect(drawer.getByRole("button", { name: "Create Image" })).toBeHidden();
     await expect(drawer.locator(".rail-flyout").first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    expect(await cutLabels(page)).toEqual([]);
   });
 });

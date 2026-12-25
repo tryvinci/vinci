@@ -25,6 +25,8 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 AppMutex=VinciStudio
+; A Cancel in the middle would leave no app, because [InstallDelete] below runs first.
+AllowCancelDuringInstall=no
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -44,7 +46,15 @@ Name: "{autodesktop}\Vinci Studio"; Filename: "{app}\Vinci Studio.exe"; Tasks: d
 
 [Run]
 Filename: "{app}\Vinci Studio.exe"; Description: "{cm:LaunchProgram,Vinci Studio}"; Flags: nowait postinstall skipifsilent
+; The app started this setup to update itself (Program.Main in VinciStudio.cs), so start the app again.
+Filename: "{app}\Vinci Studio.exe"; Flags: nowait skipifnotsilent; Check: Relaunch
 
 ; The person's work and keys are in %USERPROFILE%\.vinci: an uninstall keeps them.
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Vinci"
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

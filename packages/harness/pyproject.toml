@@ -4,24 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-harness"
-version = "0.3.0"
+version = "0.4.0"
 description = "Meta-install for Vinci OSS (core + runtime + providers). Local entry: python -m vinci_harness demo."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "vinci-protocol==0.3.0",
-    "vinci-core==0.3.0",
-    "vinci-storage==0.3.0",
-    "vinci-provider-sdk==0.3.0",
-    "vinci-runtime==0.3.0",
-    "vinci-media==0.3.0",
-    "vinci-index==0.3.0",
-    "vinci-mcp==0.3.0",
-    "vinci-skills==0.3.0",
-    "vinci-provider-wavespeed==0.3.0",
-    "vinci-provider-google==0.3.0",
-    "vinci-provider-fal==0.3.0",
-    "vinci-provider-elevenlabs==0.3.0",
+    "vinci-protocol==0.4.0",
+    "vinci-core==0.4.0",
+    "vinci-storage==0.4.0",
+    "vinci-provider-sdk==0.4.0",
+    "vinci-runtime==0.4.0",
+    "vinci-media==0.4.0",
+    "vinci-index==0.4.0",
+    "vinci-mcp==0.4.0",
+    "vinci-skills==0.4.0",
+    "vinci-provider-wavespeed==0.4.0",
+    "vinci-provider-google==0.4.0",
+    "vinci-provider-fal==0.4.0",
+    "vinci-provider-elevenlabs==0.4.0",
 ]
 
 [project.scripts]

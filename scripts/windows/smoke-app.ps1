@@ -1,4 +1,4 @@
-# Install the setup file as a person does (no administrator), use the app twice at $0, and uninstall it.
+# Install the setup file as a person does (no administrator), use the app twice at $0, update it, and uninstall it.
 # Usage: pwsh scripts/windows/smoke-app.ps1 <setup.exe> <folder for the reports>
 param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Reports)
 $ErrorActionPreference = 'Stop'
@@ -39,9 +39,13 @@ foreach ($start in 1, 2) {
   if (($start -eq 1) -ne ($result.runs_before -eq 0)) { Stop-Smoke "start $start found $($result.runs_before) runs" }
   if (-not (Wait-Until { -not (Leftover) })) { Leftover | Out-Host; Stop-Smoke 'programs still run after the window closed' }
 }
+# The installed app updates itself with this setup file, which a local server offers as a newer version.
+python (Join-Path $PSScriptRoot '..\smoke-update.py') $app $Setup | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'smoke-app: the update failed' }
+if (-not (Wait-Until { -not (Leftover) })) { Leftover | Out-Host; throw 'smoke-app: programs still run after the update' }
 if (Select-String -Path "$data\app\Logs\*.log" -Pattern 'Bearer [0-9a-f]{20}|VINCI_BRIDGE_TOKEN' -Quiet) { throw 'smoke-app: a token is in the logs' }
 
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
 if (-not (Wait-Until { -not (Test-Path "$app\Vinci Studio.exe") })) { throw 'smoke-app: the uninstall left the app' }
 Remove-Item -Recurse -Force $data
-Write-Host 'smoke-app ok: installed, used twice at $0, and uninstalled'
+Write-Host 'smoke-app ok: installed, used twice at $0, updated, and uninstalled'

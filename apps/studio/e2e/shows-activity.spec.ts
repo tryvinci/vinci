@@ -293,8 +293,9 @@ test("the button has its word or its icon at each width, on the list of shows, a
     await expect(page.getByTestId("spent")).toHaveText(""); // it counts Image and Video runs only
     for (const width of [1440, 1100, 760, 500, 381, 380, 320]) {
       await page.setViewportSize({ width, height: 800 });
-      const said = await button(page).evaluate((el) => [...el.children].filter((one) => one.getClientRects().length && !one.matches(".olf-activity-count")).length);
-      expect(said, `${hash || "the list"} at ${width} px`).toBeGreaterThan(0);
+      // Again and again: the bar gets a new button once, when the show arrives, and the old one has no size.
+      const said = () => button(page).evaluate((el) => [...el.children].filter((one) => one.getClientRects().length && !one.matches(".olf-activity-count")).length);
+      await expect.poll(said, `${hash || "the list"} at ${width} px`).toBeGreaterThan(0);
     }
   }
   expect(world.errors).toEqual([]);
