@@ -18,6 +18,8 @@ import pytest
 from vinci_provider_sdk.mock import PNG_SWATCH
 from vinci_storage.durable_journal import LocalDurableJournal
 
+from test_durable_transaction_lease import _wait_lease_over
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -90,7 +92,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 45.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("daemon not healthy")
 
 
@@ -174,7 +176,7 @@ def _wipe_home_restarts(
     journal_path: Path,
     restarts: int = 3,
 ) -> None:
-    time.sleep(2)
+    _wait_lease_over(journal_path)
     journal = LocalDurableJournal(journal_path)
     parent = journal.get_operation(op_id)
     assert parent is not None
@@ -198,7 +200,7 @@ def _wipe_home_restarts(
                 assert str(status["items"][0].get("run_id") or "") == first_run_id
         finally:
             _stop(proc)
-        time.sleep(0.5)
+        _wait_lease_over(journal_path)
 
 
 def test_rest_batch_single_exec_across_repeated_home_wipes(idem_env: dict[str, Path | str]) -> None:
@@ -252,7 +254,7 @@ def test_rest_batch_before_outbox_done_restart_single_exec(idem_env: dict[str, P
     finally:
         _stop(setup)
 
-    time.sleep(2)
+    _wait_lease_over(journal_path)
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_BEFORE_OUTBOX_DONE": "1"})
     batch_id = ""
     try:
@@ -280,7 +282,7 @@ def test_rest_batch_before_outbox_done_restart_single_exec(idem_env: dict[str, P
             killer.kill()
         assert killer.returncode in {137, -9, None}
 
-    time.sleep(3)
+    _wait_lease_over(journal_path)
     shutil.rmtree(home)
     home.mkdir()
     proc = _spawn(port, base)
@@ -365,7 +367,7 @@ def test_mcp_deferred_run_bundle_before_outbox_done(idem_env: dict[str, Path | s
     finally:
         _stop(setup)
 
-    time.sleep(2)
+    _wait_lease_over(journal_path)
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_BEFORE_OUTBOX_DONE": "1"})
     run_id = ""
     try:
@@ -396,7 +398,7 @@ def test_mcp_deferred_run_bundle_before_outbox_done(idem_env: dict[str, Path | s
         except subprocess.TimeoutExpired:
             killer.kill()
 
-    time.sleep(3)
+    _wait_lease_over(journal_path)
     shutil.rmtree(home)
     home.mkdir()
     proc = _spawn(port, base)

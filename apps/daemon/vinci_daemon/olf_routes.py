@@ -52,7 +52,7 @@ def _load_olf() -> None:
     global export, pack, unpack, EXTS, c2pa_available, record_parked_runs, render, run_one
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
     global preview, split_with_model, check_cites, hide_message, post_message, settle, read_threads
-    global rename_thread, delete_thread, check_files, parsed, confirm_take, confirm_entry
+    global rename_thread, delete_thread, check_files, read_file, confirm_take, confirm_entry
     global snooze_thread
     global use_entry, stamp, sound_view
     if _olf_loaded:
@@ -91,7 +91,8 @@ def _load_olf() -> None:
     from vinci_olf.explain import explain, keep_take
     from vinci_olf.export import export
     from vinci_olf.package import pack, unpack
-    from vinci_olf.project import EXTS, parsed, stamp
+    from vinci_olf.project import EXTS, stamp
+    from vinci_olf.project import read as read_file
     from vinci_olf.provenance import available as c2pa_available
     from vinci_olf.recast import confirm as confirm_entry
     from vinci_olf.recast import use as use_entry
@@ -594,7 +595,7 @@ def _card(root: Path) -> dict[str, Any]:
 def _show_title(manifest: Path) -> str:
     """A show's title; its folder name when it has none, or when the manifest is broken."""
     try:
-        title = (parsed(manifest) or {}).get("title")
+        title = (read_file(manifest) or {}).get("title")
     except Exception:  # noqa: BLE001 - a broken manifest still lists
         title = None
     return str(title or manifest.parent.name)

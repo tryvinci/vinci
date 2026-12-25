@@ -32,14 +32,15 @@ python3 "$ROOT/scripts/mac/verify-python-bundle-lock.py" "$ROOT/scripts/mac/pyth
 # Checks the committed tree list, then writes build-time digests for provenance (COREPRODUC-508).
 python3 "$ROOT/scripts/mac/hash-python-local-trees.py"
 "$PY" -m pip install --no-compile --require-hashes -r "$ROOT/scripts/mac/python-bundle-runtime.lock.txt"
+trees=()
 while IFS= read -r rel; do
   [[ -z "$rel" ]] && continue
-  # Regular install (not -e): an editable finder points at this checkout, so the app would
-  # only run on the build machine. --no-build-isolation builds with the locked setuptools.
-  # The build runs in place: drop the last build/ so deleted modules do not ship again.
-  rm -rf "$ROOT/$rel/build"
-  "$PY" -m pip install --no-compile --no-deps --no-build-isolation "$ROOT/$rel"
+  trees+=("$ROOT/$rel")
 done < <(grep -E '^-e ' "$ROOT/scripts/mac/python-bundle-requirements.in" | sed 's/^-e //')
+# Regular install (not -e): an editable finder points at this checkout, so the app would
+# only run on the build machine. The locked setuptools builds the wheels.
+bash "$ROOT/scripts/build-wheels.sh" "$PY" "$CACHE/wheels" "${trees[@]}"
+"$PY" -m pip install --no-compile --no-deps --no-index "$CACHE"/wheels/*.whl
 # Precompile bytecode once here: the app runs with PYTHONDONTWRITEBYTECODE=1 (it must never write
 # into the signed bundle), so without .pyc files every daemon start compiled every module again.
 # unchecked-hash: Python never re-checks or rewrites them. -s keeps the build path out of them.

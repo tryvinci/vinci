@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -12,6 +14,7 @@ def test_proxy_guard_fails_closed_without_host() -> None:
     assert "studio host not configured" in text
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="what the script does on Linux")
 def test_verify_macho_skips_on_linux() -> None:
     proc = subprocess.run(
         [sys.executable, str(ROOT / "scripts/mac/verify-macho.py"), str(ROOT)],

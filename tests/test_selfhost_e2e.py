@@ -28,7 +28,7 @@ def _wait_health(port: int, timeout: float = 20.0) -> None:
             if httpx.get(f"{base}/healthz", timeout=1).status_code == 200:
                 return
         except Exception:
-            time.sleep(0.2)
+            time.sleep(0.05)
     raise AssertionError("daemon did not become healthy")
 
 
@@ -79,7 +79,10 @@ def test_vinci_selfhost_process_restart_and_receipt(tmp_path: Path) -> None:
         assert adapt.status_code == 200, adapt.text
         digests = adapt.json()["digests"]
         assert digests
-        time.sleep(5)
+        deadline = time.time() + 30  # it takes a snapshot of the home each second
+        while r2.get_bytes("home/snapshot-pointer.json") is None:
+            assert time.time() < deadline, "no snapshot of the home"
+            time.sleep(0.05)
     finally:
         proc.send_signal(signal.SIGTERM)
         out, err = proc.communicate(timeout=180)

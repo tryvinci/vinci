@@ -19,7 +19,6 @@ NAMES = [
     "templateLabel",
     "cameraworkMenu",
     "price",
-    "setShowsCredits",
     "parseRecent",
     "pushRecent",
     "folderName",
@@ -180,6 +179,7 @@ eq([frames(4), frames("2.5"), frames("4s"), frames(3.5), frames("0+18"), frames(
 eq([durationSeconds("3+12"), durationSeconds("0+06"), durationSeconds("4s"), durationSeconds(2.5), durationSeconds("x")],
    [3.5, 0.25, 4, 2.5, 0], "seconds of each form");
 eq([price(0), price(0.42), price(undefined), price(0.0024)], ["$0", "$0.42", "$0", "$0.0024"], "price");
+const { setShowsCredits } = await import("./apps/studio/lib/shows-credits.ts");
 setShowsCredits(true);  // a host that bills in credits (COREPRODUC-588)
 eq([price(0), price(1), price(11)], ["0 credits", "1 credit", "11 credits"], "price in credits");
 // Own accounts on a host (COREPRODUC-615): their part goes beside the credits, in its own unit.

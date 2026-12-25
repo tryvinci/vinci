@@ -14,10 +14,13 @@ import time
 from pathlib import Path
 from urllib import error, request
 
+import httpx
 import pytest
 from vinci_provider_sdk.mock import PNG_SWATCH
 from vinci_runtime.writer_effect_trace import count_writer_effects
 from vinci_storage.durable_journal import LocalDurableJournal
+
+from test_durable_transaction_lease import _wait_for_expired_successor_lease, _wait_lease_over
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -94,7 +97,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 60.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("health timeout")
 
 
@@ -105,6 +108,19 @@ def _stop(proc: subprocess.Popen[str]) -> None:
             proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def _wait_stale_lease_over(ledger: Path, op_id: str) -> None:
+    """Wait until the stale daemon has the run ``op_id`` and its lease is over (it has no heartbeat).
+
+    It renews the lease once more when it starts the run. A fixed wait from the request on was too
+    short on a busy runner, and the owner found the lease still active (COREPRODUC-956).
+    """
+    journal, deadline = LocalDurableJournal(ledger), time.time() + 30
+    while (journal.get_operation(op_id) or {}).get("status") != "committed":
+        assert time.time() < deadline, "the stale daemon did not take the run"
+        time.sleep(0.05)
+    _wait_for_expired_successor_lease(ledger, 0)
 
 
 def _assert_stale_zero_compute(effects_dir: Path) -> None:
@@ -148,8 +164,6 @@ def _base_env(takeover_env: dict[str, Path | str], *, role: str) -> dict[str, st
 
 
 def _upload(port: int, op: str = "takeover-src") -> str:
-    import httpx
-
     with httpx.Client(timeout=60) as client:
         res = client.post(
             f"http://127.0.0.1:{port}/assets",
@@ -193,7 +207,7 @@ def test_midcompute_batch_takeover_zero_stale_effects(takeover_env: dict[str, Pa
         asset_id = _upload(stale_port)
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
 
     stale_env = {
         **_base_env(takeover_env, role="stale"),
@@ -202,8 +216,6 @@ def test_midcompute_batch_takeover_zero_stale_effects(takeover_env: dict[str, Pa
     }
 
     def _stale_batch() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/adapts/batch",
@@ -220,7 +232,7 @@ def test_midcompute_batch_takeover_zero_stale_effects(takeover_env: dict[str, Pa
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_batch)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(takeover_env["durable"] / "ledger.sqlite", op_id)
         owner_home = takeover_env["durable"] / "home_owner"
         owner_home.mkdir(exist_ok=True)
         owner = _spawn(
@@ -269,12 +281,10 @@ def test_between_nodes_takeover_zero_stale_effects(takeover_env: dict[str, Path 
         asset_id = _upload(stale_port)
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
     workflow = _two_adapt_workflow(asset_id)
 
     def _stale_run() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/runs",
@@ -294,7 +304,7 @@ def test_between_nodes_takeover_zero_stale_effects(takeover_env: dict[str, Path 
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_run)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(takeover_env["durable"] / "ledger.sqlite", op_id)
         owner_home = takeover_env["durable"] / "home_owner_nodes"
         owner_home.mkdir(exist_ok=True)
         owner = _spawn(
@@ -339,7 +349,7 @@ def test_ai_extend_between_nodes_takeover(takeover_env: dict[str, Path | str]) -
         asset_id = _upload(stale_port, "ai-src")
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
     workflow = _two_adapt_workflow(asset_id, layout="ai_extend")
 
     stale = _spawn(
@@ -352,8 +362,6 @@ def test_ai_extend_between_nodes_takeover(takeover_env: dict[str, Path | str]) -
     )
 
     def _stale_run() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/runs",
@@ -365,7 +373,7 @@ def test_ai_extend_between_nodes_takeover(takeover_env: dict[str, Path | str]) -
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_run)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(takeover_env["durable"] / "ledger.sqlite", op_id)
         owner_home = takeover_env["durable"] / "home_ai_extend"
         owner_home.mkdir(exist_ok=True)
         owner = _spawn(
@@ -408,7 +416,7 @@ def test_generate_mock_takeover_zero_stale_submit(takeover_env: dict[str, Path |
         _http(stale_port, "POST", "/init", {"demo": True})
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
 
     stale = _spawn(
         stale_port,
@@ -420,8 +428,6 @@ def test_generate_mock_takeover_zero_stale_submit(takeover_env: dict[str, Path |
     )
 
     def _stale_run() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/runs",
@@ -437,7 +443,7 @@ def test_generate_mock_takeover_zero_stale_submit(takeover_env: dict[str, Path |
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_run)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(takeover_env["durable"] / "ledger.sqlite", op_id)
         owner_home = takeover_env["durable"] / "home_generate"
         owner_home.mkdir(exist_ok=True)
         owner = _spawn(
@@ -485,12 +491,10 @@ def test_between_nodes_sleep_after_node_stale_never_completes(
         asset_id = _upload(stale_port, "after-node-src")
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
     workflow = _two_adapt_workflow(asset_id)
 
     def _stale_run() -> None:
-        import httpx
-
         with httpx.Client(timeout=120) as client:
             client.post(
                 f"http://127.0.0.1:{stale_port}/runs",
@@ -511,7 +515,7 @@ def test_between_nodes_sleep_after_node_stale_never_completes(
         _wait_health(stale_port, stale)
         thread = threading.Thread(target=_stale_run)
         thread.start()
-        time.sleep(2.4)
+        _wait_stale_lease_over(takeover_env["durable"] / "ledger.sqlite", op_id)
         owner_home = takeover_env["durable"] / "home_after_node"
         owner_home.mkdir(exist_ok=True)
         owner = _spawn(
@@ -556,14 +560,12 @@ def test_between_nodes_repeated_home_wipe_idempotent(takeover_env: dict[str, Pat
         asset_id = _upload(port, "wipe-src")
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
     workflow = _two_adapt_workflow(asset_id)
 
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_AFTER_ACK": "1"})
     try:
         _wait_health(port, killer)
-        import httpx
-
         with httpx.Client(timeout=60) as client:
             client.post(
                 f"http://127.0.0.1:{port}/runs",
@@ -581,7 +583,7 @@ def test_between_nodes_repeated_home_wipe_idempotent(takeover_env: dict[str, Pat
     shutil.rmtree(takeover_env["home"])
     Path(takeover_env["effects"]).mkdir(parents=True, exist_ok=True)
     Path(takeover_env["home"]).mkdir()
-    time.sleep(2)
+    _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
 
     journal = LocalDurableJournal(takeover_env["durable"] / "ledger.sqlite")
     run_id = str(json.loads(journal.get_operation(op_id)["response_json"])["id"])
@@ -600,7 +602,7 @@ def test_between_nodes_repeated_home_wipe_idempotent(takeover_env: dict[str, Pat
             _stop(proc)
         shutil.rmtree(takeover_env["home"])
         Path(takeover_env["home"]).mkdir()
-        time.sleep(1)
+        _wait_lease_over(takeover_env["durable"] / "ledger.sqlite")
 
     assert journal.get_operation(f"{op_id}:output")["status"] == "committed"
     effects = Path(takeover_env["effects"])

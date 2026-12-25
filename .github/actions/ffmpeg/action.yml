@@ -1,0 +1,43 @@
+name: FFmpeg
+description: FFmpeg of Ubuntu, from a cache of its installed files.
+runs:
+  using: composite
+  steps:
+    - name: Name the cache
+      id: name
+      shell: bash
+      run: |
+        . /etc/os-release
+        action="$(sha256sum "$GITHUB_ACTION_PATH/action.yml" | cut -c1-8)"
+        echo "set=$VERSION_ID-$(date -u +%Y-%m)-$action" >> "$GITHUB_OUTPUT"
+        echo "image=$(dpkg-query -W | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    # The Ubuntu mirror sends FFmpeg (70 to 90 MB) in 12 s on a good day, and in 7 to 21 min on three bad
+    # ones (COREPRODUC-956). dpkg then needs 6 s for its 89 packages. So a cache has the installed files.
+    # A new runner image starts with the files of the last image. Each month starts with new files.
+    - uses: actions/cache/restore@v4
+      id: cache
+      with:
+        path: ~/ffmpeg.tar
+        key: ffmpeg-${{ steps.name.outputs.set }}-${{ steps.name.outputs.image }}
+        restore-keys: ffmpeg-${{ steps.name.outputs.set }}-
+    # Many tests skip themselves without FFmpeg, so the last line must stop a broken install.
+    - name: FFmpeg
+      shell: bash
+      run: |
+        if ! { sudo tar -xf ~/ffmpeg.tar -C / && ffmpeg -version; } > /dev/null 2>&1; then
+          touch ~/start
+          # apt goes on where it was, and a new connection often has a faster server.
+          for _ in 1 2 3 4; do
+            sudo timeout 90 sh -c "apt-get update -q && apt-get install -qy --download-only ffmpeg" && break
+          done
+          sudo apt-get install -qy ffmpeg
+          # Only here: a runner has millions of files in /usr.
+          find /etc/alternatives /usr/bin /usr/lib/x86_64-linux-gnu -cnewer ~/start ! -type d -print0 |
+            tar -cf ~/ffmpeg.tar --null -T - 2> /dev/null
+        fi
+        ffmpeg -hide_banner -version
+    - uses: actions/cache/save@v4
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: ~/ffmpeg.tar
+        key: ${{ steps.cache.outputs.cache-primary-key }}

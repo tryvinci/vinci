@@ -16,6 +16,8 @@ import pytest
 from vinci_provider_sdk.mock import PNG_SWATCH
 from vinci_storage.durable_journal import LocalDurableJournal
 
+from test_durable_transaction_lease import _wait_lease_over
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -88,7 +90,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 45.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("daemon not healthy")
 
 
@@ -167,7 +169,6 @@ def _run_batch_crash_loop(
     extra_env: dict[str, str],
     op_id: str = "crash-batch-rest",
 ) -> str:
-    time.sleep(3)
     port = _port()
     journal_path = batch_env["durable"] / "ledger.sqlite"
     home = batch_env["home"]
@@ -179,7 +180,7 @@ def _run_batch_crash_loop(
         asset_id = _upload_asset(port)
     finally:
         _stop(setup)
-    time.sleep(1)
+    _wait_lease_over(journal_path)
 
     proc = _spawn(port, {**base, **extra_env})
     batch_id = ""
@@ -206,7 +207,7 @@ def _run_batch_crash_loop(
             proc.kill()
             proc.wait(timeout=10)
         assert proc.returncode in {137, -9}
-    time.sleep(3)
+    _wait_lease_over(journal_path)
     shutil.rmtree(home)
     home.mkdir()
 
@@ -256,7 +257,6 @@ def test_rest_batch_before_outbox_done_converges(batch_env: dict[str, Path | str
 
 
 def test_mcp_adapts_batch_after_ack_converges(batch_env: dict[str, Path | str]) -> None:
-    time.sleep(3)
     port = _port()
     journal_path = batch_env["durable"] / "ledger.sqlite"
     home = batch_env["home"]
@@ -269,7 +269,7 @@ def test_mcp_adapts_batch_after_ack_converges(batch_env: dict[str, Path | str]) 
         asset_id = _upload_asset(port)
     finally:
         _stop(setup)
-    time.sleep(1)
+    _wait_lease_over(journal_path)
 
     proc = _spawn(port, {**base, "VINCI_TEST_EXIT_AFTER_ACK": "1"})
     try:
@@ -302,7 +302,7 @@ def test_mcp_adapts_batch_after_ack_converges(batch_env: dict[str, Path | str]) 
             proc.kill()
             proc.wait(timeout=10)
         assert proc.returncode in {137, -9}
-    time.sleep(3)
+    _wait_lease_over(journal_path)
     shutil.rmtree(home)
     home.mkdir()
     proc3 = _spawn(port, base)

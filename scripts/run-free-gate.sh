@@ -33,27 +33,12 @@ run_gate() {
   return 0
 }
 
-run_gate ruff-baseline ruff check packages tests apps/daemon
-run_gate pytest-gates python3 -m pytest -q \
-  tests/test_durable_transaction_lease.py \
-  tests/test_midcompute_takeover.py \
-  tests/test_provider_submit_window_gate.py \
-  tests/test_provider_reconciliation.py \
-  tests/test_batch_idempotency.py \
-  tests/test_batch_crash_recovery.py \
-  tests/test_do_journal_committed_cursor_protocol.py
+# The same checks as CI (.github/workflows/ci.yml), one after the other. `make lint` has the scans.
 run_gate make-test make test
-run_gate make-conformance make conformance
 run_gate make-lint make lint
-run_gate proprietary-scan make proprietary-scan
-run_gate secret-scan make secret-scan
-run_gate skills-validate make skills-validate
 run_gate clone-smoke make clone-smoke
 run_gate selfhost-dry-run make selfhost-dry-run
 
-if [[ -f "$OUT/pytest-gates.log" ]]; then
-  tail -n 3 "$OUT/pytest-gates.log" >>"$SUMMARY"
-fi
 if [[ -f "$OUT/make-test.log" ]]; then
   tail -n 3 "$OUT/make-test.log" >>"$SUMMARY"
 fi

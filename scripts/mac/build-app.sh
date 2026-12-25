@@ -15,8 +15,16 @@ STUDIO_BUNDLE="$ROOT/dist/studio-bundle"
 NODE_TAR="$(python3 -c 'import json;print(json.load(open("'"$ROOT/scripts/mac/deps.lock.json"'"))["node"]["url"].split("/")[-1])')"
 
 python3 "$ROOT/scripts/mac/verify-inputs.py" --require-cache --require-ffmpeg-bin
-bash "$ROOT/scripts/mac/prepare-studio-bundle.sh"
-bash "$ROOT/scripts/mac/build-python-runtime.sh"
+# The Studio, the Swift program and the Python runtime do not need each other: they build at the same time.
+bash "$ROOT/scripts/mac/prepare-studio-bundle.sh" > "$CACHE/studio-build.log" 2>&1 & studio=$!
+swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
+  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos \
+  "$MAC/VinciStudio.swift" "$MAC/SmokeRunner.swift" "$MAC/NativeBridge.swift" \
+  -o "$CACHE/VinciStudio" > "$CACHE/swift-build.log" 2>&1 & swift=$!
+bash "$ROOT/scripts/mac/build-python-runtime.sh" || { wait; exit 1; }
+wait "$studio" || { cat "$CACHE/studio-build.log"; echo "build-app.sh: the Studio build failed" >&2; exit 1; }
+wait "$swift" || { cat "$CACHE/swift-build.log"; echo "build-app.sh: the Swift build failed" >&2; exit 1; }
+tail -n 3 "$CACHE/studio-build.log"
 bash "$ROOT/scripts/mac/generate-notices-sbom.sh"
 python3 "$ROOT/scripts/mac/verify-packaging-paths.py" --prebuild
 
@@ -26,9 +34,7 @@ for req in \
   "$CACHE/ffmpeg-arm64/bin/ffprobe" \
   "$STUDIO_BUNDLE/server.js" \
   "$STUDIO_BUNDLE/node_modules/next/package.json" \
-  "$MAC/Info.plist" \
-  "$MAC/VinciStudio.swift" \
-  "$MAC/SmokeRunner.swift"; do
+  "$MAC/Info.plist"; do
   if [[ ! -e "$req" ]]; then
     echo "missing required build input: $req" >&2
     exit 1
@@ -40,17 +46,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/runtime" "$APP/Contents/
 
 cp "$MAC/Info.plist" "$APP/Contents/Info.plist"
 cp "$MAC/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
-swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
-  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos \
-  "$MAC/VinciStudio.swift" "$MAC/SmokeRunner.swift" "$MAC/NativeBridge.swift" -o "$APP/Contents/MacOS/VinciStudio"
-
-cp -R "$PY_PREFIX/." "$APP/Contents/Resources/runtime/"
-cp -R "$STUDIO_BUNDLE/." "$APP/Contents/Resources/studio/"
-NODE_EXTRACT="$CACHE/node-extract"
-rm -rf "$NODE_EXTRACT"
-mkdir -p "$NODE_EXTRACT"
-tar -xzf "$CACHE/$NODE_TAR" -C "$NODE_EXTRACT" --strip-components=1
-cp "$NODE_EXTRACT/bin/node" "$APP/Contents/Resources/studio/node"
+cp "$CACHE/VinciStudio" "$APP/Contents/MacOS/VinciStudio"
+# -c: clones need no time and no space.
+cp -cR "$PY_PREFIX/." "$APP/Contents/Resources/runtime/"
+cp -cR "$STUDIO_BUNDLE/." "$APP/Contents/Resources/studio/"
+tar -xzqf "$CACHE/$NODE_TAR" -C "$APP/Contents/Resources/studio" --strip-components=2 '*/bin/node'
 cp "$CACHE/ffmpeg-arm64/bin/ffmpeg" "$APP/Contents/Resources/bin/ffmpeg"
 cp "$CACHE/ffmpeg-arm64/bin/ffprobe" "$APP/Contents/Resources/bin/ffprobe"
 # Built-in skills: the daemon reads them via VINCI_SKILLS_ROOT (set in VinciStudio.swift).
@@ -71,14 +71,12 @@ codesign --force -s - --timestamp=none "$APP/Contents/MacOS/VinciStudio"
 codesign --force -s - --timestamp=none "$APP"
 codesign --verify --strict --deep "$APP"
 
-mkdir -p "$DIST"
-ZIP="$DIST/Vinci-Studio-0.1.0-alpha-arm64.zip"
-rm -f "$ZIP"
-( cd "$DIST" && ditto -c -k --keepParent "Vinci Studio.app" "$(basename "$ZIP")" )
-(
-  cd "$DIST"
-  shasum -a 256 "$(basename "$ZIP")" > SHA256SUMS
-)
+# The ZIP is for build-local.sh. The release ships only the DMG and sets VINCI_MAC_ZIP=0.
+if [[ "${VINCI_MAC_ZIP:-1}" == 1 ]]; then
+  ZIP="Vinci-Studio-0.1.0-alpha-arm64.zip"
+  rm -f "$DIST/$ZIP"
+  ( cd "$DIST" && ditto -c -k --keepParent "Vinci Studio.app" "$ZIP" && shasum -a 256 "$ZIP" > SHA256SUMS )
+fi
 bash "$ROOT/scripts/mac/scan-bundle.sh" "$APP"
-echo "Built $APP and $ZIP"
+echo "Built $APP"
 echo "Optional DMG: bash scripts/mac/build-dmg.sh"

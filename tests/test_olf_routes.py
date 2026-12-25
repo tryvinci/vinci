@@ -81,11 +81,18 @@ def test_the_open_screen_lists_the_shows(client: TestClient) -> None:
     assert (blank["episodes"], blank["shots"], blank["steps"]) == (0, 0, [])
 
 
+def _small(path: str) -> None:
+    """Small pictures from now on: a video renders much faster."""
+    manifest = Path(path) / "project.yaml"
+    manifest.write_text(manifest.read_text().replace("1920x1080", "640x360"))
+
+
 def test_shows_flow(client: TestClient) -> None:
     if not shutil.which("ffmpeg"):
         pytest.skip("the mock video model runs ffmpeg")
     path = client.post("/olf/sample").json()["path"]
     assert client.post("/olf/sample").json()["path"] == path  # copied once
+    _small(path)
     show = client.get("/olf/project", params={"path": path}).json()
     assert show["issues"] == [] and show["takes"] == {} and SHOT in show["shots"]
     detail = client.get("/olf/shot", params={"path": path, "shot": SHOT}).json()
@@ -1218,6 +1225,7 @@ def test_engine_move_routes(client: TestClient) -> None:
     plan = client.get("/olf/shot", params={"path": path, "shot": SHOT}).json()["plans"]["video"]
     row = {"node": "video", "model": "local:ffmpeg:v1", "amount": 0.0, "capability": None}
     assert plan["plan"] == [row] and plan["choices"] == [] and "enlarges it" in plan["notes"][0]
+    _small(path)
     done = client.post("/olf/render", json={"path": path, "shot": SHOT, "max_total": 0})
     assert done.status_code == 200 and done.json()["takes"] == [f"{SHOT}/v1"]
     take = client.get("/olf/project", params={"path": path}).json()["takes"][f"{SHOT}/v1"]

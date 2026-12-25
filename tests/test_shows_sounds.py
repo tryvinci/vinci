@@ -6,9 +6,10 @@ from ts_module import run_ts
 
 NAMES = (
     "soundName soundLabel soundRef citedSound soundSpan soundAt inCut captionAt plainSounds "
-    "takeSounds takeCaptions soundRows touchScale wavePath timelineTicks threadNotes noteCovers"
+    "takeSounds takeCaptions soundRows touchScale wavePath"
 )
 HELPERS = """
+const { timelineTicks, threadNotes, noteCovers } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
   if (a !== b) throw new Error(`${what}: got ${a}, want ${b}`);

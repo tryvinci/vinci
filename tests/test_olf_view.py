@@ -28,7 +28,7 @@ Page = Callable[..., Any]
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(olf_view, "_TABS", {})
-    monkeypatch.setattr(olf_view, "ANSWER", 1.0)
+    monkeypatch.setattr(olf_view, "ANSWER", 30.0)  # the pages here answer: a slow computer has time
 
 
 @pytest.fixture
@@ -218,8 +218,13 @@ def test_a_view_of_another_show_does_not_move(show: Show, page: Page) -> None:  
     assert page(path=other) is None
 
 
-def test_the_tab_that_the_director_used_last_moves(show: Show, page: Page) -> None:  # noqa: F811
+def test_the_tab_that_the_director_used_last_moves(
+    show: Show,  # noqa: F811
+    page: Page,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     client, path, _home = show
+    monkeypatch.setattr(olf_view, "ANSWER", 0.1)  # no page answers here
 
     def ready(**idle: float) -> None:
         for tab, seconds in idle.items():

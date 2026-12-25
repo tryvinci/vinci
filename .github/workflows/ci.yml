@@ -1,51 +1,82 @@
 name: ci
 
-# PRs and manual runs only. Pushes to this repo come from the monorepo sync, where
-# .github/workflows/vinci-oss.yml already ran the same jobs on the same tree.
+# `next` is the code of the next release. The monorepo sends it there for these tests, and releases it only
+# when they are green. `staging` gets files that `next` already tested, so nothing runs there.
+# A PR reads only its own caches and those of main. The runs of main fill them: after each merge, on
+# Mondays with the newest packages, and on Thursdays, because GitHub deletes a cache after 7 days.
 on:
+  push:
+    branches: [next, main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "47 2 * * 1,4"
 
+# The jobs run the newest packages of PyPI and npm, so their token must not write.
+permissions:
+  contents: read
+
+# A newer push to `next` or to a PR stops the older run.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Git waits for ever when a download stands still. With this it gives up after 30 s below 1000 bytes per
+# second, and the checkout step tries again (COREPRODUC-956).
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: 1000
+  GIT_HTTP_LOW_SPEED_TIME: 30
+
+# The setup actions do not run in `parallel`: it saved 2 s, but the runner then stopped 1 job in 75
+# (actions/runner#4789).
 jobs:
-  python:
+  # Every job must end in less than 5 minutes (COREPRODUC-956). In one process the tests take 26.
+  tests:
+    name: tests (${{ matrix.part }} of ${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-      - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Forbid live spend
-        run: test -z "${VINCI_ALLOW_LIVE_SPEND:-}"
-      - name: Install
-        run: make install
-      - name: Free gate (full suite + focused gates)
-        run: make free-gate
-      - name: Upload free-gate logs
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: free-gate-${{ github.sha }}
-          path: ci-artifacts/free-gate/
+      - uses: ./.github/actions/ffmpeg
+      - uses: ./.github/actions/setup
+      - name: Tests
+        run: make test-part PART=${{ matrix.part }}/${{ strategy.job-total }}
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - name: Lint, types, scans, skills and a dry run of the Cloudflare deploy
+        run: make -j4 --output-sync=target lint selfhost-dry-run
+
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+      - uses: ./.github/actions/setup
+      - name: Tests that build the Studio
+        run: make test-studio
 
   clone-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+      # It makes its own clone and installs that, with the oldest Python and Node that we allow.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Forbid live spend
-        run: test -z "${VINCI_ALLOW_LIVE_SPEND:-}"
       - name: Clone path ($0 CLI, park+approve, POST /runs, MCP, podcast-to-shorts, skill installs, Studio, loopback MCP provider PNG+MP4)
         run: make clone-smoke

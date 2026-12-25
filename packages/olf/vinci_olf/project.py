@@ -115,11 +115,27 @@ def read(path: Path) -> Any:
         path: File to read.
 
     Returns:
-        The parsed value. Timestamps become ISO strings, so every value is JSON.
+        The parsed value; each caller gets its own copy. Timestamps become ISO strings, so every
+        value is JSON.
     """
-    text = path.read_text(encoding="utf-8")
-    data = json.loads(text) if path.suffix == ".json" else YAML(typ="safe", pure=True).load(text)
-    return _plain(data)
+    return json.loads(_as_json(path.read_text(encoding="utf-8"), path.suffix == ".json"))
+
+
+def _as_json(text: str, is_json: bool) -> str:
+    """The text of a file as JSON. It is kept: each request reads the whole show, and the YAML
+    parser needs 0.1 s for the sample show and 2 s for 51 threads."""
+    return (_short if len(text) < 20_000 else _long)(text, is_json)
+
+
+def _parse(text: str, is_json: bool) -> str:
+    data = json.loads(text) if is_json else YAML(typ="safe", pure=True).load(text)
+    return json.dumps(_plain(data))
+
+
+# More places than a large show has files: with fewer, each request parses all of them again
+# (1.9 s for 1,100 files, not 0.04 s). Long texts have their own limit: each render changes the
+# lock file, which has 50 KB in a show with 200 files.
+_short, _long = lru_cache(10_000)(_parse), lru_cache(1_000)(_parse)
 
 
 # Values per file. A show file holds hundreds; nested YAML aliases expand without a cap.
@@ -217,21 +233,6 @@ def swapped(target: Path) -> Iterator[Path]:
         swap(draft, target)
     finally:
         draft.unlink(missing_ok=True)
-
-
-def parsed(path: Path) -> Any:
-    """``read``, but a file is parsed again only when it changed. Each caller gets its own copy.
-
-    For what the Studio asks every 3 seconds: 51 threads took 2 seconds to parse as YAML.
-    """
-    at = path.stat()
-    return json.loads(_text(path, at.st_mtime_ns, at.st_size, at.st_ino))
-
-
-@lru_cache(maxsize=1000)
-def _text(path: Path, *_stamp: int) -> str:
-    """A file as JSON, kept for as long as its stamp is the same."""
-    return json.dumps(read(path))
 
 
 def stamp(root: Path | str) -> str:

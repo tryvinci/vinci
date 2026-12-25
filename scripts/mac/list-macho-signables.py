@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
+"""Print each Mach-O file of a Mac app, for codesign."""
+
 from __future__ import annotations
 
-import subprocess
 import sys
+from importlib import import_module
 from pathlib import Path
 
-
-def is_macho(path: Path) -> bool:
-    try:
-        out = subprocess.check_output(["file", "-b", str(path)], text=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-    return "Mach-O" in out
+is_macho = import_module("verify-macho").is_macho
 
 
 def main() -> int:

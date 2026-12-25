@@ -61,7 +61,6 @@ if [[ "$HARNESS_EC" -ne 0 ]]; then
   exit "$HARNESS_EC"
 fi
 
-bash "$ROOT/scripts/mac/scan-bundle.sh" "$APP"
-# The run must not change the signed bundle (build-dmg.sh packs this same app next).
+# The run must not change the signed bundle: build-app.sh scanned these files, and build-dmg.sh packs them.
 codesign --verify --strict --deep "$APP" || { echo "smoke-app.sh: app seal broken after smoke run" >&2; exit 1; }
 echo "smoke-app ok: $REPORT"

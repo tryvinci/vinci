@@ -17,7 +17,7 @@ from typing import Any
 
 from vinci_olf.cut import revision_of
 from vinci_olf.grade import clean_grade, read_grade
-from vinci_olf.project import KINDS, find, parsed, seconds
+from vinci_olf.project import KINDS, find, read, seconds
 
 # The directions that a proposed take can change. Not here: `duration` and `dialogue`, which the cut
 # reads (a clip's length, the subtitles), so the film would change before the director takes the new
@@ -431,7 +431,7 @@ def _file(stem: Path) -> dict[str, Any]:
     """A show file at its place in the layout (SPEC.md); {} when it is missing or damaged."""
     try:
         path = find(stem)
-        data = parsed(path) if path else None
+        data = read(path) if path else None
     except Exception:  # noqa: BLE001 - a damaged file is an issue on the issues page
         return {}
     return data if isinstance(data, dict) else {}

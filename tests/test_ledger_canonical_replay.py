@@ -6,9 +6,11 @@ import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib import error, request
 
@@ -18,7 +20,10 @@ from vinci_provider_sdk.mock import PNG_SWATCH
 from vinci_storage.durable_journal import LocalDurableJournal
 from vinci_storage.journal_payload import mcp_ledger_payload, payload_digest
 
+from test_durable_transaction_lease import _wait_lease_over
+
 ROOT = Path(__file__).resolve().parents[1]
+TICK = timedelta(microseconds=1)
 
 
 def _http(
@@ -88,7 +93,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 30.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("daemon not healthy")
 
 
@@ -266,29 +271,30 @@ def test_repeated_replay_is_idempotent(durable_env: dict[str, Path]) -> None:
 
 def test_ledger_replay_more_than_ten_thousand_rows(tmp_path: Path) -> None:
     journal = LocalDurableJournal(tmp_path / "tenk.sqlite")
-    token = journal.acquire_writer()
     total = 10_050
-    for idx in range(total):
-        op = f"op-10k-{idx:05d}"
-        journal.prepare_operation(
-            token,
-            op_id=op,
-            kind="settings",
-            path="/settings",
-            blob_keys=[],
-            payload={"idx": idx},
-        )
-        journal.commit_ack(
-            token,
-            kind="settings",
-            path="/settings",
-            blob_keys=[],
-            payload={"idx": idx},
-            response={"preference": "cheapest", "idx": idx},
-            op_id=op,
-        )
-    count = sum(1 for _ in journal.iter_committed_operations(page_size=500))
-    assert count == total
+    journal.commit_ack(
+        journal.acquire_writer(),
+        kind="settings",
+        path="/settings",
+        blob_keys=[],
+        payload={"idx": 0},
+        response={"preference": "cheapest", "idx": 0},
+        op_id="op-10k-00000",
+    )
+    # Copies of the first row, in one commit (one commit for each took 10 s). Three have one time.
+    first = journal.get_operation("op-10k-00000")
+    assert first is not None
+    start = datetime.fromisoformat(first["created_at"])
+    rows = [
+        first | {"op_id": f"op-10k-{n:05d}", "created_at": (start + n // 3 * TICK).isoformat()}
+        for n in range(1, total)
+    ]
+    with sqlite3.connect(journal.path) as conn:
+        names = ", ".join(first)
+        values = ", ".join(f":{name}" for name in first)
+        conn.executemany(f"INSERT INTO operations ({names}) VALUES ({values})", rows)  # noqa: S608
+    found = [row["op_id"] for row in journal.iter_committed_operations(page_size=500)]
+    assert found == [f"op-10k-{n:05d}" for n in range(total)]
 
 
 def test_kill_before_output_commit_keeps_outbox_pending(tmp_path: Path) -> None:
@@ -327,7 +333,7 @@ def test_kill_before_output_commit_keeps_outbox_pending(tmp_path: Path) -> None:
     finally:
         proc.wait(timeout=20)
         assert proc.returncode == 137
-    time.sleep(3)
+    _wait_lease_over(journal_path)
 
     journal = LocalDurableJournal(journal_path)
     assert not any(
@@ -372,7 +378,7 @@ def test_kill_after_ack_before_dispatch_retries_outbox(tmp_path: Path) -> None:
         _http(port, "POST", "/init", {"demo": True})
     finally:
         _stop(proc)
-        time.sleep(3)
+        _wait_lease_over(journal_path)
 
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_AFTER_ACK": "1"})
     op_id = "kill-after-ack-run"
@@ -394,7 +400,7 @@ def test_kill_after_ack_before_dispatch_retries_outbox(tmp_path: Path) -> None:
     finally:
         killer.wait(timeout=20)
         assert killer.returncode == 137
-    time.sleep(3)
+    _wait_lease_over(journal_path)
 
     replay = _spawn(port, base)
     try:

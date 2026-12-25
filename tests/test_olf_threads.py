@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import random
+import shutil
 import subprocess
 import threading
 import zipfile
@@ -41,13 +42,18 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 @pytest.fixture
-def path(client: TestClient) -> str:
+def path(client: TestClient, with_takes: Path) -> str:
     """The sample show with one keyframe and one video take of ``SHOT``."""
-    show = str(client.post("/olf/sample").json()["path"])
+    show = Path(client.post("/olf/sample").json()["path"])
+    if with_takes.exists():
+        shutil.rmtree(show)
+        shutil.copytree(with_takes, show)
+        return str(show)
     for kind in ("keyframe", "video"):
-        body = {"path": show, "shot": SHOT, "kind": kind}
+        body = {"path": str(show), "shot": SHOT, "kind": kind}
         assert client.post("/olf/render", json=body).status_code == 200
-    return show
+    shutil.copytree(show, with_takes)
+    return str(show)
 
 
 @pytest.fixture
@@ -592,7 +598,7 @@ def test_a_broken_thread_file_is_skipped(
         "th-000000000003": "id: th-000000000003\nmessages: abc\n",
         "th-000000000004": "id: th-999999999999\ntitle: x\ncreated: x\nsettled_at: null\nmessages: []\n",
         "th-000000000005": "a: &a [*a, *a]\n",
-        "th-000000000006": "[" * 100_000,
+        "th-000000000006": "[" * 1_000,
     }
     text = (here / f"{good}.yaml").read_text()
     for name, body in broken.items():

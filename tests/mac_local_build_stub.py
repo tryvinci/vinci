@@ -227,6 +227,7 @@ def run_build_local(
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
+    env.pop("VIRTUAL_ENV", None)  # the script stops in an environment of another folder
     env["PATH"] = f"{stub_bin}:{env.get('PATH', '')}"
     env["MAC_STUB_ROOT"] = str(oss_root)
     if extra_env:

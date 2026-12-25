@@ -1,0 +1,69 @@
+name: Setup
+description: Python and the packages of this repo, in `.venv` and `node_modules`, with the built CLI.
+runs:
+  using: composite
+  steps:
+    - name: Forbid live spend
+      shell: bash
+      run: test -z "${VINCI_ALLOW_LIVE_SPEND:-}"
+    # The disk of a runner can stand still for seconds. An engine under test then loses its lease of 2 s
+    # and stops (COREPRODUC-956). One part of the tests needs about 40 MB.
+    - name: Keep the files of the tests in memory
+      shell: bash
+      run: echo "PYTEST_DEBUG_TEMPROOT=/dev/shm" >> "$GITHUB_ENV"
+    - uses: actions/setup-python@v5
+      id: python
+      with:
+        python-version: "3.12"
+    # Node is the runner's own (24): `actions/setup-node` took up to 4 s to find the same one.
+    - name: Name the cache
+      id: name
+      shell: bash
+      run: |
+        . /etc/os-release
+        printf 'os=%s\nweek=%s\n' "$VERSION_ID" "$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+    # New packages each week, and after a change of these files.
+    - uses: actions/cache/restore@v4
+      id: cache
+      with:
+        path: |
+          .venv
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+          apps/cli/dist
+        key: packages-${{ steps.name.outputs.os }}-${{ steps.python.outputs.python-version }}-${{ steps.name.outputs.week }}-${{ hashFiles('Makefile', 'package-lock.json', '**/pyproject.toml', 'apps/cli/**', '.github/actions/setup/action.yml') }}
+    # Python keeps its compiled files in the cache. It compiles a file again when the time of the file
+    # changed, and a checkout gives each file a new time. So each file gets a time from its content.
+    # That saves 4 s in each test job.
+    - name: Use the packages
+      shell: bash
+      run: |
+        echo "PYTHONPYCACHEPREFIX=$PWD/.venv/pycache" >> "$GITHUB_ENV"
+        echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+        git ls-files -s '*.py' | python3 -c '
+        import os, sys
+        for line in sys.stdin:
+            info, path = line.rstrip("\n").split("\t")
+            os.utime(path, (int(info.split()[1][:7], 16),) * 2)'
+        # Newer than its source, else each test that uses the CLI builds it again.
+        touch -c apps/cli/dist/index.js
+    - name: Install the packages (uv needs seconds, pip a minute)
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        pipx install uv
+        python3 -m venv --clear .venv
+        make deps PIP="uv pip" PYTHON=.venv/bin/python3
+        .venv/bin/python3 -m compileall -q -j 0 .venv/lib packages apps/daemon
+        .venv/bin/python3 -m pytest --collect-only -q packages tests | tail -n 30
+    - uses: actions/cache/save@v4
+      if: steps.cache.outputs.cache-hit != 'true'
+      with:
+        path: |
+          .venv
+          node_modules
+          apps/*/node_modules
+          packages/*/node_modules
+          apps/cli/dist
+        key: ${{ steps.cache.outputs.cache-primary-key }}

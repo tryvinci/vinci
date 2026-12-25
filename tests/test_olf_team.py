@@ -484,7 +484,9 @@ def test_a_failed_child_wakes_the_parent(show: Show, ask: Ask) -> None:  # noqa:
     found = until(show, quiet)
     (child,) = children(found, parent)
     assert found[child]["turn"]["state"] == "failed"
-    assert found[parent]["messages"][-2]["event"] == "failed" or len(prompts(home, parent)) == 2
+    # The child fails before or after its parent's first answer, so its message has no fixed place.
+    assert "failed" in [m.get("event") for m in found[parent]["messages"]]
+    assert len(prompts(home, parent)) == 2
     woken = prompts(home, parent)[-1]
     assert "> Did not finish. " in woken and "/secret/folder" in woken  # the prompt has the error
     assert "/secret" not in (Path(path) / "threads" / f"{parent}.yaml").read_text()

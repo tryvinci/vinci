@@ -19,7 +19,7 @@ from vinci_daemon.app import create_app
 from vinci_olf import activity, load, threads
 from vinci_olf import proposal as proposals
 from vinci_olf.edit import set_cut
-from vinci_olf.project import parsed
+from vinci_olf.project import read as read_file
 from vinci_olf.proposal import make
 from vinci_provider_sdk.mock import MockProvider
 from vinci_runtime.engine import Engine
@@ -195,7 +195,9 @@ def test_a_file_is_read_once_and_the_newest_first(
     for n, key in enumerate(ids):
         os.utime(p.root / f"threads/{key}.yaml", (n + 1, n + 1))
     parses: list[str] = []
-    monkeypatch.setattr(threads, "parsed", lambda path: (parses.append(path.stem), parsed(path))[1])
+    monkeypatch.setattr(
+        threads, "read", lambda path: (parses.append(path.stem), read_file(path))[1]
+    )
     found, late = activity.summaries([p.root], budget=0)
     assert parses == [ids[4]] and late == {str(p.root): set(ids[:4])}
     # The parent of the helper waits: the helper is no row meanwhile.
@@ -205,7 +207,9 @@ def test_a_file_is_read_once_and_the_newest_first(
         "loading": 4,
     }
     monkeypatch.undo()
-    monkeypatch.setattr(threads, "parsed", lambda path: (parses.append(path.stem), parsed(path))[1])
+    monkeypatch.setattr(
+        threads, "read", lambda path: (parses.append(path.stem), read_file(path))[1]
+    )
     assert read(client).keys() == {"Note 0", "Note 1", "Note 2", "Note 3"}
     parses.clear()
     say(p, "More", ids[1], AGENT)

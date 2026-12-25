@@ -23,6 +23,8 @@ make install
 make test && make conformance && make lint
 ```
 
+The tests need Node 22.18 or newer, because Node itself then reads the TypeScript files. The product needs Node 20.
+
 Demo mode (no provider spend): `make demo` or `./scripts/vinci init --demo` then `./scripts/vinci run @tryvinci/image-generate --input '{"prompt":"a red cube"}'`. Do not `npx @tryvinci/cli` from the registry until a human publishes.
 
 Do not publish `@tryvinci/*` to npm or `vinci-*` to PyPI until a maintainer explicitly asks.

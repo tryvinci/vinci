@@ -21,8 +21,10 @@ SCENE = "episodes/e02/scenes/s03.yaml"
 
 @pytest.fixture
 def show(tmp_path: Path) -> Path:
-    """A writable copy of the conformance sample."""
-    return Path(shutil.copytree(SAMPLE, tmp_path / "show"))
+    """A writable copy of the conformance sample, with small pictures: they render much faster."""
+    root = Path(shutil.copytree(SAMPLE, tmp_path / "show"))
+    edit(root / "project.yaml", "resolution: 1920x1080", "resolution: 640x360")
+    return root
 
 
 def edit(path: Path, old: str, new: str) -> None:
@@ -536,7 +538,7 @@ def test_cut_edits_and_timeline(show: Path) -> None:
     )  # 0.5s overlap
     assert view["duration"] == 5.5 and first["dialogue"][0]["line"] == "You kept the key?"
     assert view["file"] == "episodes/e02/episode.yaml" and view["format"] == {
-        "resolution": "1920x1080",
+        "resolution": "640x360",
         "fps": 24,
     }
     set_clip(load(show), "e02", 1, transition=None)  # back to the default cut
@@ -554,6 +556,8 @@ def test_export_cut(show: Path, tmp_path: Path, monkeypatch: Any) -> None:
     from vinci_olf.export import check_licenses, export
     from vinci_olf.render import render
 
+    edit(show / "project.yaml", "640x360", "1920x1080")
+    edit(show / SCENE, "duration: 4s", "duration: 2s")
     engine = _demo_engine(tmp_path, monkeypatch)
     render(load(show), "e02/s03/sh014", engine=engine)
     set_take(load(show), "e02/s03/sh014/v1", status="approved")
@@ -571,19 +575,20 @@ def test_export_cut(show: Path, tmp_path: Path, monkeypatch: Any) -> None:
         1080,
         1920,
     )
-    assert abs(wide["duration"] - 4.0) < 0.3 and result["subtitles"] == 1
+    assert abs(wide["duration"] - 2.0) < 0.3 and result["subtitles"] == 1
     assert (
-        "00:00:00,000 --> 00:00:04,000\nYou kept the key?"
+        "00:00:00,000 --> 00:00:02,000\nYou kept the key?"
         in (show / "exports/e02/e02.srt").read_text()
     )
     # No sound: the file has no audio stream, and a subtitle names its speaker.
     from vinci_media import has_audio
 
     assert has_audio(show / result["files"][1])
+    edit(show / "project.yaml", "1920x1080", "640x360")
     silent = export(load(show), "e02", aspects=("16:9",), sound=False)["files"]
     assert not has_audio(show / silent[1])
     assert (
-        "00:00:00,000 --> 00:00:04,000\nMira: You kept the key?" in (show / silent[0]).read_text()
+        "00:00:00,000 --> 00:00:02,000\nMira: You kept the key?" in (show / silent[0]).read_text()
     )
     lock = show / "assets/lock.yaml"  # a no-derivatives license stops the export
     lock.write_text(
@@ -1470,10 +1475,12 @@ def test_engine_move_makes_a_video_with_no_model(
     edit(show / SCENE, "    control:\n      first_frame: keyframe      # animate", "    # animate")
     bare = Engine(tmp_path / "bare")  # no provider is connected, and an engine move needs none
     assert bare.routing_providers() == set() and validate(load(show)) == []
+    edit(show / "project.yaml", "640x360", "1920x1080")
     plan = render(load(show), shot, engine=bare, dry_run=True)
     row = {"node": "video", "model": "local:ffmpeg:v1", "amount": 0.0, "capability": None}
     assert plan["plan"] == [row] and plan["total"] == 0 and plan["takes"] == []
     assert "enlarges it" in plan["notes"][0]  # the sample keyframe is small for a push
+    edit(show / "project.yaml", "1920x1080", "640x360")
     assert jobs(load(show), "e02", "animate") == [
         {"shot": shot, "kind": "video", "why": "animate kf1"}
     ]
@@ -1507,7 +1514,7 @@ def test_engine_move_makes_a_video_with_no_model(
     with pytest.raises(OlfError, match="camera.amount: 'far' is not of type 'number'"):
         render(load(show), shot, engine=bare, dry_run=True)
     edit(show / SCENE, "amount: far", "amount: 0.2")
-    edit(show / "project.yaml", "resolution: 1920x1080", "resolution: 99999x1080")
+    edit(show / "project.yaml", "resolution: 640x360", "resolution: 99999x1080")
     with pytest.raises(OlfError, match="cannot use defaults 99999x1080 at 24 fps"):
         render(load(show), shot, engine=bare, dry_run=True)
     edit(show / "project.yaml", "resolution: 99999x1080", "resolution: 1920x1080")
@@ -2510,6 +2517,7 @@ def test_canvas_draws_a_wider_keyframe_for_a_pan(
     from vinci_olf.edit import set_select
     from vinci_olf.render import render
 
+    edit(show / "project.yaml", "640x360", "1920x1080")
     engine = _demo_engine(tmp_path, monkeypatch)
     shot = "e02/s03/sh016"
     apply_template(load(show), shot, "anime/pan-establish")  # BG only, 21:9, an engine pan
@@ -2562,6 +2570,9 @@ def test_previs_sheet_and_animatic(show: Path, tmp_path: Path, monkeypatch: Any)
     from vinci_olf.previs import best_take, previs
     from vinci_olf.render import render
 
+    edit(show / SCENE, "duration: 4s", "duration: 1s")
+    edit(show / SCENE, "duration: 2.5s", "duration: 1s")
+    edit(show / "episodes/e02/scenes/s03/sh016.yaml", "duration: 2s", "duration: 0.5s")
     engine = _demo_engine(tmp_path, monkeypatch)
     shot = "e02/s03/sh014"
     render(load(show), shot, kind="keyframe", count=2, engine=engine)
@@ -2574,7 +2585,7 @@ def test_previs_sheet_and_animatic(show: Path, tmp_path: Path, monkeypatch: Any)
     for n in range(3):  # 6 cuts: two pages of 5
         add_shot(load(show), "e02/s03", f"Wide shot {n}.", duration="0+12", framing="wide")
     result = previs(load(show), "e02")
-    assert result["cuts"] == 6 and result["runtime"] == pytest.approx(10.0)
+    assert result["cuts"] == 6 and result["runtime"] == pytest.approx(4.0)
     assert result["files"] == [
         "previs/e02/e02-sheet.pdf",
         "previs/e02/e02-sheet-01.png",
@@ -2587,13 +2598,13 @@ def test_previs_sheet_and_animatic(show: Path, tmp_path: Path, monkeypatch: Any)
         assert page.size == (1240, 1754)
     info = probe(show / result["files"][3])
     assert (info["width"], info["height"]) == (960, 540)
-    assert float(info["duration"]) == pytest.approx(10.0, abs=0.1)
+    assert float(info["duration"]) == pytest.approx(4.0, abs=0.1)
     # The mock render: one look for every cut (pills), the whole episode, no sound stream.
     mock = previs(load(show), "e02", sheet=False, animatic=False, mock=True)["files"]
     assert mock == ["previs/e02/e02-mock.mp4"]
     info = probe(show / mock[0])
     assert (info["width"], info["height"]) == (960, 540) and not has_audio(show / mock[0])
-    assert float(info["duration"]) == pytest.approx(10.0, abs=0.05)
+    assert float(info["duration"]) == pytest.approx(4.0, abs=0.05)
     # The CLI can make the sheet alone. Previs is derived output: the lock file does not list it.
     assert main(["previs", "e02", "--sheet", "-C", str(show)]) == 0
     assert "previs/" not in (show / "assets/lock.yaml").read_text(encoding="utf-8")

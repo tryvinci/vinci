@@ -102,8 +102,13 @@ def _rgba(*color: float) -> bytes:
     return bytes(min(255, int(c)) for c in color) + b"\xff"
 
 
+@functools.lru_cache(maxsize=16)
 def png_scene(seed: str, width: int = MOCK_PNG_WIDTH, height: int = MOCK_PNG_HEIGHT) -> bytes:
-    """Deterministic still. Default 16:9 960x540. Valid PNG, not scraped pixels."""
+    """Deterministic still. Default 16:9 960x540. Valid PNG, not scraped pixels.
+
+    It keeps the last stills, because a run asks for each one twice: for its estimate and for its
+    output.
+    """
     digest = hashlib.sha256(seed.encode("utf-8")).digest()
     sky = (digest[0], digest[1], 40 + digest[2] % 80)
     ground = (digest[3] // 3, 40 + digest[4] % 70, digest[5] // 4)
@@ -111,21 +116,23 @@ def png_scene(seed: str, width: int = MOCK_PNG_WIDTH, height: int = MOCK_PNG_HEI
     sun_y = int(height * (0.16 + (digest[7] / 255) * 0.18))
     horizon = int(height * 0.62)
     rows: list[bytes] = []
-    for y in range(height):
-        # A row is one color or a 17-pixel pattern; only the pixels in the sun's glow differ.
-        if y < horizon:
-            t = y / max(height - 1, 1)
-            red, green, blue = sky[0] * (1 - t), sky[1] * (1 - t * 0.4), sky[2] + (1 - t) * 80
-            line = bytearray(_rgba(red, green, blue) * width)
-            for x in range(max(0, sun_x - 90), min(width, sun_x + 91)):
-                glow = max(0.0, 1.0 - ((x - sun_x) ** 2 + (y - sun_y) ** 2) / (90.0 * 90.0))
-                lit = _rgba(red + glow * 140, green + glow * 90, blue + glow * 40)
-                line[x * 4 : x * 4 + 4] = lit
-        else:
-            shades = (0.55 + 0.45 * ((x + y) % 17) / 17 for x in range(17))
-            pattern = b"".join(_rgba(*(c * shade for c in ground)) for shade in shades)
-            line = bytearray((pattern * (width // 17 + 1))[: width * 4])
+    for y in range(horizon):
+        t = y / max(height - 1, 1)
+        red, green, blue = sky[0] * (1 - t), sky[1] * (1 - t * 0.4), sky[2] + (1 - t) * 80
+        line = bytearray(_rgba(red, green, blue) * width)
+        # Only the pixels in the sun's glow (a circle of 90 pixels) differ from the rest of the row.
+        rest = 90**2 - (y - sun_y) ** 2
+        reach = math.isqrt(rest) if rest > 0 else -1
+        xs = range(max(0, sun_x - reach), min(width, sun_x + reach + 1))
+        glow = [1.0 - ((x - sun_x) ** 2 + (y - sun_y) ** 2) / (90.0 * 90.0) for x in xs]
+        for i, (base, light) in enumerate(((red, 140), (green, 90), (blue, 40))):
+            lit = bytes([min(255, int(base + g * light)) for g in glow])
+            line[xs.start * 4 + i : xs.stop * 4 : 4] = lit
         rows.append(b"\0" + line)
+    # The ground is a 17-pixel pattern that starts one pixel later in each row.
+    shades = (0.55 + 0.45 * x / 17 for x in range(17))
+    stripes = b"".join(_rgba(*(c * s for c in ground)) for s in shades) * (width // 17 + 2)
+    rows += [b"\0" + stripes[y % 17 * 4 :][: width * 4] for y in range(horizon, height)]
     return _png_rgba_rows(rows, width, height)
 
 

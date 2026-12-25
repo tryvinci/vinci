@@ -5,6 +5,7 @@ from __future__ import annotations
 from ts_module import run_ts
 
 HELPERS = """
+const { threadTree } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
   if (a !== b) throw new Error(`${what}: got ${a}, want ${b}`);
@@ -28,7 +29,7 @@ const assets = (list, busy) => { const { rows, why } = threadAssets(show, thread
 
 
 def _run(body: str) -> None:
-    names = "threadAssets threadShots threadTree".split()
+    names = "threadAssets threadShots".split()
     proc = run_ts("apps/studio/lib/shows-assets.ts", names, HELPERS + SHOW + body)
     assert proc.returncode == 0, proc.stderr
 

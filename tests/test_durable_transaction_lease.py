@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -47,6 +48,21 @@ def _writer_lease(db: Path) -> sqlite3.Row | None:
         conn.close()
 
 
+def _wait_lease_over(db: Path, timeout: float = 30.0) -> None:
+    """Wait until the next daemon can take the ledger, and no longer.
+
+    A daemon that stops gives its lease back at once. After a kill the lease ends by itself (2 s).
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        with contextlib.closing(sqlite3.connect(db)) as conn:
+            row = conn.execute("SELECT released, lease_until FROM writer_lease").fetchone()
+        if row is None or row[0] or datetime.fromisoformat(row[1]) <= datetime.now(tz=UTC):
+            return
+        time.sleep(0.05)
+    raise AssertionError("the writer lease did not end")
+
+
 def _wait_for_expired_successor_lease(db: Path, generation: int, timeout: float = 30.0) -> None:
     """Wait until a newer writer lease exists and its TTL has elapsed.
 
@@ -88,6 +104,16 @@ def test_pending_output_row_is_not_a_committed_receipt(tmp_path: Path) -> None:
     row = journal.get_operation(receipt_op)
     assert row is not None and row["status"] == "pending"
     assert has_run_output_receipt(journal, op_id) is False
+
+
+def test_a_second_writer_waits_for_the_end_of_the_lease(tmp_path: Path) -> None:
+    """Two daemons on one home would both write the ledger."""
+    first, second = (LocalDurableJournal(tmp_path / "journal.sqlite") for _ in range(2))
+    token = first.acquire_writer()
+    with pytest.raises(JournalError, match="active writer lease held elsewhere"):
+        second.acquire_writer()
+    first.release_writer(token)
+    second.acquire_writer()
 
 
 def test_expired_lease_rejects_stale_writer_commit(
@@ -223,7 +249,7 @@ def _wait_health(port: int, proc: subprocess.Popen[str], timeout: float = 45.0) 
                 return
         except Exception:
             pass
-        time.sleep(0.25)
+        time.sleep(0.05)
     raise AssertionError("health timeout")
 
 
@@ -268,7 +294,7 @@ def test_output_prepare_kill_resume_single_exec_after_home_wipe(tmp_path: Path) 
             asset_id = up.json()["id"]
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_AFTER_OUTPUT_PREPARE": "1"})
     try:
         _wait_health(port, killer)
@@ -296,7 +322,7 @@ def test_output_prepare_kill_resume_single_exec_after_home_wipe(tmp_path: Path) 
     assert journal.get_operation(f"{op_id}:item:0:output")["status"] == "pending"
     shutil.rmtree(home)
     home.mkdir()
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
     proc = _spawn(port, base)
     try:
         _wait_health(port, proc)
@@ -348,7 +374,7 @@ def test_erased_home_startup_outbox_idle_exceeds_short_lease(tmp_path: Path) -> 
             ).json()["id"]
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
     killer = _spawn(port, {**base, "VINCI_TEST_EXIT_AFTER_ACK": "1"})
     try:
         _wait_health(port, killer)
@@ -373,7 +399,7 @@ def test_erased_home_startup_outbox_idle_exceeds_short_lease(tmp_path: Path) -> 
             killer.kill()
     shutil.rmtree(home)
     home.mkdir()
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
     proc = _spawn(
         port,
         {
@@ -434,7 +460,7 @@ def test_takeover_fences_stale_writer_mid_startup_outbox(tmp_path: Path) -> None
             ).json()["id"]
     finally:
         _stop(setup)
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
     killer = _spawn(stale_port, {**base, "VINCI_TEST_EXIT_AFTER_ACK": "1"})
     try:
         _wait_health(stale_port, killer)
@@ -459,7 +485,7 @@ def test_takeover_fences_stale_writer_mid_startup_outbox(tmp_path: Path) -> None
             killer.kill()
     shutil.rmtree(home)
     home.mkdir()
-    time.sleep(2)
+    _wait_lease_over(durable / "ledger.sqlite")
 
     import threading
 
