@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-index"
-version = "0.3.0"
+version = "0.4.0"
 description = "Asset index + sqlite-vec (Phase 2)."
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["vinci-protocol==0.3.0"]
+dependencies = ["vinci-protocol==0.4.0"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_index*"]

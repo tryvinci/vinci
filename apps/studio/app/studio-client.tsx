@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import dynamic from "next/dynamic";
 import type { HostNote } from "./host-keys";
 import { AgentConnect } from "./agent-connect";
+import { AppVersion, RailUpdate } from "./app-update";
 import { OutputSettingsPanel } from "./output-settings-panel";
 import { defaultAppIdForPage, getApp } from "../lib/apps-catalog";
 import type { LibraryItem as AssetItem } from "./assets-page";
@@ -4498,6 +4499,7 @@ export function StudioClient() {
         <button className="ghost" type="button" onClick={() => setPage("assets")}>
           View Assets
         </button>
+        <AppVersion />
       </div>
     );
   } else if (page === "agents") {
@@ -5024,6 +5026,7 @@ export function StudioClient() {
             : items;
         })}
         <span className="spacer" />
+        <RailUpdate />
         {/* One Settings button (2026-12-21): Connect, Agents, Skills, Cost report, Appearance and Account
             are sections of the Settings page, as in T3 Code. They were a footer, a theme switch and an avatar menu. */}
         {sections.length ? (

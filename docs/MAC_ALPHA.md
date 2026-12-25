@@ -22,6 +22,18 @@ Gatekeeper blocks unsigned apps. On macOS 13 and 14, **Right-click → Open** th
 xattr -dr com.apple.quarantine "/path/to/Vinci Studio.app"
 ```
 
+## New versions
+
+The app reads one small file of the newest GitHub release (`SHA256SUMS`) at its start and then once an hour. It sends nothing about the person. When a newer version is there, **Update** shows above **Settings** in the left menu. The press downloads and checks it, and **Restart** closes the app and opens the new version. Nothing downloads or restarts without a press. **Settings → General** has the version and **Check for updates**.
+
+- Versions up to 0.3.0 have no button. Install the next one by hand, over the old app.
+- The app must be in a folder that the person can change, for example Applications. In the disk image or in Downloads it cannot replace itself, and it says so.
+- macOS checks the new app for a few seconds (**Verifying**) and does not ask for **Open Anyway** again. It can ask again for access to Photos or to a folder, because without an Apple signature each version is another app for macOS.
+- When a run or an agent still works, the app says so before it restarts.
+- With `VINCI_RESIDENT_DAEMON=1` there is no button: that daemon has no way to talk to the app.
+
+The daemon does the work (`vinci_daemon/updates.py`, the routes `/update…`): it gets the DMG into `$VINCI_HOME/updates`, checks its SHA-256, copies the app out, checks its seal, and then lets the new app and the old one change places in one step. So there is a whole app at each moment, and an error changes nothing. Then it writes `UPDATE <nonce> <path>` to stdout, and the shell closes and starts the new app. `scripts/smoke-update.py` does all of this with the buttons of a built app. When it fails: `~/Library/Logs/Vinci/daemon.log`.
+
 ## Data
 
 - Work and keys: `~/.vinci` (or `VINCI_HOME`), the same folder as the `vinci` command.
@@ -69,6 +81,7 @@ bash scripts/mac/build-app.sh                 # fails closed if runtime/studio p
 bash scripts/mac/smoke-app.sh "dist/Vinci Studio.app"   # writes main + smoke-relaunch-report.json
 bash scripts/mac/scan-bundle.sh "dist/Vinci Studio.app"
 bash scripts/mac/build-dmg.sh
+python3 scripts/smoke-update.py "dist/Vinci Studio.app" dist/Vinci-Studio-0.1.0-alpha-arm64.dmg   # the app updates itself
 ```
 
 Produces `dist/Vinci-Studio-0.1.0-alpha-arm64.dmg` (unsigned; ad-hoc signed `.app` inside). Not notarized.

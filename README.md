@@ -33,7 +33,7 @@ Real workflows ship in the box, ready to run:
 
 Everything below runs in free demo mode first: no account, no key, no cost.
 
-**Want an app?** Download it for a Mac with Apple silicon or for Windows from [Releases](https://github.com/tryvinci/vinci/releases). It has everything inside. It is an alpha and not signed yet, so the release page says how to open it the first time ([Mac](docs/MAC_ALPHA.md), [Windows](docs/WINDOWS_ALPHA.md)).
+**Want an app?** Download it for a Mac with Apple silicon or for Windows from [Releases](https://github.com/tryvinci/vinci/releases). It has everything inside, and an **Update** button for new versions. It is an alpha and not signed yet, so the release page says how to open it the first time ([Mac](docs/MAC_ALPHA.md), [Windows](docs/WINDOWS_ALPHA.md)).
 
 **From source:** you need Python 3.12+, Node 20+, and `ffmpeg` ([install help](docs/quickstart.md)). Install takes about a minute:
 

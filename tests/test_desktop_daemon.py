@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import certifi
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -66,6 +67,17 @@ def test_an_agent_of_the_person_connects_with_its_own_token(desktop_client: Test
 def test_the_provider_sign_in_comes_back_in_the_app(desktop_client: TestClient) -> None:
     """The person's browser has no bridge token: the callback answered 401 in the app."""
     assert desktop_client.get("/providers/oauth/callback").status_code != 401
+
+
+def test_the_engine_trusts_certifi_and_the_agents_do_not_get_that() -> None:
+    """The Windows app on a new computer. In its own process, because ``putenv`` stays."""
+    code = (
+        "import os, ssl; from vinci_daemon.desktop_boot import trust_certifi; trust_certifi(); "
+        "print(len(ssl.create_default_context().get_ca_certs()), 'SSL_CERT_FILE' in os.environ)"
+    )
+    env = {key: value for key, value in os.environ.items() if key != "SSL_CERT_FILE"}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.stdout.split() == [str(certifi.contents().count("BEGIN CERTIFICATE")), "False"]
 
 
 def test_redact_bridge_token() -> None:
