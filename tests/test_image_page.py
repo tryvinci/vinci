@@ -166,7 +166,7 @@ def test_image_feed_scrolls_down_not_sideways() -> None:
     css = (ROOT / "apps" / "studio" / "app" / "globals.css").read_text(encoding="utf-8")
     scroll_box = css.split(".image-feed {", 1)[1].split("}", 1)[0]
     assert "overflow: auto" in scroll_box and "column-count" not in scroll_box
-    assert ".image-feed-cols { column-count: 3;" in css
+    assert ".image-feed-cols { --cols: 3; column-count: var(--cols);" in css
     feed = (ROOT / "apps" / "studio" / "app" / "image-feed.tsx").read_text(encoding="utf-8")
     assert '<div className="image-feed" data-testid={feedTestId}>\n      <div className="image-feed-cols">' in feed
 

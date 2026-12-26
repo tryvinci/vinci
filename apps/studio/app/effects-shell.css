@@ -404,6 +404,13 @@
   columns: 280px;
   column-gap: 14px;
 }
+/* WebKit: see .assets-masonry in globals.css (COREPRODUC-989). */
+@supports (font: -apple-system-body) {
+  .effects-history-grid {
+    columns: auto; align-items: start; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+    display: grid; display: grid-lanes;
+  }
+}
 
 .effects-history-item {
   break-inside: avoid;

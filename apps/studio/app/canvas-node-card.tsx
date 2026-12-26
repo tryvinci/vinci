@@ -313,6 +313,19 @@ export function CanvasNodeCard({
         <span className="node-ref-count">
           {refCount}/8
         </span>
+        <NodePill
+          label="Model"
+          value={modelId}
+          placeholder="Model"
+          testId="node-model-chip"
+          open={openPill === "model"}
+          onOpen={(next) => setOpenPill(next ? "model" : null)}
+          onChange={onModel}
+          options={models.map((row) => ({
+            id: row.id,
+            label: row.label || row.display_name || row.id, // the label carries the price (comboModels)
+          }))}
+        />
       </div>
       ) : null}
       {generate ? (
@@ -329,19 +342,6 @@ export function CanvasNodeCard({
             </button>
           </span>
         ) : null}
-        <NodePill
-          label="Model"
-          value={modelId}
-          placeholder="Model"
-          testId="node-model-chip"
-          open={openPill === "model"}
-          onOpen={(next) => setOpenPill(next ? "model" : null)}
-          onChange={onModel}
-          options={models.map((row) => ({
-            id: row.id,
-            label: row.label || row.display_name || row.id, // the label carries the price (comboModels)
-          }))}
-        />
         {showsFrame(cap) && aspects.length ? (
           <NodePill
             label="Aspect"

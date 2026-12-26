@@ -8,7 +8,9 @@ import subprocess
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import httpx
@@ -31,6 +33,31 @@ def studio_bundle() -> Path:
     return BUNDLE
 
 
+@contextmanager
+def _studio_on(daemon: type[BaseHTTPRequestHandler], bundle: Path) -> Iterator[str]:
+    """The bundled Studio, as `vinci studio` starts it, on a small daemon of the test. Gives its address."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), daemon)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env = {"PORT": str(port), "HOSTNAME": "127.0.0.1", "VINCI_STUDIO_USE_REWRITE": "1"}
+    env["VINCI_DAEMON_URL"] = f"http://127.0.0.1:{server.server_port}"
+    studio = subprocess.Popen([shutil.which("node") or "node", "server.js"], cwd=bundle, env=env)
+    try:
+        for _ in range(40):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        studio.terminate()
+        studio.wait(timeout=10)
+        server.shutdown()
+
+
 def test_the_proxy_tells_the_daemon_which_name_the_browser_used(studio_bundle: Path) -> None:
     """`vinci studio` runs the bundle with no bridge token: the daemon refuses a website by these
     two headers, which the proxy dropped before (COREPRODUC-928)."""
@@ -45,28 +72,34 @@ def test_the_proxy_tells_the_daemon_which_name_the_browser_used(studio_bundle: P
         def log_message(self, *_: object) -> None:
             pass
 
-    server = HTTPServer(("127.0.0.1", 0), Daemon)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    env = {"PORT": str(port), "HOSTNAME": "127.0.0.1", "VINCI_STUDIO_USE_REWRITE": "1"}
-    env["VINCI_DAEMON_URL"] = f"http://127.0.0.1:{server.server_port}"
-    node = shutil.which("node") or "node"
-    studio = subprocess.Popen([node, "server.js"], cwd=studio_bundle, env=env)
-    try:
-        page = {"Host": "evil.example", "X-Forwarded-Host": "localhost", "Origin": "https://evil.example"}
-        for _ in range(40):
+    page = {"Host": "evil.example", "X-Forwarded-Host": "localhost", "Origin": "https://evil.example"}
+    with _studio_on(Daemon, studio_bundle) as studio:
+        httpx.post(f"{studio}/vinci-api/runs", headers=page, timeout=30.0)
+    assert seen == [("evil.example", "https://evil.example")]
+
+
+def test_a_video_that_the_browser_stops_also_stops_at_the_daemon(studio_bundle: Path) -> None:
+    """Without it each one kept a connection and 1 MB of network memory: the whole Mac got slow (COREPRODUC-991)."""
+    stopped = threading.Event()
+
+    class Daemon(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            self.send_response(200)
+            self.end_headers()
             try:
-                httpx.post(f"http://127.0.0.1:{port}/vinci-api/runs", headers=page, timeout=5.0)
-                break
-            except httpx.HTTPError:
-                time.sleep(0.2)
-        assert seen == [("evil.example", "https://evil.example")]
-    finally:
-        studio.terminate()
-        studio.wait(timeout=10)
-        server.shutdown()
+                while True:
+                    self.wfile.write(bytes(65536))
+            except OSError:
+                stopped.set()
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with _studio_on(Daemon, studio_bundle) as studio:
+        with httpx.stream("GET", f"{studio}/vinci-api/assets/a/file", timeout=10.0) as video:
+            assert len(next(video.iter_raw())) > 0
+            assert not stopped.is_set()
+        assert stopped.wait(10)
 
 
 def test_proxy_requires_session_cookie(studio_bundle: Path, tmp_path: Path) -> None:

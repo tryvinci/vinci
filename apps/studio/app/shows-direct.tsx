@@ -1,6 +1,7 @@
 "use client";
 
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { firstFrameSrc } from "../lib/asset-urls";
 import {
   REVIEW_LABELS,
   NUDGE,
@@ -836,7 +837,7 @@ function DirectShot({
               <span className="olf-strip-media">
                 {/* Each take shows its own frame, so v1 and v2 look different. */}
                 {file && take.kind === "video" ? (
-                  <video ref={stopOnLeave} src={file} muted playsInline preload="metadata" />
+                  <video ref={stopOnLeave} src={firstFrameSrc(file)} muted playsInline preload="metadata" />
                 ) : file ? (
                   <img src={file} alt="" loading="lazy" decoding="async" />
                 ) : (

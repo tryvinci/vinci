@@ -36,7 +36,12 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     redirect: "manual",
   };
   const read = req.method === "GET" || req.method === "HEAD";
-  if (!read) {
+  // A read ends when the browser stops it. Bug fixed (each video that a browser left in the middle, since 2026-10-09, found on
+  // 2026-12-26 with 40 videos of 9 MB, 0 reports, COREPRODUC-991): without a signal, the fetch of Next.js keeps a second copy
+  // of each answer. That copy held the connection to the daemon open, with 1 MB or more of network memory. After some visits
+  // of a page with videos, the network of the whole computer was slow. A write goes on without the browser, as before.
+  if (read) init.signal = req.signal;
+  else {
     init.body = req.body;
     init.duplex = "half";
   }
@@ -56,7 +61,8 @@ async function proxy(req: NextRequest, pathSegments: string[]): Promise<NextResp
     headers: outHeaders,
   });
   } catch (err) {
-    console.warn("[proxy] the daemon does not answer", { path: req.nextUrl.pathname, error: String((err as Error)?.cause || err) });
+    if (err !== req.signal.reason) // else the browser left before the answer
+      console.warn("[proxy] the daemon does not answer", { path: req.nextUrl.pathname, error: String((err as Error)?.cause || err) });
     return NextResponse.json({ detail: "Vinci does not answer. Check that it runs, then try again." }, { status: 503 });
   }
 }

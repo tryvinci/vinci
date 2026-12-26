@@ -15,6 +15,7 @@ NAMES = [
     "filmKeyframe",
     "shotState",
     "countTakes",
+    "staleTakes",
     "frames",
     "durationSeconds",
     "templateLabel",
@@ -571,6 +572,47 @@ const own = takeCut(s, s.takes["e02/s03/sh014/v2"], cut);
 eq([own.duration, own.clips[0].in, own.clips[0].out, own.clips[0].audio, own.format.fps], [4, 0, 4, "own", 24], "another take plays whole, as long as its shot");
 eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).clips[0].kind, "keyframe", "a keyframe is a held still");
 eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).missing, 1, "with no file, the clip is missing");
+""")
+
+
+def test_an_old_stale_take_asks_for_nothing_beside_a_good_one() -> None:
+    """The editor and the website's Storyboard say "Stale" for a kind of take whose newest and chosen
+    one are stale. Before, each old take counted, so they said it for good (COREPRODUC-983)."""
+    _run("""
+const id = "e02/s03/sh014", kinds = { k: "keyframe", v: "video", a: "audio" };
+const asks = (text) => { // "kf1 stale, v1 chosen": the takes of a shot, oldest first in each kind
+  const rows = text.split(", ").map((row) => row.split(" ")).map(([name, ...words]) => ({ name, kind: kinds[name[0]], has: (word) => words.includes(word) }));
+  const s = { ...show, takes: Object.fromEntries(rows.map(({ name, kind, has }) => [`${id}/${name}`, { ...take(`${id}/${name}`, kind, has("stale"), name), status: has("rejected") ? "rejected" : "approved" }])),
+    shots: { [id]: { ...show.shots[id], control: { first_frame: "keyframe" }, takes: rows.map(({ name }) => `${id}/${name}`), select: Object.fromEntries(rows.filter(({ has }) => has("chosen")).map(({ name, kind }) => [kind, name])) } } };
+  const names = staleTakes(s, id).map((t) => t.id.slice(id.length + 1));
+  eq([shotState(s, id), countTakes(s, [id]).stale], [names.length ? "stale" : "fresh", names.length], text);
+  return names.join(" ");
+};
+const check = (rows) => rows.forEach(([text, names]) => eq(asks(text), names, text));
+check([
+  ["kf1 chosen, v1 chosen, a1 chosen", ""],
+  ["kf1 stale chosen, v1 stale chosen", "kf1 v1"],
+  ["kf1 stale chosen, v1 stale chosen, kf2", "v1"], // the new keyframe waits for a choice, and the video is old
+  ["kf1 stale, v1 stale, kf2 chosen, v2 chosen", ""], // the reported state: both are new
+  ["v1 stale, v2 stale", "v2 v1"], // the newest first: Keep is about that one
+  ["v1 stale, v2 rejected", "v1"], // a rejected take is not a good one
+  ["v1, v2 stale", "v2"], // the words changed back: the newest is the old one now
+  ["v1, v2 stale chosen", "v2"],
+  ["v1 chosen, v2 stale", ""],
+  ["v1, a1 stale", "a1"],
+  ["v1, a1 stale, a2", ""],
+  ["kf1 stale chosen, v1", "kf1"], // the Storyboard shows the keyframe
+  ["kf1, v1 stale rejected", "v1"], // its Re-render counts a rejected take
+]);
+globalThis.window = { localStorage: { getItem: () => null } }; // the local Studio: the director view
+check([
+  ["kf1 stale chosen, v1", ""], // no page of it shows a keyframe beside a good video
+  ["kf1 stale chosen, v1 stale", "kf1 v1"], // the next video starts from a new one
+  ["kf1 stale, v1 stale, kf2 chosen, v2 chosen", ""],
+  ["v1, v2 stale chosen", "v2"],
+  ["kf1, v1 stale rejected", ""], // nor a rejected take
+  ["kf1 stale", "kf1"],
+]);
 """)
 
 

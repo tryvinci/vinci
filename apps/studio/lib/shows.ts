@@ -578,19 +578,36 @@ export function filmKeyframe(show: OlfShow, shotId: string, takeId = `${shotId}/
   return takesOf(show, shotId, "keyframe").find((one) => one.id === own) || shownKeyframe(show, shotId);
 }
 
-/** Card state: error (cannot resolve), empty (no takes), stale (any take stale), fresh. */
+/**
+ * The stale takes of a shot that ask for a new one, newest first in each kind (keyframe, video, dialogue). A kind asks for
+ * nothing when its newest take or its chosen one is fresh and not rejected. The director view also leaves out what its grid
+ * does not count: a rejected take, and a keyframe that no page of it shows (`showsKeyframe`).
+ *
+ * Bug fixed (since 2026-11-09, 2 of 2 shots in the test of v0.5.0, 0 reports, COREPRODUC-983): each old take counted, so
+ * the editor said "Stale" for good, also after a new keyframe and a new video were approved.
+ */
+export function staleTakes(show: OlfShow, shotId: string): OlfTake[] {
+  const select = show.shots[shotId]?.select;
+  const good = (kind: OlfTake["kind"]) =>
+    takesOf(show, shotId, kind)
+      .filter((take) => take.status !== "rejected")
+      .some((take, index) => !take.stale && (!index || takeName(take.id) === select?.[kind]));
+  const left = (take: OlfTake) => directOn() && (take.status === "rejected" || (take.kind === "keyframe" && !showsKeyframe(show, shotId)));
+  return takesOf(show, shotId).filter((take) => take.stale && !good(take.kind) && !left(take));
+}
+
+/** Card state: error (cannot resolve), empty (no takes), stale (a take asks for a new one: `staleTakes`), fresh. */
 export function shotState(show: OlfShow, shotId: string): ShotState {
   const shot = show.shots[shotId];
   if (!shot || shot.error) return "error";
-  const takes = takesOf(show, shotId);
-  if (!takes.length) return "empty";
-  return takes.some((take) => take.stale) ? "stale" : "fresh";
+  if (!takesOf(show, shotId).length) return "empty";
+  return staleTakes(show, shotId).length ? "stale" : "fresh";
 }
 
-/** Counts for a header line: shots, takes and stale takes. */
+/** Counts for a header line: shots, takes and the stale takes that ask for a new one. */
 export function countTakes(show: OlfShow, shotIds: readonly string[]): { shots: number; takes: number; stale: number } {
-  const takes = shotIds.flatMap((id) => takesOf(show, id));
-  return { shots: shotIds.length, takes: takes.length, stale: takes.filter((take) => take.stale).length };
+  const count = (takes: typeof staleTakes) => shotIds.flatMap((id) => takes(show, id)).length;
+  return { shots: shotIds.length, takes: count(takesOf), stale: count(staleTakes) };
 }
 
 export function issueCounts(issues: readonly OlfIssue[]): { errors: number; warnings: number } {

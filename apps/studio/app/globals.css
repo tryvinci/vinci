@@ -478,21 +478,20 @@ form .gen-progress { width: 100%; margin-top: 10px; } /* Effects: under Generate
   min-height: 56px; max-height: 88px; resize: vertical; background: var(--media); color: var(--ink);
   border: 1px solid var(--line); border-radius: 0.7rem; padding: 8px;
 }
-.node-refs { display: flex; align-items: center; gap: 8px; padding: 6px 10px 0; }
+/* Two rows of one height that never wrap (COREPRODUC-650 canvas-7). The first one has the references and the model, which
+   takes the free room and ends in an ellipsis (its title has the full name). Bug fixed (each video node since 2026-11-14,
+   0 reports, COREPRODUC-987): in the second row, beside the other four chips, the model had 4 px and showed "M" under "16:9". */
+.node-refs, .node-pills { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
+.node-refs > *, .node-pills > * { flex: none; }
+.node-refs > .node-pill { flex: 0 1 auto; min-width: 0; max-width: none; }
+.node-pill .node-pill-btn { max-width: 100%; }
+.node-pills:empty { display: none; } /* a node with no count, ratio, resolution or length */
 .node-ref-add {
   border: 1px dashed var(--line); background: transparent; color: var(--dim);
   border-radius: var(--pill); padding: 4px 10px; font-size: 11px;
 }
 .node-ref-add:disabled { color: var(--mute); cursor: not-allowed; }
 .node-ref-count { font-size: 11px; color: var(--dim); }
-.node-pills {
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; padding: 12px 14px 14px;
-}
-/* One row: Count, Aspect and Resolution keep their size and the model chip gives way (ellipsis; its
-   title has the full name). With wrap, Kling 2.6 put 16:9 and 1K on a second row (COREPRODUC-650 canvas-7). */
-.node-pills > * { flex: none; }
-.node-pills > .node-pill:has([data-testid="node-model-chip"]) { flex: 0 1 auto; min-width: 0; }
-.node-pills .node-pill-btn { max-width: 100%; }
 .node-stepper {
   display: inline-flex; align-items: center; gap: 4px;
   border: 1px solid var(--line); border-radius: var(--pill); padding: 2px 4px; font-size: 12px;
@@ -1000,7 +999,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
 .image-feed { flex: 1; overflow: auto; padding: 16px 20px 160px; }
 /* The columns sit on an inner box with no fixed height. On the fixed-height scroll box, the pictures
    that did not fit made more columns to the right, and the feed scrolled sideways (COREPRODUC-579). */
-.image-feed-cols { column-count: 3; column-gap: 12px; }
+.image-feed-cols { --cols: 3; column-count: var(--cols); column-gap: 12px; }
 .image-card { break-inside: avoid; margin: 0 0 12px; }
 .image-card-thumb {
   position: relative; border-radius: 1rem; overflow: hidden;
@@ -1224,14 +1223,14 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
 .image-badge { background: var(--wash, rgb(33 218 210 / 0.16)); color: var(--teal, var(--accent, #21dad2)); }
 .image-generate { flex: none; white-space: nowrap; display: flex; gap: 8px; align-items: center; }
 @media (max-width: 960px) {
-  .image-feed-cols { column-count: 2; }
+  .image-feed-cols { --cols: 2; }
   .image-how { grid-template-columns: 1fr; }
   .video-how { padding: 20px 16px 32px; }
   .video-how-row { grid-template-columns: 1fr; }
   .video-how-head h2 { font-size: 32px; }
 }
 @media (max-width: 640px) {
-  .image-feed-cols { column-count: 1; }
+  .image-feed-cols { --cols: 1; }
   .image-bar { flex-wrap: wrap; width: calc(100% - 16px); bottom: 10px; }
   .image-bar-prompt { flex: 1 1 100%; }
   .image-picker { width: min(100vw - 32px, 420px); right: auto; left: 0; }
@@ -1582,9 +1581,20 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   margin-bottom: 10px;
 }
 .assets-group-head label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mute); white-space: nowrap; }
+.assets-group-head input, .assets-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--teal); } /* with no size, WebKit draws nothing */
 .assets-masonry {
-  column-count: 4;
+  --cols: 4;
+  column-count: var(--cols);
   column-gap: 10px;
+}
+/* WebKit (the Mac app, Safari) paints the cards of CSS columns in wrong places when one of them has a video. There they are in
+   grid lanes, which look the same, or in rows when the WebKit has no lanes (macOS 15). Bug fixed (each time, found on a real
+   screen on 2026-12-26, 0 reports, COREPRODUC-989). Look at the screen for this: a snapshot of WebKit shows other places. */
+@supports (font: -apple-system-body) {
+  .image-feed-cols, .assets-masonry {
+    columns: auto; align-items: start; grid-template-columns: repeat(var(--cols), minmax(0, 1fr));
+    display: grid; display: grid-lanes;
+  }
 }
 .assets-card {
   break-inside: avoid;
@@ -1720,7 +1730,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   text-decoration: none;
 }
 @media (max-width: 1100px) {
-  .assets-masonry,
+  .assets-masonry { --cols: 3; }
   .asset-feed { column-count: 3; }
 }
 @media (max-width: 860px) {
@@ -1732,7 +1742,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
     overflow: auto;
     padding: 12px;
   }
-  .assets-masonry,
+  .assets-masonry { --cols: 2; }
   .asset-feed { column-count: 2; }
   .assets-main { padding: 16px; }
 }

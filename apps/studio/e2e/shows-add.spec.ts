@@ -38,10 +38,12 @@ async function write(page: Page, method: "post" | "patch", route: string, data: 
   expect(res.ok(), await res.text()).toBe(true);
   return res.json();
 }
+/** The answers to both batch plans that the next grid of an episode asks for. */
+const plans = (page: Page) =>
+  Promise.all(["stale", "animate"].map((mode) => page.waitForResponse((res) => res.url().endsWith("/olf/batch") && res.request().postDataJSON().mode === mode)));
 /** Load the page again and wait for both batch plans, so a button that must not be there had its time to come. */
 async function reloadWithPlans(page: Page) {
-  const plan = (mode: string) => page.waitForResponse((res) => res.url().endsWith("/olf/batch") && res.request().postDataJSON().mode === mode);
-  await Promise.all([plan("stale"), plan("animate"), page.reload()]);
+  await Promise.all([plans(page), page.reload()]);
   await page.waitForTimeout(200);
 }
 /** A keyframe of a shot, chosen and approved. */
@@ -183,7 +185,7 @@ test("⋯ adds the shot list of a script and an episode; an empty episode and an
   await expect(page.getByTestId("grid-card")).toHaveCount(2);
   await page.getByTestId("new-episode").click();
   await page.getByTestId("new-episode-title").fill("The Fourth Light");
-  await page.getByTestId("new-episode-add").click();
+  await Promise.all([plans(page), page.getByTestId("new-episode-add").click()]); // both answered, before its file goes below
   await expect(page.getByRole("heading", { name: "The Fourth Light" })).toBeVisible();
   await page.goBack();
   await expect(page.getByTestId("grid-card")).toHaveCount(3);
@@ -327,6 +329,12 @@ test("after Re-render stale, the grid and the shot's page ask for the new keyfra
   await expect(stale).toHaveText("Re-render 1 stale");
   await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
   await expect(page.getByTestId("batch-animate")).toHaveCount(0);
+  const [mark, box] = [page.locator(".top-crumb").getByText("stale", { exact: true }), page.getByTestId("stale-banner")];
+  await page.goto(`/#shows/${slug}/shot/${shot}`); // the editor
+  await expect(mark).toBeVisible();
+  await expect(box).toContainText("changed after v1 was rendered.");
+  await expect(box).not.toContainText("Also stale"); // kf2 has the place of kf1
+  await page.goto(`/#shows/${slug}/direct/e02`);
   await stale.click();
   await expect(card.getByTestId("direct-state")).toHaveText("Unapproved take", { timeout: 60_000 });
   await expect(batch).toHaveCount(0);
@@ -334,6 +342,23 @@ test("after Re-render stale, the grid and the shot's page ask for the new keyfra
   await card.click();
   await expect(takes.first()).toHaveAttribute("data-take", `${shot}/v2`);
   await expect(takes).toHaveCount(2); // v2 and v1: the keyframe has its video
+
+  // The editor asks for nothing either: it counted each old take, so it said "stale" for good (COREPRODUC-983).
+  await approveTake(page);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
+  await page.goto(`/#shows/${slug}/shot/${shot}`);
+  const strip = page.getByTestId("strip-take");
+  await expect(strip).toHaveCount(2);
+  await expect(page.getByTestId("take-actions")).toContainText("v2");
+  await expect(mark).toHaveCount(0);
+  await expect(box).toHaveCount(0);
+  // Each small picture has a frame; in WebKit they were black (COREPRODUC-988).
+  await expect.poll(() => strip.locator("video").evaluateAll((all) => all.map((el) => (el as HTMLVideoElement).readyState >= 2))).toEqual([true, true]);
+  await page.screenshot({ path: path.join(shots, "stale_editor_done.png") });
+  await strip.filter({ hasText: "v1" }).click(); // an old take on screen still says why
+  await expect(box).toContainText("changed after v1 was rendered.");
+  await expect(box).not.toContainText("Also stale");
+  await expect(mark).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -430,6 +455,14 @@ test("a stale video with no keyframe to start from gets one first, and a good vi
   await reloadWithPlans(page);
   await expect(card).not.toContainText(/Stale|Unapproved/);
   await expect(page.getByTestId("batch-actions")).toHaveCount(0);
+  // The editor opens on that video and asks for nothing. Its Keyframe step has the stale keyframe on screen.
+  await page.goto(`/#shows/${slug}/shot/${shot}`);
+  await expect(page.getByTestId("take-actions")).toContainText("v2");
+  const [mark, box] = [page.locator(".top-crumb").getByText("stale", { exact: true }), page.getByTestId("stale-banner")];
+  await expect(mark).toHaveCount(0);
+  await expect(box).toHaveCount(0);
+  await page.getByTestId("shot-step-keyframe").click();
+  await expect(box).toContainText("Stale: the shot's description changed after kf2 was rendered.");
   expect(errors).toEqual([]);
 });
 
@@ -483,6 +516,7 @@ test("a batch renders what its question said, and no shot twice", async ({ page 
   await ask.getByRole("button", { name: "Confirm" }).click();
   await expect(notice(page)).toHaveText("Nothing rendered: E02 changed in the meantime.");
   await expect(page.getByTestId("batch-actions")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" }); // a new plan can still be on its way
   expect(errors).toEqual([]);
 });
 

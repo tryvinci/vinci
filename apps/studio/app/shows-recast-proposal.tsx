@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { firstFrameSrc } from "../lib/asset-urls";
 import { type OlfEntryProposal, type OlfShow, andList, costText, fileUrl, price as money, takeName } from "../lib/shows";
 import { REFERENCE, type RecastPlan, type RecastPrice, type RecastRow, count, entryChanges, entryTitle, hasVideo, longPlace, recastRows, shotsText, tally } from "../lib/shows-recast";
 import { AWAITING_EVENT } from "./approvals";
@@ -197,7 +198,7 @@ function ShotRow({ row, show, on, busy, swaps, onPick, onUse, onCompare }: { row
   const words = (
     <>
       <span className="olf-recast-media">
-        {row.still ? <img src={fileUrl(show.path, row.still)} alt="" loading="lazy" decoding="async" /> : row.video ? <video src={fileUrl(show.path, row.video)} muted playsInline preload="metadata" /> : null}
+        {row.still ? <img src={fileUrl(show.path, row.still)} alt="" loading="lazy" decoding="async" /> : row.video ? <video src={firstFrameSrc(fileUrl(show.path, row.video))} muted playsInline preload="metadata" /> : null}
       </span>
       <span className="olf-recast-words">
         <b>{row.place}</b> <span className="muted">{now}</span>

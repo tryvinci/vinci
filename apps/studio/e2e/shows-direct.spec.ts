@@ -767,6 +767,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(controls < timeline && timeline < strip && strip < 900).toBe(true);
     // Each take shows its own frame: v2 and v1 are two videos.
     expect(await page.getByTestId("direct-take").evaluateAll((rows) => rows.map((row) => row.querySelector("video")?.getAttribute("src")?.match(/v\d\.mp4/)?.[0]))).toEqual(["v2.mp4", "v1.mp4"]);
+    // In WebKit (the Mac app) both were black: it loaded no frame (COREPRODUC-988).
+    await expect.poll(() => page.getByTestId("direct-takes").locator("video").evaluateAll((all) => all.map((el) => (el as HTMLVideoElement).readyState >= 2))).toEqual([true, true]);
     // The strip keeps the focus: the arrows move it from take to take, and a click leaves it on the take
     // (review round 2 of #894: the viewer was rebuilt for each take, and the focus fell to the page).
     const takes = page.getByTestId("direct-take");

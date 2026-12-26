@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { fakeRuns } from "./fake-runs";
 
@@ -14,6 +14,29 @@ async function openVideo(page: Page) {
   await page.locator("h1").click();
   await expect(page.getByTestId("video-model-chip")).not.toHaveText("Model");
   await expect(page.getByTestId("video-duration")).toBeVisible();
+}
+
+/** The videos that the page does not paint where its layout has them: their own colour is not on a picture of the page. */
+async function wrongPlaces(page: Page, videos: Locator): Promise<string[]> {
+  const cards = await videos.evaluateAll((all) => all.map((el) => {
+    const [box, canvas] = [el.getBoundingClientRect(), document.createElement("canvas")];
+    const pen = canvas.getContext("2d")!;
+    pen.drawImage(el as HTMLVideoElement, 0, 0, canvas.width, canvas.height);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 5, own: [...pen.getImageData(canvas.width / 2, canvas.height / 5, 1, 1).data] };
+  }));
+  const png = `data:image/png;base64,${(await page.screenshot()).toString("base64")}`;
+  const reader = await page.context().newPage();
+  const seen = await reader.evaluate(async ([src, points]) => {
+    const [image, canvas] = [new Image(), document.createElement("canvas")];
+    image.src = src;
+    await image.decode();
+    [canvas.width, canvas.height] = [image.width, image.height];
+    const pen = canvas.getContext("2d")!;
+    pen.drawImage(image, 0, 0);
+    return points.map(({ x, y }) => [...pen.getImageData(Math.round(x), Math.round(y), 1, 1).data]);
+  }, [png, cards] as const);
+  await reader.close();
+  return cards.flatMap(({ x, y, own }, i) => (own.some((value, k) => Math.abs(value - seen[i][k]) > 40) ? [`${Math.round(x)},${Math.round(y)}: ${own} is ${seen[i]}`] : []));
 }
 
 test.describe("Video page", () => {
@@ -68,7 +91,9 @@ test.describe("Video page", () => {
     await expect(page.getByTestId("video-feed-pending")).toBeVisible();
     await page.screenshot({ path: path.join(shots, "video_pending_card.png") });
 
-    await expect(page.locator(".image-card video")).toBeVisible({ timeout: 45_000 });
+    const clip = page.locator(".image-card video");
+    await expect(clip).toBeVisible({ timeout: 45_000 });
+    await expect.poll(() => clip.evaluate((el: HTMLVideoElement) => el.readyState >= 2)).toBe(true); // a frame, also in WebKit (COREPRODUC-989)
     await expect(page.getByTestId("video-feed-pending")).toHaveCount(0);
     await page.screenshot({ path: path.join(shots, "video_feed_success.png"), fullPage: true });
 
@@ -160,6 +185,31 @@ test.describe("Video page", () => {
     await page.waitForTimeout(1500); // the old effect put the frame's aspect back within a render or two
     await expect(page.getByTestId("video-aspect").locator("button.on")).toHaveText(want);
     await page.screenshot({ path: path.join(shots, "video_animate_start_frame.png"), fullPage: true });
+  });
+
+  test("Video and Assets show each video in its place, with a frame (COREPRODUC-989)", async ({ page }) => {
+    // In WebKit (the Mac app) both pages had empty boxes in wrong places, and the checkboxes of Assets had no size.
+    const { id } = (await (await page.request.post("/vinci-api/projects", { data: { name: "e2e video places" } })).json()) as { id: string };
+    for (const [prompt, aspect_ratio] of [["a red boat", "16:9"], ["a kite", "9:16"], ["rain", "1:1"], ["an old key", "16:9"], ["a hill", "9:16"]]) {
+      const made = await page.request.post("/vinci-api/runs", { data: { skill: "@tryvinci/video-generate", model_id: "mock:mp4:v1", preference: "cheapest", project_id: id, inputs: { prompt, aspect_ratio, duration: 3, resolution: "1280x720" } } });
+      expect(((await made.json()) as { state: string }).state).toBe("completed");
+    }
+    await page.setViewportSize({ width: 1280, height: 1100 });
+    await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    for (const [place, card] of [["video", ".image-card"], ["assets", ".assets-card"]]) {
+      await page.goto(`/?project=${id}#${place}`);
+      const videos = page.locator(`${card} video`);
+      await expect(videos).toHaveCount(5);
+      await expect.poll(() => videos.evaluateAll((all) => all.map((el) => (el as HTMLVideoElement).readyState >= 2))).toEqual(Array(5).fill(true));
+      await expect.poll(() => wrongPlaces(page, videos), { message: place }).toEqual([]); // the cards can still move, and a frame can come late
+      await page.screenshot({ path: path.join(shots, `${place}_video_places.png`) });
+    }
+    const [all, day] = [(await page.locator(".assets-group-head label").boundingBox())!, (await page.locator(".assets-group-head strong").boundingBox())!];
+    expect(all.x + all.width).toBeLessThan(day.x);
+    const pick = page.locator(".assets-check input").first();
+    expect((await pick.boundingBox())!.width).toBeGreaterThan(12);
+    await pick.click();
+    await expect(page.getByTestId("assets-selection")).toContainText("1 selected");
   });
 
   test("Image and Video each keep their own aspect", async ({ page }) => {

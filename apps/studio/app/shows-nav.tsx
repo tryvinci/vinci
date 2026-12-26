@@ -18,7 +18,7 @@ import {
   neighbors,
   seasonLabel,
   shownKeyframe,
-  takesOf,
+  staleTakes,
 } from "../lib/shows";
 import { shotNumber } from "../lib/shows-assets";
 import { directTop } from "../lib/shows-grids";
@@ -412,7 +412,7 @@ export function ShowTop({
             <b>{id.slice(id.lastIndexOf("/") + 1)}</b>
           </code>
           {shown ? <StatusPill status={shown.status} /> : null}
-          {takesOf(show, id).some((take) => take.stale) ? <StalePill /> : null}
+          {staleTakes(show, id).length ? <StalePill /> : null}
         </span>
         <span className="top-actions">
           {activity}

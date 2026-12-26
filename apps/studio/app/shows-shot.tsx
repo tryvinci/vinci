@@ -2,6 +2,7 @@
 
 import { type ChangeEvent, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { firstFrameSrc } from "../lib/asset-urls";
 import {
   ANGLES,
   CANVASES,
@@ -33,6 +34,7 @@ import {
   mediaMissing,
   shownKeyframe,
   spendText,
+  staleTakes,
   takeName,
   takesOf,
 } from "../lib/shows";
@@ -223,10 +225,10 @@ export function ShotView({
   const camOpen = camPick ?? !labRoute; // open by default only on a host with no Stage
   const [pictureVideo, setPictureVideo] = useState<HTMLVideoElement | null>(null); // the muted video under a dialogue take
   useSyncAudioVideo(audioTake ? media : null, pictureVideo);
-  const staleTakes = stripOrder(show, id).filter((row) => row.stale);
-  // The banner explains the take on screen when it is stale, else the first stale take.
-  const banner = take?.stale ? take : staleTakes[0];
-  const others = staleTakes.filter((row) => row.id !== banner?.id);
+  const asking = staleTakes(show, id);
+  // The banner explains the take on screen when it is stale, else the first one that asks for a new take.
+  const banner = take?.stale ? take : asking[0];
+  const others = asking.filter((row) => row.id !== banner?.id);
   const [cause, setCause] = useState<OlfStaleCause | null>(null);
   const [diff, setDiff] = useState(false);
   useEffect(() => {
@@ -670,7 +672,7 @@ export function ShotView({
                       <span className="olf-strip-media">
                         {src(row) && row.kind === "keyframe" ? <img src={src(row)} alt="" /> : null}
                         {src(row) && row.kind === "video" ? (
-                          <video src={src(row)} muted playsInline preload="metadata" />
+                          <video src={firstFrameSrc(src(row))} muted playsInline preload="metadata" />
                         ) : null}
                         {row.kind === "audio" ? <span className="olf-strip-len">{row.duration || "audio"}</span> : null}
                         <code>{takeName(row.id)}</code>
