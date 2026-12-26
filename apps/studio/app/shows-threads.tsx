@@ -16,7 +16,7 @@ import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
 import { QuestionCard } from "./shows-question";
 import type { Voice } from "./shows-voice";
-import { useMenuEscape } from "./ui/focus";
+import { focusLate, useMenuEscape } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-direction.css";
 
@@ -793,11 +793,11 @@ export function ComposerBox({ show, composer, threads, chip, about, voice, onSen
 /** Wait until the list shows a change, then focus the thread's ⋯ (when the thread is gone: the first thread's, else the text field). */
 async function refocus(thread: string, gone: boolean) {
   for (let tries = 0; tries < 60; tries += 1) {
+    await new Promise((done) => window.setTimeout(done, 16)); // first: a press outside of the title field moves the focus after the blur that ends the rename
     const more = document.querySelector<HTMLElement>(`[data-thread="${thread}"] [data-testid="thread-more"]`);
-    if (gone !== Boolean(more)) return (more || document.querySelector<HTMLElement>('[data-testid="thread-more"]') || document.querySelector<HTMLElement>('[data-testid="composer-text"]'))?.focus();
-    await new Promise((done) => window.setTimeout(done, 16));
+    if (gone !== Boolean(more)) return focusLate(more || document.querySelector<HTMLElement>('[data-testid="thread-more"]') || document.querySelector<HTMLElement>('[data-testid="composer-text"]'));
   }
-  document.querySelector<HTMLElement>(`[data-thread="${thread}"] [data-testid="thread-more"]`)?.focus(); // the engine refused the change
+  focusLate(document.querySelector<HTMLElement>(`[data-thread="${thread}"] [data-testid="thread-more"]`)); // the engine refused the change
 }
 
 /**
@@ -928,7 +928,7 @@ function AgentSetup({ threads, composer }: { threads: Threads; composer: Compose
   if (!threads.setup) return null;
   const { agent, installing, error } = threads.setup;
   const [pkg, version] = packageParts(agent.package);
-  const back = () => window.setTimeout(() => document.querySelector<HTMLElement>('[data-testid="agent-menu"]')?.focus(), 0);
+  const back = () => window.setTimeout(() => focusLate(document.querySelector<HTMLElement>('[data-testid="agent-menu"]')), 0);
   const install = async () => {
     const ready = await threads.install();
     if (!ready) return;
@@ -1228,7 +1228,7 @@ export function ThreadMenu({ thread, threads, readOnly, onRename, onOpen, onGone
       const row = document.querySelector<HTMLElement>(`[data-thread="${thread.id}"]`);
       if (row && Boolean(row.dataset.settled) === settled) {
         const more = row.querySelector<HTMLElement>('[data-testid="thread-more"]');
-        return (more?.checkVisibility() ? more : document.querySelector<HTMLElement>('[data-testid="threads-settled"] > summary'))?.focus();
+        return focusLate(more?.checkVisibility() ? more : document.querySelector<HTMLElement>('[data-testid="threads-settled"] > summary'));
       }
       await new Promise((done) => window.setTimeout(done, 16));
     }
@@ -1513,7 +1513,7 @@ export function ThreadPanel({
         const home = document.querySelector<HTMLElement>(`[data-thread="${id}"]`);
         if (!home) continue;
         for (let fold = home.closest("details"); fold; fold = fold.parentElement?.closest("details") || null) fold.open = true;
-        (home.querySelector<HTMLElement>(":scope > .olf-helper-row > button") || home).focus({ preventScroll: true });
+        focusLate(home.querySelector<HTMLElement>(":scope > .olf-helper-row > button") || home, { preventScroll: true }); // the threads can load after their page
         return home.scrollIntoView({ block: "nearest" });
       }
     })();

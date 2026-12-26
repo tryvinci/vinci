@@ -6,11 +6,13 @@ import {
   type OlfExport,
   type OlfGrade,
   type OlfPlan,
+  type OlfPrevis,
   type OlfShow,
   clipAt,
   clipLabel,
   clipStart,
   clockText,
+  episodeShots,
   fileUrl,
   hasApprovedTakes,
   price,
@@ -26,6 +28,8 @@ import { Player, useClock } from "./shows-player";
 import { useCutSounds } from "./shows-sounds";
 
 type ClipFields = Record<string, string | number | null>;
+export type PrevisKind = "sheet" | "animatic" | "mock";
+type Previs = { result: OlfPrevis | null; busy: string };
 
 /**
  * Cut and export (Claude Design, screen 4): the 16:9 preview and its 9:16 crop, the timeline,
@@ -62,6 +66,8 @@ export function CutView({
   copying,
   onCopy,
   onExport,
+  previs,
+  onPrevis,
   onCueAdded,
 }: {
   show: OlfShow;
@@ -81,6 +87,9 @@ export function CutView({
   copying: boolean;
   onCopy?: () => void;
   onExport: (aspects: string[], subtitles: boolean, c2pa: boolean, otio: boolean, sound: boolean) => void;
+  /** The last preview files of this episode, and the kind that is made now. */
+  previs: Previs;
+  onPrevis: (kind: PrevisKind) => void;
   /** A cue was rendered and placed: reload the cut. */
   onCueAdded: (text: string) => void;
 }) {
@@ -136,6 +145,7 @@ export function CutView({
             {approvedOff}
           </p>
         ) : null}
+        <PrevisFiles show={show} episode={cut.episode} previs={previs} onPrevis={onPrevis} />
       </section>
     );
   }
@@ -360,8 +370,51 @@ export function CutView({
             </ul>
           ) : null}
         </section>
+        <PrevisFiles show={show} episode={cut.episode} previs={previs} onPrevis={onPrevis} />
       </aside>
     </section>
+  );
+}
+
+const PREVIS: { kind: PrevisKind; label: string; busy: string; title: string }[] = [
+  { kind: "sheet", label: "E-conte sheet", busy: "Drawing…", title: "A PDF with 5 cuts a page: picture, action, dialogue and time." },
+  { kind: "animatic", label: "Animatic", busy: "Making…", title: "One MP4 of the episode from the best picture of each shot: video, keyframe, else a drawing of who stands where." },
+  { kind: "mock", label: "Mock render", busy: "Rendering…", title: "One MP4 of the episode with one look: a drawing of who stands where in each shot, no sound, the lines as subtitles." },
+];
+
+/**
+ * Files to look at an episode before its shots are rendered, at $0: they come from the shots, not from the
+ * cut, so an episode with no cut has them too. A host does not serve them, and shows nothing here.
+ */
+function PrevisFiles({ show, episode, previs, onPrevis }: { show: OlfShow; episode: string; previs: Previs; onPrevis: (kind: PrevisKind) => void }) {
+  const shots = episodeShots(show.episodes.find((row) => row.id === episode)).length;
+  return (
+    <OlfOnly path="/olf/previs">
+      <section className="olf-cut-block olf-previs" data-testid="cut-previs">
+        <header>
+          <h3>Preview files</h3>
+        </header>
+        <p className="muted olf-small-text">To see the episode before you render it. No model runs: $0.</p>
+        <div className="olf-previs-kinds">
+          {PREVIS.map((one) => (
+            <button key={one.kind} type="button" className="ghost olf-small" disabled={Boolean(previs.busy) || !shots} title={shots ? one.title : "This episode has no shots yet."} onClick={() => onPrevis(one.kind)} data-testid={`previs-${one.kind}`}>
+              {previs.busy === one.kind ? one.busy : one.label}
+            </button>
+          ))}
+        </div>
+        {previs.result ? (
+          <ul className="olf-export-files" data-testid="previs-files">
+            {previs.result.files.map((file) => (
+              <li key={file}>
+                <a href={fileUrl(show.path, file)} target="_blank" rel="noreferrer">
+                  {file}
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+    </OlfOnly>
   );
 }
 

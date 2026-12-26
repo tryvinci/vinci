@@ -7,6 +7,19 @@ const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
 const OPEN_LAYER = '[role="dialog"], [role="menu"]';
 
 /**
+ * Focus `el` after a wait (a save, notes that load), but not when the person went on to a field, an open menu
+ * or a dialog in the meantime. Bug fixed (first seen 2026-12-26, no report from a person, COREPRODUC-973):
+ * the ⋯ menu closed, and typed words went to the page.
+ *
+ * Args:
+ *   el: What takes the focus.
+ *   options: As for `HTMLElement.focus`.
+ */
+export function focusLate(el: HTMLElement | null | undefined, options?: FocusOptions) {
+  if (!document.activeElement?.closest(`${TEXT_FIELD}, ${OPEN_LAYER}`)) el?.focus(options);
+}
+
+/**
  * Escape closes the open chip menu inside `root` and puts focus back on its chip (the element with
  * `aria-expanded="true"`). Bug fixed (first occurrence, 2026-11-13 production crawl, COREPRODUC-642):
  * Escape left the model list open on Image and Video.

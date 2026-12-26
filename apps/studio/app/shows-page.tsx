@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { daemonPathsStrict } from "../lib/daemon-routes";
 import { currentProject, projectKey, runBody, uploadForm, withProject } from "../lib/projects";
@@ -8,7 +8,7 @@ import {
   CLOSED_KEY,
   OLF_API,
   RECENT_KEY,
-  type OlfBatch,
+  type OlfBatchJob,
   type OlfCut,
   type OlfData,
   type OlfExport,
@@ -26,6 +26,7 @@ import {
   entryName,
   episodeGroups,
   episodeOf,
+  episodeRoute,
   findEntry,
   folderName,
   issueCounts,
@@ -38,6 +39,7 @@ import {
   pushRecent,
   routePart,
   shotLabel,
+  shotTitle,
   showSlug,
   slugKey,
   showKey,
@@ -46,14 +48,15 @@ import {
   takeName,
   updatedText,
 } from "../lib/shows";
-import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
+import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, planBatch, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
 import { setUrlPart, topWindow, urlParts } from "./url-part";
 import { ActivityButton, ActivityPanel, useActivity, usePhone, useWide } from "./shows-activity";
+import { AddDialogs, type Adding, type Batches, type RunBatch } from "./shows-add";
 import { BibleView, IssuesView } from "./shows-bible";
-import { OlfOnly } from "./shows-parts";
+import { OlfOnly, focusHeading } from "./shows-parts";
 import { type ActivityRow, activityRoute } from "../lib/shows-activity";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
-import { CutView } from "./shows-cut";
+import { CutView, type PrevisKind } from "./shows-cut";
 import { DirectView } from "./shows-direct";
 import { GridCard, ShowGrids } from "./shows-grids";
 import { type Step, directTop, groupOf, reviewTone } from "../lib/shows-grids";
@@ -64,8 +67,6 @@ import { ShotView } from "./shows-shot";
 import { ShotsTable, StoryboardView } from "./shows-storyboard";
 import { EmptyState } from "./ui/empty-state";
 import "./shows.css";
-
-type Batches = { episode: string; stale: OlfBatch; animate: OlfBatch };
 
 /**
  * Remember (or forget) Close show for the next visit (COREPRODUC-700). A storage error (full, or
@@ -84,20 +85,17 @@ function markClosed(closed: boolean): void {
 }
 
 /**
- * Where a show opens. With the director view on, a show with a video opens on its top grid (`directTop`), with
- * Activity beside it, as in the prototype (COREPRODUC-953). A show with no video has nothing to direct yet (Animate is
- * on the Storyboard): it opens on the storyboard of its first episode, as every show does with the view off; with no episode, on the
- * issues page. A `direct` link the show cannot open opens the Direct grid of its episode, else the first one.
+ * Where a show opens: on its top grid (`directTop`), with Activity beside it, as in the prototype (COREPRODUC-953,
+ * and since COREPRODUC-971 also a show with no video). On a website, on the Storyboard of its first episode. A
+ * show whose files have errors and no episode opens on the issues page. A `direct` link that the show cannot
+ * open opens the grid of its episode, else of the first one.
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
-  const top = directTop(show);
-  if ((link?.view === "seasons" || link?.view === "season") && top && directOn()) return top; // a season the show does not have
-  if (link?.view === "direct" && episode && directOn()) {
-    return { view: "direct", episode: show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode, at: "" };
-  }
-  if (!link && top && directOn() && Object.values(show.takes).some((take) => take.kind === "video")) return top;
-  return episode ? { view: "storyboard", episode } : { view: "issues" };
+  if (!directOn()) return episode ? episodeRoute(episode) : { view: "issues" };
+  if (!episode && issueCounts(show.issues).errors) return { view: "issues" };
+  if (link?.view === "direct" && episode) return episodeRoute(show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode);
+  return directTop(show);
 }
 
 /**
@@ -111,8 +109,8 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
   // The grids above an episode (flag-gated, as `direct`): a season the show does not have is an unknown place.
   if (route.view === "seasons" || route.view === "season") {
     const first = episodeGroups(show)[0]?.episodes[0]?.id;
-    if (!first) return null;
-    if (!directOn()) return { view: "storyboard", episode: first };
+    if (!first) return directOn() ? directTop(show) : null; // no episodes: the empty grid
+    if (!directOn()) return episodeRoute(first);
     return route.view === "seasons" || groupOf(show, { season: route.season }) ? route : null;
   }
   // `direct` alone opens the top level of the show: its seasons, a season's episodes, or the one episode's shots.
@@ -123,7 +121,7 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
     // A thread is not tied to its place: when that is gone, the page looks for the thread.
     const episode = route.thread && !has(route.episode) ? first : route.episode || first;
     if (!episode || !has(episode)) return null;
-    if (!directOn()) return { view: "storyboard", episode }; // the flag is off: the episode's Storyboard
+    if (!directOn()) return episodeRoute(episode); // a website: the episode's Storyboard
     // A shot the show does not have is an unknown place, as in the editor (the notice says so).
     if (!route.at || route.at === "cut" || route.at === "thread" || show.shots[route.at]) return { ...route, episode };
     return route.thread ? { ...route, episode, at: "" } : null;
@@ -131,10 +129,16 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
   if (route.view === "shot") return show.shots[route.shot] ? route : null;
   if (route.view === "bible") return route.entry === "style" || findEntry(show, route.entry) ? route : null;
   if (route.view === "storyboard" || route.view === "shots" || route.view === "cut") {
-    return episodeGroups(show).some((group) => group.episodes.some((ep) => ep.id === route.episode)) ? route : null;
+    if (!episodeGroups(show).some((group) => group.episodes.some((ep) => ep.id === route.episode))) return null;
+    return directOn() && route.view !== "cut" ? episodeRoute(route.episode) : route; // an old link: the grid of the episode (COREPRODUC-971)
   }
   return route;
 }
+
+/** The answer of `POST /olf/script`, and what the notice says about it. */
+type ScriptAdded = { scenes: string[]; locations: string[]; characters: string[] };
+const scriptAdded = ({ scenes, characters }: ScriptAdded, episode: string): string =>
+  [`Added ${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"} to ${episode.toUpperCase()}`, ...(characters.length ? [`add a sheet for ${andList(characters)}`] : [])].join(" · ");
 
 /** The show slug and the place in it that the URL names (`#shows/lamp-oil-b1b8cc8b/cut/e01`). */
 function urlShow(): { slug: string; part: string } {
@@ -144,9 +148,9 @@ function urlShow(): { slug: string; part: string } {
 }
 
 /**
- * Shows: the OLF movie engine in the Studio, laid out as the Claude Design editor. The bible locks
- * the look, the storyboard reviews keyframes (cheap stills), and the shot page approves takes and
- * renders video from the chosen keyframe.
+ * Shows: the OLF movie engine in the Studio. The director's grids are the home of a show; its editor (the bible,
+ * which locks the look, the shot page, which draws keyframes and renders video from the chosen one, and the
+ * Cut) is laid out as the Claude Design editor. A website has the Storyboard in place of the grids (`directOn`).
  *
  * Args:
  *   topSlot: The Studio top-bar element that shows the show's header (crumb, spec, actions).
@@ -191,7 +195,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const [progress, setProgress] = useState(""); // a host import's upload percent, then its job: kept until it ends
   const [error, setError] = useState("");
   const [route, setRoute] = useState<Route>({ view: "issues" });
-  // The Bible column's episode (COREPRODUC-817): each episode page (storyboard, shots, cut, shot) sets
+  // The Bible column's episode (COREPRODUC-817): each episode page (its grid, cut, shot) sets
   // it, so the Bible opens on the episode the person came from; the column's menu picks another.
   const [bibleScope, setBibleScope] = useState<BibleScope>({ episode: "", all: false });
   const routeEp = route.view === "shot" ? route.shot.split("/")[0] : "episode" in route ? route.episode : "";
@@ -209,7 +213,19 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   }, [showPath]);
   // The detail remembers its shot, so a reload keeps the old one on screen and a new shot never shows it.
   const [detail, setDetail] = useState<{ shot: string; body: OlfShotDetail } | null>(null);
-  const [busy, setBusy] = useState<Record<string, RenderKind>>({});
+  // The renders at work, by show and shot. Bug fixed (first occurrence, since 2026-11-08, found in the review of
+  // COREPRODUC-971, 0 reports): they had only the ID of the shot, which two shows can share (`e01/s01/sh010`), so a
+  // render of one show marked a card of the other one.
+  const [renders, setRenders] = useState<Record<string, RenderKind>>({});
+  const rendering = useRef(renders); // the same, for a batch that is at work
+  rendering.current = renders;
+  /** Mark the render of a shot that starts (its kind) or ended (null). */
+  const mark = (path: string, shot: string, kind: RenderKind | null) =>
+    setRenders(({ [`${path}\n${shot}`]: _old, ...rest }) => (kind ? { ...rest, [`${path}\n${shot}`]: kind } : rest));
+  const busy = useMemo(() => {
+    const here = `${show?.path}\n`;
+    return Object.fromEntries(Object.entries(renders).flatMap(([key, kind]) => (key.startsWith(here) ? [[key.slice(here.length), kind]] : [])));
+  }, [renders, show?.path]); // of the show on screen, by shot
   // The Cut screen: the cut of one episode, what it is doing ("approved", "clip", "export"), the last export.
   const [cut, setCut] = useState<OlfCut | null>(null);
   const [cutBusy, setCutBusy] = useState("");
@@ -236,8 +252,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const [previs, setPrevis] = useState<{ key: string; result: OlfPrevis | null; busy: string }>({ key: "", result: null, busy: "" });
   const previsRun = useRef(0);
   const [notice, setNotice] = useState("");
-  // The storyboard's batch buttons: dry runs of both batches (jobs and price) for its episode.
-  const [batches, setBatches] = useState<Batches | null>(null);
+  // The batch buttons of an episode's grid (a website: its Storyboard): dry runs of both (jobs and price).
+  const [planned, setPlanned] = useState<(Batches & { key: string }) | null>(null);
+  const [adding, setAdding] = useState<Adding>(""); // the dialog that adds to the show, on a director's grid
   const [creating, setCreating] = useState(false); // the New show wizard is open
   const [library, setLibrary] = useState<OlfData[]>([]); // the camerawork library of the engine
   const mainRef = useRef<HTMLElement>(null);
@@ -245,7 +262,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const cutEpisode = route.view === "cut" ? route.episode : null;
   // The Cut editor and the director view read the same saved cut (the director view never edits it).
   const reviewEpisode = route.view === "cut" || route.view === "direct" ? route.episode : null;
-  const boardEpisode = route.view === "storyboard" ? route.episode : null;
+  const boardEpisode = route.view === "storyboard" || (route.view === "direct" && !route.at) ? route.episode : null;
+  const boardKey = `${show?.path}\n${boardEpisode}`;
+  const batches = planned?.key === boardKey ? planned : null; // never the plans of another show's episode
+  const page = `${show?.path}\n${routePart(route)}`;
+  const visit = useMemo(() => Symbol(page), [page]); // a new one each time that a person comes to a page
+  const dialog = useRef({ adding, visit }); // the dialog that is open now, for a write that ends later
+  dialog.current = { adding, visit };
 
   // The newest load wins. Bug fixed (first occurrence, 2026-11-13 production crawl, COREPRODUC-642): a
   // new episode showed only after Reload; an older /project answer (a render poll) could land last.
@@ -354,7 +377,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   useEffect(() => {
     // Block body: in new Chromium scrollTo() returns a Promise, and an effect may return only a cleanup.
     mainRef.current?.scrollTo({ top: 0 });
-  }, [routePart(route)]);
+    setAdding(""); // a dialog belongs to its page
+  }, [show?.path, routePart(route)]);
+  // A shot that left the show (its file was edited away): its episode takes its place.
+  useEffect(() => {
+    if (show && shotId && !show.shots[shotId]) navigate(knownRoute(show, episodeRoute(shotId.split("/")[0])) || firstRoute(show), true);
+  }, [show, shotId]);
 
   useEffect(() => {
     let live = true;
@@ -401,13 +429,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (!show) return;
     for (const row of show.renders || []) {
       if (polling.has(row.run_id)) continue;
-      setBusy((rows) => ({ ...rows, [row.shot]: row.kind }));
+      mark(show.path, row.shot, row.kind);
       console.info("[shows] polling a render", row);
       void waitRun(row.run_id)
         .then((done) => setNotice(`Rendered ${andList(done.takes.map(takeName))} for ${row.shot} · ${price(done.total)}`))
         .catch((err) => setNotice(message(err)))
         .finally(() => {
-          setBusy(({ [row.shot]: _done, ...rest }) => rest);
+          mark(show.path, row.shot, null);
           void open(show.path, true);
         });
     }
@@ -623,13 +651,12 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   }, [show, reviewEpisode, cutTry]);
 
   useEffect(() => {
+    if (!boardEpisode) setPlanned(null); // the next visit asks again: the page in between can render what they name
     // A show with errors renders nothing, so it gets no batch plans (they would only repeat the errors).
     if (!show || !boardEpisode || issueCounts(show.issues).errors) return;
     let live = true;
-    const plan = (mode: string) =>
-      olf<OlfBatch>("/batch", send("POST", { path: show.path, episode: boardEpisode, mode, dry_run: true }));
-    Promise.all([plan("stale"), plan("animate")])
-      .then(([stale, animate]) => live && setBatches({ episode: boardEpisode, stale, animate }))
+    Promise.all([planBatch(show.path, boardEpisode, "stale"), planBatch(show.path, boardEpisode, "animate")])
+      .then(([stale, animate]) => live && setPlanned({ key: boardKey, stale, animate }))
       .catch((err) => live && setNotice(message(err)));
     return () => {
       live = false;
@@ -677,7 +704,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
 
   /** Make the e-conte sheet, the animatic or the mock render of the open episode ($0). Only the
    * newest request writes the previs slot, and the slot names its show and episode. */
-  async function makePrevis(kind: "sheet" | "animatic" | "mock") {
+  async function makePrevis(kind: PrevisKind) {
     if (!show || !episode) return;
     const [id, key, run] = [episode.id, `${show.path}\n${episode.id}`, ++previsRun.current];
     /** An older run must not clear a newer one, for this or another episode or show (CodeRabbit, #530). */
@@ -907,7 +934,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   /** Render one shot; `model` is a person's pick (else routing); `total` is the price they saw. */
   async function render(id: string, kind: RenderKind, yes = false, count = 1, model?: string, total?: number) {
     if (!show) return;
-    setBusy((rows) => ({ ...rows, [id]: kind }));
+    mark(show.path, id, kind);
     setNotice("");
     try {
       // A confirmed render sends the price the person saw; the engine stops if the plan costs more.
@@ -924,34 +951,53 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       if (paid) setRoute({ view: "shot", shot: id });
       setNotice(paid ? "This render costs money. Check the price on the shot page, then confirm." : text);
     } finally {
-      setBusy(({ [id]: _done, ...rest }) => rest);
+      mark(show.path, id, null);
     }
   }
 
   /**
-   * Run a batch for the storyboard's episode: one request per job, each bounded by its planned
-   * price (their sum is the confirmed total), and the board reloads after each job.
+   * Run a batch for the episode on screen: one request per job, each bounded by its planned
+   * price (their sum is the confirmed total), and the grid reloads after each job.
+   *
+   * Bug fixed (first occurrence, since 2026-11-09, found in the review of COREPRODUC-971, 0 reports): the plan
+   * can be older than the show. A shot that the editor, an agent or another window rendered since then was
+   * rendered, and paid, again. Now the engine plans again before each job. A job that is not in the plan any
+   * more, or whose shot this page renders at that moment, is left out, and the notice at the end counts it.
    */
-  async function runBatch(mode: "stale" | "animate", yes = false) {
+  const runBatch: RunBatch = async (batch, yes) => {
     if (!show || !boardEpisode) return;
-    const jobs = readyJobs(batches?.[mode]);
-    const path = show.path;
+    const { path } = show;
+    const jobs = readyJobs(batch);
+    let left = 0; // the jobs that are left out
+    let mine = ""; // the shot that this batch marks as busy
+    const working = (job: OlfBatchJob | null) => {
+      if (mine) mark(path, mine, null);
+      mine = job?.shot || "";
+      if (job) mark(path, job.shot, job.kind || "keyframe");
+    };
     setNotice("");
     const result = await runJobs(path, jobs, yes, async (done, job) => {
       if (done) await open(path, true); // the finished job shows at once
-      setBusy((rows) => {
-        const rest = Object.fromEntries(Object.entries(rows).filter(([id]) => !jobs.some((row) => row.shot === id)));
-        return job ? { ...rest, [job.shot]: job.kind || "keyframe" } : rest;
-      });
-      if (job) setNotice(`Rendering ${done + 1} of ${jobs.length}: ${job.shot} · ${job.kind || "keyframe"}…`);
+      const taken = !!job && job.shot !== mine && !!rendering.current[`${path}\n${job.shot}`]; // its editor renders it now
+      working(taken ? null : job); // before the plan: a second press finds the buttons off
+      if (!job) return;
+      const now = taken ? [] : readyJobs(await planBatch(path, boardEpisode, batch.mode));
+      if (!now.some((row) => row.shot === job.shot && row.kind === job.kind)) {
+        left += 1;
+        return false;
+      }
+      setNotice(`Rendering ${done + 1} of ${jobs.length}: ${shotTitle(show, job.shot)} · ${job.kind || "keyframe"}…`);
     });
-    const made = result.takes.length ? andList(result.takes.map(takeName)) : "nothing";
+    const made = result.takes.length;
     setNotice(
-      `Rendered ${made} for ${boardEpisode} · ${price(result.total)}` +
-        (result.failed.length ? ` · ${result.failed.length} failed: ${result.failed[0].error}` : ""),
+      made || result.failed.length
+        ? `Rendered ${made} ${made === 1 ? "take" : "takes"} for ${boardEpisode.toUpperCase()} · ${price(result.total)}` +
+            (result.failed.length ? ` · ${result.failed.length} failed: ${result.failed[0].error}` : "") +
+            (left ? ` · ${left} left out: ${left === 1 ? "it" : "they"} changed in the meantime` : "")
+        : `Nothing rendered: ${boardEpisode.toUpperCase()} changed in the meantime.`,
     );
-    console.info("[shows] batch", { episode: boardEpisode, mode, takes: result.takes, total: result.total, failed: result.failed });
-  }
+    console.info("[shows] batch", { episode: boardEpisode, mode: batch.mode, asked: jobs.length, takes: result.takes, total: result.total, failed: result.failed, left });
+  };
 
   /**
    * Author the show (vinci_olf.author): edit a shot, add a shot, scene or episode, replace a sheet,
@@ -960,14 +1006,85 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   async function author<T>(method: "POST" | "PATCH" | "PUT", route: string, body: Record<string, unknown>, done?: (out: T) => string) {
     if (!show) return null;
     try {
-      const out = await olf<T>(route, send(method, { path: show.path, ...body }));
-      console.info("[shows] authored", method, route, Object.keys(body)); // keys only: images are base64
-      // After the reload: the notice and the new item show together. A failed reload keeps its own notice.
-      if ((await open(show.path, true)) && done) setNotice(done(out));
-      return out;
+      return await write(method, route, body, done);
     } catch (err) {
       setNotice(message(err));
       return null;
+    }
+  }
+
+  /** `author` for a dialog, which shows the engine's words itself: it throws them. */
+  async function write<T>(method: "POST" | "PATCH" | "PUT", route: string, body: Record<string, unknown>, done?: (out: T) => string): Promise<T> {
+    const path = show?.path || "";
+    const out = await olf<T>(route, send(method, { path, ...body }));
+    console.info("[shows] authored", method, route, Object.keys(body)); // keys only: images are base64
+    // After the reload: the notice and the new item show together.
+    const shown = await reload(path);
+    const lost = reloadError.current;
+    const said = shown ? done?.(out) : lost && `Saved, but the show did not reload: ${lost}`;
+    if (said) setNotice(said);
+    return out;
+  }
+
+  /**
+   * Load the show again after an edit, and wait for the newest load of it: another one (an approval, Reload, the
+   * page's own) can replace this one.
+   *
+   * Returns:
+   *   True when the edit is on screen; false when the show did not load (`reloadError`) or another one is there.
+   */
+  async function reload(path: string): Promise<boolean> {
+    reloadError.current = ""; // a reload that is skipped (another show opens) must not report an old error
+    let shown = await open(path, true);
+    for (let seen: Promise<boolean> | null = null; !opening.current && seen !== lastLoad.current; ) shown = await (seen = lastLoad.current);
+    return shown && shownPath.current === path;
+  }
+
+  /**
+   * Run a write of a dialog of the grids. When it is refused, the dialog shows why. Bug fixed before release (review
+   * of COREPRODUC-971): a person who closed the dialog, or left its page, was not told. Then the notice says it.
+   *
+   * Args:
+   *   run: The write. `waits()`: the dialog is still open, and the person did not leave its page since the press.
+   */
+  async function ofDialog<T>(kind: Adding, run: (waits: () => boolean) => Promise<T>): Promise<T> {
+    const waits = () => dialog.current.adding === kind && dialog.current.visit === visit;
+    try {
+      return await run(waits);
+    } catch (err) {
+      if (!waits()) setNotice(`The ${kind} was not added: ${message(err)}`);
+      throw err;
+    }
+  }
+
+  /**
+   * `write` for a dialog of the grids, which closes then. Bug fixed before release (review of COREPRODUC-971): after a
+   * done write whose reload failed it stayed open with an empty form and no word, so a person could add it again.
+   *
+   * Args:
+   *   done: As for `write`; `waits`: as for `ofDialog`. When it is false, the page stays where the person is.
+   */
+  const add = <T,>(kind: Adding, route: string, body: Record<string, unknown>, done: (out: T, waits: boolean) => string) =>
+    ofDialog(kind, async (waits) => {
+      await write<T>("POST", route, body, (out) => done(out, waits()));
+      if (waits()) setAdding("");
+    });
+
+  /** A new episode opens, empty: its page has the ways to add shots. `waits`: see `add`. */
+  const episodeAdded = (title: string, o: { episode: string }, waits = true) => {
+    if (waits) navigate(episodeRoute(o.episode));
+    return waits && directOn() ? "" : `Added episode ${o.episode.toUpperCase()} · ${title}`; // its grid has the title as its heading
+  };
+
+  /** Load the show and the shot's detail again after a direction edit: ShotDirection stays busy until both are new. */
+  async function reloadShot(path: string, shot: string) {
+    await open(path, true);
+    const gen = ++detailGen.current;
+    try {
+      const body = await olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(path)}&shot=${encodeURIComponent(shot)}`);
+      if (gen === detailGen.current && activeShotRef.current.path === path && activeShotRef.current.shot === shot) setDetail({ shot, body });
+    } catch (err) {
+      console.warn("[shows] detail reload after direction failed", err);
     }
   }
 
@@ -998,12 +1115,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         return failed;
       }
     }
-    reloadError.current = ""; // a reload that is skipped (another show opens) must not report an old error
-    await open(path, true);
-    // A newer load (another shot's approval, Reload) can replace this one: Approve stays off until that one
-    // ends too (bug fixed, first occurrence in the last review of #894, never in production: Approve came
-    // back over the old state, and a second press sent the writes again).
-    for (let seen: Promise<boolean> | null = null; director && seen !== lastLoad.current; ) await (seen = lastLoad.current);
+    // Approve stays off until the newest load ends (bug fixed, first occurrence in the last review of #894, never
+    // in production: Approve came back over the old state, and a second press sent the writes again).
+    await reload(path);
     return failed;
   }
 
@@ -1146,7 +1260,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               onRoute={navigate}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
-              onGuide={show && !show.read_only && route.view !== "direct" && !grid ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
+              onAdd={show && !show.read_only ? setAdding : undefined}
+              onGuide={show && !show.read_only ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
               exporting={packing}
               onCopy={show?.read_only ? () => void copySample() : undefined}
@@ -1165,7 +1280,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       ) : (
         node
       )}
-      {available && route.view !== "direct" && !grid ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
+      {available ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1220,13 +1335,14 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const { errors } = issueCounts(show.issues);
   const episodeId = routeEpisode(show, route);
   const episode = show.episodes.find((ep) => ep.id === episodeId);
+  // A new episode joins the season on screen; the first one of a show, its last season.
+  const newSeason = (show.episodes.length ? (route.view === "season" ? route.season : groupOf(show, { episode: episodeId })?.season?.id) : show.seasons?.at(-1)?.id) || null;
   const openShot = (id: string) => navigate({ view: "shot", shot: id });
   const openEntry = (id: string) => navigate({ view: "bible", entry: id });
   // The open shot's episode and next shot: its Video step offers Next shot and Open Cut after an approved video.
   const shotEpisode = shotId ? episodeOf(show, shotId) : undefined;
   const shotNext = shotId ? neighbors(shotEpisode, shotId).next : undefined;
-  // A shot that left the show (its file was edited away) falls back to its storyboard.
-  const view = route.view === "shot" && !show.shots[route.shot] ? "storyboard" : route.view;
+  const { view } = route;
   const full = view === "shot" || view === "cut" || view === "direct" || grid; // the design gives these pages the full width
   return top(
     // The shot page and the Cut screen have no left panel and use the full width, as in the design.
@@ -1238,10 +1354,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           scope={bibleScope}
           onRoute={navigate}
           onScope={setBibleScope}
-          onNewEpisode={async (title, season) => {
-            const out = await author<{ episode: string }>("POST", "/episode", { title, season }, (o) => `Added episode ${o.episode.toUpperCase()} · ${title}`);
-            if (out) setRoute({ view: "storyboard", episode: out.episode });
-          }}
+          onNewEpisode={(title, season) => void author<{ episode: string }>("POST", "/episode", { title, season }, (o) => episodeAdded(title, o))}
         />
       )}
       <main className="shows-main" ref={mainRef}>
@@ -1285,6 +1398,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             copying={copying}
             onCopy={show.read_only ? () => void copySample() : undefined}
             onExport={(aspects, subtitles, c2pa, otio, sound) => void exportEpisode(aspects, subtitles, c2pa, otio, sound)}
+            previs={previs.key === `${show.path}\n${episode.id}` ? previs : { result: null, busy: "" }}
+            onPrevis={(kind) => void makePrevis(kind)}
             onCueAdded={(text) => {
               setNotice(text);
               void open(show.path, true); // reloads the show, then the cut
@@ -1300,6 +1415,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             busy={busy}
             onRoute={navigate}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)}
+            onAdd={show.read_only ? undefined : () => setAdding("episode")}
           />
         ) : null}
         {route.view === "direct" && episode ? (
@@ -1327,6 +1443,33 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onTake={(clip, take) => editCut("grade", { clip, fields: { take } })}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)} // an approval loads the show itself
             onCopy={show.read_only ? () => void copySample() : undefined}
+            batches={batches}
+            locked={errors > 0}
+            onBatch={runBatch}
+            onAdd={show.read_only ? undefined : setAdding}
+          />
+        ) : null}
+        {(grid || boardEpisode) && directOn() && !show.read_only ? (
+          <AddDialogs
+            key={`add ${page}`} // another page starts with empty forms
+            open={adding}
+            show={show}
+            episode={boardEpisode ? episode : undefined}
+            season={newSeason}
+            onClose={() => setAdding("")}
+            onScene={async (heading) => (await ofDialog("shot", () => write<{ scene: string }>("POST", "/scene", { episode: boardEpisode, heading }))).scene}
+            onCast={(scene, characters) => ofDialog("shot", () => write("PATCH", "/scene", { scene, characters }))}
+            onShot={(scene, fields) =>
+              add<{ shot: string }>("shot", "/shot", { scene, ...fields }, (o, waits) => {
+                if (waits) {
+                  openShot(o.shot); // straight on to the editor of the new shot
+                  window.setTimeout(() => focusHeading(mainRef.current), 0); // the dialog that had the focus is gone
+                }
+                return `Added ${takeName(o.shot)} to ${scene}`;
+              })
+            }
+            onScript={(script) => add<ScriptAdded>("script", "/script", { episode: boardEpisode, script }, (o) => scriptAdded(o, boardEpisode || ""))}
+            onEpisode={(title, season) => add<{ episode: string }>("episode", "/episode", { title, season }, (o, waits) => episodeAdded(title, o, waits))}
           />
         ) : null}
         {(view === "storyboard" || view === "shots" || view === "cut" || view === "direct") && !episode ? (
@@ -1337,9 +1480,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             show={show}
             episode={episode}
             busy={busy}
-            batches={batches?.episode === episode.id ? batches : null}
+            batches={batches}
             locked={errors > 0}
-            onBatch={(mode, yes) => void runBatch(mode, yes)}
+            onBatch={runBatch}
             onOpenShot={openShot}
             onAddShot={(scene, fields) =>
               // Straight on to the new shot's page only after the reload succeeds; a failed reload keeps its error notice.
@@ -1355,19 +1498,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onCast={(scene, characters) =>
               author<{ characters: string[] }>("PATCH", "/scene", { scene, characters }, (o) => `${scene} cast: ${o.characters.length ? andList(o.characters.map((id) => entryName(findEntry(show, id), id))) : "no one"}`)
             }
-            previs={previs.key === `${show.path}\n${episode.id}` ? previs : { result: null, busy: "" }}
-            onPrevis={(kind) => void makePrevis(kind)}
-            onImportScript={async (script) => {
-              type Added = { scenes: string[]; locations: string[]; characters: string[] };
-              const out = await author<Added>("POST", "/script", { episode: episode.id, script }, (o) =>
-                [`Added ${andList(o.scenes)} to ${episode.id.toUpperCase()}`, ...(o.characters.length ? [`add a sheet for ${andList(o.characters)}`] : [])].join(" · "),
-              );
-              return !!out;
-            }}
+            onImportScript={async (script) => !!(await author<ScriptAdded>("POST", "/script", { episode: episode.id, script }, (o) => scriptAdded(o, episode.id)))}
           />
         ) : null}
         {view === "shots" && episode ? <ShotsTable show={show} episode={episode} onOpenShot={openShot} /> : null}
-        {view === "shot" && shotId ? (
+        {view === "shot" && shotId && show.shots[shotId] ? (
           <ShotView
             key={shotId}
             show={show}
@@ -1389,22 +1524,15 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onCopy={show.read_only ? () => void copySample() : undefined}
             onNextShot={shotNext ? () => openShot(shotNext) : undefined}
             onOpenCut={shotEpisode ? () => navigate({ view: "cut", episode: shotEpisode.id }) : undefined}
-            // Throws the engine's words: the shot page shows them under the field it refused.
-            // Reloads shot detail before resolving so ShotDirection stays busy until active/lines refresh.
+            // Both throw the engine's words: the shot page shows them under the field it refused.
             onDirection={async (fields) => {
-              const reqPath = show.path;
-              const reqShot = shotId;
-              await olf("/shot/direction", send("PATCH", { path: reqPath, shot: reqShot, ...fields }));
-              await open(reqPath, true);
-              const gen = ++detailGen.current;
-              try {
-                const body = await olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(reqPath)}&shot=${encodeURIComponent(reqShot)}`);
-                if (gen === detailGen.current && activeShotRef.current.path === reqPath && activeShotRef.current.shot === reqShot) {
-                  setDetail({ shot: reqShot, body });
-                }
-              } catch (err) {
-                console.warn("[shows] detail reload after direction failed", err);
-              }
+              await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, ...fields }));
+              await reloadShot(show.path, shotId);
+            }}
+            onSceneCast={async (characters) => {
+              await olf("/scene", send("PATCH", { path: show.path, scene: shotId.slice(0, shotId.lastIndexOf("/")), characters }));
+              await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, characters: null })); // the shot takes the scene's again
+              await reloadShot(show.path, shotId);
             }}
             onStoryboard={(draw, n, pin) =>
               draw().then(
@@ -1537,28 +1665,19 @@ function OpenShow({
   const shown = matchShows(cards, query);
   const buttons = (
     <>
-      <button className="run" type="button" disabled={busy || !ready} onClick={onNew} data-testid="shows-new">
-        New show
-      </button>
-      <button className="ghost" type="button" disabled={busy || !ready} onClick={onSample} data-testid="shows-open-sample">
-        {busy ? "Opening…" : "Open the sample show"}
-      </button>
+      {/* The two ways to start: the guide's first step rings both, so its card covers neither (COREPRODUC-970). */}
+      <span className="shows-start" data-guide="shows-start">
+        <button className="run" type="button" disabled={busy || !ready} onClick={onNew} data-testid="shows-new">
+          New show
+        </button>
+        <button className="ghost" type="button" disabled={busy || !ready} onClick={onSample} data-testid="shows-open-sample">
+          {busy ? "Opening…" : "Open the sample show"}
+        </button>
+      </span>
       <OlfOnly path="/olf/import">
         <button className="ghost" type="button" disabled={busy || !ready} onClick={() => picker.current?.click()} data-testid="shows-import">
           Import show
         </button>
-        <input
-          ref={picker}
-          type="file"
-          accept=".volf,.zip"
-          hidden
-          data-testid="shows-import-file"
-          onChange={(ev) => {
-            const file = ev.target.files?.[0];
-            ev.target.value = ""; // the same file can be picked again
-            if (file) onImport(file);
-          }}
-        />
       </OlfOnly>
       {/* Opens the Shows guide again from step 1, also after Skip guide or Finish. */}
       <button className="ghost" type="button" onClick={() => window.dispatchEvent(new Event(GUIDE_EVENT))} title="Show the step-by-step Shows guide again" data-testid="shows-guide-open">
@@ -1582,6 +1701,20 @@ function OpenShow({
   ) : null;
   return (
     <div className={`shows-page shows-solo${cards.length ? " shows-home" : ""}`} data-testid="shows-open">
+      {/* Outside the two pages below. Bug fixed (2026-12-26, COREPRODUC-972): a list of shows that arrived while the
+          file dialog was open replaced this field, and the picked file was lost with no message. */}
+      <input
+        ref={picker}
+        type="file"
+        accept=".volf,.zip"
+        hidden
+        data-testid="shows-import-file"
+        onChange={(ev) => {
+          const file = ev.target.files?.[0];
+          ev.target.value = ""; // the same file can be picked again
+          if (file) onImport(file);
+        }}
+      />
       {cards.length ? (
         // A person with shows sees them first; 100 shows fit as a grid, with a search past 8.
         <>

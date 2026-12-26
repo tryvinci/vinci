@@ -4,6 +4,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,11 @@ class AssetIndex:
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        # One connection serves every request thread. With no lock, a render or an upload answered
+        # 500 (InterfaceError) when another one indexed a file at the same moment (COREPRODUC-976;
+        # first seen 2026-12-26, in 1 of about 20 renders with 9 pages at work). SqliteStore had
+        # the same bug (COREPRODUC-691).
+        self._lock = threading.Lock()
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
@@ -55,23 +61,25 @@ class AssetIndex:
         metadata: dict[str, Any] | None = None,
     ) -> None:
         vector = embed(transcript or asset_id)
-        self._conn.execute(
-            "INSERT OR REPLACE INTO index_docs(asset_id, kind, transcript, metadata, embedding) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (asset_id, kind, transcript, json.dumps(metadata or {}), json.dumps(vector)),
-        )
-        self._conn.execute("DELETE FROM index_fts WHERE asset_id=?", (asset_id,))
-        self._conn.execute(
-            "INSERT INTO index_fts(asset_id, transcript) VALUES (?, ?)",
-            (asset_id, transcript),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO index_docs"
+                "(asset_id, kind, transcript, metadata, embedding) VALUES (?, ?, ?, ?, ?)",
+                (asset_id, kind, transcript, json.dumps(metadata or {}), json.dumps(vector)),
+            )
+            self._conn.execute("DELETE FROM index_fts WHERE asset_id=?", (asset_id,))
+            self._conn.execute(
+                "INSERT INTO index_fts(asset_id, transcript) VALUES (?, ?)",
+                (asset_id, transcript),
+            )
+            self._conn.commit()
 
     def find(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         qvec = embed(query)
-        rows = self._conn.execute(
-            "SELECT asset_id, kind, transcript, metadata, embedding FROM index_docs"
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT asset_id, kind, transcript, metadata, embedding FROM index_docs"
+            ).fetchall()
         scored: list[dict[str, Any]] = []
         needle = query.lower()
         for row in rows:
@@ -93,10 +101,11 @@ class AssetIndex:
         scored.sort(key=lambda item: item["score"], reverse=True)
         fts_ids: set[str] = set()
         try:
-            fts = self._conn.execute(
-                "SELECT asset_id FROM index_fts WHERE transcript MATCH ? LIMIT ?",
-                (query, limit),
-            ).fetchall()
+            with self._lock:
+                fts = self._conn.execute(
+                    "SELECT asset_id FROM index_fts WHERE transcript MATCH ? LIMIT ?",
+                    (query, limit),
+                ).fetchall()
             fts_ids = {row["asset_id"] for row in fts}
         except sqlite3.OperationalError:
             fts_ids = set()

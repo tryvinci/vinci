@@ -287,7 +287,7 @@ test("Back from a shot gives the focus to its card, also while Activity has a se
 
 test("the button has its word or its icon at each width, on the list of shows, a grid and an editor page (COREPRODUC-953)", async ({ page }) => {
   const world = await boot(page);
-  for (const hash of ["", grid(world.tide), `/${world.tide.slug}/storyboard/e02`]) {
+  for (const hash of ["", grid(world.tide), `/${world.tide.slug}/bible/style`]) {
     await visit(page, world, hash);
     await expect(button(page)).toBeVisible();
     await expect(page.getByTestId("spent")).toHaveText(""); // it counts Image and Video runs only

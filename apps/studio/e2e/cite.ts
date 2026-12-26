@@ -66,6 +66,12 @@ export async function showAction(page: Page, name: string) {
   } else await plain.click();
 }
 
+/** The editor of a shot with no approved take, as a person opens it: its card on the grid, then Open editor. */
+export async function openEditor(page: Page, id = "e02/s03/sh014"): Promise<void> {
+  await page.locator(`[data-testid="direct-card"][data-shot="${id}"]`).click();
+  await page.getByTestId("direct-open-editor").click();
+}
+
 /** Approve the take on screen: in ⋯ of a wide page, with the drawer's button on a narrow one. */
 export async function approveTake(page: Page) {
   const button = page.getByTestId("direct-approve");

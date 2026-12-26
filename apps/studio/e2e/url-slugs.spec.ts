@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
+import { openEditor, showAction } from "./cite";
 
 // COREPRODUC-698: each show, Shows section, shot page and page tab has its own URL, so a reload, Back
 // and a shared link open the same place. Before, the URL named only the page (`#shows`).
@@ -20,23 +21,23 @@ test.describe("URL slugs", () => {
     cpSync(SAMPLE, sample, { recursive: true });
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await expect.poll(() => hash(page)).toMatch(/^#shows\/tidewatch-[0-9a-f]{8}\/storyboard\/e02$/);
+    await expect.poll(() => hash(page)).toMatch(/^#shows\/tidewatch-[0-9a-f]{8}\/direct\/e02$/);
     const show = (await hash(page)).split("/")[1];
 
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await openEditor(page);
     await expect.poll(() => hash(page)).toBe(`#shows/${show}/shot/e02/s03/sh014`);
     await page.reload();
-    await expect(page.getByRole("button", { name: "‹ Storyboard" })).toBeVisible(); // still the shot page
+    await expect(page.getByRole("button", { name: "‹ Shot 01" })).toBeVisible(); // still the shot page
     await expect.poll(() => hash(page)).toBe(`#shows/${show}/shot/e02/s03/sh014`);
     await page.screenshot({ path: path.join(shots, "url_shot_page_reloaded.png") });
 
-    await page.getByRole("button", { name: "‹ Storyboard" }).click();
-    await page.getByTestId("shows-section-cut").click();
+    await page.getByRole("button", { name: "‹ Shot 01" }).click();
+    await showAction(page, "Cut");
     await expect.poll(() => hash(page)).toBe(`#shows/${show}/cut/e02`);
-    await page.goBack(); // Cut → Storyboard → the shot page, one step each
-    await expect.poll(() => hash(page)).toBe(`#shows/${show}/storyboard/e02`);
+    await page.goBack(); // Cut → the director's page of the shot → its editor, one step each
+    await expect.poll(() => hash(page)).toBe(`#shows/${show}/direct/e02/s03/sh014`);
     await page.goBack();
-    await expect(page.getByRole("button", { name: "‹ Storyboard" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "‹ Shot 01" })).toBeVisible();
     await page.goForward();
     await page.goForward();
     await expect(page.getByTestId("shows-tab-cut")).toHaveClass(/on/);
@@ -49,7 +50,19 @@ test.describe("URL slugs", () => {
     // A place the show does not have (a deleted bible entry) opens the show at its start, and says so.
     await page.goto(`/#shows/${show}/bible/char/nobody`);
     await expect(page.getByTestId("shows-notice")).toContainText("That place is not in this show.");
-    await expect.poll(() => hash(page)).toBe(`#shows/${show}/storyboard/e02`);
+    await expect.poll(() => hash(page)).toBe(`#shows/${show}/direct/e02`);
+
+    // A link to one of the two old views, Storyboard and Shots, opens the grid of its episode. It is no
+    // step of its own: Back goes to the page before it (COREPRODUC-971).
+    for (const old of ["storyboard", "shots"]) {
+      await page.evaluate((to) => void (location.hash = to), `#shows/${show}/cut/e02`);
+      await expect(page.getByTestId("shows-tab-cut")).toHaveClass(/on/);
+      await page.evaluate((to) => void (location.hash = to), `#shows/${show}/${old}/e02`);
+      await expect.poll(() => hash(page)).toBe(`#shows/${show}/direct/e02`);
+      await expect(page.getByTestId("direct-card")).toHaveCount(3);
+      await page.goBack();
+      await expect.poll(() => hash(page)).toBe(`#shows/${show}/cut/e02`);
+    }
 
     // The show list fails and the show is not in the recent ones: the link stays, to try again.
     await page.evaluate(() => localStorage.removeItem("vinci-shows-recent-v1"));

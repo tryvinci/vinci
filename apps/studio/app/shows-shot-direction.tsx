@@ -30,6 +30,7 @@ export type DialogueLine = { speaker: string; line: string; delivery?: string };
  *   hideBlocking: A used scene lab try decides the staging, so the blocking words step aside.
  *   onOpenEntry: Open a bible entry.
  *   onDirection: Save fields, then reload the show; it throws with the engine's words.
+ *   onSceneCast: Give this shot's cast to its scene, so its other shots take it too; saves and throws as onDirection.
  *   render: The dialogue model menu and Render dialogue, shown under saved lines.
  */
 export function ShotDirection({
@@ -40,6 +41,7 @@ export function ShotDirection({
   hideBlocking,
   onOpenEntry,
   onDirection,
+  onSceneCast,
   render,
 }: {
   show: OlfShow;
@@ -49,6 +51,7 @@ export function ShotDirection({
   hideBlocking?: boolean;
   onOpenEntry: (id: string) => void;
   onDirection: (fields: DirectionFields) => Promise<unknown>;
+  onSceneCast: (characters: string[]) => Promise<unknown>;
   render?: ReactNode;
 }) {
   const editable = useOlfRoute("/olf/shot/direction") && !locked && Boolean(detail); // an older host has no route
@@ -76,12 +79,12 @@ export function ShotDirection({
   const castSummary = `Cast & props · ${castNames.join(", ") || "None"}${custom ? " · custom" : ""}`;
   const hasCast = Boolean(show.bible.character?.length || cast.length || show.bible.prop?.length || props.length);
 
-  async function save(fields: DirectionFields) {
+  async function save(fields: DirectionFields, write: () => Promise<unknown> = () => onDirection(fields)) {
     const field = Object.keys(fields)[0] as keyof DirectionFields;
     setSaving(field);
     setError(null);
     try {
-      await onDirection(fields);
+      await write();
       console.info("[shows] shot direction saved", id, fields);
       return true;
     } catch (err) {
@@ -116,6 +119,7 @@ export function ShotDirection({
             busy={saving === "characters"}
             testId="shot-cast"
             onSet={(ids) => void save({ characters: ids })}
+            onScene={(ids) => void save({ characters: null }, () => onSceneCast(ids))}
           >
             {/* Each character in the shot: its bible entry, the form and outfit it resolves to, its blocking. */}
             {cast.map((char) => (
@@ -186,7 +190,8 @@ export function ShotDirection({
 
 /**
  * One toggle chip per bible entry for a shot's list (its cast or its props). The shot inherits the
- * scene's list until an edit writes its own; **Reset** removes the shot's list (`null`) again.
+ * scene's list until an edit writes its own; **Reset** removes the shot's list (`null`) again, and
+ * **Use for the whole scene** (the cast) makes the shot's list the scene's (COREPRODUC-770, COREPRODUC-971).
  * Turning every chip off writes `[]`: a shot with no one in it (a BG-only shot).
  */
 function ListToggle({
@@ -199,6 +204,7 @@ function ListToggle({
   busy,
   testId,
   onSet,
+  onScene,
   children,
 }: {
   label: string;
@@ -210,6 +216,7 @@ function ListToggle({
   busy: boolean;
   testId: string;
   onSet: (ids: string[] | null) => void;
+  onScene?: (ids: string[]) => void;
   children?: ReactNode;
 }) {
   if (!entries.length && !active.length) return null;
@@ -220,9 +227,16 @@ function ListToggle({
           {busy ? "Saving…" : custom ? (active.length ? "Custom for this shot" : `Custom: no ${noun} in this shot`) : `From the scene's ${noun}`}
         </span>
         {custom ? (
-          <button type="button" className="olf-link olf-small-text" disabled={disabled} onClick={() => onSet(null)} data-testid={`${testId}-reset`}>
-            Reset to scene {noun}
-          </button>
+          <span className="olf-dir-links">
+            {onScene ? (
+              <button type="button" className="olf-link olf-small-text" disabled={disabled} title={`Every shot of the scene with no ${noun} of its own takes it`} onClick={() => onScene(active)} data-testid={`${testId}-scene`}>
+                Use for the whole scene
+              </button>
+            ) : null}
+            <button type="button" className="olf-link olf-small-text" disabled={disabled} onClick={() => onSet(null)} data-testid={`${testId}-reset`}>
+              Reset to scene {noun}
+            </button>
+          </span>
         ) : null}
       </div>
       <div className="olf-chips" role="group" aria-label={`${label} in this shot`} aria-busy={busy}>

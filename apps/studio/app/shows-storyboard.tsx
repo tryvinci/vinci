@@ -3,11 +3,8 @@
 import { type FormEvent, useState } from "react";
 import {
   FRAMINGS,
-  type OlfBatch,
   type OlfEpisode,
-  type OlfPrevis,
   type OlfScene,
-  type OlfScriptPreview,
   type OlfShow,
   busyText,
   entryName,
@@ -15,21 +12,20 @@ import {
   fileUrl,
   findEntry,
   framingShort,
-  costText,
-  readyJobs,
   runtimeText,
   frames,
   shotState,
   shownKeyframe,
-  spendText,
   shotLabel,
   takesSummary,
 } from "../lib/shows";
-import { Confirm, OlfOnly, Pick, PillFrame, StalePill, StatusPill } from "./shows-parts";
-import { ScriptStep } from "./shows-setup";
+import { BatchButtons, type Batches, LOCKED, type RunBatch, ScriptForm, type ShotFields } from "./shows-add";
+import { Pick, PillFrame, StalePill, StatusPill } from "./shows-parts";
 
-type Mode = "stale" | "animate";
-export type ShotFields = { description: string; duration: string; framing: string };
+/**
+ * The two old views of an episode, Storyboard and Shots. The local Studio has the director's grids in their
+ * place (product owner, 2026-12-25, COREPRODUC-971); a website has no director view (`directOn`), so it keeps them.
+ */
 
 /** `loc/lighthouse · night · Mira Sol (winter, night outfit)`. */
 function sceneLine(show: OlfShow, scene: OlfScene): string {
@@ -39,13 +35,6 @@ function sceneLine(show: OlfShow, scene: OlfScene): string {
     return `${entryName(findEntry(show, id), id)}${parts.length ? ` (${parts.join(", ")})` : ""}`;
   });
   return [scene.location, scene.variant, ...cast].filter(Boolean).join(" · ");
-}
-
-/** `kf1 is stale (e02/s03/sh014 keyframe)`, one line per job: the button's tooltip. */
-function jobList(batch: OlfBatch | undefined): string {
-  return readyJobs(batch)
-    .map((job) => `${job.shot} ${job.kind}: ${job.why}`)
-    .join("\n");
 }
 
 /**
@@ -67,15 +56,13 @@ export function StoryboardView({
   onAddScene,
   onCast,
   onImportScript,
-  previs,
-  onPrevis,
 }: {
   show: OlfShow;
   episode: OlfEpisode;
   busy: Record<string, string>;
-  batches: { stale: OlfBatch; animate: OlfBatch } | null;
+  batches: Batches | null;
   locked: boolean;
-  onBatch: (mode: Mode, yes: boolean) => void;
+  onBatch: RunBatch;
   onOpenShot: (id: string) => void;
   /** Add a shot at the end of a scene; the page then opens the new shot (no dead end on the storyboard). */
   onAddShot: (scene: string, fields: ShotFields) => void;
@@ -84,22 +71,9 @@ export function StoryboardView({
   onCast: (scene: string, characters: string[]) => Promise<unknown>;
   /** Add a script's scenes and shots to the episode; true when they were written. */
   onImportScript: (script: string) => Promise<boolean>;
-  /** The last previs files of this episode, and "sheet" or "animatic" while one is made. */
-  previs: { result: OlfPrevis | null; busy: string };
-  /** Make the e-conte sheet, the animatic or the mock render ($0: no model runs). */
-  onPrevis: (kind: "sheet" | "animatic" | "mock") => void;
 }) {
   const stats = episodeStats(show, episode);
-  const [confirm, setConfirm] = useState<Mode | null>(null);
   const [script, setScript] = useState<string | null>(null); // null: the script panel is closed
-  const [view, setView] = useState<OlfScriptPreview | null>(null);
-  const blocked = locked || !batches || Object.keys(busy).length > 0;
-  const [adding, setAdding] = useState(false); // the script's scenes are being written: one click only
-  const stale = readyJobs(batches?.stale).length;
-  const animate = readyJobs(batches?.animate).length;
-  /** Start a batch. A paid batch, or one with a model that has no flat price, asks once for the whole batch. */
-  // A batch on the person's own accounts (own, COREPRODUC-615) asks too: the account pays.
-  const run = (mode: Mode) => (batches?.[mode].total || batches?.[mode].unpriced.length || batches?.[mode].own?.length ? setConfirm(mode) : onBatch(mode, false));
   return (
     <section data-testid="shows-storyboard">
       <header className="olf-head">
@@ -108,82 +82,19 @@ export function StoryboardView({
           <p className="muted">Approve a keyframe for each shot before you animate. Stills are cheap to redo.</p>
         </div>
         <div className="olf-head-actions" data-testid="batch-actions">
-          {confirm && batches ? (
-            <Confirm
-              text={spendText(batches[confirm].total, batches[confirm].unpriced, `${readyJobs(batches[confirm]).length} renders`, batches[confirm].own)}
-              onYes={() => {
-                onBatch(confirm, true);
-                setConfirm(null);
-              }}
-              onNo={() => setConfirm(null)}
-            />
-          ) : (
-            <>
-              <button
-                type="button"
-                className="ghost"
-                disabled={locked}
-                title={locked ? LOCKED : undefined}
-                aria-pressed={script !== null}
-                onClick={() => setScript(script === null ? "" : null)}
-                data-testid="script-open"
-              >
-                Shot list from script
-              </button>
-              <OlfOnly path="/olf/previs">
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={Boolean(previs.busy) || !stats.shots}
-                  title="A PDF with 5 cuts a page: picture, action, dialogue and time. $0."
-                  onClick={() => onPrevis("sheet")}
-                  data-testid="previs-sheet"
-                >
-                  {previs.busy === "sheet" ? "Drawing…" : "E-conte sheet"}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={Boolean(previs.busy) || !stats.shots}
-                  title="One MP4 of the episode from the best picture of each shot: video, keyframe, else pills. $0."
-                  onClick={() => onPrevis("animatic")}
-                  data-testid="previs-animatic"
-                >
-                  {previs.busy === "animatic" ? "Making…" : "Animatic"}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={Boolean(previs.busy) || !stats.shots}
-                  title="One MP4 of the episode with one look: every shot from its pills, no sound, the lines as subtitles. $0."
-                  onClick={() => onPrevis("mock")}
-                  data-testid="previs-mock"
-                >
-                  {previs.busy === "mock" ? "Rendering…" : "Mock render"}
-                </button>
-              </OlfOnly>
-              <button
-                type="button"
-                className="ghost olf-stale-btn"
-                disabled={blocked || !stale}
-                title={jobList(batches?.stale) || "Nothing is stale with a fresh input to render from."}
-                onClick={() => run("stale")}
-                data-testid="batch-stale"
-              >
-                Re-render {stale} stale
-              </button>
-              <button
-                type="button"
-                className="run"
-                disabled={blocked || !animate}
-                title={jobList(batches?.animate) || "Approve a keyframe first: the batch animates approved keyframes."}
-                onClick={() => run("animate")}
-                data-testid="batch-animate"
-              >
-                Animate approved · est. {costText(batches?.animate.total, batches?.animate.own)}
-              </button>
-            </>
-          )}
+          <BatchButtons key={`${show.path}\n${episode.id}`} batches={batches} off={locked || !batches || Object.keys(busy).length > 0} onBatch={onBatch}>
+            <button
+              type="button"
+              className="ghost"
+              disabled={locked}
+              title={locked ? LOCKED : undefined}
+              aria-pressed={script !== null}
+              onClick={() => setScript(script === null ? "" : null)}
+              data-testid="script-open"
+            >
+              Shot list from script
+            </button>
+          </BatchButtons>
         </div>
       </header>
       {locked ? (
@@ -191,42 +102,9 @@ export function StoryboardView({
           {LOCKED}
         </p>
       ) : null}
-      {previs.result ? (
-        <ul className="olf-export-files olf-previs" data-testid="previs-files">
-          {previs.result.files.map((file) => (
-            <li key={file}>
-              <a href={fileUrl(show.path, file)} target="_blank" rel="noreferrer">
-                {file}
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : null}
       {script !== null ? (
         <section className="script-import" data-testid="script-import">
-          <ScriptStep script={script} onScript={setScript} path={show.path} onView={setView} />
-          <footer className="setup-foot">
-            <button type="button" className="ghost" onClick={() => setScript(null)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="run"
-              disabled={!view?.shots || adding}
-              onClick={async () => {
-                // A second click while the first one writes would add the scenes twice (COREPRODUC-642).
-                setAdding(true);
-                try {
-                  if (await onImportScript(script)) setScript(null);
-                } finally {
-                  setAdding(false);
-                }
-              }}
-              data-testid="script-add"
-            >
-              Add {view?.scenes.length || 0} {view?.scenes.length === 1 ? "scene" : "scenes"} · {view?.shots || 0} {view?.shots === 1 ? "shot" : "shots"} to {episode.id.toUpperCase()}
-            </button>
-          </footer>
+          <ScriptForm show={show} episode={episode} script={script} onScript={setScript} onAdd={async () => (await onImportScript(script)) && setScript(null)} onCancel={() => setScript(null)} />
         </section>
       ) : null}
       <div className="olf-stats" data-testid="shows-stats">
@@ -387,10 +265,6 @@ function AddScene({ locked, first, onAdd }: { locked: boolean; first: boolean; o
     </form>
   );
 }
-
-// A show with errors is locked: say why, on the page and on each locked control. Bug fixed (first
-// occurrence, 2026-11-13 production crawl, COREPRODUC-642): Add shot and Add scene were off with no reason.
-const LOCKED = "This show has errors. Fix them on the Issues page to add or render shots.";
 
 /** One shot on the storyboard: its keyframe (else its framing), its state and its tags. A click opens it. */
 function ShotCard({ show, id, busy, onOpen }: { show: OlfShow; id: string; busy?: string; onOpen: () => void }) {

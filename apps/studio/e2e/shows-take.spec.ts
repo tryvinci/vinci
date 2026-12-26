@@ -366,8 +366,9 @@ test("a new take with a new picture: the drawer, the card of the shot and the ne
   await still(shot, "kf5");
   await page.screenshot({ path: path.join(shots, "take_new_picture.png") });
   // The editor shows the picked keyframe, as before. The next note on v3 starts from the picture of v3.
-  await page.goto(`/#shows/${slug}/storyboard/e01`);
-  await still(page.locator(`[data-testid="shot-card"][data-shot="${SHOT}"]`), "kf4");
+  await page.goto(`/#shows/${slug}/shot/${SHOT}`);
+  await page.getByTestId("shot-step-keyframe").click();
+  await expect(page.locator(`[data-take="${SHOT}/kf4"]`)).toHaveClass(/chosen/);
   const look = { name: "vinci.olf_retake", arguments: { path: dir, take: V3 } };
   const { result } = await (await page.request.post("/vinci-api/mcp", { data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: look } })).json();
   expect(JSON.parse(result.content[0].text).starts_from).toBe("kf5");

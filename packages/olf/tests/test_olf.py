@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from vinci_olf import OlfError, canonical, inputs_hash, load, merge, resolve, stale, validate
 from vinci_olf.project import read
+from vinci_olf.resolve import from_keyframe
 
 SAMPLE = Path(__file__).resolve().parents[1] / "conformance" / "tidewatch"
 EXPECTED = read(SAMPLE.parent / "tidewatch.expected.yaml")
@@ -867,6 +868,7 @@ def test_author_edits_change_only_their_lines(show: Path) -> None:
     new = add_shot(load(show), "e02/s03", "The door swings shut.", duration="2.5s", framing="wide")
     p = load(show)
     assert new == "e02/s03/sh020" and p.docs[new].data["camera"] == {"framing": "wide"}  # step 10
+    assert from_keyframe(resolve(p, new))  # its video starts from the approved keyframe
     episode = add_episode(load(show), "The Third Light", season="season/01")
     assert episode == "e03" and "episodes: [e02, e03]\n" in (show / "seasons/01.yaml").read_text()
     scene = add_scene(load(show), "e03", "EXT. CLIFF PATH - DUSK", location="loc/lighthouse")
@@ -874,6 +876,7 @@ def test_author_edits_change_only_their_lines(show: Path) -> None:
     p = load(show)
     assert (scene, first, p.docs["e03"].data["scenes"]) == ("e03/s01", "e03/s01/sh010", ["e03/s01"])
     assert [str(i) for i in validate(p) if i.level == "error"] == []
+    assert from_keyframe(resolve(p, first)) and "control" not in p.docs[first].data  # as its scene
     # A new scene has no cast (COREPRODUC-770): set one, and its shots take it as their pills.
     assert resolve(p, first).get("characters") in (None, [])
     assert set_scene_cast(load(show), scene, ["char/mira", "char/mira"]) == ["char/mira"]

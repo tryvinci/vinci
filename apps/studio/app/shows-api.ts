@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import { OLF_API, type OlfBatchJob, type OlfPlan } from "../lib/shows";
+import { OLF_API, type OlfBatch, type OlfBatchJob, type OlfPlan } from "../lib/shows";
 import { errorText } from "../lib/upload";
 import { awaitingLine } from "./approvals";
 
@@ -141,6 +141,11 @@ export function message(err: unknown): string {
   return text.length > 320 ? `${text.slice(0, 317)}…` : text || "Something went wrong. Try again.";
 }
 
+/** The dry run of an episode's batch: its jobs and price, from the files as they are now. */
+export function planBatch(path: string, episode: string, mode: OlfBatch["mode"]): Promise<OlfBatch> {
+  return olf<OlfBatch>("/batch", send("POST", { path, episode, mode, dry_run: true }));
+}
+
 /**
  * Run a batch's planned jobs one `POST /olf/render` each. A whole batch in one request outlived
  * the Studio proxy (15 min in dev, 5 min packaged) in the 2026-11-09 live test. Each job is bounded
@@ -148,19 +153,19 @@ export function message(err: unknown): string {
  * confirm) or a run that waits for approval stops the run.
  *
  * Args:
- *   onStep: Called before each job (`done` jobs finished so far) and once at the end.
+ *   onStep: Called before each job (`done` jobs finished so far) and once at the end. False leaves the job out.
  */
 export async function runJobs(
   path: string,
   jobs: readonly OlfBatchJob[],
   yes: boolean,
-  onStep: (done: number, job: OlfBatchJob | null) => void | Promise<void>,
+  onStep: (done: number, job: OlfBatchJob | null) => boolean | void | Promise<boolean | void>,
 ): Promise<{ takes: string[]; total: number; failed: { shot: string; error: string }[] }> {
   const out = { takes: [] as string[], total: 0, failed: [] as { shot: string; error: string }[] };
   for (const [done, job] of jobs.entries()) {
-    await onStep(done, job);
     const body = { path, shot: job.shot, kind: job.kind || "keyframe", count: job.count || 1, yes, max_total: job.total ?? 0 };
     try {
+      if ((await onStep(done, job)) === false) continue;
       const made = await olf<OlfPlan>("/render", send("POST", body));
       out.takes.push(...(made.takes || []));
       out.total += made.total || 0;

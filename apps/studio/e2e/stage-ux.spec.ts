@@ -1,6 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
+import { openEditor } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -45,7 +46,7 @@ test.describe("Stage UX: auto-stage, auto-fix, pin drag", () => {
     slots = (project.shots[SHOT].pills.start as { slot: string }[]).map((pill) => String(pill.slot));
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await page.locator(`[data-testid="shot-card"][data-shot="${SHOT}"]`).click();
+    await openEditor(page, SHOT);
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("shot-step-stage").click();
     await expect(shot.getByTestId("scene-lab-empty")).toBeVisible();

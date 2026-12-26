@@ -14,7 +14,13 @@ import pytest
 from PIL import Image
 from vinci_olf import OlfError, load, validate
 from vinci_olf.api import lamp_oil_path, sample_path
-from vinci_olf.author import add_entry, add_shot, delete_item, set_shot_direction
+from vinci_olf.author import (
+    add_entry,
+    add_shot,
+    delete_item,
+    set_scene_cast,
+    set_shot_direction,
+)
 from vinci_olf.project import Project, read
 
 
@@ -59,6 +65,14 @@ def test_delete_a_shot_takes_its_takes_plans_storyboards_and_cut_clips(lamp) -> 
     assert not any("sh030" in str(v.get("uri")) for v in q.lock.values())
     cut = [r["take"] for r in read(root / "episodes/e01/episode.yaml")["cut"]]
     assert len(cut) == 9 and not any("sh030" in t for t in cut)
+
+
+def test_add_shot_in_a_scene_whose_control_is_no_object(tmp_path: Path) -> None:
+    root = Path(shutil.copytree(sample_path(), tmp_path / "show"))
+    path = root / "episodes/e02/scenes/s03.yaml"
+    path.write_text(path.read_text().replace("shots:\n", "control: 5\nshots:\n", 1))
+    shot = add_shot(load(root), "e02/s03", "A new shot.")  # the Issues page names the broken line
+    assert load(root).docs[shot].data["control"] == {"first_frame": "keyframe"}
 
 
 def test_delete_the_last_inline_shot_leaves_an_empty_list(tmp_path: Path) -> None:
@@ -204,6 +218,36 @@ def test_set_a_shots_cast_props_and_dialogue(lamp) -> None:
             set_shot_direction(q, shot, **fields)
     with pytest.raises(OlfError, match="no such shot"):
         set_shot_direction(q, "e01/s01/sh999", props=[])
+
+
+def test_a_scene_keeps_the_people_its_shots_need(lamp) -> None:
+    root, hashes = lamp
+    scene, shot, path = "e01/s01", "e01/s01/sh030", root / "episodes/e01/scenes/s01.yaml"
+    set_shot_direction(load(root, hashes=hashes), shot, characters=None)  # it takes the scene's
+    before, p = path.read_text(), load(root, hashes=hashes)
+    ways = "its own cast with them in it, or take .* out of episodes/e01/scenes/s01.yaml"
+    message = f"char/tomas speaks .* in {shot}.*{ways}; nothing was saved"
+    with pytest.raises(OlfError, match=message):
+        set_scene_cast(p, scene, ["char/mira"])
+    assert path.read_text() == before and p.docs[scene].data["characters"][1] == "char/tomas"
+    # A shot with its own cast does not need him in the scene's.
+    both = ["char/mira", "char/tomas"]
+    set_shot_direction(load(root, hashes=hashes), shot, characters=both)
+    assert set_scene_cast(load(root, hashes=hashes), scene, ["char/mira"]) == ["char/mira"]
+    assert _errors(load(root, hashes=hashes)) == []
+    # An error the files had already does not stop an edit of the cast.
+    head, tail = path.read_text().split(f"id: {shot}")
+    tail = tail.replace("    characters: [char/mira, char/tomas]\n", "", 1)
+    path.write_text(f"{head}id: {shot}{tail}")
+    assert _errors(load(root, hashes=hashes)) != []
+    assert set_scene_cast(load(root, hashes=hashes), scene, ["char/mira"]) == ["char/mira"]
+    assert set_scene_cast(load(root, hashes=hashes), scene, both) == both
+    assert _errors(load(root, hashes=hashes)) == []
+    good, turned = path.read_text(), both[::-1]
+    for broken in ("dialogue: [hello]", "blocking: [hello, {a: b}]"):  # rows that are no objects
+        row = f"shots:\n  - id: {scene}/sh999\n    {broken}\n"
+        path.write_text(good.replace("shots:\n", row, 1))
+        assert set_scene_cast(load(root, hashes=hashes), scene, turned) == turned
 
 
 def test_set_direction_on_a_shot_in_its_own_file(tmp_path: Path) -> None:

@@ -517,6 +517,9 @@ def add_shot(
 ) -> str:
     """Add a shot at the end of a scene, numbered in steps of 10 (``sh020`` after ``sh016``).
 
+    Its video starts from its chosen keyframe (see ``add_scene``), unless the scene says how the
+    videos of its shots start.
+
     Returns:
         The new shot ID.
 
@@ -548,6 +551,9 @@ def add_shot(
         f"{dash}  description: {json.dumps(text, ensure_ascii=False)}\n",
         f"{dash}  camera: {{ framing: {framing} }}\n",
     ]
+    control = scene.data.get("control")
+    if not isinstance(control, dict) or "first_frame" not in control:
+        entry.append(f"{dash}  control: {{ first_frame: keyframe }}\n")
     # No shots yet: no key, `shots: []`, or a key with no items. Else add after the last item.
     if block is None or not items or lines[block[0]].split(":", 1)[1].strip() == "[]":
         start, end = block or (len(lines), len(lines))
@@ -571,6 +577,11 @@ def _list_value(lines: list[str], key: str, items: list[str]) -> None:
 def add_scene(p: Project, episode_id: str, heading: str, *, location: str | None = None) -> str:
     """Add a scene file to an episode (``scenes/sNN.yaml``) and list it in ``episode.yaml``.
 
+    Its shots animate their chosen keyframe (``control``), as the scenes of a script do. Bug fixed
+    (second occurrence: 2026-11-09 for a script, 2026-12-25 for a scene or a shot added by hand,
+    0 reports, COREPRODUC-971): the video ignored the approved keyframe, and Animate approved left
+    the shot out.
+
     Raises:
         OlfError: The episode or the location is missing, or the heading is empty.
     """
@@ -590,7 +601,10 @@ def add_scene(p: Project, episode_id: str, heading: str, *, location: str | None
     path.parent.mkdir(parents=True, exist_ok=True)
     body = f"id: {scene_id}\nheading: {json.dumps(text, ensure_ascii=False)}\n"
     path.write_text(
-        body + (f"location: {location}\n" if location else "") + "shots: []\n", encoding="utf-8"
+        body
+        + (f"location: {location}\n" if location else "")
+        + "control: { first_frame: keyframe }\nshots: []\n",
+        encoding="utf-8",
     )
     listed = [s for s in episode.data.get("scenes") or [] if isinstance(s, str)]
     lines = _lines(episode.path)
@@ -600,13 +614,27 @@ def add_scene(p: Project, episode_id: str, heading: str, *, location: str | None
     return scene_id
 
 
+def _outside_cast(p: Project, shot_id: str) -> list[str]:
+    """Who speaks or has blocking in a shot but is not in its cast (an error for ``validate``)."""
+    try:
+        view = resolve(p, shot_id)
+        cast = {c["id"] for c in view.get("characters") or []}
+        named = {str(r.get("speaker")) for r in view.get("dialogue") or []} | set(
+            view.get("blocking") or {}
+        )
+    except (OlfError, AttributeError, KeyError, TypeError):
+        return []  # a broken file, for example a line that is no object: the issues page names it
+    return sorted(named - cast)
+
+
 def set_scene_cast(p: Project, scene_id: str, characters: list[str]) -> list[str]:
     """Set who is in a scene (its ``characters`` line). Its shots take this cast unless a
     shot states its own, so the pills and the scene lab pins come from it.
 
-    Bug fixed (first report 2026-11-24, one user, COREPRODUC-770): a scene made with Add scene
+    Bugs fixed: (first report 2026-11-24, one user, COREPRODUC-770) a scene made with Add scene
     had no cast and the Studio could not set one, so the scene lab said "Cast · no one" even
-    with a character sheet in the bible.
+    with a character sheet in the bible. (First found 2026-12-25, 0 reports, COREPRODUC-971) a
+    person with words in a shot that takes this cast could be removed: the show had an error then.
 
     Args:
         p: The show.
@@ -617,7 +645,8 @@ def set_scene_cast(p: Project, scene_id: str, characters: list[str]) -> list[str
         The cast as written.
 
     Raises:
-        OlfError: The scene is missing, or an ID is not a character of the bible.
+        OlfError: The scene is missing, an ID is not a character of the bible, or a shot that
+            takes this cast needs a person it leaves out; then nothing is saved.
     """
     scene = p.docs.get(scene_id)
     if scene is None or p.kind(scene_id) != "scene":
@@ -625,6 +654,17 @@ def set_scene_cast(p: Project, scene_id: str, characters: list[str]) -> list[str
     cast = list(dict.fromkeys(str(c) for c in characters))  # one slot per person
     if unknown := [c for c in cast if p.kind(c) != "character" or c not in p.docs]:
         raise OlfError(f"{unknown[0]}: no such character in the bible")
+    shots = [i for i in p.of_kind("shot") if i.startswith(f"{scene_id}/")]
+    before, had = scene.data, {i: _outside_cast(p, i) for i in shots}
+    scene.data = {**before, "characters": cast}
+    for shot_id in shots:  # an error the files had already does not stop the edit
+        if new := [c for c in _outside_cast(p, shot_id) if c not in had[shot_id]]:
+            scene.data = before
+            raise OlfError(
+                f"{new[0]} speaks or has blocking in {shot_id}, which takes the scene's cast: "
+                "give that shot its own cast with them in it, or take their lines and blocking "
+                f"out of {p.rel(p.docs[shot_id].path)}; nothing was saved"
+            )
     lines = _lines(scene.path)
     _list_value(lines, "characters", cast)
     _save(scene.path, lines, lambda data: (data.get("characters") or []) == cast)
@@ -874,15 +914,7 @@ def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any
     old, before = doc.path.read_text(encoding="utf-8"), doc.data
     _save(doc.path, lines, lambda d: all(_node(d, shot_id).get(k) == v for k, v in want.items()))
     doc.data = _node(read(doc.path), shot_id)
-    try:  # validate's rule: each speaker and blocked person is in the resolved cast
-        view = resolve(p, shot_id)
-    except OlfError:  # a show broken elsewhere: the issues page names it
-        view = {}
-    cast = {c["id"] for c in view.get("characters") or []}
-    named = {str(r.get("speaker")) for r in view.get("dialogue") or []} | set(
-        view.get("blocking") or {}
-    )
-    if view and (outside := sorted(named - cast)):
+    if outside := _outside_cast(p, shot_id):
         doc.path.write_text(old, encoding="utf-8")
         doc.data = before
         raise OlfError(

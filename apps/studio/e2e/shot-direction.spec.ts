@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
-import { cpSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { openEditor } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -32,7 +33,7 @@ async function openShot(page: Page, id: string, errors: string[]): Promise<strin
   cpSync(SAMPLE, sample, { recursive: true });
   await page.locator('nav button[aria-label="Shows"]').click();
   await page.getByTestId("shows-open-sample").click();
-  await page.locator(`[data-testid="shot-card"][data-shot="${id}"]`).click();
+  await openEditor(page, id);
   await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", id);
   return sample;
 }
@@ -51,6 +52,38 @@ async function openCast(page: Page): Promise<void> {
 }
 
 test.describe("Shot direction: cast, props and dialogue on the shot page (COREPRODUC-831)", () => {
+  test("Use for the whole scene: the scene takes the shot's cast, but never without a person that another shot needs (COREPRODUC-971)", async ({ page }) => {
+    const errors: string[] = [];
+    const sample = await openShot(page, "e02/s03/sh016", errors); // an insert with no one in it
+    const scene = () => readFileSync(path.join(sample, S03), "utf8");
+    // Tomas joins the bible. sh014 takes the cast of the scene, and Mira speaks in it.
+    cpSync(path.join(sample, "bible/characters/mira/sheet.png"), path.join(sample, "bible/characters/tomas/sheet.png"));
+    writeFileSync(path.join(sample, "bible/characters/tomas/tomas.yaml"), "id: char/tomas\nname: Tomas Hale\ndescription: A retired keeper.\nsheet: sheet.png\n");
+    await reload(page, "e02/s03/sh016");
+    await openCast(page);
+    const shot = page.getByTestId("shot-page");
+    const toggle = (id: string) => shot.locator(`[data-testid="shot-cast-toggle"][data-entry="${id}"]`);
+    const [origin, whole, refused] = [shot.getByTestId("shot-cast-origin"), shot.getByTestId("shot-cast-scene"), shot.getByTestId("shot-direction-error")];
+    await toggle("char/tomas").click();
+    await expect(origin).toHaveText("Custom for this shot");
+    // A scene with only Tomas would leave sh014 with an error: it is refused, with the shot that needs her.
+    await whole.click();
+    await expect(refused).toContainText("char/mira speaks or has blocking in e02/s03/sh014, which takes the scene's cast");
+    await expect(origin).toHaveText("Custom for this shot");
+    expect(scene()).toContain("\ncharacters: [char/mira]\n");
+    await page.screenshot({ path: path.join(shots, "shot_direction_scene_cast.png") });
+    // With both of them the scene takes it, and the shot has no list of its own.
+    await toggle("char/mira").click();
+    await expect(toggle("char/mira")).toHaveAttribute("aria-pressed", "true");
+    await whole.click();
+    await expect(origin).toHaveText("From the scene's cast");
+    await expect(refused).toHaveCount(0);
+    await expect(whole).toHaveCount(0);
+    expect(scene()).toContain("\ncharacters: [char/tomas, char/mira]\n");
+    expect(readFileSync(path.join(sample, SH016), "utf8")).not.toContain("characters:");
+    expect(errors.filter((line) => !/olf\/scene|status of 400/.test(line))).toEqual([]);
+  });
+
   test("cast and props: custom for one shot, BG-only, reset to the scene's; kept over a reload", async ({ page }) => {
     const errors: string[] = [];
     const sample = await openShot(page, "e02/s03/sh016", errors);
@@ -111,8 +144,9 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     expect(file()).not.toContain("props:");
 
     // A refused cast: Mira speaks in sh014, so she cannot leave it. The engine's words show; nothing is saved.
-    await page.getByRole("button", { name: "‹ Storyboard" }).click();
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await page.getByTestId("shot-back").click();
+    await page.getByTestId("crumb-episode").click();
+    await openEditor(page);
     const before = readFileSync(path.join(sample, S03), "utf8");
     await expect(shot.getByTestId("shot-cast-details")).not.toHaveAttribute("open"); // a new shot opens it closed
     await openCast(page);

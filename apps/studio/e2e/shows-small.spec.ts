@@ -122,14 +122,14 @@ test.describe("Small faults of the Studio", () => {
     const { dir, slug, errors } = await lampOil(page);
     const name = "Lamp Oil and the Keeper of the Last Light on the Northern Coast";
     await page.route("**/vinci-api/cost/report", (route) => route.fulfill({ json: { by: "provider", currency: "USD", totals: { wavespeed: 123.45 }, jobs: 3 } })); // an amount takes room too
-    for (const [title, view] of [["Lamp Oil", "cut"], [name, "storyboard"], [name, "cut"]]) {
+    for (const [title, view] of [["Lamp Oil", "cut/e01"], [name, "bible/style"], [name, "cut/e01"]]) {
       await page.route("**/vinci-api/olf/project?*", async (route) => {
         const res = await route.fetch();
         await route.fulfill({ response: res, json: { ...(await res.json()), title } });
       });
       for (const width of [1501, 1440, 1280, 1241, 1200, 961, 861, 761, 390]) {
         await page.setViewportSize({ width, height: 800 });
-        await page.goto(`/#shows/${slug}/${view}/e01`);
+        await page.goto(`/#shows/${slug}/${view}`);
         await page.reload();
         const words = page.locator(".top-crumb b");
         await expect(words).toHaveText(title);
@@ -139,7 +139,7 @@ test.describe("Small faults of the Studio", () => {
         expect(end, `${title} at ${width}`).toBeLessThanOrEqual(room + 0.5);
         expect(shown, `${title} at ${width}`).toBeGreaterThan(36);
         if (title !== name && width !== 390) expect(shown, `${view} at ${width}`).toBeGreaterThanOrEqual(all); // a short name has its room
-        if (width === 1280 || width === 1440) await page.locator(".top").screenshot({ path: path.join(shots, `small_name_${view}_${title.length}_${width}.png`) });
+        if (width === 1280 || width === 1440) await page.locator(".top").screenshot({ path: path.join(shots, `small_name_${view.split("/")[0]}_${title.length}_${width}.png`) });
       }
       await page.unroute("**/vinci-api/olf/project?*");
     }

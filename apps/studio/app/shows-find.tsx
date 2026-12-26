@@ -49,7 +49,7 @@ export function FindEpisode({ show, here, onRoute }: { show: OlfShow; /** The op
         <span className="olf-find-word">Find episode</span>
         <kbd aria-hidden>/</kbd>
       </button>
-      <dialog ref={box} className="olf-find" aria-label="Find an episode" onClick={(event) => event.target === event.currentTarget && box.current?.close()} data-testid="find-dialog">
+      <dialog ref={box} className="olf-dialog olf-find" aria-label="Find an episode" onClick={(event) => event.target === event.currentTarget && box.current?.close()} data-testid="find-dialog">
         <form
           onSubmit={(event) => {
             event.preventDefault();
