@@ -1,6 +1,6 @@
 "use client";
 
-import { type ChangeEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   COPY_PROMPT,
   type OlfModels,
@@ -326,11 +326,28 @@ export function TextModelPick({
   );
 }
 
-/** Ask before money is spent: the question, Confirm and Cancel. */
+/**
+ * The page heading takes the focus (never a Tab stop) when a place has no other target (WCAG 2.4.3).
+ * A page with no heading (the editor's shot page: its back button is in the top bar) gives it to the page itself.
+ */
+export function focusHeading(root: HTMLElement | null | undefined) {
+  const head = root?.querySelector<HTMLElement>("h1") || root?.querySelector<HTMLElement>("h2") || root;
+  if (!head) return;
+  if (!head.matches("button")) head.tabIndex = -1;
+  head.focus({ preventScroll: true });
+}
+
+/** Ask before money is spent: the question, Confirm and Cancel. It takes the focus of a button that it replaces. */
 export function Confirm({ text, onYes, onNo }: { text: string; onYes: () => void; onNo: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const words = useId();
+  useEffect(() => {
+    // The question, not Confirm: a key that is still down must not pay.
+    if (document.activeElement === document.body) box.current?.focus({ preventScroll: true });
+  }, []);
   return (
-    <div className="olf-confirm" role="alertdialog" aria-label="Confirm spend">
-      <span>{text}</span>
+    <div ref={box} className="olf-confirm" role="alertdialog" aria-label="Confirm spend" aria-describedby={words} tabIndex={-1}>
+      <span id={words}>{text}</span>
       <button type="button" className="run olf-small" onClick={onYes}>
         Confirm
       </button>

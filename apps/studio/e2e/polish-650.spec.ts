@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { openEditor, showAction } from "./cite";
 
 // COREPRODUC-650: 15 small Studio issues from the 2026-11-13 production crawl, confirmed 2026-11-14.
 // Each test names its finding id. Screenshots go to PLAYWRIGHT_ARTIFACTS for the PR.
@@ -148,17 +149,17 @@ test.describe("COREPRODUC-650 Studio polish", () => {
     await page.screenshot({ path: path.join(shots, "p650_shell12_start.png") });
 
     await page.getByTestId("shows-open-sample").click();
-    await expect(page.getByTestId("shot-card")).toHaveCount(3);
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await expect(page.getByTestId("direct-card")).toHaveCount(3);
+    await openEditor(page);
     await page.getByTestId("shot-page").getByTestId("render-keyframe").click();
     const ask = page.getByRole("alertdialog", { name: "Confirm spend" });
     await expect(ask).toContainText("this keyframe");
     await expect(ask).not.toContainText("this render");
     await page.screenshot({ path: path.join(shots, "p650_shows16_prompt.png") });
     await ask.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("button", { name: "‹ Storyboard" }).click();
+    await page.getByTestId("shot-back").click();
 
-    await page.getByTestId("shows-section-cut").click();
+    await showAction(page, "Cut");
     const use = page.getByTestId("cut-use-approved");
     await expect(use).toBeDisabled(); // nothing approved yet: the server would answer 400
     await expect(use).toHaveAttribute("title", "Approve a keyframe or a video first.");

@@ -1,12 +1,18 @@
-import { type Locator, expect, test } from "@playwright/test";
+import { type Locator, type Page, expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { showAction } from "./cite";
+import { openEditor, showAction } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
+
+/**
+ * The Shows page as a website has it, with the Storyboard and the Shots table: the local Studio has the
+ * director's grids in their place (COREPRODUC-971, shows-add.spec.ts).
+ */
+const website = (page: Page) => page.addInitScript(() => localStorage.setItem("vinci-shows-direct-v1", "0"));
 
 /** Open the Stage step and its camera fields: on a shot with no try they wait behind **Edit camera**
  * (since #858, COREPRODUC-829), so a test that sets the move or a preset opens them first. */
@@ -61,12 +67,13 @@ async function contrastBoth(el: Locator): Promise<{ light: number; dark: number 
 
 /**
  * Shows (OLF movie engine), laid out as the Claude Design editor and keyframes first: open the
- * sample show, open a shot from the storyboard, draw and approve a keyframe at $0 in demo mode,
- * render video from it, check the bible page, then see takes go stale after a bible edit on disk.
- * Each step saves a screenshot for the PR. The console must stay clean throughout.
+ * sample show, open a shot, draw and approve a keyframe at $0 in demo mode, render video from it,
+ * check the bible page, then see takes go stale after a bible edit on disk. A test of the Storyboard
+ * or the Shots table is a test of a website (`website`). Each step saves a screenshot for the PR.
+ * The console must stay clean throughout.
  */
 test.describe("Shows (OLF movie engine)", () => {
-  test("storyboard, shot page, bible, stale, shots table", async ({ page }) => {
+  test("a website: storyboard, shot page, bible, stale, shots table", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -81,6 +88,7 @@ test.describe("Shows (OLF movie engine)", () => {
       localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
+    await website(page);
     await page.goto("/");
     // Start each run from the pristine sample: the daemon copies it into its home only once.
     const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
@@ -124,6 +132,11 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("shows-season").first()).toContainText("Season 1 · First Light");
     await expect(page.getByTestId("shows-stats")).toContainText("Keyframes approved0 / 3");
     await expect(page.getByTestId("shows-scene")).toContainText("Mira Sol (winter, night outfit)");
+    // A shot with no keyframe shows a pill for each person. Lengths show as seconds+frames (24 frames a second).
+    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh015"]').getByTestId("pill")).toHaveCount(1);
+    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh016"]').getByTestId("pill")).toHaveCount(0); // the insert takes Mira out
+    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]')).toContainText("4+00");
+    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh015"]')).toContainText("2+12");
     await page.screenshot({ path: path.join(shots, "shows_storyboard_new.png") });
 
     // Shot page: full width (no left panel); keyframes first, so video waits for an approved keyframe.
@@ -317,7 +330,7 @@ test.describe("Shows (OLF movie engine)", () => {
     expect(errors).toEqual([]);
   });
 
-  test("variations, dialogue and batch renders", async ({ page }) => {
+  test("a website: variations, dialogue and batch renders", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -332,6 +345,7 @@ test.describe("Shows (OLF movie engine)", () => {
       localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
+    await website(page);
     await page.goto("/");
     const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
     rmSync(sample, { recursive: true, force: true });
@@ -389,7 +403,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("batch-animate")).toHaveAttribute("title", "e02/s03/sh014 video: animate kf1");
     await page.screenshot({ path: path.join(shots, "shows_storyboard_batch.png") });
     await page.getByTestId("batch-animate").click();
-    await expect(page.getByTestId("shows-notice")).toContainText("Rendered v1 for e02 · $0", { timeout: 60_000 });
+    await expect(page.getByTestId("shows-notice")).toContainText("Rendered 1 take for E02 · $0", { timeout: 60_000 });
     await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]')).toContainText("kf1 · v1");
     await expect(page.getByTestId("batch-animate")).toBeDisabled(); // v1 is a fresh video from kf1
 
@@ -403,7 +417,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("batch-stale")).toHaveText("Re-render 2 stale");
     await page.screenshot({ path: path.join(shots, "shows_storyboard_stale_batch.png") });
     await page.getByTestId("batch-stale").click();
-    await expect(page.getByTestId("shows-notice")).toContainText("Rendered kf3 and a2 for e02 · $0", { timeout: 60_000 });
+    await expect(page.getByTestId("shows-notice")).toContainText("Rendered 2 takes for E02 · $0", { timeout: 60_000 });
     await expect(page.getByTestId("batch-stale")).toHaveText("Re-render 0 stale");
 
     // Keep a stale take on purpose: the banner says what changed, and Keep makes the take fresh.
@@ -477,7 +491,7 @@ test.describe("Shows (OLF movie engine)", () => {
     expect(kept.clips[1].grade).toMatchObject({ warmth: 40 });
   });
 
-  test("authoring: shot fields, new shots, scenes and episodes, sheet, form", async ({ page }) => {
+  test("a website: authoring: shot fields, new shots, scenes and episodes, sheet, form", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -492,6 +506,7 @@ test.describe("Shows (OLF movie engine)", () => {
       localStorage.setItem("vinci-shows-guide-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
+    await website(page);
     await page.goto("/");
     const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
     rmSync(sample, { recursive: true, force: true });
@@ -645,7 +660,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const yaml = () => readFileSync(path.join(sample, "bible/locations/lighthouse/lighthouse.yaml"), "utf8");
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await page.getByTestId("shows-section-bible").click();
+    await showAction(page, "Bible");
     await page.getByTestId("shows-bible-list").getByRole("button", { name: "Lamp room" }).click();
     const refs = page.getByTestId("entry-references");
     await expect(refs.getByTestId("entry-reference")).toHaveCount(1);
@@ -710,7 +725,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const file = path.join(sample, "bible/props/brass-key/brass-key.yaml");
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await page.getByTestId("shows-section-bible").click();
+    await showAction(page, "Bible");
     await page.getByTestId("shows-bible-list").getByRole("button", { name: "Brass key" }).click();
 
     // The file as written; Save stays off until the text changes.
@@ -787,7 +802,6 @@ test.describe("Shows (OLF movie engine)", () => {
 
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
     const list = page.getByTestId("shows-bible-list");
     const scope = page.getByTestId("bible-scope");
     const entry = page.getByTestId("shows-entry");
@@ -795,8 +809,8 @@ test.describe("Shows (OLF movie engine)", () => {
     const e02 = ["Mira Sol", "Lamp room", "Brass key", "Mira's voice", "Slow push on an object"];
 
     // From a shot page of E03 (no left panel), a cast link opens the Bible on E03's entries.
-    await page.getByTestId("shows-episode-list").getByRole("button", { name: "E03 · The Harbor" }).click();
-    await page.locator('[data-testid="shot-card"][data-shot="e03/s01/sh010"]').click();
+    await page.getByTestId("grid-card").filter({ hasText: "The Harbor" }).click();
+    await openEditor(page, "e03/s01/sh010");
     await page.getByTestId("shot-step-keyframe").click();
     await page.getByTestId("shot-cast-summary").click(); // Cast & props opens from its closed drawer
     await page.getByTestId("shot-cast").getByRole("button", { name: "Oren" }).click();
@@ -831,10 +845,11 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(entry).toHaveAttribute("data-entry", "prop/ribbon");
     await expect(list.getByRole("button", { name: "Ribbon · not in E02" })).toHaveClass("on");
 
-    // The sections follow the picked episode: Storyboard opens E02, Bible its first character.
-    await page.getByTestId("shows-section-storyboard").click();
-    await expect(page.locator(".top-crumb")).toContainText("E02 · The Second Light");
-    await page.getByTestId("shows-section-bible").click();
+    // The sections follow the picked episode: Direct opens E02, Bible its first character.
+    await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
+    await page.getByTestId("shows-section-direct").click();
+    await expect(page.getByRole("heading", { name: "The Second Light" })).toBeVisible();
+    await showAction(page, "Bible");
     await expect(entry).toHaveAttribute("data-entry", "char/mira");
     await expect(scope).toHaveValue("e02");
     expect(errors).toEqual([]);
@@ -910,20 +925,20 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("script-shot")).toHaveCount(5);
     await page.getByTestId("setup-create").click();
     await expect(page.getByTestId("shows-notice")).toContainText("Created Lamp Oil and drew 10 keyframes · $0");
-    await expect(page.getByTestId("shot-card")).toHaveCount(5);
-    await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
-    await page.screenshot({ path: path.join(shots, "shows_new_show_storyboard.png") });
-    // Storyboard: Shot list from script adds a scene and its shots to the episode.
-    await page.getByTestId("script-open").click();
+    await expect(page.getByTestId("direct-card")).toHaveCount(5);
+    await page.screenshot({ path: path.join(shots, "shows_new_show_grid.png") });
+    // On the grid, Shot list from script adds a scene and its shots to the episode.
+    await showAction(page, "Shot list from script");
     const panel = page.getByTestId("script-import");
     await panel.getByTestId("script-text").fill("INT. HALL - DAY\n\nRain falls on the glass.\n");
     await expect(panel.getByTestId("script-shot")).toHaveCount(1);
     await page.screenshot({ path: path.join(shots, "shows_script_import.png") });
     await page.getByTestId("script-add").click();
-    await expect(page.getByTestId("shows-notice")).toContainText("Added e01/s03 to E01");
-    await expect(page.getByTestId("shot-card")).toHaveCount(6);
+    await expect(page.getByTestId("shows-notice")).toContainText("Added 1 scene to E01");
+    await expect(page.getByTestId("direct-card")).toHaveCount(6);
     // The wizard's character has no forms yet: its bible page offers + Form (it crashed before, #525).
-    await page.getByTestId("shows-section-bible").click();
+    await showAction(page, "Bible");
+    await expect(page.getByTestId("shows-health")).toHaveText("Valid OLF v0.1");
     const made = page.locator('[data-testid="shows-entry"][data-entry="char/mira"]');
     await expect(made.getByTestId("add-form")).toBeVisible();
     await expect(made.getByTestId("entry-form")).toHaveCount(0);
@@ -955,11 +970,7 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
 
-    // Lengths show as seconds+frames (24 frames a second), the notation of storyboards.
-    const card = page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]');
-    await expect(card).toContainText("4+00");
-    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh015"]')).toContainText("2+12");
-    await card.click();
+    await openEditor(page);
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("render-keyframe").click();
     await expect(shot.getByTestId("strip-take")).toHaveCount(1, { timeout: 60_000 });
@@ -1025,8 +1036,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const file = path.join(sample, "bible/camerawork/tu-to-eyes/tu-to-eyes.yaml");
     writeFileSync(file, readFileSync(file, "utf8").replace("ease: in_out", "ease: out"));
     await showAction(page, "Reload");
-    await page.getByTestId("shows-section-storyboard").click();
-    await card.click();
+    await page.goBack();
     await expect(shot.getByTestId("stale-banner")).toContainText("Stale: cam/tu-to-eyes (camera.ease) changed after v1 was rendered.");
     await shot.getByTestId("shot-step-keyframe").click();
     await expect(shot.locator('[data-take="e02/s03/sh014/kf1"]')).not.toHaveClass(/is-stale/); // the keyframe stays fresh
@@ -1082,7 +1092,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const slot = String(project.shots["e02/s03/sh014"].pills.start[0].slot);
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await openEditor(page);
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("shot-step-stage").click();
 
@@ -1220,7 +1230,7 @@ test.describe("Shows (OLF movie engine)", () => {
     const pills = project.shots["e02/s03/sh014"].pills.start as { slot: string; name: string | null; id: string | null; stripe: string }[];
     await page.locator('nav button[aria-label="Shows"]').click();
     await page.getByTestId("shows-open-sample").click();
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
+    await openEditor(page);
     const shot = page.getByTestId("shot-page");
     await shot.getByTestId("shot-step-stage").click();
 
@@ -1329,8 +1339,8 @@ test.describe("Shows (OLF movie engine)", () => {
     await both("pins_keyframe_legend");
 
     // Bible: a character's show-wide stripe badge, and a camerawork page's live move preview.
-    await page.getByRole("button", { name: "‹ Storyboard" }).click();
-    await page.getByTestId("shows-section-bible").click();
+    await page.getByTestId("shot-back").click();
+    await showAction(page, "Bible");
     const mira = page.locator('[data-testid="shows-entry"][data-entry="char/mira"]');
     await expect(mira.getByTestId("bible-stripe")).toContainText("pin");
     expect(await mira.getByTestId("bible-stripe-swatch").evaluate((el) => el.style.getPropertyValue("--stripe"))).toMatch(/^#[0-9a-f]{6}$/);
@@ -1344,6 +1354,7 @@ test.describe("Shows (OLF movie engine)", () => {
   });
 
   test("hosted preset badge: an engine move says Local only on a host (COREPRODUC-834)", async ({ page }) => {
+    await website(page);
     // A host serves no /olf/previs and refuses engine moves, so "$0 engine" would mislead there.
     await page.route("**/vinci-api/routes", async (route) => {
       const body = (await (await route.fetch()).json()) as { paths: Record<string, unknown> };
@@ -1395,12 +1406,22 @@ test.describe("Shows (OLF movie engine)", () => {
     writeFileSync(file, await share.body());
     let imported = "";
     try {
+      // The list of shows arrives while the file dialog is open: the file is not lost (COREPRODUC-972).
+      let list: () => void = () => undefined;
+      const late = new Promise<void>((done) => (list = done));
+      await page.route(/\/olf\/shows(\?|$)/, async (route) => {
+        await late;
+        await route.continue();
+      });
       await page.locator('nav button[aria-label="Shows"]').click();
       await expect(page.getByTestId("shows-import")).toBeEnabled();
       const chooser = page.waitForEvent("filechooser");
       const answer = page.waitForResponse((res) => res.url().includes("/olf/import"));
       await page.getByTestId("shows-import").click();
-      await (await chooser).setFiles(file);
+      const dialog = await chooser;
+      list();
+      await expect(page.getByTestId("shows-grid")).toBeVisible();
+      await dialog.setFiles(file);
       const answered = String((await (await answer).json()).path);
       expect(path.basename(answered)).toMatch(/^tidewatch-\d+$/); // never over the sample
       imported = answered; // only a checked copy is removed at the end
@@ -1410,6 +1431,7 @@ test.describe("Shows (OLF movie engine)", () => {
       await expect
         .poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("vinci-shows-recent-v1") || "[]")[0]))
         .toBe(imported);
+      await page.getByTestId("show-more").click();
       await expect(page.getByTestId("share")).toHaveText("Export");
       await page.screenshot({ path: path.join(shots, "shows_imported.png") });
     } finally {
@@ -1565,7 +1587,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       await page.getByPlaceholder("/path/to/my-show").fill(path.join(home, name));
       await page.getByRole("button", { name: "Open folder" }).click();
       await expect(crumb).toContainText(`${name} show`);
-      await expect(page).toHaveURL(/#shows\/.+\/storyboard\/e02/);
+      await expect(page).toHaveURL(/#shows\/.+\/direct\/e02/);
       links.push(new URL(page.url()).hash);
       if (name === "first") await showAction(page, "Close show");
     }
@@ -1574,7 +1596,8 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     // The cut does not load: the page says why, with no notice for the same thing, and Try again loads it.
     let failing = true;
     await page.route("**/vinci-api/olf/cut?*", (route) => (failing ? route.fulfill({ status: 500, json: { detail: "boom" } }) : route.continue()));
-    await visit(links[1].replace("storyboard", "cut"));
+    await visit(links[1].replace("direct", "cut"));
+    await page.reload(); // the grid loaded this cut already
     await expect(page.getByTestId("cut-error")).toContainText("Could not load the cut: boom");
     await expect(page.getByText("boom")).toHaveCount(1);
     await page.screenshot({ path: path.join(shots, "shows_cut_failed.png") });
@@ -1626,7 +1649,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     // A shot that cannot resolve shows the engine's reason; the page asks for no plan (no 4xx/5xx).
     const asked: string[] = [];
     page.on("request", (req) => req.url().includes("/olf/shot") && asked.push(req.url()));
-    await page.getByRole("button", { name: "Open shot e02/s03/sh014" }).click();
+    await openEditor(page);
     await expect(page.getByTestId("render-box")).toContainText("unknown reference loc/attic");
     await expect(page.getByTestId("render-keyframe")).toBeDisabled();
     expect(asked).toEqual([]);
@@ -1676,13 +1699,18 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.getByTestId("shows-open-sample").click();
 
     // A shot with no keyframe shows pills: who stands where, how large, and where they look.
-    const card = page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh015"]');
-    await expect(card.getByTestId("pill")).toHaveCount(2);
-    await expect(card.locator('[data-testid="pill"][data-slot="a"]')).toHaveAttribute("data-facing", "left"); // she looks at him
-    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh016"]').getByTestId("pill")).toHaveCount(1); // Tomas: the insert takes Mira out
+    await openEditor(page, "e02/s03/sh015");
+    const shot = page.getByTestId("shot-page");
+    await expect(shot.getByTestId("pill")).toHaveCount(2);
+    await expect(shot.locator('[data-testid="pill"][data-slot="a"]')).toHaveAttribute("data-facing", "left"); // she looks at him
     await page.screenshot({ path: path.join(shots, "shows_previs_pills.png") });
+    await page.locator(".top-shows").getByRole("button", { name: "Next shot" }).click();
+    await expect(shot).toHaveAttribute("data-shot", "e02/s03/sh016");
+    await expect(shot.getByTestId("pill")).toHaveCount(1); // Tomas: the insert takes Mira out
+    await page.getByTestId("shot-back").click();
 
-    // The e-conte sheet: a PDF at $0, linked under the header and served by the daemon.
+    // The e-conte sheet, on the Cut page: a PDF at $0, linked under the buttons and served by the daemon.
+    await showAction(page, "Cut");
     await page.getByTestId("previs-sheet").click();
     const files = page.getByTestId("previs-files");
     await expect(files).toContainText("previs/e02/e02-sheet.pdf", { timeout: 60_000 });
@@ -1701,8 +1729,8 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await expect(page.getByTestId("shows-notice")).toContainText("Mock render for e02: 3 cuts");
 
     // A two-shot sets the 180° line: the layout of sh015 crosses it, and its shot page says so.
-    await page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]').click();
-    const shot = page.getByTestId("shot-page");
+    await page.getByTestId("shows-tab-direct").click();
+    await openEditor(page);
     await openStageCamera(shot); // an empty stage keeps the camera fields behind Edit camera (#858)
     await shot.getByTestId("shot-camerawork").selectOption("anime/two-shot-axis");
     await expect(shot.getByTestId("shot-camerawork")).toHaveValue("cam/two-shot-axis");
@@ -1722,7 +1750,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     expect(errors).toEqual([]);
   });
 
-  test("Shows guide: the bible, one shot through the 3D stage to an approved video, the Cut, then closed and opened again", async ({ page }) => {
+  test("a website: the Shows guide: the bible, one shot through the 3D stage to an approved video, the Cut, then closed and opened again", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -1734,13 +1762,14 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       localStorage.setItem("vinci-onboard-v1", "done");
       localStorage.removeItem("vinci-shows-recent-v1");
     });
+    await website(page); // the guide of the local Studio: shows-add.spec.ts
     await page.goto("/");
     const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
     rmSync(sample, { recursive: true, force: true });
     cpSync(SAMPLE, sample, { recursive: true });
     await page.locator('nav button[aria-label="Shows"]').click();
     const guide = page.getByTestId("shows-guide");
-    const ring = page.locator(".shows-guide-ring");
+    const ring = page.getByTestId("shows-guide-ring");
     // The ring sits 4 px outside its target; both are read on each poll, so a scroll in between does not matter.
     const ringOn = (el: Locator) =>
       expect
@@ -1763,11 +1792,11 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       await page.screenshot({ path: path.join(shots, `${name}.png`), animations: "disabled" });
     };
 
-    // 1: the ring sits on New show; the page around it is dimmed, and the card beside it does not cover it.
+    // 1: the ring sits on the two ways to start; the page around it is dimmed, and the card beside it does not cover it.
     await expect(guide).toHaveAttribute("data-step", "1");
     await expect(guide).toContainText("Show · 1 of 11");
     await expect(ring).toHaveClass(/is-dim/);
-    await ringOn(page.getByTestId("shows-new"));
+    await ringOn(page.locator('[data-guide="shows-start"]'));
     await snap("shows_guide_01_start");
     // 2: the wizard. Closing it goes back to step 1: the guide reads the page, not the clicks.
     await page.getByTestId("shows-new").click();
@@ -1891,7 +1920,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     expect(errors).toEqual([]);
   });
 
-  test("UX QA regressions: mobile/narrow layout, HUD tag avoidance, contrast, a11y, presets, notices (COREPRODUC-836)", async ({ page }) => {
+  test("a website: UX QA regressions: mobile/narrow layout, HUD tag avoidance, contrast, a11y, presets, notices (COREPRODUC-836)", async ({ page }) => {
     test.setTimeout(180_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -1956,6 +1985,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
       expect(label).toBeTruthy();
     };
 
+    await website(page);
     await page.goto("/");
     const sample = String((await (await page.request.post("/vinci-api/olf/sample")).json()).path);
     rmSync(sample, { recursive: true, force: true });

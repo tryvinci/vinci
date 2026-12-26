@@ -4,8 +4,8 @@
  * The daemon serves an OLF project folder under `/olf/*` (vinci_olf). A show is a bible
  * (characters, locations, props, voices, style) plus seasons (optional), episodes, scenes
  * and shots. Each shot has keyframe and video takes; a take is stale when its inputs changed.
- * Flow: the bible locks the look, the storyboard approves keyframes (cheap stills), and the
- * shot page renders video from the chosen keyframe.
+ * Flow: the bible locks the look, the shot page draws keyframes (cheap stills) and renders video
+ * from the chosen one, and the director's grids show what waits for a decision.
  *
  * Pure functions. No React or DOM, and only relative imports: tests load this file on its own
  * (tests/test_shows_lib.py inlines ./shows-credits, which also gives it `setShowsCredits`).
@@ -19,10 +19,12 @@ export const RECENT_KEY = "vinci-shows-recent-v1";
 export const CLOSED_KEY = "vinci-shows-closed-v1"; // set by Close show: the next visit opens no show by itself
 export const TEXT_MODEL_KEY = "vinci-shows-text-model-v1"; // the text model a person picked last
 /**
- * True when the director review view (`#shows/<slug>/direct`, COREPRODUC-850) is on. Off, a direct
- * link opens the episode's Storyboard. The Studio of a website (the static build) never has it, and
- * no setting turns it on there (product owner, 2026-12-24, for security, COREPRODUC-931). The local
- * Studio has it unless this browser turns it off: `localStorage["vinci-shows-direct-v1"] = "0"`.
+ * True when the director view (`#shows/<slug>/direct`, COREPRODUC-850) is on. It is then the only view
+ * of an episode: Storyboard and Shots are gone (product owner, 2026-12-25, COREPRODUC-971), and their old
+ * links open its grid (`episodeRoute`). The Studio of a website (the static build) never has it, and no
+ * setting turns it on there (product owner, 2026-12-24, for security, COREPRODUC-931), so the website keeps
+ * the two old views. The local Studio shows them only with `localStorage["vinci-shows-direct-v1"] = "0"`,
+ * for a test of the website's views.
  */
 export function directOn(): boolean {
   if (process.env.NEXT_PUBLIC_VINCI_STUDIO_HOST) return false;
@@ -937,7 +939,7 @@ export function cueAt(cut: OlfCut, seconds: number): string {
   return "";
 }
 
-/** Where the Shows page is. Storyboard and Shots belong to an episode; a shot opens its own page. */
+/** Where the Shows page is. Storyboard and Shots are the old views of an episode, on a website only (`directOn`). */
 export type ShowRoute =
   | { view: "storyboard" | "shots" | "cut"; episode: string }
   | { view: "shot"; shot: string }
@@ -952,6 +954,11 @@ export type ShowRoute =
   | { view: "seasons" }
   /** The grid of one season's episodes (its ID, `season/01`); "" lists the episodes in no season. */
   | { view: "season"; season: string };
+
+/** The page of an episode's shots: the director's grid, or its Storyboard on a website (`directOn`). */
+export function episodeRoute(episode: string): ShowRoute {
+  return directOn() ? { view: "direct", episode, at: "" } : { view: "storyboard", episode };
+}
 
 /**
  * The 8 characters that pick a show out in a URL: a host's show id (`show:<id>`), else a hash of the
@@ -1010,7 +1017,7 @@ export function partRoute(part: string): ShowRoute | null {
 /**
  * A step of the Shows guide: the card text and what it points at (a `data-testid`, or a `data-guide`
  * hook where a test ID is shared by kinds, such as Approve), first match wins.
- * `chapter`: the part of Shows the step teaches (Show, Bible, Storyboard, Shot, Cut).
+ * `chapter`: the part of Shows the step teaches (Show, Bible, Shots, Shot, Cut; Storyboard on a website).
  * `dim`: darken the page around the target; off for a step that works in a whole area (the wizard, the stage).
  * `tip`: one line that goes past the step (what an expert knows). `mark`: a step that only teaches;
  * its Got it button saves this mark, and the guide goes on.
@@ -1020,7 +1027,8 @@ export type GuideStep = { n: number; total: number; chapter: string; title: stri
 /**
  * The Shows guide's next step, read from the show itself (not from clicks), so a reload, a detour
  * or another path still lands on the right card. The course: make a show, read its bible, take one
- * shot from the storyboard through the 3D stage, a keyframe and a video, then put it in the Cut.
+ * shot from the grid of shots (a website: from the Storyboard) through the 3D stage, a keyframe and a
+ * video, then put it in the Cut.
  *
  * Args:
  *   show: The open show, or null on the open screen.
@@ -1035,43 +1043,62 @@ export type GuideStep = { n: number; total: number; chapter: string; title: stri
  */
 export function guideStep(show: OlfShow | null, route: ShowRoute, creating: boolean, stage = false, marks: string[] = []): GuideStep | "done" {
   const x = stage ? 1 : 0; // the Stage step comes before the keyframe
+  const grids = directOn();
+  const board = grids ? "Shots" : "Storyboard";
+  const director = route.view === "direct" || route.view === "seasons" || route.view === "season";
+  const open = (name: string) => (director ? `Click ⋯, then ${name}. ` : ""); // the director's pages have the sections in their menu
+  const back = grids && !director ? "Go back to Direct. " : "";
+  const way = route.view === "seasons" ? "Open a season, then an episode. " : route.view === "season" ? "Open an episode. " : back; // to the grid of shots
   const step = (n: number, chapter: string, title: string, copy: string, targets: string[], more: Partial<GuideStep> = {}): GuideStep => ({ n, total: 10 + x, chapter, title, copy, targets, dim: true, ...more });
   if (!show) {
     return creating
       ? step(2, "Show", "Set up the show", "Give it a name, add your first character with a character sheet, and paste a script.", ["setup-create", "setup-next"], { dim: false, tip: "You can add more characters, places and sheets later in the bible." })
-      : step(1, "Show", "Start a show", "A show turns a script into shots. Click New show to start.", ["shows-new"], { tip: "To look around first, open the sample show." });
+      : step(1, "Show", "Start a show", "A show turns a script into shots. Click New show to start.", ["shows-start"], { tip: "To look around first, open the sample show." });
   }
   if (issueCounts(show.issues).errors) {
     return step(3, "Show", "Fix the issues first", "Render stays off while the show has errors. A new character often needs a sheet: open it in the Bible and add one.", ["shows-banner", "shows-section-bible", "shows-tab-bible"]);
   }
   if (!marks.includes("bible")) {
     return route.view === "bible"
-      ? step(4, "Bible", "The character sheet", "The sheet is the face that each keyframe copies. Add a form or an outfit here when the look changes.", ["sheet-view", "shows-entry"], { mark: "bible", tip: "When you change an entry, only the takes that used it go stale. Re-render them from the storyboard." })
-      : step(3, "Bible", "Open the bible", "The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.", ["shows-section-bible", "shows-tab-bible"]);
+      ? step(4, "Bible", "The character sheet", "The sheet is the face that each keyframe copies. Add a form or an outfit here when the look changes.", ["sheet-view", "shows-entry"], { mark: "bible", tip: `When you change an entry, only the takes that used it go stale. Re-render them from the ${grids ? "grid of shots" : "storyboard"}.` })
+      : step(3, "Bible", "Open the bible", `${open("Bible")}The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.`, ["shows-section-bible", "shows-tab-bible", "show-more"]);
   }
+  const watched = route.view === "direct" && show.shots[route.at] ? route.at : ""; // the director's page of a shot
+  const shot = watched || (route.view === "shot" ? route.shot : "");
+  const approve = ["direct-approve", "takes-toggle", "direct-approve-menu", "viewer-more"]; // on a phone the picture opens first
   if (Object.values(show.takes).some((take) => take.kind === "video" && take.status === "approved")) {
-    return route.view === "cut" ? "done" : step(10 + x, "Cut", "Open the Cut", "Go back to the storyboard and click Cut. The Cut plays your approved shots in order, with dialogue and sound.", ["shows-section-cut", "shot-back"]);
+    const how = !grids ? "Go back to the storyboard and click Cut. " : route.view === "shot" ? "Click Open Cut, or go back and click ⋯, then Cut. " : open("Cut");
+    return route.view === "cut" ? "done" : step(10 + x, "Cut", "Open the Cut", `${how}The Cut plays your approved shots in order, with dialogue and sound.`, grids ? ["shot-open-cut", "shows-section-cut", "shows-tab-cut", "show-more", "shot-back"] : ["shows-section-cut", "shot-back"]);
   }
-  if (!Object.keys(show.shots).length) {
-    return step(5, "Storyboard", "Add your first shot", "Paste a script with Shot list from script, or add a scene and a shot by hand.", ["script-open", "add-shot", "add-scene", "new-episode"]);
+  if (grids && !show.episodes.length) {
+    return step(5, board, "Add an episode", `${back}An episode holds the shots of one story. Click New episode.`, ["new-episode", "shows-section-direct", "shows-tab-direct"]);
   }
-  const shot = route.view === "shot" ? route.shot : "";
+  const here = "episode" in route ? show.episodes.find((ep) => ep.id === route.episode) : undefined;
+  if (!Object.keys(show.shots).length || (here && !shot && !episodeShots(here).length)) { // no shot, or none in the episode on screen
+    // The ring is on Add shot: the card then covers no way to add (on a phone it hid Add shot under the script's button).
+    return grids
+      ? step(5, board, "Add your first shot", `${way}Click Add shot, or paste a script with Shot list from script.`, ["add-shot", "grid-card", "new-episode", "shows-section-direct", "shows-tab-direct"])
+      : step(5, board, "Add your first shot", "Paste a script with Shot list from script, or add a scene and a shot by hand.", ["script-open", "add-shot", "add-scene", "new-episode"]);
+  }
   if (!shot || !show.shots[shot]) {
-    return step(5, "Storyboard", "Open a shot", "Each card is one shot of your script. Click a card to open its page.", ["shot-card", "shots-row", "shows-section-storyboard", "shows-tab-storyboard"], { tip: "Get the still right on each card first: a still costs much less than a video." });
+    return step(5, board, "Open a shot", `${way}Each card is one shot of your script. Click a card to open its page.`, grids ? ["direct-card", "grid-card", "shows-section-direct", "shows-tab-direct", "crumb-episode"] : ["shot-card", "shots-row", "shows-section-storyboard", "shows-tab-storyboard"], { tip: "Get the still right on each card first: a still costs much less than a video." });
   }
   if (!takesOf(show, shot, "keyframe").length) {
+    if (watched) {
+      return step(5, board, "Open the editor", "This page plays the takes of a shot, with your notes beside them. Click Open editor (it is also in ⋯) to make its first take.", ["direct-open-editor", "direct-editor", "viewer-more"]);
+    }
     if (stage && !show.shots[shot].storyboard) {
       return step(6, "Shot", "Stage the shot in 3D", "Click Auto-stage this shot (or copy the prompt to your own agent and drop its HTML file). To adjust pins, drag them, click Save as try, wait for the new try, then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-empty", "shot-step-stage"], { dim: false, tip: "Each character appears as a striped pin in a 3D set seen through this shot's camera." });
     }
     return step(6 + x, "Shot", "Draw a keyframe", `A keyframe is the still that gives the video its look${stage ? ". It follows your 3D layout" : ""}. The price is on the button.`, ["render-keyframe", "shot-step-keyframe"], { tip: "Set Keyframes per draw to 2 or more to compare takes side by side." });
   }
   if (!chosenKeyframe(show, shot)) {
-    return step(7 + x, "Shot", "Approve a keyframe", "Click the best take in the strip, then Approve. The video starts from it.", ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
+    return step(7 + x, "Shot", "Approve a keyframe", `${watched ? "Look at the still, then Approve it: the button is with the picture, or in ⋯" : "Click the best take in the strip, then Approve"}. The video starts from it.`, watched ? approve : ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
   }
   if (!takesOf(show, shot, "video").length) {
-    return step(8 + x, "Shot", "Render the video", "Click Continue to Video, then render. The price is on the button.", ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
+    return step(8 + x, "Shot", "Render the video", `${watched ? "Click ⋯, then Open editor. Its Video step renders the shot" : "Click Continue to Video, then render"}. The price is on the button.`, watched ? ["direct-editor", "takes-close", "viewer-more"] : ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
   }
-  return step(9 + x, "Shot", "Approve the video", "Play the take. Approve it, or render again for a new take. The Cut uses approved takes only.", ["approve-video", "strip-video", "shot-step-video"]);
+  return step(9 + x, "Shot", "Approve the video", `Play the take. ${watched ? "Approve it (the button is with the picture, or in ⋯), or write a note about what to change" : "Approve it, or render again for a new take"}. The Cut uses approved takes only.`, watched ? approve : ["approve-video", "strip-video", "shot-step-video"]);
 }
 
 /** A shot's review state in the director view (COREPRODUC-850): the take that waits for a decision. */

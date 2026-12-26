@@ -1,5 +1,6 @@
 /* A shot's own cast, props and dialogue, edited on the shot page (shows-shot-direction.tsx). */
 .olf-dir-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; margin-bottom: 6px; }
+.olf-dir-links { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .olf-dir-head .olf-link { font-size: 12px; }
 .olf-dir-head .olf-link:disabled { color: var(--mute); cursor: default; }
 .olf-chip-btn:disabled { opacity: 0.55; cursor: default; }

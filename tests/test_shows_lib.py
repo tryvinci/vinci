@@ -7,6 +7,7 @@ from ts_module import run_ts
 LIB = "apps/studio/lib/shows.ts"
 NAMES = [
     "directOn",
+    "episodeRoute",
     "workFolds",
     "shotLabel",
     "takesOf",
@@ -107,6 +108,7 @@ SHOW = """
 const take = (id, kind, stale, file) => ({ id, kind, status: "draft", stale, file });
 const show = {
   path: "/shows/tidewatch",
+  episodes: [],
   shots: {
     "e02/s03/sh014": { id: "e02/s03/sh014", scene: "e02/s03", error: null, select: { keyframe: "kf1" },
       takes: ["e02/s03/sh014/kf1", "e02/s03/sh014/kf2", "e02/s03/sh014/v1"] },
@@ -582,7 +584,8 @@ eq(cut.missing, 1, "the cut counts it");
 
 
 def test_guide_step_follows_the_show() -> None:
-    """The Shows guide reads its step from the show, not from clicks: a reload keeps the card."""
+    """The Shows guide reads its step from the show, not from clicks: a reload keeps the card.
+    These are the steps of a website, which has the Storyboard."""
     _run("""
 const at = (s, route, marks = ["show", "bible"], creating = false, stage = false) => {
   const g = guideStep(s, route, creating, stage, marks);
@@ -590,7 +593,7 @@ const at = (s, route, marks = ["show", "bible"], creating = false, stage = false
 };
 const board = { view: "storyboard", episode: "e02" };
 const shot = (id) => ({ view: "shot", shot: "e02/s03/" + id });
-eq(at(null, board), "1/10 Show shows-new", "open screen");
+eq(at(null, board), "1/10 Show shows-start", "open screen: a ring around both ways to start");
 eq(at(null, board, [], true), "2/10 Show setup-create lit", "wizard: not dimmed, people type in it");
 const fresh = { ...show, issues: [], takes: { ...show.takes } };
 delete fresh.takes["e02/s03/sh014/v1"];
@@ -614,13 +617,50 @@ eq(guideStep(drafted, shot("sh014"), false, false, ["bible"]).targets[1], "shot-
 eq(at(drafted, { view: "cut", episode: "e02" }), "done", "the Cut with an approved video ends the course");
 // With the 3D scene lab: Stage comes before the keyframe, and the steps after it move up by one.
 const staged = (s, route) => at(s, route, ["bible"], false, true);
-eq(staged(null, board), "1/11 Show shows-new", "open screen, dimmed around New show");
+eq(staged(null, board), "1/11 Show shows-start", "open screen, dimmed around the ways to start");
 eq(staged(fresh, shot("sh016")), "6/11 Shot scene-lab-use-try lit", "no layout: stage it in 3D, not dimmed");
 fresh.shots["e02/s03/sh016"] = { ...fresh.shots["e02/s03/sh016"], storyboard: "storyboards/e02/s03/sh016.png" };
 eq(staged(fresh, shot("sh016")), "7/11 Shot render-keyframe", "a 3D layout: draw the keyframe");
 eq(staged(fresh, shot("sh015")), "8/11 Shot approve-keyframe", "a keyframe skips the stage");
 eq(staged(fresh, shot("sh014")), "9/11 Shot render-video", "render the video");
 eq(staged(drafted, shot("sh014")), "11/11 Cut shows-section-cut", "the Cut is the last step");
+""")
+
+
+def test_the_guide_goes_through_the_directors_pages() -> None:
+    """The local Studio has no Storyboard: the guide goes from the grids to the page of a shot and to
+    its editor, and no card names a page that is not there (COREPRODUC-971)."""
+    _run("""
+globalThis.window = { localStorage: { getItem: () => null } };
+const local = { ...show, issues: [], takes: { ...show.takes }, episodes: [{ id: "e02", scenes: [{ id: "e02/s03", shots: Object.keys(show.shots) }] }] };
+delete local.takes["e02/s03/sh014/v1"];
+const said = [];
+const at = (s, route, marks = ["bible"], stage = false) => {
+  const g = guideStep(s, route, false, stage, marks);
+  if (g === "done") return g;
+  said.push(g.chapter, g.title, g.copy, g.tip || "");
+  return `${g.n}/${g.total} ${g.chapter}: ${g.title} (${g.targets[0]})`;
+};
+const grid = episodeRoute("e02"), page = (id) => ({ ...grid, at: "e02/s03/" + id }), editor = (id) => ({ view: "shot", shot: "e02/s03/" + id });
+eq(grid, { view: "direct", episode: "e02", at: "" }, "an episode opens on its grid");
+eq(at(null, grid), "1/10 Show: Start a show (shows-start)", "open screen");
+eq(at(local, grid, []), "3/10 Bible: Open the bible (shows-section-bible)", "the bible first");
+eq(at(local, { view: "bible", entry: "style" }, []), "4/10 Bible: The character sheet (sheet-view)", "in the bible");
+eq(at({ ...local, episodes: [], shots: {}, takes: {} }, { view: "season", season: "" }), "5/10 Shots: Add an episode (new-episode)", "a show with no episode");
+eq(at({ ...local, shots: {}, takes: {} }, grid), "5/10 Shots: Add your first shot (add-shot)", "a show with no shot");
+eq(at({ ...local, episodes: [...local.episodes, { id: "e03", scenes: [] }] }, episodeRoute("e03")), "5/10 Shots: Add your first shot (add-shot)", "an empty episode beside a full one");
+eq(at(local, grid), "5/10 Shots: Open a shot (direct-card)", "the grid of shots");
+eq(at(local, page("sh016")), "5/10 Shots: Open the editor (direct-open-editor)", "the page of a shot with no take");
+eq(at(local, editor("sh016")), "6/10 Shot: Draw a keyframe (render-keyframe)", "its editor");
+eq(at(local, editor("sh016"), ["bible"], true), "6/11 Shot: Stage the shot in 3D (scene-lab-use-try)", "with the scene lab");
+eq(at(local, page("sh015")), "7/10 Shot: Approve a keyframe (direct-approve)", "approve it on either page");
+eq(at(local, page("sh014")), "8/10 Shot: Render the video (direct-editor)", "the editor renders");
+local.takes["e02/s03/sh014/v1"] = { ...show.takes["e02/s03/sh014/v1"] };
+eq(at(local, page("sh014")), "9/10 Shot: Approve the video (direct-approve)", "a video that waits");
+local.takes["e02/s03/sh014/v1"].status = "approved";
+eq(at(local, grid), "10/10 Cut: Open the Cut (shot-open-cut)", "an approved video");
+eq(at(local, { view: "cut", episode: "e02" }), "done", "the Cut ends the course");
+eq(said.filter((words) => /storyboard/i.test(words)), [], "no card names the Storyboard");
 """)
 
 

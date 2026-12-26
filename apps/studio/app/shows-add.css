@@ -1,0 +1,48 @@
+/* What adds to a show (shows-add.tsx, COREPRODUC-971): the last card of a grid, the batches in the head of the
+   shot grid, and the dialogs. The panel of a dialog is .olf-dialog (shows-find.css). */
+.olf-gcard-new .olf-gcard-still { display: grid; place-items: center; border: 1px dashed var(--line-2); background: none; box-shadow: none; color: var(--mute); }
+.olf-gcard-new .olf-gcard-name { color: var(--dim); }
+.olf-gcard-new:hover:not(:disabled) .olf-gcard-still { border-color: var(--teal); color: var(--teal-text); }
+
+.olf-direct-todo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.olf-direct-todo .run, .olf-direct-todo .ghost { min-height: 32px; padding: 5px 14px; font-size: 13px; }
+/* In the head, beside Play cut: the cards do not move when the batches come and go. */
+.olf-head-actions:has(> .olf-direct-todo) { justify-content: flex-end; gap: 8px 24px; margin-left: auto; }
+
+.olf-adder { width: min(520px, calc(100vw - 32px)); max-height: min(84svh, 820px); margin: 9svh auto auto; }
+.olf-adder.is-wide { width: min(1040px, calc(100vw - 32px)); }
+.olf-adder-in { max-height: inherit; padding: 14px 18px 18px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.olf-adder header { display: flex; align-items: center; justify-content: space-between; margin: 0 -6px 12px 0; }
+.olf-adder h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.olf-adder header .olf-x { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; }
+.olf-adder form { display: grid; gap: 14px; }
+.olf-adder .olf-input:not(.script-text) { font-family: inherit; } /* the director's pages are Inter only; a script stays monospaced */
+/* WebKit, the engine of the Mac app, gives a native list a height and corners of its own. A list here draws its
+   arrow itself, and looks like the field beside it. */
+.olf-adder select {
+  appearance: none; -webkit-appearance: none; padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a8f98' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");
+  background-position: right 12px center; background-repeat: no-repeat;
+}
+.olf-adder form footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.olf-adder form footer .olf-error { flex: 1; }
+.olf-adder .olf-panel header { margin: 0; }
+.olf-adder .script-text { min-height: 280px; }
+.olf-adder.is-wide .olf-error:not(:empty) { margin-top: 10px; }
+
+@media (max-width: 600px) {
+  .olf-adder, .olf-adder.is-wide { max-height: calc(100svh - 24px); margin-top: 12px; }
+  .olf-adder form footer { flex-wrap: wrap; }
+  .olf-adder form footer .olf-error:not(:empty) { flex-basis: 100%; }
+  .olf-adder .script-text { min-height: 180px; }
+  /* A row of their own, under the title and Play cut. */
+  .olf-direct > .olf-head:has(.olf-direct-todo) { flex-wrap: wrap; }
+  .olf-direct > .olf-head > .olf-head-actions:has(> .olf-direct-todo) { display: contents; }
+  .olf-head-actions > .olf-direct-todo { order: 1; flex-basis: 100%; }
+}
+@media (pointer: coarse) {
+  .olf-adder :is(.olf-input, .run, .ghost, .olf-chip-btn) { min-height: 44px; }
+  .olf-adder .olf-input { font-size: 16px; } /* 16 px: iOS does not zoom in on the field */
+  .olf-adder header .olf-x { width: 44px; height: 44px; }
+  .olf-direct-todo :is(.run, .ghost) { min-height: 44px; }
+}

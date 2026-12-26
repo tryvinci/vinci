@@ -147,8 +147,18 @@ test("a shot: slide, compare, use, and undo; a cancel writes nothing (COREPRODUC
   await expect(page.getByTestId("grade-said")).toHaveText("Shot 01 now has its own color again.");
   expect((await clips(page, dir))[0].grade).toBeNull();
   await expect.poll(() => filters(page)).toEqual([""]);
+  // Words that the person types while the Undo is saved stay in the text field (COREPRODUC-973).
+  let save = () => undefined as void;
+  const free = new Promise<void>((done) => (save = done));
+  await page.route("**/vinci-api/olf/cut", async (route) => (await free, route.fallback()));
   await page.getByTestId("grade-undo").click();
+  await page.getByTestId("composer-text").click();
+  await page.keyboard.type("Too dark, ");
+  save();
   await expect.poll(() => filters(page)).toEqual([noir]);
+  await page.keyboard.type("or crop it");
+  await expect(page.getByTestId("composer-text")).toHaveValue("Too dark, or crop it");
+  await page.getByTestId("composer-text").fill("");
 
   // The line goes when someone else changes that color: its Undo is no longer true.
   await change(page, dir, 0, { grade: { warmth: 50 } });
@@ -513,6 +523,22 @@ test("a proposed color in another episode, and one for the second play of a take
   await expect(page).toHaveURL(/direct\/e02\/cut$/);
   await expect(page.getByTestId("grade-warmth")).toHaveValue("70");
   await expect(page.getByTestId("grade-warmth")).toBeFocused();
+
+  // That cut can load late: words typed in the search of Activity stay there when the panel comes (COREPRODUC-973).
+  let load = () => {};
+  const late = new Promise<void>((done) => (load = done));
+  await page.route(/\/olf\/cut\?.*episode=e02/, async (route) => (await late, route.continue()));
+  await page.goto(`/#shows/${slug}/direct/${SHOT}`);
+  await page.reload();
+  await page.getByTestId("activity-button").click();
+  await other.getByTestId("proposal-preview").click();
+  await expect(page).toHaveURL(/direct\/e02\/cut$/);
+  await page.getByTestId("activity-find").click();
+  await page.keyboard.type("lamp br");
+  load();
+  await expect(page.getByTestId("grade-warmth")).toHaveValue("70");
+  await page.keyboard.type("ight, not dark", { delay: 30 });
+  await expect(page.getByTestId("activity-search")).toHaveValue("lamp bright, not dark");
   expect(errors).toEqual([]);
 });
 

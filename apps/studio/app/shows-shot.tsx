@@ -118,6 +118,7 @@ export function ShotView({
   onNextShot,
   onOpenCut,
   onDirection,
+  onSceneCast,
 }: {
   show: OlfShow;
   id: string;
@@ -150,6 +151,7 @@ export function ShotView({
   onOpenCut?: () => void;
   /** Set the shot's own cast, props or dialogue (`PATCH /olf/shot/direction`); throws the engine's words. */
   onDirection: (fields: DirectionFields) => Promise<unknown>;
+  onSceneCast: (characters: string[]) => Promise<unknown>;
 }) {
   const shot = show.shots[id];
   const labRoute = useOlfRoute("/olf/scene"); // an older host has no scene lab: no Stage step
@@ -912,6 +914,7 @@ export function ShotView({
               hideBlocking={Boolean(used)}
               onOpenEntry={onOpenEntry}
               onDirection={onDirection}
+              onSceneCast={onSceneCast}
               render={
                 <>
                   {/* Each line in its speaker's voice (extensions.<provider> of the voice), as one audio take. */}

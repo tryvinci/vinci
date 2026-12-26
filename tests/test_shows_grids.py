@@ -47,7 +47,7 @@ eq(directTop(tv([{ id: "season/01", episodes: ["e01"] }], [ep("e01"), ep("e02")]
 eq(directTop(tv([{ id: "season/01", episodes: ["e01", "e02"] }], [ep("e01"), ep("e02")])), { view: "season", season: "season/01" }, "one season, two episodes");
 eq(directTop(tv([], [ep("e01"), ep("e02")])), { view: "season", season: "" }, "no seasons, two episodes");
 eq(directTop(tv([], [ep("e01")])), { view: "direct", episode: "e01", at: "" }, "one episode: its shot grid");
-eq(directTop(tv([], [])), null, "no episodes");
+eq(directTop(tv([], [])), { view: "season", season: "" }, "no episodes: the empty grid, with New episode");
 eq(groupOf(two, { episode: "e02" }).season.id, "season/02", "the season of an episode");
 eq([seasonShort(two.seasons[0]), seasonShort(null), seasonTitle({ id: "season/03" }), seasonTitle({ id: "season/01", title: "Lantern Sound" }), seasonTitle(null)],
    ["S1", "Episodes", "Season 3", "Lantern Sound", "Other episodes"], "season names");

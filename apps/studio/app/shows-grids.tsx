@@ -3,7 +3,9 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { type OlfShow, type ShowRoute, episodeGroups, fileUrl } from "../lib/shows";
 import { type GridContext, type Step, type Tone, directTop, episodeSteps, episodeStill, groupOf, groupTone, seasonShort, seasonTitle, tally } from "../lib/shows-grids";
-import { arrowFocus, focusHeading } from "./shows-direct";
+import { AddCard } from "./shows-add";
+import { arrowFocus } from "./shows-direct";
+import { focusHeading } from "./shows-parts";
 import { More, useThreads } from "./shows-threads";
 import "./shows-grids.css";
 
@@ -100,13 +102,15 @@ const count = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 /**
  * The season grid (`seasons`: a card for each season) and the episode grid of one season (`season`).
  * A card opens the level below; Back, the arrow keys, Enter and a reload work as on the shot grid, and
- * the card you came from has the focus again.
+ * the card you came from has the focus again. The last card of an episode grid adds an episode; a show with
+ * no episodes has only that one.
  *
  * Args:
  *   came: The place on screen before this one: its card takes the focus.
  *   busy: Renders that run now, by shot.
+ *   onAdd: Asks for a new episode of this season; unset on a read-only show.
  */
-export function ShowGrids({ show, route, came, busy, onRoute, onRefresh }: { show: OlfShow; route: Extract<ShowRoute, { view: "seasons" | "season" }>; came: ShowRoute | null; busy: Record<string, string>; onRoute: (route: ShowRoute) => void; onRefresh: () => Promise<boolean> }) {
+export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd }: { show: OlfShow; route: Extract<ShowRoute, { view: "seasons" | "season" }>; came: ShowRoute | null; busy: Record<string, string>; onRoute: (route: ShowRoute) => void; onRefresh: () => Promise<boolean>; onAdd?: () => void }) {
   // The open notes of each shot: a step of a shot with one asks a change (lavender), as on the shot grid.
   const threads = useThreads(show, onRefresh, () => undefined);
   const ctx: GridContext = { busy, notes: (shot) => threads.notes.filter((note) => note.shot === shot && !note.hidden && !note.settled).length };
@@ -148,11 +152,13 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh }: { sho
     <section className="olf-direct olf-grids" ref={root} data-testid="grid-page" data-level={route.view}>
       <header className="olf-head">
         <div>
-          <h1>{route.view === "seasons" ? show.title : seasonTitle(group?.season || null)}</h1>
+          <h1>{route.view === "seasons" || !groups.length ? show.title : seasonTitle(group?.season || null)}</h1>
           <p className="muted" data-testid="grid-summary">
-            {route.view === "seasons"
-              ? `${count(groups.length, "season")} · ${count(show.episodes.length, "episode")}`
-              : `${group?.season ? seasonShort(group.season).replace("S", "Season ") : "No season"} · ${count(cards.length, "episode")}`}
+            {!groups.length
+              ? "No episodes yet"
+              : route.view === "seasons"
+                ? `${count(groups.length, "season")} · ${count(show.episodes.length, "episode")}`
+                : `${group?.season ? seasonShort(group.season).replace("S", "Season ") : "No season"} · ${count(cards.length, "episode")}`}
           </p>
         </div>
         {route.view === "season" && groups.length > 1 ? (
@@ -166,28 +172,23 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh }: { sho
           </div>
         ) : null}
       </header>
-      {cards.length ? (
-        <div className="olf-ggrid" role="group" aria-label={route.view === "seasons" ? "Seasons" : "Episodes"} onKeyDown={(event) => arrowFocus(event, '[data-testid="grid-card"]')} data-testid="grid-cards">
-          {cards.map((card) => (
-            <GridCard
-              key={card.key}
-              name={card.name}
-              facts={card.facts}
-              still={card.still}
-              placeholder="No still yet"
-              steps={card.steps}
-              label={`${card.name} · ${card.facts}`}
-              onOpen={() => onRoute(card.go)}
-              testId="grid-card"
-              data={{ key: card.key }}
-            />
-          ))}
-        </div>
-      ) : (
-        <p className="muted" data-testid="grid-empty">
-          This season has no episodes yet. Open the editor to add one.
-        </p>
-      )}
+      <div className="olf-ggrid" role="group" aria-label={route.view === "seasons" ? "Seasons" : "Episodes"} onKeyDown={(event) => arrowFocus(event, ".olf-gcard")} data-testid="grid-cards">
+        {cards.map((card) => (
+          <GridCard
+            key={card.key}
+            name={card.name}
+            facts={card.facts}
+            still={card.still}
+            placeholder="No still yet"
+            steps={card.steps}
+            label={`${card.name} · ${card.facts}`}
+            onOpen={() => onRoute(card.go)}
+            testId="grid-card"
+            data={{ key: card.key }}
+          />
+        ))}
+        {onAdd && route.view === "season" ? <AddCard label="New episode" off="" onAdd={onAdd} testId="new-episode" /> : null}
+      </div>
     </section>
   );
 }
@@ -227,7 +228,7 @@ export function Crumbs({ show, route, onRoute }: { show: OlfShow; route: ShowRou
     );
   return (
     <nav className="top-crumb olf-crumbs" aria-label="Breadcrumb" title={show.path}>
-      {part(show.title, top, route.view === "seasons", "crumb-show")}
+      {part(show.title, top, route.view === "seasons" || !groups.length, "crumb-show")}
       {group ? (
         <>
           <span className="muted" aria-hidden>/</span>

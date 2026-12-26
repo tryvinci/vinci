@@ -3,6 +3,7 @@
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { OlfClip, OlfCut, OlfGrade } from "../lib/shows";
 import { GRADE_FIELDS, LOOKS, cleanGrade, colorValues, gradeText, sameClip, sameGrade, signed, withGrade } from "../lib/shows-grade";
+import { focusLate } from "./ui/focus";
 
 /**
  * Color and light of one clip of the cut (COREPRODUC-905): the filter that shows a grade in the viewer,
@@ -113,7 +114,7 @@ export function useGrading(cut: OlfCut | null, save: (index: number, grade: OlfG
     const enter = (tries: number) => {
       const slider = document.querySelector<HTMLElement>(".olf-grade input");
       if (!slider && tries) return void window.setTimeout(enter, 16, tries - 1);
-      slider?.focus({ preventScroll: true });
+      focusLate(slider, { preventScroll: true });
       // The panel is a sheet over the bottom of a narrow page: the picture goes above it.
       if (window.matchMedia("(max-width: 1180px)").matches) document.querySelector("[data-viewer]")?.scrollIntoView({ block: "start" });
     };
@@ -348,7 +349,7 @@ export function GradePanel({ grading, name, note, away, onShow, readOnly, copyin
 }
 
 /** The control with the focus goes away: the viewer takes the focus, never the page body. */
-const toViewer = () => document.querySelector<HTMLElement>("[data-viewer]")?.focus({ preventScroll: true });
+const toViewer = () => focusLate(document.querySelector<HTMLElement>("[data-viewer]"), { preventScroll: true });
 
 /** One line under the viewer after a change: what the clip has now, Undo, and why an undo failed. */
 export function GradeLine({ grading, shot }: { grading: Grading; /** Only a change of this shot (its own page). */ shot?: string }) {

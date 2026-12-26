@@ -66,6 +66,7 @@
 .olf-stage .olf-strip-meta { display: flex; align-items: center; gap: 8px; padding: 0; white-space: nowrap; }
 .olf-stage .olf-strip-meta b { color: var(--ink); font-weight: 500; }
 .olf-stage > .olf-direct-empty { flex: 1; align-content: center; justify-items: center; }
+.olf-direct-first { display: grid; gap: 10px; } /* a shot with no picture: why nobody can write, and its first step */
 
 /* The conversation panel: glass over the page's still (as a HOST of brand.css: its menus blur too). */
 .olf-marked-side { display: flex; flex: 0 0 clamp(330px, 32%, 400px); flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }

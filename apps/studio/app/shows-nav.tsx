@@ -11,6 +11,8 @@ import {
   entryName,
   episodeGroups,
   episodeOf,
+  episodeRoute,
+  episodeShots,
   findEntry,
   issueCounts,
   neighbors,
@@ -18,6 +20,9 @@ import {
   shownKeyframe,
   takesOf,
 } from "../lib/shows";
+import { shotNumber } from "../lib/shows-assets";
+import { directTop } from "../lib/shows-grids";
+import { type Adding, LOCKED } from "./shows-add";
 import { FindEpisode } from "./shows-find";
 import { Crumbs } from "./shows-grids";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
@@ -75,26 +80,31 @@ function bibleGroups(show: OlfShow): { label: string; rows: OlfEntry[] }[] {
 }
 
 /**
- * The sections of a show, in the design's order. Cut opens full width with tabs in the top bar.
- * Bible opens the first character of the episode (COREPRODUC-817), else the show's first one.
+ * The sections of a show: Direct, Bible and Cut. A website has no director view, so it has Storyboard and
+ * Shots in place of Direct (`directOn`, COREPRODUC-971). Cut opens full width with tabs in the top bar.
+ * Bible opens the first character of the episode (COREPRODUC-817), else the show's first one. A section that
+ * needs an episode is off (`off`) in a show with none.
  */
-function sections(show: OlfShow, route: Route, episode: string) {
+function sections(show: OlfShow, route: Route, episode: string): { id: string; label: string; on: boolean; off?: boolean; go: Route }[] {
   const used = episodeEntries(show, episode);
   const first = (show.bible.character.find((row) => used.has(row.id)) || show.bible.character[0])?.id || "style";
+  const bible = { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } as const };
+  const cut = { id: "cut", label: "Cut", on: route.view === "cut", off: !episode, go: { view: "cut", episode } as const };
+  if (directOn()) {
+    const on = route.view === "direct" || route.view === "seasons" || route.view === "season";
+    return [{ id: "direct", label: "Direct", on, go: episode ? { view: "direct", episode, at: "" } : directTop(show) }, bible, cut];
+  }
   return [
-    // The director review view, first unless this browser turned it off (COREPRODUC-850).
-    ...(directOn() ? [{ id: "direct", label: "Direct", on: route.view === "direct" || route.view === "seasons" || route.view === "season", go: { view: "direct", episode, at: "" } }] : []),
-    { id: "bible", label: "Bible", on: route.view === "bible", go: { view: "bible", entry: first } },
-    { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", go: { view: "storyboard", episode } },
-    { id: "shots", label: "Shots", on: route.view === "shots", go: { view: "shots", episode } },
-    { id: "cut", label: "Cut", on: route.view === "cut", go: { view: "cut", episode } },
-  ] as const;
+    bible,
+    { id: "storyboard", label: "Storyboard", on: route.view === "storyboard", off: !episode, go: { view: "storyboard", episode } },
+    { id: "shots", label: "Shots", on: route.view === "shots", off: !episode, go: { view: "shots", episode } },
+    cut,
+  ];
 }
 
 /**
- * Left panel (Claude Design editor): the sections as a list (Bible, Storyboard, Shots, Cut), then
- * the episodes by season, or the bible entries while the Bible is open. The shot page and the Cut
- * screen have no panel.
+ * Left panel (Claude Design editor): the sections as a list, then the episodes by season, or the bible
+ * entries while the Bible is open. The director's pages, the shot page and the Cut screen have no panel.
  *
  * The Bible lists the entries of one episode (COREPRODUC-817): a big show has hundreds. A menu picks
  * the episode or All entries, under a count ("6 of 10 entries"). The open entry is always listed,
@@ -124,6 +134,7 @@ export function ShowNav({
   const inBible = route.view === "bible";
   const open = route.view === "bible" ? route.entry : "";
   const entryOn = (id: string) => (open === id ? "on" : "");
+  const pick = (id: string) => onRoute(route.view === "shots" ? { view: "shots", episode: id } : episodeRoute(id)); // the table stays the table
   // The picked episode's entries; null lists the whole bible.
   const picked = useMemo(() => (scope.all || !episode ? null : episodeEntries(show, episode)), [show, scope.all, episode]);
   const bible = bibleGroups(show);
@@ -142,8 +153,8 @@ export function ShowNav({
             key={row.id}
             type="button"
             className={row.on ? "on" : ""}
-            disabled={row.id !== "bible" && !episode}
-            onClick={() => onRoute(row.go as Route)}
+            disabled={row.off}
+            onClick={() => onRoute(row.go)}
             data-testid={`shows-section-${row.id}`}
           >
             {row.label}
@@ -197,7 +208,7 @@ export function ShowNav({
           <select
             className="olf-input olf-small"
             value={episode}
-            onChange={(event) => onRoute({ view: route.view === "shots" ? "shots" : "storyboard", episode: event.target.value })}
+            onChange={(event) => pick(event.target.value)}
             aria-label="Episode"
             data-testid="shows-mobile-episode"
           >
@@ -278,7 +289,7 @@ export function ShowNav({
                   key={ep.id}
                   type="button"
                   className={ep.id === episode ? "on" : ""}
-                  onClick={() => onRoute({ view: route.view === "shots" ? "shots" : "storyboard", episode: ep.id })}
+                  onClick={() => pick(ep.id)}
                 >
                   {ep.id.toUpperCase()} · {ep.title || "Episode"}
                 </button>
@@ -310,8 +321,8 @@ export function ShowNav({
 
 /**
  * The show's header in the Studio top bar (the Claude Design header): a crumb on the left; the
- * spec (or the entry's file), health and actions on the right. On the shot page: back to the
- * storyboard, the shot's status, and the previous and next shot.
+ * spec (or the entry's file), health and actions on the right. On the shot page: back to the shot in the
+ * director view (a website: to the Storyboard), the shot's status, and the previous and next shot.
  */
 export function ShowTop({
   show,
@@ -319,6 +330,7 @@ export function ShowTop({
   onRoute,
   onReload,
   onClose,
+  onAdd,
   onGuide,
   onExport,
   exporting = false,
@@ -332,6 +344,8 @@ export function ShowTop({
   onRoute: (route: Route) => void;
   onReload: () => void;
   onClose: () => void;
+  /** Ask for a script's shot list or a new episode, from the ⋯ menu of a grid; unset on a read-only show. */
+  onAdd?: (what: Adding) => void;
   /** Reopens the Shows guide from inside an open editable show (omitted on read-only samples). */
   onGuide?: () => void;
   /** A host packs the show in a worker job, then downloads it (COREPRODUC-699); local Export is a link. */
@@ -380,13 +394,16 @@ export function ShowTop({
   ) : null;
   if (route.view === "shot" && show.shots[route.shot]) {
     const id = route.shot;
-    const { prev, next } = neighbors(episodeOf(show, id), id);
+    const home = episodeOf(show, id);
+    const { prev, next } = neighbors(home, id);
     const shown = shownKeyframe(show, id);
+    const name = shotNumber(episodeShots(home), id); // as the director's pages call it
+    const back: Route = directOn() ? { view: "direct", episode: id.split("/")[0], at: id } : { view: "storyboard", episode: id.split("/")[0] };
     return (
       <>
         <span className="top-crumb">
-          <button type="button" className="olf-back" onClick={() => onRoute({ view: "storyboard", episode: id.split("/")[0] })} data-testid="shot-back">
-            ‹ Storyboard
+          <button type="button" className="olf-back" onClick={() => onRoute(back)} data-testid="shot-back">
+            ‹ {directOn() ? name : "Storyboard"}
           </button>
           <span className="muted">/</span>
           {/* The shot name reads first; its episode/scene path is muted and ellipsizes on a phone. */}
@@ -494,7 +511,7 @@ export function ShowTop({
               type="button"
               className={row.on ? "on" : ""}
               aria-current={row.on ? "page" : undefined}
-              onClick={() => onRoute(row.go as Route)}
+              onClick={() => onRoute(row.go)}
               data-testid={`shows-tab-${row.id}`}
             >
               {row.label}
@@ -515,12 +532,32 @@ export function ShowTop({
               {(close) => (
                 <>
                   {/* The way to the editor: the same places as its tabs. */}
-                  {sections(show, route, episodeId).filter((row) => !row.on).map((row) => (
-                    <button key={row.id} type="button" role="menuitem" onClick={() => (close(), onRoute(row.go as Route))} data-testid={`shows-tab-${row.id}`}>
+                  {sections(show, route, episodeId).filter((row) => !row.on && !row.off).map((row) => (
+                    <button key={row.id} type="button" role="menuitem" onClick={() => (close(), onRoute(row.go))} data-testid={`shows-tab-${row.id}`}>
                       {row.label}
                     </button>
                   ))}
                   <hr />
+                  {onAdd && route.view === "direct" && !route.at ? (
+                    <>
+                      <button type="button" role="menuitem" aria-disabled={errors > 0} onClick={() => errors || (close(), onAdd("script"))} data-testid="script-open">
+                        <span>
+                          Shot list from script
+                          {errors ? <span className="olf-menu-why">{LOCKED}</span> : null}
+                        </span>
+                      </button>
+                      {/* A show with one episode opens here, not on the grid of episodes. */}
+                      <button type="button" role="menuitem" onClick={() => (close(), onAdd("episode"))} data-testid="new-episode">
+                        New episode
+                      </button>
+                      <hr />
+                    </>
+                  ) : null}
+                  {onGuide ? (
+                    <button type="button" role="menuitem" title="Show the step-by-step Shows guide again" onClick={() => (close(), onGuide())} data-testid="shows-guide-open">
+                      Guide
+                    </button>
+                  ) : null}
                   {errors ? null : checks("menuitem", close)}
                   <button type="button" role="menuitem" title="Reload from disk" onClick={() => (close(), onReload())}>
                     Reload

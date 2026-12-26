@@ -39,6 +39,7 @@ import {
   noteStart,
   rangeAt,
   rangeParts,
+  readyJobs,
   reviewState,
   reviewTakes,
   sheetsOf,
@@ -53,13 +54,14 @@ import { shotDecision, shotNumber, shotSetting, stillOf } from "../lib/shows-ass
 import { proposedClip } from "../lib/shows-grade";
 import { titleOf } from "../lib/shows-markdown";
 import { groupOf, seasonShort, shotTone } from "../lib/shows-grids";
+import { AddCard, type Adding, BatchButtons, type Batches, LOCKED, type RunBatch } from "./shows-add";
 import { GridCard } from "./shows-grids";
 import { type OlfSound, citedSound, inCut, soundName, soundAt, soundPlace, soundRef, soundSpan, takeCaptions, takeSounds } from "../lib/shows-sounds";
 import { toldCut } from "../lib/shows-recast";
 import { type TakePair, inPlace, pageThreads, takeClip } from "../lib/shows-take";
 import { GradeLine, GradePanel, type Grading, useGradeFilter, useGrading } from "./shows-grade";
 import { type Area, BoxEdit, MarkLayer, type Picked, shownNote } from "./shows-marks";
-import { CutPending, StalePill } from "./shows-parts";
+import { CutPending, StalePill, focusHeading } from "./shows-parts";
 import { ProposalCard } from "./shows-proposal";
 import { RecastCard } from "./shows-recast-proposal";
 import { CompareLine, TakeCard } from "./shows-take-proposal";
@@ -73,22 +75,12 @@ import { DOCK_ICON, DockIcon } from "./ui/icons";
 import { type Place, ViewDesk, justMoved, useAgentView, useOnScreen } from "./shows-view";
 
 /**
- * The director review view (COREPRODUC-850, switch `directOn`): an episode at a glance, one shot
- * with its takes, and the full cut, all in the one viewer. It reads, approves and changes the color of
- * a clip: renders, trims and the 3D stage stay in the editor: the ⋯ of the top bar has its pages, and
- * **Open editor** in the ⋯ of a shot or the cut opens it at the same place.
+ * The director view (COREPRODUC-850, switch `directOn`), the one view of an episode since the Storyboard and
+ * Shots are gone (COREPRODUC-971): its shots at a glance, one shot with its takes, and the full cut, all in the
+ * one viewer. It reads, approves, changes the color of a clip, adds shots and runs the two batches. One render,
+ * the trims and the 3D stage stay in the editor: **Open editor** in the ⋯ of a shot or the cut opens it at the
+ * same place.
  */
-
-/**
- * The page heading takes the focus (never a Tab stop) when a place has no other target (WCAG 2.4.3).
- * A page with no heading (the editor's shot page: its back button is in the top bar) gives it to the page itself.
- */
-export function focusHeading(root: HTMLElement | null | undefined) {
-  const head = root?.querySelector<HTMLElement>("h1") || root?.querySelector<HTMLElement>("h2") || root;
-  if (!head) return;
-  if (!head.matches("button")) head.tabIndex = -1;
-  head.focus({ preventScroll: true });
-}
 
 /**
  * Arrow keys move the focus over a list or grid of buttons: ← → one item, ↑ ↓ one row (the items
@@ -154,6 +146,10 @@ export function DirectView({
   onGrade,
   onTake,
   onCopy,
+  batches,
+  locked,
+  onBatch,
+  onAdd,
 }: {
   show: OlfShow;
   episode: OlfEpisode;
@@ -196,6 +192,13 @@ export function DirectView({
   onTake: (index: number, take: string) => Promise<string>;
   /** Make a copy of a host's read-only sample (approval needs a copy). */
   onCopy?: () => void;
+  /** The dry runs of the episode's two batches; null while they load, and on a shot or the cut. */
+  batches: Batches | null;
+  /** The show has errors: nothing is added or rendered. */
+  locked: boolean;
+  onBatch: RunBatch;
+  /** Ask for a new shot, or for a script's shot list; unset on a read-only show. */
+  onAdd?: (what: Adding) => void;
 }) {
   const ids = episodeShots(episode);
   const threads = useThreads(show, onRefresh, (to, thread) => {
@@ -379,6 +382,7 @@ export function DirectView({
   const noted = (id: string) => agent.notes.filter((note) => note.shot === id && !note.hidden && !note.settled).length;
   // The line of the episode: one step for each shot, as long as the shot; each card marks its own.
   const steps = rows.map((row) => ({ id: row.id, tone: shotTone(show, row.id, { busy, notes: noted }), weight: durationSeconds(show.shots[row.id]?.duration) || 1 }));
+  const jobs = [batches?.stale, batches?.animate].some((batch) => readyJobs(batch).length > 0);
   return (
     <ViewDesk.Provider value={desk}>
     <section
@@ -440,32 +444,49 @@ export function DirectView({
                 {/* The place, as the prototype's title row: `S1 E01 · 12 shots …`. */}
                 {`${season ? `${seasonShort(season)} ` : ""}${episode.id.toUpperCase()} · `}
                 <span data-testid="direct-summary">
-                  {ids.length} {ids.length === 1 ? "shot" : "shots"}
-                  {cut ? ` · ${cut.clips.length} in the cut` : cutError ? " · the cut did not load" : ""} ·{" "}
-                  {waiting ? `${waiting} to decide` : "Nothing to decide"}
+                  {ids.length ? (
+                    <>
+                      {ids.length} {ids.length === 1 ? "shot" : "shots"}
+                      {cut ? ` · ${cut.clips.length} in the cut` : cutError ? " · the cut did not load" : ""} ·{" "}
+                      {waiting ? `${waiting} to decide` : "Nothing to decide"}
+                    </>
+                  ) : (
+                    "No shots yet"
+                  )}
                 </span>
               </p>
             </div>
-            <div className="olf-head-actions">
-              {/* A fixed width, so the button does not grow when the cut's length arrives. */}
-              <button type="button" className="ghost olf-play-cut" onClick={() => (cut && !cut.clips.length ? leave({ view: "cut", episode: episode.id }) : go("cut"))} data-testid="direct-play-cut">
-                <DockIcon d={DOCK_ICON.start} />
-                {cut && !cut.clips.length ? "Build the cut" : "Play cut"}
-                {cut?.clips.length ? <span className="muted">{clockText(cut.duration)}</span> : null}
+            {ids.length ? (
+              <div className="olf-head-actions">
+                {jobs && onAdd ? (
+                  // Only while there is something to render: approved keyframes with no video, or stale takes.
+                  <div className="olf-direct-todo" data-testid="batch-actions">
+                    <BatchButtons batches={batches} off={locked || Object.keys(busy).length > 0} quiet onBatch={onBatch} />
+                  </div>
+                ) : null}
+                {/* A fixed width, so the button does not grow when the cut's length arrives. */}
+                <button type="button" className="ghost olf-play-cut" onClick={() => (cut && !cut.clips.length ? leave({ view: "cut", episode: episode.id }) : go("cut"))} data-testid="direct-play-cut">
+                  <DockIcon d={DOCK_ICON.start} />
+                  {cut && !cut.clips.length ? "Build the cut" : "Play cut"}
+                  {cut?.clips.length ? <span className="muted">{clockText(cut.duration)}</span> : null}
+                </button>
+              </div>
+            ) : null}
+          </header>
+          {!ids.length && onAdd ? (
+            <div className="olf-direct-todo" data-testid="direct-no-shots">
+              <p className="muted">Paste a script to make its shots, or add one by hand.</p>
+              <button type="button" className="run" disabled={locked} title={locked ? LOCKED : undefined} onClick={() => onAdd("script")} data-testid="script-open">
+                Shot list from script
               </button>
             </div>
-          </header>
-          {ids.length ? (
-            <div className="olf-ggrid olf-direct-grid" role="group" aria-label="Shots" onKeyDown={(event) => arrowFocus(event, '[data-testid="direct-card"]')} data-testid="direct-grid">
-              {rows.map((row) => (
-                <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={noted(row.id)} steps={steps} onOpen={() => go(row.id)} />
-              ))}
-            </div>
-          ) : (
-            <p className="muted" data-testid="direct-no-shots">
-              This episode has no shots yet. Open the editor to add a scene and a shot.
-            </p>
-          )}
+          ) : null}
+          <div className="olf-ggrid olf-direct-grid" role="group" aria-label="Shots" onKeyDown={(event) => arrowFocus(event, ".olf-gcard")} data-testid="direct-grid">
+            {rows.map((row) => (
+              <ShotCard key={row.id} show={show} id={row.id} label={shotNumber(ids, row.id)} state={row.state} words={row.words} take={row.take} working={row.working} cut={cut} inCut={row.inCut} notes={noted(row.id)} steps={steps} onOpen={() => go(row.id)} />
+            ))}
+            {onAdd ? <AddCard label="Add shot" off={locked ? LOCKED : ""} onAdd={() => onAdd("shot")} testId="add-shot" /> : null}
+          </div>
         </>
       )}
     </section>
@@ -517,6 +538,8 @@ function ShotCard({
   const outside = Boolean(cut?.clips.length) && !inCut; // an empty cut leaves no shot out
   const noted = notes ? `${notes} ${notes === 1 ? "note" : "notes"}` : "";
   const missing = Boolean(still?.file && mediaMissing(show, still)) || Boolean(still && !still.file);
+  // A shot staged in 3D shows its layout until it has a keyframe; a new layout has another hash in its URL.
+  const layout = !still && shot.storyboard ? `${fileUrl(show.path, shot.storyboard)}&v=${String(shot.control?.storyboard || "").slice(6, 18)}` : "";
   const name = shotTitle(show, id);
   const plain = words === REVIEW_LABELS.approved;
   const rest = [outside ? "Not in the cut" : "", noted, take?.stale ? "Stale" : "", missing ? "Missing still" : ""].filter(Boolean);
@@ -535,10 +558,10 @@ function ShotCard({
               </StateText>
             </>
           )}
-          {rest.length ? <span className="olf-gcard-rest" data-testid="direct-facts">{rest.map((one) => ` · ${one.replaceAll(" ", "\u00a0")}`)}</span> : null}
+          {rest.length ? <span data-testid="direct-facts">{rest.map((one) => <span key={one} className={one === "Stale" ? undefined : "olf-gcard-rest"}>{` · ${one.replaceAll(" ", "\u00a0")}`}</span>)}</span> : null}
         </>
       }
-      still={still?.file && !missing ? { src: fileUrl(show.path, still.file), filter, defs } : null}
+      still={still?.file && !missing ? { src: fileUrl(show.path, still.file), filter, defs } : layout ? { src: layout } : null}
       placeholder={framingShort(shot.camera) || "No still yet"}
       steps={steps}
       mark={id}
@@ -1062,7 +1085,19 @@ function TakeViewer({
       intro={intro}
       where="this shot"
       about={label.split(" · ")[0]}
-      foot={take ? null : <p className="muted olf-small-text">A note points at a picture. This shot has none yet.</p>}
+      foot={
+        take ? null : (
+          <div className="olf-direct-first">
+            <p className="muted olf-small-text">A note points at a picture. This shot has none yet.</p>
+            {/* The viewer says it too: here only while a narrow page keeps that one closed. */}
+            {stage.narrow && !stage.open ? (
+              <button type="button" className="run" onClick={onEditor} data-testid="direct-open-editor">
+                Open editor
+              </button>
+            ) : null}
+          </div>
+        )
+      }
       writes={Boolean(take)}
       list={pageThreads(agent.threads, agent.tree, (cite) => cite.shot === shot, (one) => (one.kind === "entry" ? shot in one.clips : one.clip.take.startsWith(`${shot}/`)))}
       notes={agent.notes.filter((note) => note.shot === shot)}
@@ -1084,7 +1119,7 @@ function TakeViewer({
           ) : (
             <div className="olf-direct-empty" data-testid="direct-shot-empty">
               <p>No take yet. Draw a keyframe for this shot in the editor.</p>
-              <button type="button" className="run" onClick={onEditor}>
+              <button type="button" className="run" onClick={onEditor} data-testid="direct-open-editor">
                 Open editor
               </button>
             </div>

@@ -9,6 +9,7 @@ import { stillOf } from "../lib/shows-assets";
 import { shotPlace } from "../lib/shows-recast";
 import { message, olf, send } from "./shows-api";
 import { Armed, More, TitleInput } from "./shows-threads";
+import { focusLate } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-activity.css";
 
@@ -287,7 +288,7 @@ async function focusComposer(): Promise<void> {
     const box = document.querySelector<HTMLTextAreaElement>('[data-testid="composer-text"]');
     if (!box) continue;
     document.querySelector<HTMLElement>('[data-testid="composer-new"][aria-label^="Write a new note"]')?.click();
-    window.setTimeout(() => box.focus(), 0);
+    window.setTimeout(() => focusLate(box), 0);
     return;
   }
   console.warn("[activity] new thread: the page has no composer");
@@ -380,7 +381,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
   /** Focus a row's button; a folded or deleted row gives the focus to its group, else to the scope. */
   const focusRow = (id: string, group: ActivityGroup) => {
     const find = (selector: string) => root.current?.querySelector<HTMLElement>(selector);
-    (find(`[data-row="${id}"] .olf-activity-open`) || find(`[data-group="${group}"] > button`) || find("button"))?.focus();
+    focusLate(find(`[data-row="${id}"] .olf-activity-open`) || find(`[data-group="${group}"] > button`) || find("button"));
   };
   useEffect(() => {
     const now = goal.current;

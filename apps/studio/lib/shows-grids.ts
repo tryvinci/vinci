@@ -104,13 +104,12 @@ export function findEpisodes(show: OlfShow, query: string) {
 /**
  * Where `#shows/<slug>/direct` opens: the season grid for two or more seasons (episodes in no season
  * count as one more), else the episode grid when the one season has two or more episodes, else the
- * shot grid of the one episode. Null: the show has no episodes.
+ * shot grid of the one episode. A show with no episodes opens on an empty episode grid, to add the first one.
  */
-export function directTop(show: OlfShow): ShowRoute | null {
+export function directTop(show: OlfShow): ShowRoute {
   const groups = episodeGroups(show);
   if (groups.length > 1) return { view: "seasons" };
   const [one] = groups;
-  if (!one) return null;
-  if (one.episodes.length > 1) return { view: "season", season: one.season?.id || "" };
-  return { view: "direct", episode: one.episodes[0].id, at: "" };
+  if (one?.episodes.length === 1) return { view: "direct", episode: one.episodes[0].id, at: "" };
+  return { view: "season", season: one?.season?.id || "" };
 }

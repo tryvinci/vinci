@@ -86,7 +86,7 @@
 .shows-mobile-pick select { flex: 1; min-width: 0; }
 
 /* Main stage */
-.shows-main { min-width: 0; overflow: auto; padding: 28px 32px 72px; }
+.shows-main { min-width: 0; overflow: auto; padding: 28px 32px 72px; scroll-padding-top: 8px; } /* room for the guide's ring */
 .olf-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 20px; }
 .olf-head h1 {
   margin: 4px 0 6px;
@@ -257,7 +257,6 @@ img + .olf-pills-tag {
   border: 1px solid rgb(255 255 255 / 0.16);
   box-shadow: 0 1px 5px #000a;
 }
-.olf-previs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 18px; }
 .olf-busy {
   position: absolute;
   inset: 0;
@@ -709,6 +708,9 @@ img + .olf-pills-tag {
 .olf-cut-export { width: 100%; }
 .olf-export-files { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font: 12px var(--font-mono); }
 .olf-export-files a { color: var(--teal); }
+/* Preview files (COREPRODUC-971): under Export, and on an empty cut. */
+.olf-previs-kinds { display: flex; flex-wrap: wrap; gap: 8px; }
+.olf-cut-empty .olf-previs { width: 100%; margin-top: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
 .olf-cut-empty { display: grid; justify-items: start; gap: 12px; max-width: 560px; }
 .olf-cut-empty h1 { margin: 0; font-family: var(--font-display); font-weight: 600; font-size: 26px; letter-spacing: -0.025em; }
 
@@ -732,6 +734,7 @@ img + .olf-pills-tag {
 
 /* Open a show */
 .shows-open-actions { display: grid; justify-items: center; gap: 12px; }
+.shows-start { display: inherit; flex-wrap: inherit; justify-items: inherit; gap: inherit; } /* in a row or a column, as the actions around it */
 .shows-path { display: flex; gap: 8px; }
 .shows-path .ghost { white-space: nowrap; }
 .shows-path input {
@@ -795,7 +798,7 @@ img + .olf-pills-tag {
 .olf-add-row:hover { color: var(--ink); border-color: rgb(var(--on) / 0.25); }
 .olf-add-scene { margin: 4px 0 24px; }
 .olf-add-scene-form { display: grid; gap: 8px; max-width: 640px; margin: 4px 0 24px; }
-.olf-file-btn { display: inline-flex; align-items: center; cursor: pointer; }
+.olf-file-btn { display: inline-flex; align-items: center; margin: 0; letter-spacing: normal; cursor: pointer; } /* a label, but it looks like the buttons beside it */
 .shows-list-add { margin-top: 6px; color: var(--mute) !important; font-size: 13px; }
 .shows-list-new { margin-top: 6px; }
 
@@ -897,6 +900,10 @@ img + .olf-pills-tag {
 .script-shot code { font: 12px var(--font-mono); color: var(--dim); }
 .script-shot .script-frame { color: var(--teal); }
 .script-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) { /* a phone has no room for four columns: what happens gets a line of its own */
+  .script-shot { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .script-desc { grid-area: 2 / 1 / auto / -1; white-space: normal; }
+}
 .olf-info {
   margin: 6px 0 0;
   padding: 10px 12px;
@@ -913,7 +920,7 @@ img + .olf-pills-tag {
 .olf-add-cue .olf-row { align-items: flex-end; flex-wrap: wrap; gap: 12px; }
 .olf-add-cue .olf-field { width: 150px; }
 
-/* Why the storyboard is locked (COREPRODUC-642). */
+/* Why the Storyboard of a website is locked (COREPRODUC-642). */
 .olf-locked { margin: 0 0 12px; padding: 8px 12px; border-radius: 10px; color: var(--danger); background: var(--glass-callout); border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent); font-size: 13px; }
 
 /* Scene lab on the shot page (COREPRODUC-722): the 3D view and its tries, then the request. */
@@ -1054,6 +1061,7 @@ img + .olf-pills-tag {
 .shows-guide-bar i { display: block; height: 100%; background: var(--teal); transition: width 0.3s ease-out; }
 /* The expert line: what goes past this step. */
 .shows-guide-tip { margin: 0; padding-left: 8px; border-left: 2px solid var(--teal); color: var(--dim); font-size: 0.85rem; line-height: 1.35; }
+@media (max-height: 600px) { .shows-guide-tip { display: none; } } /* a small phone, or one on its side: a lower card leaves room for its target */
 .shows-guide-actions { display: flex; gap: 8px; margin-top: 4px; }
 .shows-guide-ring {
   position: fixed; z-index: 38; pointer-events: none;
@@ -1061,11 +1069,12 @@ img + .olf-pills-tag {
   animation: shows-guide-pulse 1.6s ease-in-out infinite;
 }
 .shows-guide-ring.is-dim { box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.55); }
+.shows-guide-ring.is-over { z-index: 60; }
 @keyframes shows-guide-pulse { 50% { border-color: color-mix(in srgb, var(--teal) 30%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .shows-guide, .shows-guide-ring { animation: none; } .shows-guide-bar i { transition: none; } }
 
 /* Director review view (shows-direct.tsx, COREPRODUC-850): the episode grid, one shot, the full cut.
-   It reuses the storyboard card, the take strip and the Cut viewer (shows-player.tsx). */
+   It reuses the take strip and the Cut viewer (shows-player.tsx). */
 /* One column that never grows past the page: a long take strip scrolls inside its own box. */
 .olf-direct, .olf-direct-shot { grid-template-columns: minmax(0, 1fr); }
 .olf-direct { display: grid; gap: 16px; max-width: 1440px; }

@@ -372,7 +372,7 @@ const give = (target: Locator, kind: "paste" | "drop" | "dragover", files: Attac
   );
 
 test.describe("Shows director view (COREPRODUC-850)", () => {
-  test("flag off: a direct link opens the episode's Storyboard", async ({ page }) => {
+  test("a website (flag off): a direct link opens the episode's Storyboard", async ({ page }) => {
     const { errors, tidewatch } = await boot(page, false);
     await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02`);
     await expect(page.getByTestId("shows-storyboard")).toBeVisible();
@@ -479,10 +479,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.reload();
     await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", E01[2]);
 
-    // Open editor goes to the same shot in the editor; the editor's sections lead back.
+    // Open editor goes to the same shot in the editor; its back button returns to this page (COREPRODUC-971).
     await pageMenu(page, "direct-editor");
     await expect(page.getByTestId("shot-page")).toBeVisible();
+    await expect(page.getByTestId("shot-back")).toHaveText("‹ Shot 03");
     await page.getByTestId("shot-back").click();
+    await expect(page).toHaveURL(new RegExp(`direct/${E01[2]}$`));
+    // The sections of an editor page lead to the grid.
+    await showAction(page, "Bible");
     await page.getByTestId("shows-section-direct").click();
     await expect(page).toHaveURL(new RegExp(`direct/e01$`));
     await expect(page.locator(".olf-direct h1")).toBeFocused(); // no card to return to: the heading has the focus
@@ -2217,7 +2221,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       const more = page.getByTestId("show-more");
       await more.tap();
       const menu = page.getByRole("menu", { name: "Show menu" });
-      await expect(menu.getByRole("menuitem")).toHaveText(["Bible", "Storyboard", "Shots", "Cut", "Valid OLF v0.1", "Reload", "Export", "Close show"]);
+      await expect(menu.getByRole("menuitem")).toHaveText(["Bible", "Cut", "Shot list from script", "New episode", "Guide", "Valid OLF v0.1", "Reload", "Export", "Close show"]);
       for (const one of await menu.getByRole("menuitem").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await page.screenshot({ path: path.join(shots, "direct_phone_menu.png") });
       await page.keyboard.press("Escape");
@@ -2230,8 +2234,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
       }
       await more.tap();
-      await menu.getByTestId("shows-tab-storyboard").tap();
-      await expect(page).toHaveURL(/storyboard/);
+      await menu.getByTestId("shows-tab-bible").tap();
+      await expect(page).toHaveURL(/bible/);
       expect(errors).toEqual([]);
     });
 

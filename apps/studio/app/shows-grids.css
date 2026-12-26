@@ -102,9 +102,9 @@
   .olf-gcard { display: grid; grid-template-columns: minmax(0, 0.88fr) minmax(0, 1fr); align-items: start; gap: 8px; min-height: 44px; }
   .olf-gcard-still { border-radius: 6px; }
   .olf-gcard-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 12.5px; line-height: 1.25; }
-  .olf-gcard-facts { font-size: 11px; line-height: 1.3; }
+  .olf-gcard-facts { font-size: 11px; line-height: 1.3; -webkit-line-clamp: 3; }
   .shows-home .olf-gcard-facts { -webkit-line-clamp: none; } /* a show: its age is the last word, so nothing is cut */
-  .olf-direct-state ~ .olf-gcard-rest { display: none; } /* two lines: the shot and its state; the dot says that it has notes, and the label has it all */
+  .olf-direct-state ~ span > .olf-gcard-rest { display: none; } /* the shot, its state, and Stale (it asks for a new render); the dot says that it has notes, and the label has it all */
   .olf-gcard-dot { top: 4px; right: 4px; width: 16px; height: 16px; background: radial-gradient(circle, currentColor 0 3px, rgb(10 12 14 / 0.66) 3.6px); }
   /* The head: the title and Play cut share a row. */
   .olf-direct > .olf-head { flex-wrap: nowrap; align-items: center; gap: 10px; }
@@ -121,7 +121,7 @@
 /* A very narrow phone (320 px): one column, so nothing scrolls sideways; the path starts at the season (one step up has the show). */
 @media (max-width: 359px) {
   .olf-crumbs:has(> [data-testid="crumb-episode"]) > :is(:first-child, :first-child + .muted) { display: none; }
-  .olf-direct-state ~ .olf-gcard-rest { display: inline; }
+  .olf-direct-state ~ span > .olf-gcard-rest { display: inline; }
   .olf-ggrid,
   .olf-ggrid.olf-direct-grid,
   .shows-home .shows-grid { grid-template-columns: minmax(0, 1fr); }

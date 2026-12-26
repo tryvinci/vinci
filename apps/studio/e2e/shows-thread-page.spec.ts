@@ -133,6 +133,115 @@ test("a thread on three shots in two episodes: Activity opens its page, one appr
   expect(world.errors).toEqual([]);
 });
 
+test("a note that loads after its page takes no focus from an open menu or from the text field (COREPRODUC-973)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  await note(page, world, "The lamp is too dark", [LAMP]);
+  const id = await note(page, world, "Make the path longer", [LAMP]);
+  const thread = page.locator(`[data-testid="thread"][data-thread="${id}"]`);
+  /** Open the shot for the second note, with the notes held back. Returns what lets them load. */
+  const open = async () => {
+    let load = () => undefined as void;
+    const free = new Promise<void>((done) => (load = done));
+    await page.route("**/vinci-api/olf/threads?*", async (route) => {
+      await free;
+      await route.fallback();
+    });
+    await visit(page, world, `${shotOf(LAMP)}/${id}`);
+    await framed(page);
+    await expect(thread).toHaveCount(0);
+    return async () => {
+      load();
+      await expect(thread).toHaveAttribute("data-open", "true"); // the page still goes to the note
+      await expect(thread).toBeInViewport();
+      await page.waitForTimeout(300); // it took the focus some frames after that
+    };
+  };
+
+  // Nothing is in use: the note has the focus.
+  await (await open())();
+  await expect(thread).toBeFocused();
+
+  // Words that the person types go on in the text field: outside of it, C cites a frame, R opens a range and the rest is lost.
+  const words = page.getByTestId("composer-text");
+  let load = await open();
+  await words.click();
+  await page.keyboard.type("Too dark, ");
+  await load();
+  await page.keyboard.type("or crop it");
+  await expect(words).toHaveValue("Too dark, or crop it");
+  await expect(page.getByTestId("composer-cite")).toHaveCount(0);
+  await words.fill("");
+
+  // The menu of the shot stays open, and Approve in it works.
+  load = await open();
+  await page.getByTestId("viewer-more").click();
+  await load();
+  await page.getByTestId("direct-approve-menu").click();
+  await expect(page.getByTestId("direct-shot-state")).toContainText("Approved");
+  expect(world.errors).toEqual([]);
+});
+
+test("words typed while a new name, Settle or an agent's install ends stay in the text field, and Enter gives the focus back (COREPRODUC-973)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const id = await note(page, world, "The lamp is too dark", [LAMP]);
+  // An agent that needs its adapter, and no real npm install in a test.
+  const agents = async (ready: boolean) => {
+    const { agents: all } = await (await page.request.get("/vinci-api/olf/agents")).json();
+    return { agents: all.map((one: { id: string }) => ({ ...one, ready: ready || one.id !== "claude_code" })) };
+  };
+  await page.route("**/vinci-api/olf/agents", async (route) => route.fulfill({ json: await agents(false) }));
+  await page.route("**/vinci-api/olf/agents/install", async (route) => route.fulfill({ json: await agents(true) }));
+  await visit(page, world, shotOf(LAMP));
+  await framed(page);
+  const [words, thread, row, title] = [page.getByTestId("composer-text"), page.locator(`[data-testid="thread"][data-thread="${id}"]`), page.locator(`[data-row="${id}"]`), page.getByTestId("thread-title-input")];
+  const inPanel = async (item: string) => {
+    await thread.getByTestId("thread-more").click();
+    await page.getByTestId(item).click();
+  };
+  const inActivity = async () => {
+    await row.click({ button: "right" });
+    await page.getByTestId("activity-rename").click();
+  };
+  /** Type in the text field, with the engine's answer held back until the middle of the words. */
+  const typed = async (start: () => Promise<void>) => {
+    let answer = () => undefined as void;
+    const free = new Promise<void>((done) => (answer = done));
+    const held = /\/vinci-api\/olf\/(threads|agents\/install)$/;
+    await page.route(held, async (route) => (await free, route.fallback()));
+    await start();
+    await words.click(); // it ends a rename too
+    await page.keyboard.type("Too dark, ");
+    answer();
+    await page.waitForTimeout(400); // the focus moved some frames after the answer
+    await page.keyboard.type("or crop it");
+    await expect(words).toHaveValue("Too dark, or crop it");
+    await words.fill("");
+    await page.unroute(held);
+  };
+
+  await typed(async () => (await inPanel("thread-rename"), await title.fill("Lamp")));
+  await expect(thread.locator(".olf-thread-title")).toHaveText("Lamp"); // the click saved the name
+  await typed(() => inPanel("thread-rename")); // no new name: nothing to save
+  await typed(async () => (await inActivity(), await title.fill("Lamp light")));
+  await expect(row).toContainText("Lamp light");
+  // Nothing else is in use: the focus comes back.
+  await inActivity();
+  await title.press("Enter");
+  await expect(row.getByRole("button").first()).toBeFocused();
+
+  await typed(() => inPanel("thread-settle"));
+  await expect(page.getByTestId("threads-settled")).toBeVisible();
+  await typed(async () => {
+    await page.getByTestId("agent-menu").click();
+    await page.locator('[data-testid="agent-option"][data-agent="claude_code"]').click();
+    await page.getByTestId("agent-install").click();
+  });
+  await expect(page.getByTestId("agent-chosen")).toHaveText("Claude Code");
+  expect(world.errors).toEqual([]);
+});
+
 test("the panel: play, step, cite the frame, a point and a box, and send them in this thread", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
