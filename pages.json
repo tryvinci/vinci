@@ -1,0 +1,47 @@
+[
+ {
+  "name": "warm-up",
+  "hash": "video",
+  "css": ""
+ },
+ {
+  "name": "image-hover",
+  "hash": "image",
+  "css": " .image-card:nth-child(3) .image-card-hover { opacity: 1 !important; pointer-events: auto } .image-card:nth-child(3) .image-card-thumb { filter: brightness(1.12) }"
+ },
+ {
+  "name": "image-hover-layers",
+  "hash": "image",
+  "css": ".image-card { will-change: transform } .image-card:nth-child(3) .image-card-hover { opacity: 1 !important; pointer-events: auto } .image-card:nth-child(3) .image-card-thumb { filter: brightness(1.12) }"
+ },
+ {
+  "name": "video-hover",
+  "hash": "video",
+  "css": " .image-card:nth-child(3) .image-card-hover { opacity: 1 !important; pointer-events: auto } .image-card:nth-child(3) .image-card-thumb { filter: brightness(1.12) }"
+ },
+ {
+  "name": "video-hover-layers",
+  "hash": "video",
+  "css": ".image-card { will-change: transform } .image-card:nth-child(3) .image-card-hover { opacity: 1 !important; pointer-events: auto } .image-card:nth-child(3) .image-card-thumb { filter: brightness(1.12) }"
+ },
+ {
+  "name": "assets-block",
+  "hash": "assets",
+  "css": ".assets-card { display: block } .assets-card input, .assets-group-head input { width: 16px; height: 16px; min-width: 0; margin: 0; }"
+ },
+ {
+  "name": "assets-block-layers",
+  "hash": "assets",
+  "css": ".assets-card { display: block; will-change: transform } .assets-card input, .assets-group-head input { width: 16px; height: 16px; min-width: 0; margin: 0; }"
+ },
+ {
+  "name": "assets-block-layers-hover",
+  "hash": "assets",
+  "css": ".assets-card { display: block; will-change: transform } .assets-card input, .assets-group-head input { width: 16px; height: 16px; min-width: 0; margin: 0; } .assets-card:nth-child(5) .assets-hover { opacity: 1 !important; pointer-events: auto } .assets-card:nth-child(5) .assets-thumb { filter: brightness(1.12) }"
+ },
+ {
+  "name": "assets-lanes",
+  "hash": "assets",
+  "css": ".assets-masonry { column-count: auto; display: grid-lanes; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 10px } .assets-card input, .assets-group-head input { width: 16px; height: 16px; min-width: 0; margin: 0; }"
+ }
+]
