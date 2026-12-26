@@ -169,7 +169,7 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-timeline.is-long:has(> .olf-range) { overflow-x: auto; }
 .olf-timeline.is-long > * { grid-column: 1 / 2; } /* an end line too: with none, the playhead goes to the edge of the box */
 .olf-timeline.is-long > .olf-ruler { height: 24px; line-height: 24px; }
-.olf-timeline.is-long > .olf-playhead-lane { left: 0; right: 0; } /* of the grid column, which is as long as the cut */
+.olf-timeline.is-long > .olf-playhead-lane { left: 0; right: 0; overflow-x: clip; } /* of the grid column, which is as long as the cut; at its end the line (2 px) makes no scroll bar */
 .olf-lane-sound { min-height: 36px; }
 .olf-sound { position: absolute; inset-block: 0; min-width: 4px; padding: 0; overflow: hidden; border: 1px solid var(--sound-line); border-radius: 6px; background: var(--sound-fill); color: var(--ink); text-align: left; container-type: inline-size; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; --sound: rgb(138 180 255); --sound-line: color-mix(in srgb, var(--sound) 55%, transparent); --sound-fill: color-mix(in srgb, var(--sound) 14%, transparent); }
 .olf-sound.is-clip { --sound: var(--teal); }

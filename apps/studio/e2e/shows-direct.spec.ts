@@ -1007,7 +1007,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const lostFile = seen(page, "GET", "sh015/kf1.png");
     await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02`);
     await expect(cards(page)).toHaveCount(3);
-    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 0 in the cut · 3 to decide");
+    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 0 in the cut · 1 to decide");
     await expect(page.getByTestId("direct-grid")).not.toContainText(/Not.in.the.cut/); // an empty cut leaves no shot out
     await expect(card(page, "e02/s03/sh014").getByTestId("direct-state")).toHaveText("No takes");
     await expect(card(page, "e02/s03/sh015").getByTestId("direct-state")).toHaveText("Missing media");
@@ -1053,7 +1053,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.reload(); // a fresh load of the page, so the cut is asked for again
     await expect(page.getByTestId("cut-error")).toContainText("Could not load the cut: boom");
     await page.getByTestId("direct-back").click();
-    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · the cut did not load · 3 to decide");
+    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · the cut did not load · 1 to decide");
     await page.getByTestId("direct-play-cut").click();
     failing = false;
     await page.getByTestId("cut-retry").click();

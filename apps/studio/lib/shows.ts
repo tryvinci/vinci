@@ -609,6 +609,24 @@ export function readyJobs(batch: OlfBatch | null | undefined): OlfBatchJob[] {
   return (batch?.jobs || []).filter((job) => !job.error);
 }
 
+/**
+ * The two batches of an episode for the director's grid: each render is on one button only, and its result is on a page
+ * of the director.
+ *
+ * Returns:
+ *   `stale` without the keyframe of a shot whose page shows only videos (`showsKeyframe`), and `animate` without the
+ *   videos that `stale` renders too (an approved keyframe whose old video is stale).
+ */
+export function gridBatches<T extends { stale: OlfBatch; animate: OlfBatch }>(show: OlfShow, batches: T): T {
+  const only = (batch: OlfBatch, keep: (job: OlfBatchJob) => boolean): OlfBatch => {
+    const jobs = batch.jobs.filter(keep);
+    return { ...batch, jobs, total: jobs.reduce((sum, job) => sum + (job.total || 0), 0), unpriced: [...new Set(jobs.flatMap((job) => job.unpriced || []))], own: jobs.flatMap((job) => job.own || []) };
+  };
+  const stale = only(batches.stale, (job) => job.kind !== "keyframe" || showsKeyframe(show, job.shot));
+  const again = new Set(readyJobs(stale).map((job) => `${job.shot} ${job.kind}`));
+  return { ...batches, stale, animate: only(batches.animate, (job) => !again.has(`${job.shot} ${job.kind}`)) };
+}
+
 /** `kf1`, `kf1 and kf2`, `kf1, kf2 and kf3`. */
 export function andList(items: readonly string[]): string {
   return items.length > 1 ? `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}` : items[0] || "";
@@ -1111,14 +1129,36 @@ export const REVIEW_LABELS: Record<ReviewState, string> = {
   error: "Error",
 };
 
+/** True when the videos of a shot start from its chosen keyframe: `from_keyframe` in vinci_olf/resolve.py. */
+const fromKeyframe = (shot?: OlfShot) =>
+  (shot?.control?.first_frame ?? (/^(engine|reference)$/.test(shot?.camera?.render || "") ? "keyframe" : "")) === "keyframe";
+
+/** The page of a shot shows a new keyframe: the shot has no video, or each one is stale and the next starts from a keyframe. */
+function showsKeyframe(show: OlfShow, shotId: string): boolean {
+  const videos = takesOf(show, shotId, "video").filter((take) => take.status !== "rejected");
+  return !videos.length || (fromKeyframe(show.shots[shotId]) && videos.every((video) => video.stale));
+}
+
 /**
  * The takes a director can compare for one shot: its videos, else its keyframes, newest first. A
  * rejected take is left out; an audio take is the dialogue of a shot, not its picture.
+ *
+ * While every video is stale and the next one starts from a keyframe, that keyframe comes first: the chosen one, or,
+ * when that one is stale too or none is chosen, the fresh ones (**Re-render stale** makes one, and the engine never
+ * chooses it).
+ * `_shown` in vinci_olf/marks.py has the same rule for the agents. Bug fixed before release (first occurrence, found
+ * in the test of v0.5.0, COREPRODUC-981): that keyframe was on no page of the director, and the card still said
+ * "Stale", as if the render had failed.
  */
 export function reviewTakes(show: OlfShow, shotId: string): OlfTake[] {
   const usable = (kind: OlfTake["kind"]) => takesOf(show, shotId, kind).filter((take) => take.status !== "rejected");
-  const videos = usable("video");
-  return videos.length ? videos : usable("keyframe");
+  const [videos, keyframes] = [usable("video"), usable("keyframe")];
+  if (!videos.length) return keyframes;
+  if (!showsKeyframe(show, shotId)) return videos;
+  const from = videos.map((video) => video.inputs?.first_frame);
+  const chosen = keyframes.find((take) => takeName(take.id) === show.shots[shotId]?.select?.keyframe);
+  const next = keyframes.filter((take) => (chosen && !chosen.stale ? take === chosen : take.stale === false));
+  return [...next.filter((take) => !from.includes(take.id)), ...videos];
 }
 
 /**
@@ -1131,10 +1171,16 @@ export function reviewTakes(show: OlfShow, shotId: string): OlfTake[] {
 export function reviewState(show: OlfShow, shotId: string): { state: ReviewState; take?: OlfTake } {
   const shot = show.shots[shotId];
   if (!shot || shot.error) return { state: "error" };
-  const take = reviewTakes(show, shotId)[0];
+  const takes = reviewTakes(show, shotId);
+  // The old video, when the first take is the keyframe of the next one. That keyframe waits until it is approved and
+  // chosen. Then the state is about the old video, so it says "Stale", also when nobody approved that one (review of
+  // #972: the page said "Unapproved take" after Approve).
+  const old = takes[0]?.kind === "keyframe" ? takes.find((take) => take.kind === "video") : undefined;
+  const decided = old && takes[0].status === "approved" && shot.select?.keyframe === takeName(takes[0].id);
+  const take = decided ? old : takes[0];
   if (!take) return { state: "empty" };
   if (mediaMissing(show, take)) return { state: "missing", take };
-  return { state: take.status === "approved" ? "approved" : "unapproved", take };
+  return { state: decided || (!old && take.status === "approved") ? "approved" : "unapproved", take };
 }
 
 /** A take with no file, or whose file the engine reports missing (deleted from disk, or a wrong hash). */

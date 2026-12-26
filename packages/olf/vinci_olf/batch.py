@@ -11,24 +11,27 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from vinci_olf.cut import play_order, takes
+from vinci_olf.cut import play_order, rejected, takes
 from vinci_olf.project import OlfError, Project, load
 from vinci_olf.render import render
-from vinci_olf.resolve import from_keyframe, resolve, stale
+from vinci_olf.resolve import from_keyframe, resolve, stale, take_inputs
 
 log = logging.getLogger(__name__)
 MODES = ("stale", "animate", "keyframes")
+KINDS = ("keyframe", "video", "audio")  # of the takes, in the order of their renders
 KEYFRAME_OPTIONS = 2  # keyframes a "keyframes" batch draws per shot (design: 2 options per shot)
 
 
 def jobs(p: Project, episode_id: str, mode: str) -> list[dict[str, Any]]:
     """Return the renders a batch runs, in play order: ``[{"shot", "kind", "why"}]``.
 
-    ``stale``: each kind (keyframe, video, audio) whose current take (the selected one, else the
-    newest) is stale, when no fresh take of that kind waits beside it. A video waits while the
-    chosen keyframe it animates from is stale too: the new keyframe needs a person's choice.
+    ``stale``: each kind (keyframe, video, audio) that has a stale take, and no fresh one that is
+    chosen or waits for a choice (a rejected one does neither). The stale video of a shot that
+    animates a keyframe goes on when the chosen keyframe is fresh, and approved or in use. Else it
+    waits for the approval of a new one, and with no new one the shot gets a keyframe first.
     ``animate``: a video for each shot whose chosen keyframe is approved and fresh, when no fresh
-    video was made from it. ``keyframes``: two keyframes for each shot that has none yet.
+    video was made from it (a rejected one counts only while the shot has another good one).
+    ``keyframes``: two keyframes for each shot that has none yet.
 
     A shot that does not resolve gets ``{"shot", "kind": None, "error"}`` and is not rendered.
 
@@ -57,36 +60,40 @@ def jobs(p: Project, episode_id: str, mode: str) -> list[dict[str, Any]]:
                 )
             continue
         select = view.get("select") or {}
-        keyframe = f"{shot_id}/{select['keyframe']}" if select.get("keyframe") else None
-        keyframe_ok = keyframe in p.docs and not stale(p, str(keyframe), cache)
+        every = {kind: takes(p, shot_id, kind) for kind in KINDS}
+        old = {kind: [t for t in every[kind] if stale(p, t, cache)] for kind in KINDS}
+        # A fresh take is the chosen one, or waits for a person to choose it: not a rejected one.
+        good = {kind: [t for t in every[kind] if not rejected(p, t)] for kind in KINDS}
+        fresh = {kind: [t for t in good[kind] if t not in old[kind]] for kind in KINDS}
+        chosen = [k for k in fresh["keyframe"] if k == f"{shot_id}/{select.get('keyframe')}"]
+        approved = [k for k in chosen if p.docs[k].data.get("status") == "approved"]
+        first = {v: take_inputs(p.docs[v].data).get("first_frame") for v in every["video"]}
         animates = from_keyframe(view)
         if mode == "animate":
-            approved = keyframe_ok and p.docs[str(keyframe)].data.get("status") == "approved"
-            made = [
-                v
-                for v in takes(p, shot_id, "video")
-                if (p.docs[v].data.get("inputs") or {}).get("first_frame") == keyframe
-                and not stale(p, v, cache)
-            ]
-            if animates and approved and not made:
+            # With another good video, a rejected one counts too: the person keeps the good one.
+            tried = [v for v in every["video"] if fresh["video"] and v not in old["video"]]
+            if animates and approved and not any(first[v] in approved for v in tried):
                 out.append(
                     {"shot": shot_id, "kind": "video", "why": f"animate {select['keyframe']}"}
                 )
             continue
-        for kind in ("keyframe", "video", "audio"):
-            rows = takes(p, shot_id, kind)
-            picked = f"{shot_id}/{select[kind]}" if select.get(kind) else None
-            current = picked if picked in rows else (rows[-1] if rows else None)
-            if current is None or not stale(p, current, cache):
-                continue
-            if any(not stale(p, take, cache) for take in rows):
-                continue  # a fresh take waits for a person to choose it
-            if kind == "video" and animates and not keyframe_ok:
-                continue  # the video waits for a fresh chosen keyframe
-            if kind == "audio" and not view.get("dialogue"):
-                continue  # the dialogue is gone: nothing to speak
-            name = current.rsplit("/", 1)[1]
-            out.append({"shot": shot_id, "kind": kind, "why": f"{name} is stale"})
+        todo = {kind: bool(old[kind]) and not fresh[kind] for kind in KINDS}
+        if todo["video"] and animates and not approved:
+            # The next video waits for a keyframe that no video has yet: the page of the shot asks
+            # about it (marks._shown). With none, the chosen one is in use and good, or a new one
+            # comes first.
+            used = [first[v] for v in good["video"]]
+            new = [k for k in chosen or fresh["keyframe"] if k not in used]
+            todo["video"], todo["keyframe"] = bool(chosen) and not new, not chosen and not new
+        elif fresh["video"] and old["keyframe"] != every["keyframe"]:
+            todo["keyframe"] = False  # a person rejected the keyframe of a good video
+        if not view.get("dialogue"):
+            todo["audio"] = False  # the dialogue is gone: nothing to speak
+        for kind in KINDS:
+            if todo[kind]:
+                names, picked = old[kind] or old["video"], f"{shot_id}/{select.get(kind)}"
+                name = (picked if picked in names else names[-1]).rsplit("/", 1)[1]
+                out.append({"shot": shot_id, "kind": kind, "why": f"{name} is stale"})
     return out
 
 

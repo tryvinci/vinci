@@ -665,6 +665,7 @@ def test_batch_renders(show: Path, tmp_path: Path, monkeypatch: Any) -> None:
     if not shutil.which("ffmpeg"):
         pytest.skip("the mock video model runs ffmpeg")
     import vinci_olf.batch
+    from vinci_olf.author import set_shot
     from vinci_olf.batch import jobs, render_batch
     from vinci_olf.edit import set_select, set_take
     from vinci_olf.render import render
@@ -682,6 +683,9 @@ def test_batch_renders(show: Path, tmp_path: Path, monkeypatch: Any) -> None:
     ]
     assert render_batch(load(show), "e02", mode="animate", engine=engine)["takes"] == [f"{shot}/v1"]
     assert jobs(load(show), "e02", "animate") == []  # v1 is a fresh video from kf1
+    set_take(load(show), f"{shot}/v1", status="rejected")  # so the shot needs another one
+    assert [j["why"] for j in jobs(load(show), "e02", "animate")] == ["animate kf1"]
+    set_take(load(show), f"{shot}/v1", status="draft")
     # The edit makes kf1, v1 and a1 stale. v1 waits: its new keyframe needs a person's choice.
     edit(show / SCENE, "toward the door.", "toward the open door.")
     edit(show / SCENE, 'line: "You kept the key?"', 'line: "You kept it?"')
@@ -702,8 +706,93 @@ def test_batch_renders(show: Path, tmp_path: Path, monkeypatch: Any) -> None:
     result = render_batch(load(show), "e02", mode="stale", engine=engine)
     assert result["takes"] == [f"{shot}/kf2", f"{shot}/a2"] and result["total"] == 0
     assert jobs(load(show), "e02", "stale") == []  # kf2 and a2 are fresh and wait for a choice
+    # A rejected keyframe does not wait: the shot needs another one, and no video starts from it.
+    again = [{"shot": shot, "kind": "keyframe", "why": "kf1 is stale"}]
+    set_take(load(show), f"{shot}/kf2", status="rejected")
+    assert jobs(load(show), "e02", "stale") == again
+    set_select(load(show), shot, keyframe="kf2")  # it was the chosen one when it was rejected
+    assert jobs(load(show), "e02", "stale") == again
+    set_take(load(show), f"{shot}/kf1", status="rejected")  # and no other one is left
+    assert jobs(load(show), "e02", "stale") == again
+    # A new picture needs an approval, also when it is the chosen one (Withdraw approval leaves it).
+    set_take(load(show), f"{shot}/kf2", status="draft")
+    assert jobs(load(show), "e02", "stale") == []
+    set_take(load(show), f"{shot}/kf2", status="approved")
+    video = {"shot": shot, "kind": "video", "why": "v1 is stale"}
+    assert jobs(load(show), "e02", "stale") == [video]
+    # One that a video of the shot has already does not: only the video is stale (a new length).
+    render_batch(load(show), "e02", mode="stale", engine=engine)
+    set_take(load(show), f"{shot}/kf2", status="draft")
+    assert jobs(load(show), "e02", "stale") == []
+    set_shot(load(show), shot, duration=3)
+    assert jobs(load(show), "e02", "stale") == [video | {"why": "v2 is stale"}]
     with pytest.raises(OlfError, match="mode must be one of stale, animate"):
         jobs(load(show), "e02", "all")
+
+
+def test_a_stale_video_never_waits_for_nothing(
+    show: Path, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A new length makes only the video stale. With no keyframe to start the next one from, and no
+    new one that waits for an approval, the shot gets a keyframe first (COREPRODUC-981, -982)."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("the mock video model runs ffmpeg")
+    from vinci_olf.author import set_shot
+    from vinci_olf.batch import jobs
+    from vinci_olf.edit import set_select, set_take
+    from vinci_olf.render import render
+
+    engine = _demo_engine(tmp_path, monkeypatch)
+    shot = "e02/s03/sh014"
+
+    def todo() -> list[tuple[str, str]]:
+        return [(j["kind"], j["why"]) for j in jobs(load(show), "e02", "stale")]
+
+    render(load(show), shot, kind="video", engine=engine)  # as an agent does: it draws kf1 first
+    set_take(load(show), f"{shot}/v1", status="approved")
+    set_take(load(show), f"{shot}/kf1", status="rejected")
+    assert todo() == []  # v1 is good without it
+    set_shot(load(show), shot, duration=3)
+    assert todo() == [("keyframe", "v1 is stale")]  # never a video from the rejected one
+    set_take(load(show), f"{shot}/kf1", status="draft")
+    assert todo() == [("keyframe", "v1 is stale")]  # nobody chose kf1, and no page asks about it
+    set_select(load(show), shot, keyframe="kf1")
+    assert todo() == [("video", "v1 is stale")]
+    render(load(show), shot, kind="keyframe", engine=engine)
+    set_select(load(show), shot, keyframe="kf2")
+    assert todo() == []  # the page of the shot asks about kf2
+
+
+def test_animate_leaves_a_shot_with_a_good_video(
+    show: Path, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A person rejects the video of a newer keyframe and keeps the one before (review of #972)."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("the mock video model runs ffmpeg")
+    from vinci_olf.batch import jobs
+    from vinci_olf.edit import set_select, set_take
+    from vinci_olf.render import render
+
+    engine = _demo_engine(tmp_path, monkeypatch)
+    shot = "e02/s03/sh014"
+
+    def todo() -> list[str]:
+        return [j["why"] for j in jobs(load(show), "e02", "animate")]
+
+    for n in (1, 2):
+        render(load(show), shot, kind="keyframe", engine=engine)
+        set_take(load(show), f"{shot}/kf{n}", status="approved")
+        set_select(load(show), shot, keyframe=f"kf{n}")
+        assert todo() == [f"animate kf{n}"]
+        render(load(show), shot, kind="video", engine=engine)
+        assert todo() == []
+    set_take(load(show), f"{shot}/v2", status="rejected")
+    assert todo() == []  # v1 is good
+    set_take(load(show), f"{shot}/v1", status="rejected")
+    assert todo() == ["animate kf2"]  # no good video is left
+    # An old take file with an error stops no plan: lint reports it.
+    edit(show / "takes" / shot / "kf1.yaml", "inputs:\n", "inputs: x\nold:\n")
+    assert todo() == ["animate kf2"] and jobs(load(show), "e02", "stale") == []
 
 
 def test_keyframe_variations(show: Path, tmp_path: Path, monkeypatch: Any) -> None:

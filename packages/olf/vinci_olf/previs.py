@@ -18,7 +18,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from vinci_olf.cut import dialogue_take, play_order, takes
+from vinci_olf.cut import dialogue_take, play_order, usable_takes
 from vinci_olf.layout import staging
 from vinci_olf.project import FRAMES, OlfError, Project, frames, swapped
 from vinci_olf.resolve import resolve
@@ -89,9 +89,7 @@ def best_take(p: Project, shot_id: str, kind: str) -> Path | None:
     that kind that is not rejected, else None."""
     chosen = (p.docs[shot_id].data.get("select") or {}).get(kind)
     ids = [f"{shot_id}/{chosen}"] if chosen else []
-    ids += [
-        t for t in reversed(takes(p, shot_id, kind)) if p.docs[t].data.get("status") != "rejected"
-    ]
+    ids += reversed(usable_takes(p, shot_id, kind))
     for take_id in ids:
         take = p.docs.get(take_id)
         output = str((take.data.get("output") if take else None) or "")

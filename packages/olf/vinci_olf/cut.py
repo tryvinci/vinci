@@ -48,6 +48,16 @@ def takes(p: Project, shot_id: str, kind: str) -> list[str]:
     return [t for _, t in sorted(found)]
 
 
+def rejected(p: Project, take_id: str) -> bool:
+    """A person rejected the take, so nothing uses it or waits for it."""
+    return bool(p.docs[take_id].data.get("status") == "rejected")
+
+
+def usable_takes(p: Project, shot_id: str, kind: str) -> list[str]:
+    """``takes`` without the rejected ones."""
+    return [t for t in takes(p, shot_id, kind) if not rejected(p, t)]
+
+
 def pick_take(p: Project, shot_id: str) -> str | None:
     """The take a shot gives the cut: an approved video (the chosen one first), else an
     approved keyframe, which plays as a still. ``None`` when nothing is approved."""

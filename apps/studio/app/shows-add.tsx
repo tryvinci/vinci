@@ -65,7 +65,7 @@ function jobList(batch: OlfBatch | undefined): string {
  * Args:
  *   batches: The dry runs of both, or null while they load.
  *   off: Nothing can render now (the show has errors, or a render runs).
- *   quiet: Only the buttons that have something to do, with their number (the director's grid).
+ *   quiet: Only the buttons that have something to do, with their number (the director's grid, with `gridBatches`).
  */
 export function BatchButtons({ batches, off, quiet = false, onBatch, children }: { batches: Batches | null; off: boolean; quiet?: boolean; onBatch: RunBatch; children?: ReactNode }) {
   // The batch as it was at the press. Bug fixed (first occurrence, since 2026-11-09, found in the review of

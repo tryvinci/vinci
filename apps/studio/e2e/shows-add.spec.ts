@@ -1,7 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { approveTake, openEditor, showAction } from "./cite";
+import { approveTake, expectDecision, openEditor, showAction } from "./cite";
 import { API, lampOil, shots, showKey } from "./lamp-oil";
 
 /**
@@ -38,6 +38,12 @@ async function write(page: Page, method: "post" | "patch", route: string, data: 
   expect(res.ok(), await res.text()).toBe(true);
   return res.json();
 }
+/** Load the page again and wait for both batch plans, so a button that must not be there had its time to come. */
+async function reloadWithPlans(page: Page) {
+  const plan = (mode: string) => page.waitForResponse((res) => res.url().endsWith("/olf/batch") && res.request().postDataJSON().mode === mode);
+  await Promise.all([plan("stale"), plan("animate"), page.reload()]);
+  await page.waitForTimeout(200);
+}
 /** A keyframe of a shot, chosen and approved. */
 async function still(page: Page, dir: string, shot: string) {
   await write(page, "post", "/render", { path: dir, shot, kind: "keyframe" });
@@ -49,7 +55,8 @@ const priced = (page: Page) =>
   page.route("**/vinci-api/olf/batch", async (route) => {
     const res = await route.fetch();
     const body = await res.json();
-    await route.fulfill({ response: res, json: { ...body, total: (body.jobs?.length || 0) * 1.2 } });
+    const jobs = (body.jobs || []).map((job: object) => ({ ...job, total: 1.2 }));
+    await route.fulfill({ response: res, json: { ...body, jobs, total: jobs.length * 1.2 } });
   });
 /** Hold the next request of a route until `go()`; then the engine answers it, or refuses it with the words of `refusal`. */
 async function held(page: Page, route: string, refusal = "") {
@@ -268,6 +275,164 @@ test("the head renders approved keyframes and stale takes, one price question fo
   expect(errors).toEqual([]);
 });
 
+test("after Re-render stale, the grid and the shot's page ask for the new keyframe, and one button renders its video (COREPRODUC-981)", async ({ page }) => {
+  const { dir, slug, errors } = await tide(page);
+  const shot = "e02/s03/sh014";
+  const card = cards(page).first();
+  const [batch, stale] = [page.getByTestId("batch-actions"), page.getByTestId("batch-stale")];
+  const summary = page.getByTestId("direct-summary");
+  // An approved keyframe and its approved video; then the words of the shot change.
+  await still(page, dir, shot);
+  await write(page, "post", "/render", { path: dir, shot, kind: "video" });
+  await write(page, "patch", "/select", { path: dir, shot, choices: { video: "v1" } });
+  await write(page, "patch", "/take", { path: dir, take: `${shot}/v1`, status: "approved" });
+  const file = path.join(dir, S03);
+  writeFileSync(file, readFileSync(file, "utf8").replace("toward the door.", "toward the open door."));
+  await page.goto(`/#shows/${slug}/direct/e02`);
+  await expect(card).toContainText("Stale");
+  await expect(summary).toHaveText("3 shots · 0 in the cut · Nothing to decide"); // the other two have no take yet
+  await stale.click();
+  await expect(notice(page)).toHaveText("Rendered 1 take for E02 · $0", { timeout: 60_000 });
+  await expect(card.getByTestId("direct-state")).toHaveText("Unapproved take");
+  await expect(card).not.toContainText("Stale");
+  await expect(summary).toHaveText("3 shots · 0 in the cut · 1 to decide");
+  await expect(batch).toHaveCount(0);
+  await page.screenshot({ path: path.join(shots, "stale_keyframe_grid.png") });
+
+  // The shot's page opens on it, beside the old video, and the approval says its name.
+  await card.click();
+  const takes = page.getByTestId("direct-take");
+  await expect(takes).toHaveCount(2);
+  await expect(takes.first()).toHaveAttribute("data-take", `${shot}/kf2`);
+  await expect(takes.first()).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: path.join(shots, "stale_keyframe_shot.png") });
+  await approveTake(page);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved kf2");
+  await expect(takes).toHaveCount(2);
+
+  // With the approval taken back no button makes a video from that picture.
+  await page.getByTestId("viewer-more").click();
+  await page.getByTestId("direct-withdraw").click();
+  await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
+  await page.getByTestId("direct-back").click();
+  await expect(card.getByTestId("direct-state")).toHaveText("Unapproved take");
+  await expect(batch).toHaveCount(0);
+  await card.click();
+  await approveTake(page);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved kf2");
+
+  // Now the old video is what is stale. Both batches of the engine have its render; the grid has one button.
+  await page.getByTestId("direct-back").click();
+  await expect(card).toContainText("Stale");
+  await expect(stale).toHaveText("Re-render 1 stale");
+  await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
+  await expect(page.getByTestId("batch-animate")).toHaveCount(0);
+  await stale.click();
+  await expect(card.getByTestId("direct-state")).toHaveText("Unapproved take", { timeout: 60_000 });
+  await expect(batch).toHaveCount(0);
+  expect((await project(page, dir)).takes[`${shot}/v2`].inputs.first_frame).toBe(`${shot}/kf2`);
+  await card.click();
+  await expect(takes.first()).toHaveAttribute("data-take", `${shot}/v2`);
+  await expect(takes).toHaveCount(2); // v2 and v1: the keyframe has its video
+  expect(errors).toEqual([]);
+});
+
+test("a stale shot gets another keyframe after a rejection, and its approval counts beside a video that nobody approved (COREPRODUC-981)", async ({ page }) => {
+  const { dir, slug, errors } = await tide(page);
+  const shot = "e02/s03/sh014";
+  const card = cards(page).first();
+  const [stale, state] = [page.getByTestId("batch-stale"), card.getByTestId("direct-state")];
+  /** Reject a take, as the editor does. */
+  const reject = (name: string) => write(page, "patch", "/take", { path: dir, take: `${shot}/${name}`, status: "rejected" });
+  await still(page, dir, shot);
+  await write(page, "post", "/render", { path: dir, shot, kind: "video" });
+  const file = path.join(dir, S03);
+  writeFileSync(file, readFileSync(file, "utf8").replace("toward the door.", "toward the open door."));
+  await reject("kf1"); // the chosen keyframe, and the only one
+  await page.goto(`/#shows/${slug}/direct/e02`);
+  await expect(card).toContainText("Unapproved take · Stale");
+  await stale.click();
+  await expect(card).not.toContainText("Stale", { timeout: 60_000 });
+  await expect(state).toHaveText("Unapproved take");
+  await expect(stale).toHaveCount(0);
+
+  // The new one is rejected too: the shot needs a third one, and no video starts from a rejected picture.
+  await reject("kf2");
+  await expect(stale).toHaveAttribute("title", `${shot} keyframe: kf1 is stale`);
+  await stale.click();
+  await expect(stale).toHaveCount(0, { timeout: 60_000 });
+  await card.click();
+  const takes = page.getByTestId("direct-take");
+  await expect(takes.first()).toHaveAttribute("data-take", `${shot}/kf3`);
+  await expect(takes).toHaveCount(2); // kf3 and v1
+
+  // The approval says that it is done, and a second Enter writes nothing.
+  const writes: string[] = [];
+  page.on("request", (req) => req.method() === "PATCH" && writes.push(new URL(req.url()).pathname.split("/").pop() || ""));
+  await approveTake(page);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved kf3");
+  await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
+  const sent = writes.length;
+  await page.keyboard.press("Enter");
+  await page.getByTestId("direct-back").click();
+  await expect(card).toContainText("Shot 01 · Stale"); // no "Unapproved take"
+  await expect(page.getByTestId("direct-summary")).toContainText("Nothing to decide");
+  await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
+  expect(writes.length).toBe(sent);
+  expect(errors).toEqual([]);
+});
+
+test("a stale video with no keyframe to start from gets one first, and a good video asks for none (COREPRODUC-981, COREPRODUC-982)", async ({ page }) => {
+  const { dir, slug, errors } = await tide(page);
+  const shot = "e02/s03/sh014";
+  const card = cards(page).first();
+  const [stale, state] = [page.getByTestId("batch-stale"), card.getByTestId("direct-state")];
+  const status = (name: string, value: string) => write(page, "patch", "/take", { path: dir, take: `${shot}/${name}`, status: value });
+  // An agent renders the video in one step: the engine draws kf1 first, and nobody chooses it.
+  await write(page, "post", "/render", { path: dir, shot, kind: "video" });
+  await status("v1", "approved");
+  await status("kf1", "rejected");
+  await page.goto(`/#shows/${slug}/direct/e02`);
+  await expect(page.getByTestId("direct-summary")).toContainText("Nothing to decide");
+  await reloadWithPlans(page);
+  await expect(card).not.toContainText(/Stale|Unapproved/);
+  await expect(page.getByTestId("batch-actions")).toHaveCount(0); // the video is good without its keyframe
+
+  // A new length: only the video is stale.
+  await write(page, "patch", "/shot", { path: dir, shot, fields: { duration: 3 } });
+  await expect(card).toContainText("Shot 01 · Stale");
+  await expect(stale).toHaveAttribute("title", `${shot} keyframe: v1 is stale`);
+  await status("kf1", "draft");
+  await page.reload();
+  await expect(stale).toHaveAttribute("title", `${shot} keyframe: v1 is stale`); // nobody chose kf1, and v1 has it already
+  await stale.click();
+  await expect(state).toHaveText("Unapproved take", { timeout: 60_000 });
+  await expect(stale).toHaveCount(0);
+
+  // An agent approves the new one and does not choose it: the card still asks, and the page has the choice.
+  await status("kf2", "approved");
+  await page.reload();
+  await expect(state).toHaveText("Unapproved take");
+  await card.click();
+  await expect(page.getByTestId("direct-take").first()).toHaveAttribute("data-take", `${shot}/kf2`);
+  await expectDecision(page, "Use kf2");
+  await approveTake(page);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved kf2");
+  await page.getByTestId("direct-back").click();
+  await expect(card).toContainText("Shot 01 · Stale");
+  await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
+
+  // New words, and the video at once from the old keyframe, as in the editor. Only keyframes are stale now, and beside
+  // a good video no page of the director shows one: a button would sell a picture that nobody sees.
+  await write(page, "patch", "/shot", { path: dir, shot, fields: { description: "Mira looks up from the key, afraid." } });
+  await write(page, "post", "/render", { path: dir, shot, kind: "video" });
+  await status("v2", "approved");
+  await reloadWithPlans(page);
+  await expect(card).not.toContainText(/Stale|Unapproved/);
+  await expect(page.getByTestId("batch-actions")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a batch renders what its question said, and no shot twice", async ({ page }) => {
   const { dir, slug, errors } = await tide(page);
   const [first, second, third] = ["e02/s03/sh014", "e02/s03/sh015", "e02/s03/sh016"];
@@ -471,7 +636,9 @@ test("a done write closes its dialog, also when the show does not load after it;
   // Escape while it writes, then the same dialog of another episode: it stays open with its words.
   await write(page, "post", "/episode", { path: dir, title: "The Third Light", season: "season/01" });
   await page.goBack();
+  const loaded = page.waitForResponse((res) => load(new URL(res.url()))); // the 6 cards are there before it too
   await showAction(page, "Reload");
+  await loaded;
   await expect(cards(page)).toHaveCount(6);
   const late = await held(page, "**/vinci-api/olf/shot");
   await add.click();
