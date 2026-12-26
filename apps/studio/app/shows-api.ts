@@ -23,6 +23,13 @@ const wait = () => new Promise((done) => window.setTimeout(done, POLL_MS));
 export type ExportJob = { id: string; state: string; stage?: string | null; created_at?: string };
 
 /**
+ * A call that changes nothing in the show: a read, a price, or words that come back only in the answer. Not the show
+ * itself (`/project`): it loads after each change, and "Try again" would then mean that change.
+ */
+const onlyAsks = (path: string, init?: RequestInit) =>
+  (!init?.method && !path.startsWith("/project?")) || /^\/(draft|script\/(model|preview)|scene\/check)$/.test(path) || /"(copy|dry_run)":true/.test(String(init?.body));
+
+/**
  * Call the daemon's OLF routes. A 4xx carries the engine's own message, which is written for people.
  * A host answers a long step at once (HTTP 202) and runs it after: a render as a run (`run_id`), an
  * export as a job (`export_id`). This waits for its end, so callers get the finished answer either way.
@@ -31,7 +38,14 @@ export type ExportJob = { id: string; state: string; stage?: string | null; crea
 export async function olf<T>(path: string, init?: RequestInit, onJob?: (job: ExportJob) => void): Promise<T> {
   const res = await fetch(OLF_API + path, init);
   if (!res.ok) throw new Error(await parked(await errorText(res))); // a proxy's HTML page (413) becomes a sentence
-  const body = (await res.json().catch(() => ({}))) as { run_id?: string; export_id?: string };
+  const body = (await res.json().catch((err) => {
+    // Bug fixed (found 2026-12-26 in a browser test, no report from a person, COREPRODUC-980): this was an empty answer,
+    // and the page went away ("Application error") when it read a list in it. After a change the words do not say "Try
+    // again": a render can be done at this point, and a person would pay for it twice. After a question they do not say
+    // "Reload": nothing changed, and a reload would lose a script that the person typed.
+    console.warn("[shows] an answer stopped half way", { path, error: String(err) });
+    throw new Error(`The answer stopped half way. ${onlyAsks(path, init) ? "Try again." : "Reload to see what is there now."}`);
+  })) as { run_id?: string; export_id?: string };
   if (res.status === 202 && body.run_id) return { ...body, ...(await waitRun(body.run_id)) } as T;
   if (res.status === 202 && body.export_id) return (await waitExport(body.export_id, onJob)) as T;
   return body as T;

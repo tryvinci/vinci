@@ -32,6 +32,7 @@ import {
   filmKeyframe,
   findEntry,
   framingShort,
+  gridBatches,
   mediaMissing,
   neighbors,
   noteCovers,
@@ -377,12 +378,13 @@ export function DirectView({
     else focusHeading(root.current);
   }, [at, viewerUp]);
   const rows = ids.map((id) => ({ id, ...shotDecision(show, id, cut, Boolean(busy[id])), working: busy[id] || "", inCut: cutTake(cut, id) }));
-  const waiting = rows.filter((row) => row.open).length;
   const season = groupOf(show, { episode: episode.id })?.season || null;
   const noted = (id: string) => agent.notes.filter((note) => note.shot === id && !note.hidden && !note.settled).length;
   // The line of the episode: one step for each shot, as long as the shot; each card marks its own.
   const steps = rows.map((row) => ({ id: row.id, tone: shotTone(show, row.id, { busy, notes: noted }), weight: durationSeconds(show.shots[row.id]?.duration) || 1 }));
-  const jobs = [batches?.stale, batches?.animate].some((batch) => readyJobs(batch).length > 0);
+  const waiting = steps.filter((step) => step.tone === "decide").length; // as the card of the episode counts them (`tally`)
+  const offers = batches && gridBatches(show, batches);
+  const jobs = [offers?.stale, offers?.animate].some((batch) => readyJobs(batch).length > 0);
   return (
     <ViewDesk.Provider value={desk}>
     <section
@@ -461,7 +463,7 @@ export function DirectView({
                 {jobs && onAdd ? (
                   // Only while there is something to render: approved keyframes with no video, or stale takes.
                   <div className="olf-direct-todo" data-testid="batch-actions">
-                    <BatchButtons batches={batches} off={locked || Object.keys(busy).length > 0} quiet onBatch={onBatch} />
+                    <BatchButtons batches={offers} off={locked || Object.keys(busy).length > 0} quiet onBatch={onBatch} />
                   </div>
                 ) : null}
                 {/* A fixed width, so the button does not grow when the cut's length arrives. */}

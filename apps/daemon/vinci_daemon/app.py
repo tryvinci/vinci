@@ -47,6 +47,7 @@ from vinci_daemon.journal_middleware import JournalHealthMiddleware
 from vinci_daemon.outbox_dispatch import reconcile_pending_outbox
 from vinci_daemon.persistence_middleware import PersistenceHealthMiddleware
 from vinci_daemon.resident import IdleExitController, daemon_fingerprint, idle_seconds_from_env
+from vinci_daemon.sockets import PatientSocket
 
 DAEMON_PORT = 4310
 _OAUTH_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
@@ -1436,7 +1437,7 @@ def main() -> None:
         os.environ["VINCI_READY_NONCE"] = args.launch_nonce
     home_path = Path(os.environ.get("VINCI_HOME", str(default_home()))).expanduser()
     acquire_home_daemon_lock(home_path)
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock = PatientSocket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     bind_port = args.port if args.port != 0 else 0
     sock.bind((args.host, bind_port))

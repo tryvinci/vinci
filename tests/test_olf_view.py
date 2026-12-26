@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from collections.abc import Callable
@@ -21,6 +22,9 @@ from vinci_olf.threads import post
 
 from test_olf_agents import SHOT, Show, note, show  # noqa: F401 - fixtures
 from test_olf_team import Ask, ask, mcp, quiet, rows, said, until  # noqa: F401 - fixtures
+from ts_module import run_ts
+
+SCENE = "episodes/e02/scenes/s03.yaml"
 
 Page = Callable[..., Any]
 
@@ -145,6 +149,90 @@ def test_a_rejected_take_is_not_on_the_page(show: Show, page: Page) -> None:  # 
     page()
     set_take(load(path), take, status="rejected")
     assert "rejected" in mcp(client, "view", path=path, take=take)["error"]
+
+
+def test_the_new_keyframe_of_a_stale_shot_is_on_the_page(show: Show, page: Page) -> None:  # noqa: F811
+    """While each video of a shot is stale, its page shows the keyframe of the next one, and an agent
+    can go there: one rule in two places, ``reviewTakes`` in lib/shows.ts and ``_shown`` in marks.py
+    (COREPRODUC-981)."""
+    client, path, _home = show
+
+    def send(verb: str, url: str, **body: Any) -> Any:
+        got = client.request(verb, f"/olf/{url}", json={"path": path, "shot": SHOT} | body)
+        assert got.status_code == 200, got.text
+        return got.json()
+
+    def new_words(text: str) -> list[str]:
+        """Change the shot, and press **Re-render stale**: the new takes."""
+        send("PATCH", "shot", fields={"description": text})
+        return list(send("POST", "batch", episode="e02", mode="stale", max_total=0)["takes"])
+
+    def choose(name: str) -> None:
+        send("PATCH", "take", take=f"{SHOT}/{name}", status="approved")
+        send("PATCH", "select", choices={"keyframe": name})
+
+    def on_page() -> list[str]:
+        """The names of the takes that the page shows: the engine must open the same ones."""
+        data = client.get("/olf/project", params={"path": path}).json()
+        small = json.dumps({"shots": {SHOT: data["shots"][SHOT]}, "takes": data["takes"]})
+        code = f"console.log(JSON.stringify(reviewTakes({small}, '{SHOT}').map((t) => t.id)))"
+        proc = run_ts("apps/studio/lib/shows.ts", ["reviewTakes"], code)
+        assert proc.returncode == 0, proc.stderr
+        seen, p, opened = json.loads(proc.stdout), load(path), []
+        for take in data["shots"][SHOT]["takes"]:
+            try:
+                opened.append(place(p, take=take)["take"])
+            except OlfError as exc:
+                assert "does not show" in str(exc)
+        assert sorted(opened) == sorted(seen)
+        return [take.rsplit("/", 1)[1] for take in seen]
+
+    send("POST", "render", kind="video")  # nobody chose a keyframe: it draws one first
+    assert on_page() == ["v1"]
+    assert new_words("Mira waits.") == [f"{SHOT}/kf3"]
+    assert on_page() == ["kf3", "v1"]
+    choose("kf3")
+    assert on_page() == ["kf3", "v1"]
+    assert send("POST", "batch", episode="e02", mode="stale", max_total=0)["takes"] == [
+        f"{SHOT}/v2"
+    ]
+    assert on_page() == ["v2", "v1"]
+    assert new_words("Mira runs.") == [f"{SHOT}/kf4"]  # now the chosen keyframe is stale too
+    assert on_page() == ["kf4", "v2", "v1"]
+    page()
+    said_, move = moving(client, page, path=path, take=f"{SHOT}/kf4")
+    assert (said_["state"], move["place"]["take"]) == ("moved", f"{SHOT}/kf4")
+    # A call with a shot alone still gets its newest video, as the tool says.
+    assert mcp(client, "frame", path=path, shot=SHOT)["take"] == f"{SHOT}/v2"
+    send("PATCH", "take", take=f"{SHOT}/kf4", status="rejected")
+    assert on_page() == ["v2", "v1"]
+
+
+@pytest.mark.parametrize(
+    ("file", "old", "new"),
+    [
+        (SCENE, "camera: ", "camera: x # "),
+        (SCENE, "description: Mira looks up", "select: x\n    description: Mira looks up"),
+        (SCENE, "location: ", "location: loc/gone # "),
+        (f"takes/{SHOT}/v1.yaml", "inputs:\n  first_frame: ", "inputs: x # "),
+    ],
+)
+def test_an_error_in_a_file_leaves_the_videos(
+    show: Show,  # noqa: F811
+    file: str,
+    old: str,
+    new: str,
+) -> None:
+    """Nobody knows what is stale then, so the page of the shot has its videos, as in the Studio."""
+    client, path, _home = show
+    body = {"path": path, "shot": SHOT, "kind": "video"}
+    assert client.post("/olf/render", json=body).status_code == 200
+    broken = Path(path, file)
+    text = broken.read_text()
+    assert old in text
+    broken.write_text(text.replace(old, new, 1))
+    assert mcp(client, "frame", path=path, shot=SHOT)["take"] == f"{SHOT}/v1"
+    assert place(load(path), take=f"{SHOT}/v1")["take"] == f"{SHOT}/v1"
 
 
 def test_it_only_shows(show: Show, page: Page) -> None:  # noqa: F811

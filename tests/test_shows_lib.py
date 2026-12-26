@@ -43,6 +43,7 @@ NAMES = [
     "clipLabel",
     "cueAt",
     "readyJobs",
+    "gridBatches",
     "andList",
     "spendText",
     "costText",
@@ -345,6 +346,23 @@ const batch = { mode: "stale", total: 0.42, unpriced: [], takes: [], jobs: [
 ] };
 eq(readyJobs(batch).map((job) => job.kind), ["keyframe", "audio"], "a job with an error does not run");
 eq(readyJobs(null), [], "no batch yet");
+// The director's grid: no keyframe that the page of its shot would not show, and each render on one button.
+const id = "e02/s03/sh014", s = JSON.parse(JSON.stringify(show)), old = s.takes[`${id}/v1`];
+const job = (kind, total, unpriced) => ({ shot: id, kind, why: "", total, unpriced });
+const plans = { key: "k", stale: { ...batch, jobs: [job("keyframe", 0.21, ["a"]), job("audio", 0.02), batch.jobs[2]] }, animate: { ...batch, mode: "animate", jobs: [job("video", 1.2, ["b"])] } };
+const grid = () => { const { stale, animate, key } = gridBatches(s, plans); return [key, stale.jobs.map((j) => j.kind), stale.total, stale.unpriced, animate.jobs.length, animate.total]; };
+const rest = [["audio", null], 0.02, [], 1, 1.2];
+s.shots[id].control = { first_frame: "keyframe" };
+eq(grid(), ["k", ["keyframe", "audio", null], 0.21 + 0.02, ["a"], 1, 1.2], "the old video is stale and starts from a keyframe: the page asks for one");
+delete s.shots[id].control;
+eq(grid(), ["k", ...rest], "it starts from words: the page shows no keyframe");
+s.shots[id].control = { first_frame: "keyframe" };
+old.stale = false;
+eq(grid(), ["k", ...rest], "the video is good");
+old.status = "rejected";
+eq(grid()[1], ["keyframe", "audio", null], "no video is left");
+plans.stale.jobs.push(job("video", 1.2, ["b"]));
+eq(grid().slice(4), [0, 0], "a render is on one button only");
 eq([andList(["kf1"]), andList(["kf1", "kf2"]), andList(["kf1", "kf2", "a1"]), andList([])],
    ["kf1", "kf1 and kf2", "kf1, kf2 and a1", ""], "lists in words");
 eq(spendText(0.42, [], "2 renders"), "Spend $0.42 on 2 renders?", "a paid batch");
@@ -553,6 +571,49 @@ const own = takeCut(s, s.takes["e02/s03/sh014/v2"], cut);
 eq([own.duration, own.clips[0].in, own.clips[0].out, own.clips[0].audio, own.format.fps], [4, 0, 4, "own", 24], "another take plays whole, as long as its shot");
 eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).clips[0].kind, "keyframe", "a keyframe is a held still");
 eq(takeCut(s, s.takes["e02/s03/sh015/kf1"]).missing, 1, "with no file, the clip is missing");
+""")
+
+
+def test_a_new_keyframe_of_a_stale_shot_waits_for_the_director() -> None:
+    """After **Re-render stale** the new keyframe is in review before the stale videos, until a video
+    is made from it (COREPRODUC-981)."""
+    _run("""
+const id = "e02/s03/sh014", s = JSON.parse(JSON.stringify(show)), kf = (n) => s.takes[`${id}/kf${n}`];
+const review = () => [reviewTakes(s, id).map((t) => t.id.slice(id.length + 1)), reviewState(s, id).state, reviewState(s, id).take.id.slice(id.length + 1)];
+const video = (n, stale, from) => (s.shots[id].takes.push(`${id}/v${n}`), (s.takes[`${id}/v${n}`] = { ...take(`${id}/v${n}`, "video", stale, `v${n}.mp4`), inputs: { first_frame: `${id}/kf${from}` } }));
+Object.assign(s.shots[id], { takes: [`${id}/kf1`, `${id}/kf2`], control: { first_frame: "keyframe" } });
+Object.assign(kf(1), { status: "approved" });
+video(1, false, 1).status = "approved";
+eq(review(), [["v1"], "approved", "v1"], "a fresh video: another keyframe is no news");
+kf(1).stale = s.takes[`${id}/v1`].stale = true;
+eq(review(), [["kf2", "v1"], "unapproved", "kf2"], "both are stale: the fresh keyframe waits");
+kf(2).status = "rejected";
+eq(review(), [["v1"], "approved", "v1"], "a rejected one does not");
+Object.assign(kf(2), { status: "draft", stale: null });
+eq(review(), [["v1"], "approved", "v1"], "nor one that nobody knows is fresh");
+Object.assign(kf(2), { status: "candidate", stale: false });
+delete s.shots[id].select.keyframe;
+eq(review(), [["kf2", "v1"], "unapproved", "kf2"], "with none chosen, each fresh one waits");
+Object.assign(kf(2), { status: "approved" });
+eq(review(), [["kf2", "v1"], "unapproved", "kf2"], "also an approved one that nobody chose: the page has Use kf2");
+Object.assign(kf(1), { stale: false, status: "draft" });
+s.takes[`${id}/v1`].inputs = {};
+eq(review(), [["kf2", "kf1", "v1"], "unapproved", "kf2"], "the same with two of them");
+s.takes[`${id}/v1`].inputs = { first_frame: `${id}/kf1` };
+s.shots[id].select.keyframe = "kf2";
+eq(review(), [["kf2", "v1"], "approved", "v1"], "approved and chosen: it stays to look at, and the stale video decides");
+s.takes[`${id}/v1`].status = "draft";
+eq(review(), [["kf2", "v1"], "approved", "v1"], "the same when nobody approved the old video: the next one replaces it");
+video(2, false, 2);
+eq(review(), [["v2", "v1"], "unapproved", "v2"], "its video is there");
+s.takes[`${id}/v2`].stale = true;
+eq(review(), [["v2", "v1"], "unapproved", "v2"], "that video is stale and its keyframe is not (a new length): the keyframe is no news");
+s.takes[`${id}/v2`].inputs = {};
+eq(review(), [["kf2", "v2", "v1"], "approved", "v2"], "nobody knows where the old video starts (it was made from words): the next one starts here");
+delete s.shots[id].control;
+eq(review()[0], ["v2", "v1"], "the videos of a shot from words start from no keyframe");
+s.shots[id].camera = { render: "engine" };
+eq(review()[0], ["kf2", "v2", "v1"], "those of an engine move do");
 """)
 
 
