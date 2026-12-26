@@ -514,7 +514,7 @@ test.describe("phone", () => {
     await button(page, "compare").tap();
     await expect(page.getByTestId("player-picture")).toBeInViewport();
     await expect(page.getByTestId("compare")).toBeInViewport();
-    expect((await page.getByTestId("compare-other").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(Math.round((await page.getByTestId("compare-other").boundingBox())!.height)).toBeGreaterThanOrEqual(44); // 43.99994 on a scrolled page
     await expect.poll(() => page.locator(".olf-player-pic video").first().evaluate((el: HTMLVideoElement) => el.readyState >= 2 && !el.seeking)).toBe(true);
     await page.screenshot({ path: path.join(shots, "take_phone_compare.png") });
     expect(errors).toEqual([]);

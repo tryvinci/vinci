@@ -614,6 +614,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const activeShotRef = useRef({ path: "", shot: "" });
   activeShotRef.current = { path: show?.path || "", shot: shotId || "" };
   const detailGen = useRef(0);
+  /** A load that follows each change failed. The words of the change stay: "Try again" in their place would mean the change. */
+  const loadFailed = (what: string) => (err: unknown) => {
+    console.warn(`[shows] ${what} did not load`, message(err));
+    setNotice((now) => now || message(err));
+  };
 
   useEffect(() => {
     // A shot that cannot resolve has no plan; its page shows the engine's reason instead.
@@ -622,7 +627,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     const gen = ++detailGen.current;
     olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(show.path)}&shot=${encodeURIComponent(shotId)}`)
       .then((body) => live && gen === detailGen.current && setDetail({ shot: shotId, body }))
-      .catch((err) => live && gen === detailGen.current && setNotice(message(err)));
+      .catch((err) => live && gen === detailGen.current && loadFailed("shot")(err));
     return () => {
       live = false;
     };
@@ -657,7 +662,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     let live = true;
     Promise.all([planBatch(show.path, boardEpisode, "stale"), planBatch(show.path, boardEpisode, "animate")])
       .then(([stale, animate]) => live && setPlanned({ key: boardKey, stale, animate }))
-      .catch((err) => live && setNotice(message(err)));
+      .catch((err) => live && loadFailed("batch plans")(err));
     return () => {
       live = false;
     };
@@ -941,15 +946,19 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       const body = { path: show.path, shot: id, kind, yes, count, model, max_total: yes ? total || 0 : undefined };
       const result = await olf<OlfPlan>("/render", send("POST", body));
       const made = andList((result.takes || []).map(takeName));
-      setNotice(`Rendered ${made} for ${id} · ${price(result.total)}`);
+      const said = `Rendered ${made} for ${id} · ${price(result.total)}`;
+      setNotice(said);
       console.info("[shows] rendered", { shot: id, kind, count, takes: result.takes, total: result.total });
-      await open(show.path, true);
+      // These words stay when the reload fails: without them the person renders, and pays, again.
+      if (!(await reload(show.path)) && reloadError.current) setNotice(`${said}, but the show did not reload: ${reloadError.current}`);
     } catch (err) {
       const text = message(err);
       // A paid render stops before it runs; the shot page shows the price and asks first.
       const paid = text.includes("--yes");
       if (paid) setRoute({ view: "shot", shot: id });
       setNotice(paid ? "This render costs money. Check the price on the shot page, then confirm." : text);
+      // Its take can be there: an answer can stop half way after the render. The render buttons wait for it.
+      await open(show.path, true, null, true);
     } finally {
       mark(show.path, id, null);
     }

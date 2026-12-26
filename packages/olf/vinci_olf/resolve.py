@@ -270,9 +270,15 @@ def inputs_hash(
     return "sha256:" + hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def take_inputs(take: dict[str, Any]) -> dict[str, Any]:
+    """A take's ``inputs``. Empty for another type (``inputs: x``), which lint reports."""
+    inputs = take.get("inputs")
+    return inputs if isinstance(inputs, dict) else {}
+
+
 def take_frames(p: Project, take: dict[str, Any]) -> dict[str, str]:
     """Map ``first_frame`` / ``last_frame`` inputs that name keyframe takes to their outputs."""
-    inputs = take.get("inputs") or {}
+    inputs = take_inputs(take)
     found = {k: p.docs.get(str(inputs.get(k))) for k in ("first_frame", "last_frame")}
     return {
         k: str(d.data["output"]) for k, d in found.items() if d is not None and "output" in d.data

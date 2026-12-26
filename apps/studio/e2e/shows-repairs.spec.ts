@@ -1,8 +1,8 @@
-import { type Page, expect, test } from "@playwright/test";
+import { type Page, type Route, expect, test } from "@playwright/test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
-import { approveTake, openViewer, pictureMenu } from "./cite";
+import { approveTake, openViewer, pictureMenu, showAction } from "./cite";
 
 /**
  * What the final review of the director view found (COREPRODUC-927): Withdraw approval, one frame back
@@ -27,6 +27,11 @@ const down = (page: Page, cached: boolean) =>
   page.route("**/vinci-api/**", (route) => (cached && route.request().url().endsWith("/routes") ? route.fallback() : route.fulfill({ status: 503, json: { detail: "Vinci does not answer. Check that it runs, then try again." } })));
 const up = (page: Page) => page.unrouteAll({ behavior: "ignoreErrors" });
 const open = (page: Page, slug: string, place = "") => page.goto(`/#shows/${slug}/direct/${place || "e01"}`);
+/** The daemon does its work, and its answer stops half way. */
+const half = async (route: Route) => {
+  const body = await (await route.fetch()).text();
+  await route.fulfill({ contentType: "application/json", body: body.slice(0, body.length / 2) });
+};
 
 test("Withdraw approval in the ⋯ menu: the take is a draft again, and Approve brings it back", async ({ page }) => {
   const { dir, slug, errors } = await lampOil(page);
@@ -98,6 +103,19 @@ test("a take without its file has one message, and nothing to cite", async ({ pa
   await page.screenshot({ path: shot("no-file") });
 });
 
+test("at the end of a video, the line of the playhead makes no scroll bar (COREPRODUC-981)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await open(page, slug, S1);
+  const ruler = (await page.getByTestId("cut-ruler").boundingBox())!;
+  await page.mouse.move(ruler.x + 40, ruler.y + 6);
+  await page.mouse.down();
+  await page.mouse.move(ruler.x + ruler.width + 30, ruler.y + 6, { steps: 4 }); // past the end
+  await page.mouse.up();
+  await expect(page.locator(".olf-playhead")).toHaveAttribute("style", "left: 100%;");
+  expect(await page.getByTestId("cut-timeline").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("an episode with no cut offers to build it", async ({ page }) => {
   const { dir, slug } = await lampOil(page);
   const file = path.join(dir, "episodes/e01/episode.yaml");
@@ -123,6 +141,77 @@ test("the daemon goes away while an agent works: the notes say so until it is ba
   await expect(page.getByTestId("threads-error")).toHaveCount(0);
   await expect(step).not.toContainText("Connection lost");
   await page.request.delete(`${API}/threads/agent`, { data: { path: dir, thread } });
+});
+
+test("an answer of the daemon that stops half way is an error, and the page stays (COREPRODUC-980)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await page.route(/\/olf\/(cut|threads|agents|sounds)(\?|$)/, half);
+  await open(page, slug, S1);
+  await expect(page.getByTestId("threads-error")).toContainText("Vinci does not answer"); // after two reads
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
+  await open(page, slug, "e01/cut");
+  await expect(page.getByText("Could not load the cut: The answer stopped half way. Try again.")).toBeVisible();
+  await page.screenshot({ path: shot("half-answer") });
+  await up(page);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByTestId("cut-clip").first()).toBeVisible();
+  await expect(page.getByTestId("threads-error")).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("a render whose answer stops half way shows its take, with no word to do it again (COREPRODUC-980)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await page.route("**/olf/render", half);
+  await page.goto(`/#shows/${slug}/shot/${S1}`);
+  const render = page.getByTestId("render-video");
+  await expect(render).toBeEnabled();
+  let go = () => undefined as void;
+  const free = new Promise<void>((done) => (go = done));
+  await page.route("**/olf/project?**", async (route) => (await free, route.continue()));
+  await render.click();
+  await expect(page.getByTestId("shows-notice")).toHaveText("The answer stopped half way. Reload to see what is there now.", { timeout: 60_000 });
+  await expect(render).toBeDisabled(); // until its take is on the page
+  go();
+  await expect(page.locator(`[data-testid="strip-take"][data-take="${S1}/v2"]`)).toBeVisible();
+  await expect(render).toBeEnabled();
+  await page.screenshot({ path: shot("half-render") });
+  expect(errors).toEqual([]);
+});
+
+test("a done render says so when the show does not load after it (COREPRODUC-980)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await page.goto(`/#shows/${slug}/shot/${S1}`);
+  const render = page.getByTestId("render-video");
+  await expect(render).toBeEnabled();
+  await page.route("**/olf/project?**", half);
+  await render.click();
+  const words = "but the show did not reload: The answer stopped half way. Reload to see what is there now.";
+  const notice = page.getByTestId("shows-notice");
+  await expect(notice).toHaveText(`Rendered v2 for ${S1} · $0, ${words}`, { timeout: 60_000 }); // "Try again" here would pay twice
+  await page.screenshot({ path: shot("half-reload") });
+
+  // The same when the show loads, and only the details of the shot stop half way.
+  await page.unroute("**/olf/project?**");
+  await page.reload();
+  await expect(render).toBeEnabled();
+  await page.route("**/olf/shot?**", half);
+  const details = page.waitForResponse(/\/olf\/shot\?/, { timeout: 60_000 });
+  await render.click();
+  await details;
+  await page.waitForTimeout(300); // time to replace the words
+  await expect(notice).toHaveText(`Rendered v3 for ${S1} · $0`);
+  expect(errors).toEqual([]);
+});
+
+test("a half answer about a typed script asks for no reload, which would lose it (COREPRODUC-980)", async ({ page }) => {
+  const { slug, errors } = await lampOil(page);
+  await page.route("**/olf/script/preview", half);
+  await open(page, slug);
+  await showAction(page, "Shot list from script");
+  const box = page.getByTestId("script-import");
+  await box.getByTestId("script-text").fill("INT. LAMP ROOM - NIGHT\n\nMira lifts the lamp.\n");
+  await expect(box.getByText("The answer stopped half way. Try again.")).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 for (const cached of [true, false])

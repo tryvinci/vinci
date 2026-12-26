@@ -23,11 +23,12 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps
 
-from vinci_olf.cut import cut_view, takes
+from vinci_olf.cut import cut_view, usable_takes
 from vinci_olf.edit import span
 from vinci_olf.grade import clean_grade, matrix, read_grade
 from vinci_olf.previs import _font
 from vinci_olf.project import OlfError, Project
+from vinci_olf.resolve import from_keyframe, stale, take_inputs
 
 log = logging.getLogger(__name__)
 KINDS = {"box": ("x", "y", "w", "h"), "arrow": ("x", "y", "x2", "y2"), "point": ("x", "y")}
@@ -420,12 +421,27 @@ def _target(
 
 
 def _shown(p: Project, shot: str) -> list[str]:
-    """The takes of a shot that the Studio's director view shows, the newest last: its videos, else
-    its keyframes (``reviewTakes`` in lib/shows.ts)."""
-    for kind in ("video", "keyframe"):
-        if rows := [t for t in takes(p, shot, kind) if p.docs[t].data.get("status") != "rejected"]:
-            return rows
-    return []
+    """The takes of a shot that the Studio's director view shows (``reviewTakes`` in lib/shows.ts):
+    its videos, the newest last, else its keyframes. While every video is stale and the next one
+    starts from a keyframe, that one is there too, before them: the chosen one, or, when it is stale
+    or none is chosen, each fresh one."""
+    videos, keyframes = usable_takes(p, shot, "video"), usable_takes(p, shot, "keyframe")
+    if not videos:
+        return keyframes
+    cache: dict[str, dict[str, Any]] = {}
+    try:
+        if not all(stale(p, v, cache) for v in videos) or not from_keyframe(cache[shot]):
+            return videos
+        made = [take_inputs(p.docs[v].data).get("first_frame") for v in videos]
+        chosen = f"{shot}/{(p.docs[shot].data.get('select') or {}).get('keyframe')}"
+        if chosen in keyframes and not stale(p, chosen, cache):
+            keyframes = [chosen]
+        else:
+            keyframes = [k for k in keyframes if stale(p, k, cache) is False]
+    except Exception as exc:  # an error in a file (`camera: x`): nobody knows what is stale
+        log.warning("%s: its page shows the videos only: %r", shot, exc)
+        return videos
+    return [k for k in keyframes if k not in made] + videos
 
 
 def place(

@@ -160,11 +160,11 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await expect(row(page, "e01/s02/sh010")).toContainText("ready · not in the film");
   await shoot(page, "ready", card(page));
 
-  // The thread's own page has a row for each new take that its shot page shows (not two first frames of shots that
-  // have a video), and Compare goes from there to the shot (COREPRODUC-874).
+  // The thread's own page has a row for each new take that its shot page shows, also for the two shots with only a new
+  // first picture beside their old video (COREPRODUC-981), and Compare goes from there to the shot (COREPRODUC-874).
   const id = await page.locator("[data-thread]").first().getAttribute("data-thread");
   await page.goto(`/#shows/${slug}/direct/thread/${id}`);
-  await expect(page.getByTestId("takes-row")).toHaveCount(6);
+  await expect(page.getByTestId("takes-row")).toHaveCount(8);
   await shoot(page, "thread_page", card(page));
   await list(page);
   await row(page, SHOT).getByTestId("recast-compare").click();
