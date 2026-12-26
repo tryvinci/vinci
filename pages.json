@@ -1,0 +1,56 @@
+[
+ {
+  "name": "warm-up",
+  "hash": "video",
+  "css": "",
+  "js": "await new Promise((go) => setTimeout(go, 9000));"
+ },
+ {
+  "name": "video",
+  "hash": "video",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "assets",
+  "hash": "assets",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "image",
+  "hash": "image",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "takes",
+  "hash": "shows/SLUG/direct/e02/s03/sh014",
+  "css": "",
+  "js": "await new Promise((go) => setTimeout(go, 3000)); document.querySelector('[data-testid=direct-takes]')?.scrollIntoView({ block: 'center' });"
+ },
+ {
+  "name": "video-2",
+  "hash": "video",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "assets-2",
+  "hash": "assets",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "video-3",
+  "hash": "video",
+  "css": "",
+  "js": ""
+ },
+ {
+  "name": "assets-3",
+  "hash": "assets",
+  "css": "",
+  "js": ""
+ }
+]
