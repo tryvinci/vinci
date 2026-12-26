@@ -41,3 +41,14 @@ export function registerAssetMediaUrls(assets: ReadonlyArray<{ id?: string; sha2
 export function assetMediaSrc(assetId: string, apiBase = "/vinci-api"): string {
   return mediaUrls.get(assetId) || `${apiBase}/assets/${encodeURIComponent(assetId)}/file`;
 }
+
+/**
+ * The URL of a small video that is only a picture: it starts at 0.001 s.
+ *
+ * With `preload="metadata"`, WebKit (the Mac app and Safari) loads the size and the length of a video that starts at 0,
+ * and no frame. Bug fixed (each time, found in the test of v0.5.0, 0 reports, COREPRODUC-988): the small pictures of
+ * video takes were black there, so v1 and v2 looked the same.
+ */
+export function firstFrameSrc(src: string): string {
+  return `${src}#t=0.001`;
+}

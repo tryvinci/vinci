@@ -10,7 +10,7 @@ import { ProblemNote } from "./ui/problem-note";
 import type { FeedActions, ViewerItem } from "./media-viewer";
 import { plainError, type RunAction, type RunProblem } from "./ui/plain-text";
 import type { RunClock } from "../lib/progress";
-import { assetMediaSrc } from "../lib/asset-urls";
+import { assetMediaSrc, firstFrameSrc } from "../lib/asset-urls";
 
 const API = "/vinci-api";
 const FILE = `${API}/assets`;
@@ -255,7 +255,7 @@ export function ImageFeed({
               <div className="image-card-thumb">
                 {item.mediaKind === "video" ? (
                   <video
-                    src={assetMediaSrc(item.assetId)}
+                    src={firstFrameSrc(assetMediaSrc(item.assetId))}
                     poster={item.posterId ? assetMediaSrc(item.posterId) : undefined}
                     muted
                     loop

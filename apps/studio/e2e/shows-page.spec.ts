@@ -429,7 +429,11 @@ test.describe("Shows (OLF movie engine)", () => {
     await page.getByTestId("keep-take").click();
     await expect(page.getByTestId("shows-notice")).toContainText("Kept v1");
     await expect(page.locator('[data-take="e02/s03/sh014/v1"]')).not.toHaveClass(/is-stale/);
+    await expect(page.getByTestId("stale-banner")).toHaveCount(0);
     await page.getByRole("button", { name: "‹ Storyboard" }).click();
+    // The old kf1 and a1 are still stale, but kf2 and a2 have their place: the card asks for nothing (COREPRODUC-983).
+    await expect(page.locator('[data-testid="shot-card"][data-shot="e02/s03/sh014"]')).toHaveAttribute("data-state", "fresh");
+    await expect(page.getByTestId("shows-stats")).toContainText("Stale takes0");
 
     // A second clip for the Cut: an approved keyframe of sh015 (set up through the API).
     const drawn = await page.request.post("/vinci-api/olf/render", { data: { path: sample, shot: "e02/s03/sh015", kind: "keyframe" } });

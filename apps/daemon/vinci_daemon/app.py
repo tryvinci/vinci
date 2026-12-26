@@ -225,6 +225,49 @@ def _etag_json(request: Request, payload: Any) -> Response:
     return response
 
 
+def _media(request: Request, blob: bytes, mime: str) -> Response:
+    """The bytes of a media file, or the part of it that a ``Range`` header asks for.
+
+    WebKit (the Mac app, Safari) shows and plays no video without the parts. Bug fixed (each video
+    on the Assets page of the Mac app, found on 2026-12-26 in a test, 0 reports, COREPRODUC-989):
+    the file of a library item ignored the header.
+
+    Args:
+        request: The call, for its ``Range`` header.
+        blob: The whole file.
+        mime: Its media type.
+    Returns:
+        A 200 Response with the file, or a 206 one with the part.
+
+    Raises:
+        HTTPException: 416, the range is not valid or not in the file.
+    """
+    total = len(blob)
+    range_header = request.headers.get("range")
+    if range_header and range_header.startswith("bytes="):
+        spec = range_header.removeprefix("bytes=").split("-", 1)
+        try:
+            start = int(spec[0]) if spec[0] else 0
+            end = int(spec[1]) if len(spec) > 1 and spec[1] else total - 1
+        except ValueError:
+            raise HTTPException(status_code=416, detail="invalid range") from None
+        end = min(end, total - 1)
+        if start > end or start >= total:
+            raise HTTPException(status_code=416, detail="range not satisfiable")
+        chunk = blob[start : end + 1]
+        headers = {
+            "Content-Range": f"bytes {start}-{end}/{total}",
+            "Accept-Ranges": "bytes",
+            "Content-Length": str(len(chunk)),
+        }
+        return Response(content=chunk, status_code=206, media_type=mime, headers=headers)
+    return Response(
+        content=blob,
+        media_type=mime,
+        headers={"Accept-Ranges": "bytes", "Content-Length": str(total)},
+    )
+
+
 @functools.lru_cache(maxsize=1)
 def _studio_html(mtime_ns: int) -> str:
     """The 180 KB studio.html, read once per file version (``mtime_ns`` is the cache key)."""
@@ -361,7 +404,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         if persistence is not None:
             persistence.stop()
 
-    app = FastAPI(title="vinci-daemon", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="vinci-daemon", version="0.5.1", lifespan=lifespan)
     app.state.engine = eng
     app.state.olf_recover = None
     app.state.sheets_client = sheets_client
@@ -808,7 +851,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         )
 
     @app.get("/library/items/{item_id}/file")
-    def library_item_file(item_id: str) -> Response:
+    def library_item_file(item_id: str, request: Request) -> Response:
         try:
             path, blob, mime = eng.library_media(item_id)
         except KeyError as exc:
@@ -817,7 +860,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
             raise HTTPException(status_code=404, detail="library media not found") from exc
         if path is not None:
             return FileResponse(path, media_type=mime)
-        return Response(content=blob or b"", media_type=mime)
+        return _media(request, blob or b"", mime)
 
     @app.get("/assets")
     def list_assets(project: str = "") -> dict[str, Any]:
@@ -867,33 +910,9 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
     def asset_file(asset_id: str, request: Request) -> Response:
         if not eng.cas.exists(asset_id):
             raise HTTPException(status_code=404, detail="asset not found")
-        blob = eng.cas.get(asset_id)
         asset = eng.store.get_asset(asset_id)
         mime = asset.mime if asset else "application/octet-stream"
-        total = len(blob)
-        range_header = request.headers.get("range")
-        if range_header and range_header.startswith("bytes="):
-            spec = range_header.removeprefix("bytes=").split("-", 1)
-            try:
-                start = int(spec[0]) if spec[0] else 0
-                end = int(spec[1]) if len(spec) > 1 and spec[1] else total - 1
-            except ValueError:
-                raise HTTPException(status_code=416, detail="invalid range") from None
-            end = min(end, total - 1)
-            if start > end or start >= total:
-                raise HTTPException(status_code=416, detail="range not satisfiable")
-            chunk = blob[start : end + 1]
-            headers = {
-                "Content-Range": f"bytes {start}-{end}/{total}",
-                "Accept-Ranges": "bytes",
-                "Content-Length": str(len(chunk)),
-            }
-            return Response(content=chunk, status_code=206, media_type=mime, headers=headers)
-        return Response(
-            content=blob,
-            media_type=mime,
-            headers={"Accept-Ranges": "bytes", "Content-Length": str(total)},
-        )
+        return _media(request, eng.cas.get(asset_id), mime)
 
     @app.get("/receipts/{job_id}")
     def get_receipt(job_id: str) -> dict[str, Any]:

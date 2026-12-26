@@ -573,6 +573,36 @@ test.describe("Production crawl fixes", () => {
     expect(node.params.resolution).toBeUndefined(); // …is not sent to a model that lists none
   });
 
+  test("COREPRODUC-987: a video node shows the name of its model, and no chip lies on another one", async ({ page }) => {
+    // The widest chips of a live video model. Beside them the model had 4 px: "M", half under 16:9.
+    const model = { id: "mock:kling-25", display_name: "Kling 2.5 Turbo Pro", provider: "mock", capabilities: ["t2v", "i2v"], available: true, status: "ready", pricing: { amount: 0.35, unit: "video", currency: "USD" }, constraints: { aspect_ratios: ["16:9", "9:16"], resolutions: ["1920x1080"], durations: [15], max_duration: 15 } };
+    await page.route("**/vinci-api/models", async (route) => {
+      const body = (await (await route.fetch()).json()) as { models: unknown[] };
+      await route.fulfill({ json: { ...body, models: [...body.models, model] } });
+    });
+    await boot(page);
+    await page.getByRole("button", { name: "Canvas", exact: true }).first().click();
+    await page.locator('[data-start="t2v"]').click();
+    const gen = page.locator(".node[data-id]").first();
+    await gen.getByTestId("node-model-chip").click();
+    await gen.getByRole("option", { name: /Kling 2.5 Turbo Pro/ }).click();
+    await expect(gen.getByTestId("node-duration-chip")).toHaveText("15s");
+    const chips = await gen.locator(".node-pill-btn").evaluateAll((all) => all.map((el) => {
+      const [box, node] = [el.getBoundingClientRect(), el.closest(".node")!.getBoundingClientRect()];
+      const own = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === el;
+      return [el.getAttribute("aria-label"), own, box.right < node.right - 10, box.width >= (el.matches('[data-testid="node-model-chip"]') ? 150 : 30)];
+    }));
+    expect(chips).toEqual(["Model", "Aspect", "Resolution", "Duration"].map((name) => [name, true, true, true]));
+    await page.screenshot({ path: path.join(shots, "canvas_video_chips.png") });
+
+    // A node with no count, ratio and length has no empty row under its model.
+    await page.getByTestId("canvas-tool-add").click();
+    await page.getByTestId("add-menu").locator('[data-add="node:tts"]').click();
+    const voice = page.locator(".node[data-id]", { hasText: "Voiceover" });
+    await expect(voice.getByTestId("node-model-chip")).toBeVisible();
+    await expect(voice.locator(".node-pills")).toBeHidden();
+  });
+
   // FLUX Dev and Hailuo 02 as the host lists them: FLUX has ratios but no resolution, Hailuo neither.
   for (const c of [
     { start: "t2i", id: "mock:flux-dev", name: "FLUX Dev", caps: ["t2i"], limits: { aspect_ratios: ["16:9", "9:16", "1:1"], resolutions: [] } },
