@@ -847,24 +847,47 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
   const shut = useCallback(() => setOpen(false), []);
   useMenuEscape(root, shut);
   useEffect(() => {
-    if (!open) return;
-    // A list short enough not to scroll lets the menu out (else it cut the menu off); in a list that
-    // scrolls, a menu with no room below opens upward, so the list does not scroll to it.
-    const [menu, list] = [root.current?.querySelector<HTMLElement>(".float-menu"), root.current?.closest<HTMLElement>(".olf-talk") || root.current?.closest<HTMLElement>("ul:not(.olf-helpers)")];
-    if (menu) menu.style.display = "none"; // the open menu adds to the list's scroll height: measure without it
-    const short = !!list && list.scrollHeight <= list.clientHeight + 1;
-    if (menu) menu.style.display = "";
-    if (short) list.style.overflow = "visible";
-    // A menu in no list (the agent menu) or in a short one keeps inside the window: it opens upward near the bottom.
-    const box = !list || short ? new DOMRect(0, 0, window.innerWidth, window.innerHeight) : list.getBoundingClientRect();
-    const low = menu?.getBoundingClientRect();
-    if (menu && low && low.bottom > box.bottom && low.top - box.top > box.bottom - low.top) menu.dataset.up = "1";
-    (root.current?.querySelector<HTMLElement>('[aria-checked="true"]') || root.current?.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus(); // a choice opens on the chosen one
+    const [button, menu] = [root.current?.querySelector("button"), root.current?.querySelector<HTMLElement>(".float-menu")];
+    if (!open || !button || !menu) return;
+    /** The room for a menu, top and bottom: below the page's top bar, which lies over it, and in the window. */
+    const room = () => [Math.max(0, document.querySelector(".top")?.getBoundingClientRect().bottom || 0) + 4, window.innerHeight - 8];
+    const [from, [high, low]] = [button.getBoundingClientRect(), room()];
+    const up = menu.getBoundingClientRect().bottom > low && from.top - high > low - from.bottom;
+    if (up) menu.dataset.up = "1"; // no room below, and more above
+    const at = menu.getBoundingClientRect();
+    const left = at.top >= high && at.bottom <= low ? at.left : from.left - at.width - 4; // no room for all of it: beside its button, so a double click hits no entry
+    // A list cuts off what goes past its edge. There the menu takes its place from the window, and looks for its button in
+    // each frame: it moves with a list that scrolls, a new window size and a row that moves (COREPRODUC-1011).
+    let frame = 0;
+    const follow = () => {
+      const [now, [first, last]] = [button.getBoundingClientRect(), room()];
+      menu.style.maxHeight = `${last - first}px`;
+      const top = (up ? at.bottom - menu.offsetHeight : at.top) + now.top - from.top;
+      Object.assign(menu.style, { left: `${left + now.left - from.left}px`, top: `${Math.max(first, Math.min(top, last - menu.offsetHeight))}px` });
+      frame = requestAnimationFrame(follow);
+    };
+    // Its button scrolled out of sight: it closes. A right-click can open it from a row that shows no button: then it stays.
+    let seen = false;
+    const sight = new IntersectionObserver((all) => {
+      const now = all[all.length - 1].isIntersecting;
+      if (seen && !now) {
+        setOpen(false);
+        button.focus({ preventScroll: true });
+      }
+      seen = now;
+    });
+    if (root.current?.closest(".olf-talk, ul:not(.olf-helpers)")) {
+      Object.assign(menu.style, { position: "fixed", inset: "auto", width: `${at.width}px`, overflowY: "auto" });
+      follow();
+      sight.observe(button);
+    }
+    (menu.querySelector<HTMLElement>('[aria-checked="true"]') || menu.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus(); // a choice opens on the chosen one
     const away = (event: PointerEvent) => void (root.current?.contains(event.target as Node) || setOpen(false));
     document.addEventListener("pointerdown", away);
     return () => {
       document.removeEventListener("pointerdown", away);
-      if (short) list.style.overflow = "";
+      cancelAnimationFrame(frame);
+      sight.disconnect();
     };
   }, [open]);
   const close = () => {

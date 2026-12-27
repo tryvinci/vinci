@@ -31,19 +31,21 @@
 .olf-activity-scopes .float-menu button { overflow-wrap: anywhere; }
 .olf-activity-scopes [data-level="1"] { padding-left: 22px; }
 .olf-activity-scopes [data-level="2"] { padding-left: 36px; }
-/* "For you" scrolls in the free room; Working, Snoozed and Settled sit folded at the bottom, each list its own scroller. */
-.olf-activity-top { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 96px; }
+/* "For you" scrolls in the free room; Working, Snoozed and Settled sit folded at the bottom, each list its own scroller.
+   Only a list gives up room, never a head (COREPRODUC-1011). */
+.olf-activity-top { flex: 1 1 0; display: flex; flex-direction: column; min-height: 96px; }
 .olf-activity-top > h3 { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0; padding: 0 14px; font-size: 15px; font-weight: 600; }
 .olf-activity-amber { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--stale); color: var(--bg); font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; }
 .olf-activity-list { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin: 0; padding: 0 6px 6px; overflow-x: hidden; overflow-y: auto; list-style: none; overscroll-behavior: contain; }
-.olf-activity-dock { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; margin-top: auto; }
-.olf-activity-group { display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line-2); background: color-mix(in srgb, var(--ink) 3%, transparent); }
-.olf-activity-group[data-open] { flex: 0 1 auto; }
+.olf-activity-dock { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 0; max-height: 62%; margin-top: auto; overflow-y: auto; }
+.olf-activity-group { flex: none; display: flex; flex-direction: column; border-top: 1px solid var(--line-2); background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.olf-activity-group:has(> .olf-activity-list) { flex: 0 1 auto; min-height: 93px; } /* the head and one row */
 .olf-activity-group > .olf-activity-list { padding: 0 6px 4px; }
 .olf-activity-head { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 14px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
 .olf-activity-head > svg { flex: none; color: var(--dim); }
 [data-group="working"] > .olf-activity-head > svg, [data-group="settled"] > .olf-activity-head > svg { color: var(--teal-text); }
 .olf-activity-head:hover { background: var(--hover); }
+.olf-activity-head:focus-visible { outline-offset: -2px; } /* the box around it clips */
 .olf-activity-n { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--hover); color: var(--dim); font-size: 12px; font-weight: 500; line-height: 18px; text-align: center; }
 .olf-activity-head .olf-helper-turn { display: inline-grid; margin-left: auto; color: var(--dim); }
 .olf-activity-head[aria-expanded="true"] .olf-helper-turn { transform: rotate(180deg); }
@@ -123,6 +125,7 @@
   .olf-activity-in button, .olf-activity-btn { min-width: 44px; min-height: 44px; }
   .olf-activity-in > .olf-input { min-height: 44px; font-size: 16px; } /* 16 px: iOS does not zoom in on the field */
   .olf-activity-open { min-height: 58px; padding-right: 50px; }
+  .olf-activity-group:has(> .olf-activity-list) { min-height: 107px; }
   .olf-activity-row:is(:hover, :focus-within) time { min-width: 0; } /* only ⋯ here, in the padding */
   /* A finger swipes for Settle and Snooze; only ⋯ stays, for screen readers and for one who does not swipe. */
   .olf-activity-acts { top: 7px; right: 0; opacity: 1; }

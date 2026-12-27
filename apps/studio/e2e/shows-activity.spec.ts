@@ -946,6 +946,163 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   expect(world.errors).toEqual([]);
 });
 
+/** What is wrong with a row's open menu: an entry that another box covers or cuts off (with no scroll first, as a click of the test would do), a menu away from its button, past the window, or over its button (a double click then presses an entry). */
+const menuFaults = (row: Locator) =>
+  row.locator(".float-pop:has(> .float-menu)").evaluate((pop) => {
+    const [button, menu] = [...pop.children].map((el) => el.getBoundingClientRect());
+    const near = menu.top <= button.bottom + 12 && menu.bottom >= button.top - 12 && menu.right >= button.left - 12 && menu.left <= button.right;
+    const cut = [...pop.querySelectorAll('[role="menuitem"]')].filter((item) => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return !item.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    const past = menu.top < 0 || menu.bottom > innerHeight;
+    const over = menu.left < button.right && menu.right > button.left && menu.top < button.bottom && menu.bottom > button.top;
+    return [...cut.map((item) => `${item.textContent} is cut off`), ...(near ? [] : ["away from its button"]), ...(past ? ["past the window"] : []), ...(over ? ["over its button"] : [])];
+  });
+
+test("with many notes the heads of Working, Snoozed and Settled keep their places, an open list has a row to read, and no menu is cut off (COREPRODUC-1011)", async ({ page }) => {
+  const world = await boot(page);
+  const threads: string[] = [];
+  for (let n = 1; n <= 30; n += 1) threads.push(await note(page, world.tide, `Note ${n}`, { agent: false, place: false }));
+  await visit(page, world, grid(world.tide));
+  const rows = (id: string) => group(page, id).getByTestId("activity-row");
+  await expect(rows("you")).toHaveCount(30);
+  /** What is wrong at three window heights: a head over the next one or below the panel, an open list with less than one row. */
+  const faults = async () => {
+    const all: string[] = [];
+    for (const height of [900, 720, 480]) {
+      await page.setViewportSize({ width: 1440, height });
+      all.push(...(await panel(page).evaluate((box, h) => {
+        const heads = [...box.querySelectorAll(".olf-activity-head")].map((head) => ({ name: head.textContent, box: head.getBoundingClientRect() }));
+        const over = heads.filter((head, n) => head.box.bottom > (heads[n + 1]?.box.top ?? box.getBoundingClientRect().bottom) + 0.6);
+        const lists = [...box.querySelectorAll(".olf-activity-list")].filter((list) => list.clientHeight < 51); // one row
+        return [...over.map((head) => `${h}: ${head.name} lies over the next`), ...lists.map((list) => `${h}: ${list.getAttribute("aria-label")} has no room`)];
+      }, height)));
+    }
+    return all;
+  };
+  expect(await faults()).toEqual([]);
+
+  // Twenty of them settled: that list, unfolded, scrolls by itself between the heads.
+  for (const thread of threads.slice(0, 20)) expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread, settled: true } })).ok()).toBe(true);
+  await expect(rows("you")).toHaveCount(10);
+  await unfold(page, "settled");
+  await expect(rows("settled")).toHaveCount(20);
+  expect(await faults()).toEqual([]);
+  // The window is 480 px high now: no list has the room for a menu, and each entry of it still takes a click.
+  const size = (width: number, height: number) => page.setViewportSize({ width, height });
+  const menu = async (at: Locator) => {
+    await at.hover();
+    await at.getByTestId("activity-more").click();
+    expect(await menuFaults(at)).toEqual([]);
+  };
+  const shut = () => page.keyboard.press("Escape");
+  await menu(rows("settled").first());
+  await shut();
+  await menu(rows("you").first());
+  // It stays at its button when the window changes its size and when the page scrolls, and never goes past the top.
+  for (const width of [1380, 1100]) { // from 1240 px on, the top bar has two rows
+    await size(width, 480);
+    await expect.poll(() => menuFaults(rows("you").first())).toEqual([]);
+  }
+  await shut();
+  await size(1440, 400);
+  await menu(rows("you").first());
+  await page.mouse.move(700, 200);
+  await page.mouse.wheel(0, 60);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(20);
+  await expect.poll(() => menuFaults(rows("you").first())).toEqual([]);
+  await shut();
+  await page.evaluate(() => scrollTo(0, 9999));
+  await menu(rows("you").last());
+  // Its button scrolls out of the list: the menu closes, and does not stay over the head of the panel.
+  await rows("you").last().hover();
+  await page.mouse.wheel(0, -900);
+  await expect(page.locator(".olf-activity .float-menu")).toHaveCount(0);
+  await expect(rows("you").last().getByTestId("activity-more")).toBeFocused();
+  // A right-click on a row that shows only its lower part, without its button: the menu opens, and stays.
+  const cut = rows("you").nth(3);
+  await cut.evaluate((el) => (el.parentElement!.scrollTop += el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top + 36));
+  await cut.click({ button: "right", position: { x: 100, y: 46 } });
+  await page.waitForTimeout(200); // more than one look at the button
+  await expect(cut.locator(".float-menu")).toBeVisible();
+  await shut();
+
+  // One snoozed note: its list is as high as its row. First with Settled unfolded too, then alone in a high window.
+  expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread: threads[29], snoozed: true, until: new Date(Date.now() + 3_600_000).toISOString() } })).ok()).toBe(true);
+  await expect(rows("you")).toHaveCount(9);
+  await unfold(page, "snoozed");
+  expect(await faults()).toEqual([]);
+  await menu(rows("snoozed").first());
+  await shut();
+  await group(page, "settled").locator("> .olf-activity-head").click();
+  await size(1440, 900);
+  await menu(rows("snoozed").first());
+  expect(world.errors).toEqual([]);
+});
+
+test("the menu of a short list stays in the window and off its button, also when an entry of it asks again (COREPRODUC-1011)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  const world = await boot(page);
+  const threads: string[] = [];
+  for (const text of ["Note 1", "Note 2", "Note 3"]) {
+    const thread = await note(page, world.tide, text, { agent: false, place: false });
+    expect((await page.request.post(`${API}/threads`, { data: { path: world.tide.dir, thread, text: "And one more thing" } })).ok()).toBe(true);
+    threads.push(thread);
+  }
+  await visit(page, world, grid(world.tide));
+  const check = async (at: Locator) => {
+    await at.hover();
+    await at.getByTestId("activity-more").click();
+    expect(await menuFaults(at)).toEqual([]);
+    await at.getByTestId("activity-delete").click();
+    await expect(at.getByTestId("activity-delete")).toHaveText("Delete note and answers"); // one line more
+    await expect.poll(() => menuFaults(at)).toEqual([]);
+    await page.keyboard.press("Escape");
+  };
+  await expect(page.getByTestId("activity-row")).toHaveCount(3);
+  for (const at of await page.getByTestId("activity-row").all()) await check(at);
+  // The last group of a higher window: the menu opens upward.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await unfold(page, "settled");
+  const mine = page.locator(`[data-row="${threads[0]}"]`);
+  await mine.hover();
+  await mine.getByTestId("activity-settle-now").click();
+  const settled = group(page, "settled").locator(mine);
+  await check(settled);
+  // The Undo line below goes away: the row moves down, and its open menu with it.
+  await expect(page.getByTestId("activity-undo")).toBeVisible();
+  await settled.hover();
+  await settled.getByTestId("activity-more").click();
+  await expect(page.getByTestId("activity-undo")).toHaveCount(0);
+  await expect.poll(() => menuFaults(settled)).toEqual([]);
+  expect(world.errors).toEqual([]);
+});
+
+test("a menu that opens upward stops below the top bar when its list scrolls, and on a scrolled page at the top of the window (COREPRODUC-1011)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 600 });
+  const world = await boot(page);
+  for (let n = 1; n <= 9; n += 1) await note(page, world.tide, `Note ${n}`, { agent: false, place: false });
+  await visit(page, world, grid(world.tide));
+  const rows = page.getByTestId("activity-row");
+  await expect(rows).toHaveCount(9);
+  /** The room above the open menu. */
+  const room = () => page.locator(".olf-activity .float-menu").evaluate((el) => el.getBoundingClientRect().top - Math.max(0, document.querySelector(".top")!.getBoundingClientRect().bottom));
+  await rows.nth(5).hover();
+  await rows.nth(5).getByTestId("activity-more").click();
+  expect(await menuFaults(rows.nth(5))).toEqual([]);
+  expect(await room()).toBeGreaterThan(20);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(room).toBeCloseTo(4, 0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 370 }); // lower than the page can be: it scrolls
+  await rows.last().scrollIntoViewIfNeeded();
+  await page.evaluate(() => scrollTo(0, 9999));
+  await rows.last().getByTestId("activity-more").evaluate((el: HTMLElement) => el.click()); // a click of the test scrolls first
+  await expect.poll(room).toBeCloseTo(4, 0);
+  expect(world.errors).toEqual([]);
+});
+
 test("a row shows the picture of its shot, and a note with no place a calm box", async ({ page }) => {
   const world = await boot(page);
   await note(page, world.tide, "Warm the lamp", { agent: false });
@@ -1022,7 +1179,7 @@ test("a panel that lies over a page closes with that page: on the way back it is
 
 test.describe("on a phone", () => {
   /** A finger on the row: CDP touches give the browser's own pointer events (pointerType "touch"). */
-  const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0 } = {}) => {
+  const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0, last = async () => {} } = {}) => {
     const box = (await of.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -1032,6 +1189,7 @@ test.describe("on a phone", () => {
       await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (by * step) / 8, y: y + (dy * step) / 8 }] });
       await page.waitForTimeout(16);
     }
+    await last(); // the finger is still down
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await cdp.detach();
   };
@@ -1061,11 +1219,39 @@ test.describe("on a phone", () => {
     await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).tap();
     await expect(group(page, "you").locator(mine)).toBeVisible();
 
-    // A hold opens the row's menu, and its release opens no thread.
-    await swipe(page, mine, 0, { hold: 700 });
+    // A hold opens the row's menu, and its release opens no thread. The finger may drift after it: no swipe, and the row and its menu stay.
+    await swipe(page, mine, 220, { hold: 700, last: async () => expect(await mine.evaluate((el) => el.style.transform)).toBe("") });
     await expect(mine.getByRole("menu")).toBeVisible();
+    await expect(group(page, "you").locator(mine)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`${grid(world.tide)}$`));
     await expect(panel(page)).toBeVisible();
+    expect(world.errors).toEqual([]);
+  });
+
+  test("held sideways, with Snoozed and Settled unfolded, a finger scrolls the groups to their end (COREPRODUC-1011)", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const world = await boot(page);
+    const [first, second, third] = [await note(page, world.tide, "Warm the lamp", { agent: false }), await note(page, world.tide, "Make it longer", { agent: false }), await note(page, world.tide, "Hold it", { agent: false })];
+    for (const [thread, change] of [[first, { settled: true }], [second, { snoozed: true, until: new Date(Date.now() + 3_600_000).toISOString() }]] as const) expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread, ...change } })).ok()).toBe(true);
+    await visit(page, world, grid(world.tide));
+    for (const id of ["snoozed", "settled"]) await unfold(page, id);
+    /** How far the last group goes past the block of the groups. */
+    const rest = () => group(page, "settled").evaluate((el) => Math.round(el.getBoundingClientRect().bottom - el.parentElement!.getBoundingClientRect().bottom));
+    expect(await rest()).toBeGreaterThan(0);
+    await swipe(page, group(page, "working").locator("> .olf-activity-head"), 0, { dy: -100 });
+    await expect.poll(rest).toBeLessThanOrEqual(0);
+    // A menu there does not move the groups.
+    const mine = page.locator(`[data-row="${first}"]`);
+    await mine.getByTestId("activity-more").tap();
+    expect(await menuFaults(mine)).toEqual([]);
+    expect(await rest()).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    // The top bar has two rows here, and the menu is higher than the room below it: it scrolls, and its last entry takes a tap.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await page.locator(`[data-row="${third}"]`).getByTestId("activity-more").tap();
+    expect(await page.locator(".olf-activity .float-menu").evaluate((el) => innerHeight - el.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+    await page.getByTestId("activity-delete").tap();
+    await expect(page.getByTestId("activity-delete")).toHaveText("Delete for good");
     expect(world.errors).toEqual([]);
   });
 

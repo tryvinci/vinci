@@ -365,6 +365,7 @@ function useRowTouch(act: (row: ActivityRow, side: "right" | "left") => void) {
     onPointerMove: (event: ReactPointerEvent<HTMLElement>) => {
       const one = now.current;
       if (!one || one.el !== event.currentTarget) return;
+      if (one.el.querySelector('[aria-expanded="true"]')) return; // the hold opened its menu: the row stays, and the menu with it
       const [dx, dy] = [event.clientX - one.x, event.clientY - one.y];
       if (!one.side && Math.hypot(dx, dy) > 8) {
         one.side = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
@@ -495,7 +496,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
         onTouchEnd={(event) => {
           if (!event.currentTarget.dataset.held) return;
           delete event.currentTarget.dataset.held;
-          event.preventDefault(); // a hold opened the menu: its release is no press (a press would take the focus and close the menu)
+          if (event.cancelable) event.preventDefault(); // a hold opened the menu: its release is no press (a press would take the focus and close the menu); after a drift there is no press
         }}
         {...touch(row)}
         data-testid="activity-row"
@@ -667,7 +668,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
           {/* Working, Snoozed and Settled sit at the bottom, folded; each list scrolls by itself, so the heads stay in reach. */}
           <div className="olf-activity-dock">
             {dock.map((group) => (
-              <div key={group.id} className="olf-activity-group" data-group={group.id} data-open={folded.has(group.id) ? undefined : "1"} data-testid={`activity-${group.id}`}>
+              <div key={group.id} className="olf-activity-group" data-group={group.id} data-testid={`activity-${group.id}`}>
                 <button type="button" className="olf-activity-head" aria-expanded={!folded.has(group.id)} onClick={() => activity.fold(group.id)}>
                   <DockIcon d={GROUP_ICON[group.id]} />
                   <span>{group.label}</span>
