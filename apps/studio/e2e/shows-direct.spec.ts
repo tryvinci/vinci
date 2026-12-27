@@ -67,7 +67,7 @@ async function boot(page: Page, flag = true): Promise<{ errors: string[]; tidewa
   await page.addInitScript((on) => {
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-guide-v1", "done");
-    localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
+    localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
     if (!on) localStorage.setItem("vinci-shows-direct-v1", "0");
   }, flag);
   await page.goto("/");
@@ -1652,14 +1652,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("composer-error")).toHaveText("");
     await expect(thread).toHaveCount(1);
     await page.unroute("**/vinci-api/olf/threads");
-    // A slow send: a citation or a word added meanwhile does not go in and get lost, and a page left meanwhile does not bring the note back.
+    // A slow send: a citation added meanwhile does not go in and get lost, and a page left meanwhile does not bring the note back.
     await page.route("**/vinci-api/olf/threads", async (route) => (post(route) ? (await new Promise((done) => setTimeout(done, 1500)), route.fallback()) : route.fallback()));
     await citeFrom(page);
     await page.keyboard.type("first");
     await sendButton.click();
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("c");
-    await expect(chips).toHaveCount(1);
+    await expect(chips).toHaveCount(0); // Send clears the composer at once, and C cites nothing before the answer
     await expect(thread).toHaveCount(2);
     await expect(chips).toHaveCount(0);
     await text.fill("Sent while I leave");
@@ -1704,6 +1704,83 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(text).toHaveValue("Where does this go?");
     expect(posts()).toBe(before);
     expect(errors.filter((line) => !/status of 400|404|ERR_FAILED/.test(line))).toEqual([]);
+  });
+
+  test("the words typed right after Send are the next note: a slow answer, a refused send, a lost answer, a page left, a correction (COREPRODUC-1002)", async ({ page }) => {
+    test.setTimeout(240_000);
+    const { errors, tidewatch } = await boot(page);
+    const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-ahead-${Date.now()}`);
+    const [text, sendButton, chips, thread, failed] = [page.getByTestId("composer-text"), page.getByTestId("composer-send"), page.getByTestId("composer-cite"), page.getByTestId("thread"), page.getByTestId("composer-error")];
+    const words = async () => (await threadsOf(page, dir)).flatMap((row: any) => row.messages.map((one: any) => one.parts.filter((part: unknown) => typeof part === "string").join("").trim())).sort();
+    const sendAndType = async (next: string, click = false) => {
+      await (click ? sendButton.click() : text.press("ControlOrMeta+Enter"));
+      await page.keyboard.type(next); // before the answer
+      await expect(sendButton).toHaveAttribute("aria-busy", "true");
+      await expect(text).toHaveValue(next);
+      await expect(chips).toHaveCount(0);
+      // From here on, each text that the composer shows, also for one moment.
+      await page.getByTestId("composer").evaluate((form) => {
+        const all: string[] = ((window as any).shown = []);
+        new MutationObserver(() => all.push(form.textContent || "")).observe(form, { subtree: true, childList: true, characterData: true });
+      });
+    };
+    const shown = async () => (await page.evaluate(() => (window as any).shown as string[])).join("|");
+    let answer: "slow" | "refused" | "lost" = "slow";
+    await page.route("**/vinci-api/olf/threads", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      if (answer === "lost") await route.fetch();
+      await new Promise((done) => setTimeout(done, 1000));
+      return answer === "slow" ? route.fallback() : answer === "lost" ? route.abort() : route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) });
+    });
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
+    // A slow answer: Send clears the field at once, and no letter is lost when the answer comes. A click on Send leaves the focus in the field.
+    await citeFrom(page);
+    await page.keyboard.type("One");
+    await sendAndType("Two", true);
+    await expect(thread).toHaveCount(1);
+    await expect(sendButton).toHaveAttribute("aria-busy", "false");
+    expect(await shown()).not.toContain("One");
+    await page.keyboard.type(" and more");
+    await expect(text).toHaveValue("Two and more");
+    expect(await words()).toEqual(["One"]);
+    // A refused send: its words and its citation come back, above those typed since then. The caret stays in these.
+    answer = "refused";
+    await citeFrom(page);
+    await sendAndType("Three");
+    for (let i = 0; i < 5; i += 1) await page.keyboard.press("ArrowLeft");
+    await expect(failed).toHaveText("disk full");
+    await expect(text).toHaveValue("Two and more [1] \nThree");
+    await expect(chips).toHaveCount(1);
+    await page.keyboard.type("Now ");
+    await expect(text).toHaveValue("Two and more [1] \nNow Three");
+    // A lost answer: the note is there, so its words and the error never show, not even for the moment of one key.
+    answer = "lost";
+    await sendAndType("Four");
+    await expect(thread).toHaveCount(2);
+    await expect(sendButton).toHaveAttribute("aria-busy", "false");
+    await expect(text).toHaveValue("Four");
+    expect(await shown()).not.toMatch(/Three|failed/i);
+    // A page left before the answer: the words are in the field when the person comes back.
+    answer = "slow";
+    await sendAndType("Five");
+    await page.getByTestId("direct-back").click();
+    await expect.poll(async () => (await words()).length).toBe(3);
+    await card(page, E01[0]).click();
+    await expect(thread).toHaveCount(3);
+    await expect(text).toHaveValue("Five");
+    // A correction: the words go behind the note that waited.
+    await unfoldThreads(page);
+    await page.getByTestId("message-more").first().click();
+    await page.getByTestId("message-edit").click();
+    await expect(page.getByTestId("composer-editing")).toBeVisible();
+    await page.keyboard.type("!");
+    await sendAndType("Six");
+    await expect(page.getByTestId("composer-editing")).toHaveCount(0);
+    await expect(text).toHaveValue("Five\nSix");
+    await page.keyboard.type(" and seven");
+    await expect(text).toHaveValue("Five\nSix and seven");
+    expect(errors.filter((line) => !/status of 500|ERR_FAILED/.test(line))).toEqual([]);
   });
 
   test("chips in the text: one character, its frame, undo, and exact while typing, scrolling and resizing (COREPRODUC-897)", async ({ page }) => {

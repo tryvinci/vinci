@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
+import threading
 import uuid
 from pathlib import Path
 from typing import BinaryIO, Protocol
+
+#: Held while a file moves to its place. Windows shows the new name before the move ends, and until
+#: then it refuses a read or a second move of that file.
+_MOVE = threading.Lock()
 
 
 class CasStore(Protocol):
@@ -29,12 +35,10 @@ class ContentAddressedStore:
 
     def put(self, data: bytes) -> str:
         digest = self.digest(data)
-        path = self._path(digest)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.exists():
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(data)
-            os.replace(tmp, path)
+        with _MOVE:
+            stored = self.exists(digest)
+        if not stored:
+            self.put_stream(io.BytesIO(data))
         return digest
 
     def put_stream(self, source: BinaryIO) -> tuple[str, int]:
@@ -57,13 +61,11 @@ class ContentAddressedStore:
             digest = sha.hexdigest()
             path = self._path(digest)
             path.parent.mkdir(parents=True, exist_ok=True)
-            if path.exists():
-                tmp.unlink()  # the same bytes are stored already
-            else:
-                os.replace(tmp, path)
-        except BaseException:
+            with _MOVE:
+                if not path.exists():
+                    os.replace(tmp, path)
+        finally:
             tmp.unlink(missing_ok=True)
-            raise
         return digest, size
 
     def get(self, digest: str) -> bytes:

@@ -123,7 +123,8 @@
 .olf-composer .olf-composer-field { background: none; }
 .olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; resize: none; field-sizing: content; max-height: min(30svh, 220px); }
 .olf-composer .olf-composer-foot { gap: 6px; }
-.olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; }
+.olf-send .spinner { position: static; width: 14px; height: 14px; }
 .olf-thread-copy { align-self: flex-start; }
 
 /* A narrow page: the picture is a drawer below its bar, over the conversation. */

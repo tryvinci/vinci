@@ -53,11 +53,14 @@ async function boot(page: Page, { flag = true, shows = true, closed = false } = 
       if (!on) localStorage.setItem("vinci-shows-direct-v1", "0");
       if (key && !localStorage.getItem(key)) localStorage.setItem(key, "0");
     },
-    [flag, closed ? `vinci-shows-activity-open-v1:${project}` : ""] as const,
+    [flag, closed ? stored(project) : ""] as const,
   );
   const none = { dir: "", slug: "", take: "" };
   return { errors, project, tide: shows ? await makeShow(page, project, "Northwatch") : none, harbor: shows ? await makeShow(page, project, "Harbor") : none };
 }
+
+/** Where the browser keeps how the panel was at the last visit. */
+const stored = (project: string) => `vinci-shows-activity-open-v2:${project}`;
 
 /** Go to a Shows link and wait until the Studio's boot is over (Next.js writes its own URL back while it starts). */
 async function visit(page: Page, world: World, hash: string): Promise<void> {
@@ -83,6 +86,12 @@ const act = async (of: Locator, name: string) => {
   await of.hover();
   await of.getByTestId("activity-more").click();
   await of.getByTestId(`activity-${name}`).click();
+};
+/** Delete the first note beside the open shot. */
+const unnote = async (page: Page) => {
+  await page.getByTestId("thread-more").first().click();
+  await page.getByTestId("thread-delete").click();
+  await page.getByTestId("thread-delete").click(); // it asks once more
 };
 const saved = (show: Show, thread: string) => readFileSync(path.join(show.dir, "threads", `${thread}.yaml`), "utf8");
 /** Unfold a group at the bottom of the panel (Working, Snoozed and Settled start folded). */
@@ -475,14 +484,299 @@ test("a change that the daemon refuses is said in words, and the row stays", asy
   await expect(group(page, "you").getByTestId("activity-row")).toHaveCount(1);
 });
 
-test("no notes, a first read that fails, and a later one that fails", async ({ page }) => {
+test("with no notes no page has the panel; the first note opens it, and the words that the person types stay (COREPRODUC-999)", async ({ page }) => {
   const world = await boot(page);
-  await visit(page, world, grid(world.tide));
-  await expect(page.getByTestId("activity-empty")).toHaveText("No notes yet. Open a shot in Direct and write what you want to change.");
-  await expect(button(page)).toHaveAccessibleName("Activity");
+  await page.addInitScript((key) => localStorage.setItem(key, "0"), stored(world.project).replace("v2", "v1")); // the cross of an empty panel in version 0.5.1
+  // A panel that shows for a moment while the page loads counts too.
+  await page.addInitScript(() => new MutationObserver(() => document.querySelector('[data-testid="activity"]') && ((window as any).seen = true)).observe(document, { childList: true, subtree: true }));
+  for (const [hash, part] of [["", "shows-new"], [grid(world.tide), "direct-grid"], [`/${world.tide.slug}/direct/${LAMP}`, "composer"]]) {
+    const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
+    await visit(page, world, hash);
+    await read;
+    await expect(page.getByTestId(part)).toBeVisible();
+    await expect(button(page)).toHaveAccessibleName("Activity");
+    expect(await page.evaluate(() => (window as any).seen), hash || "the list").toBeUndefined();
+  }
 
+  // The button opens it at any time. A look at an empty panel is no choice, so the first note opens it again.
+  await button(page).click();
+  await expect(page.getByTestId("activity-empty")).toHaveText("No notes yet. Open a shot and write what you want to change.");
+  await page.getByTestId("activity-close").click();
+  await expect(panel(page)).toHaveCount(0);
+  await expect(button(page)).toBeFocused();
+  expect(await page.evaluate((key) => localStorage.getItem(key), stored(world.project))).toBeNull();
+
+  // It opens together with the note, not at a later read: the page does not move under the pointer. The person types on.
+  const words = page.getByTestId("composer-text");
+  const field = (await words.boundingBox())!;
+  await words.fill("Warm the lamp");
+  await words.press("ControlOrMeta+Enter");
+  await expect(words).toHaveValue("");
+  await words.pressSequentially("And hold on it for a second", { delay: 30 });
+  await expect(row(page, "Warm the lamp")).toBeVisible({ timeout: 1000 });
+  await expect(words).toHaveValue("And hold on it for a second");
+  await expect(words).toBeFocused();
+  expect((await words.boundingBox())!.x).toBeLessThan(field.x); // the panel is a column: it lies on nothing
+  await expect(button(page)).toHaveAttribute("aria-expanded", "true");
+  await page.reload();
+  await expect(row(page, "Warm the lamp")).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+for (const late of [false, true])
+  test(`the first note goes to an agent${late ? " before the first read of the list ends" : ""}: its row stays in view while the agent works (COREPRODUC-999)`, async ({ page }) => {
+    const world = await boot(page);
+    let sent = () => {};
+    const gate = new Promise<void>((done) => (sent = done));
+    if (late) await page.route("**/olf/activity*", async (route) => (await gate, route.fallback()));
+    await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+    if (late) {
+      await button(page).click(); // to look at an empty panel is no choice, also before anybody knows that it is empty
+      await page.getByTestId("activity-close").click();
+    }
+    await page.getByTestId("agent-menu").click();
+    await page.getByTestId("agent-option").filter({ hasText: "Cursor" }).click();
+    await page.getByTestId("composer-text").fill("Take your time with the lamp");
+    await page.getByTestId("composer-text").press("ControlOrMeta+Enter");
+    await expect(page.getByTestId("composer-text")).toHaveValue("");
+    sent();
+    await expect(group(page, "working").filter({ has: row(page, "Take your time") })).toBeVisible();
+    await expect(group(page, "you").filter({ has: row(page, "Take your time") })).toBeVisible(); // its answer
+    expect(world.errors).toEqual([]);
+  });
+
+test("a press on the button or the cross counts before the show and the list are there, and with no notes a closed panel stays closed", async ({ page }) => {
+  const world = await boot(page, { closed: true });
+  await page.route(/\/olf\/(activity|project)\b/, async (route) => {
+    await page.waitForTimeout(1500);
+    await route.fallback().catch(() => undefined); // the page can be gone by then
+  });
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await button(page).click(); // empty: no choice
+  await expect(panel(page)).toContainText("Loading the notes…");
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(page.getByTestId("activity-empty")).toBeVisible(); // the show came, and the panel is still there
+  await page.getByTestId("activity-close").click();
+  await page.getByTestId("composer-text").fill("Warm the lamp");
+  await page.getByTestId("composer-text").press("ControlOrMeta+Enter");
+  await expect(button(page)).toHaveAccessibleName("Activity, 1 for you");
+  await expect(panel(page)).toHaveCount(0);
+
+  await page.reload();
+  await button(page).click();
+  await expect(panel(page)).toContainText("Loading the notes…");
+  await expect(row(page, "Warm the lamp")).toBeVisible();
+  await page.reload();
+  await expect(panel(page)).toContainText("Loading the notes…"); // open since that press, also before the list is there: the page does not move
+  await page.getByTestId("activity-close").click();
+  await expect(page.getByTestId("composer")).toBeVisible();
+  await expect(button(page)).toHaveAccessibleName("Activity, 1 for you"); // the list is there
+  await expect(panel(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), stored(world.project))).toBe("0");
+  // The same with nothing stored, as on the first visit after an update.
+  await page.addInitScript((key) => localStorage.removeItem(key), stored(world.project));
+  await page.reload();
+  await button(page).click();
+  await page.getByTestId("activity-close").click();
+  await expect(button(page)).toHaveAccessibleName("Activity, 1 for you");
+  await expect(panel(page)).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  expect(world.errors).toEqual([]);
+});
+
+for (const more of [false, true])
+  test(`the cross counts while the engine still reads the notes${more ? ", also when the person then sends one more" : ""}`, async ({ page }) => {
+    const world = await boot(page);
+    await note(page, world.tide, "Warm the lamp", { agent: false });
+    await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+    await expect(row(page, "Warm the lamp")).toBeVisible(); // the browser keeps "open"
+    let late = true; // the engine just started: its first answers have no note
+    await page.route("**/olf/activity*", (route) => (late ? route.fulfill({ json: { threads: [], loading: 1 } }) : route.fallback()));
+    await page.reload();
+    await expect(page.getByTestId("composer")).toBeVisible();
+    await expect(panel(page)).toContainText("Reading 1 more…");
+    await expect(panel(page)).toContainText("Loading the notes…"); // not "No notes yet"
+    await page.getByTestId("activity-close").click();
+    if (more) {
+      await page.getByTestId("composer-text").fill("Cool the lamp");
+      await page.getByTestId("composer-text").press("ControlOrMeta+Enter");
+      await expect(page.getByText("Cool the lamp").first()).toBeVisible();
+    }
+    await expect(panel(page)).toHaveCount(0);
+    late = false;
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the next read, now
+    await expect(button(page)).toHaveAccessibleName(`Activity, ${more ? 2 : 1} for you`);
+    await expect(panel(page)).toHaveCount(0);
+    expect(await page.evaluate((key) => localStorage.getItem(key), stored(world.project))).toBe("0");
+    expect(world.errors).toEqual([]);
+  });
+
+for (const change of ["renames", "answers"])
+  test(`the cross counts before the first answer of the list, also when the person then ${change} an old note beside the shot`, async ({ page }) => {
+    const world = await boot(page); // nothing is stored, as on the first visit after an update
+    await note(page, world.tide, "Warm the lamp", { agent: false });
+    let answer = () => {};
+    const gate = new Promise<void>((done) => (answer = done));
+    await page.route("**/olf/activity*", async (route) => (await gate, route.fallback()));
+    await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+    await button(page).click();
+    await page.getByTestId("activity-close").click();
+    await page.getByTestId(change === "renames" ? "thread-more" : "thread-reply").first().click();
+    if (change === "renames") await page.getByTestId("thread-rename").click();
+    const words = page.getByTestId(change === "renames" ? "thread-title-input" : "composer-text");
+    await words.fill("Only a little");
+    await words.press(change === "renames" ? "Enter" : "ControlOrMeta+Enter");
+    await expect(page.getByTestId("thread")).toContainText("Only a little");
+    answer();
+    await expect(button(page)).toHaveAccessibleName("Activity, 1 for you");
+    await expect(panel(page)).toHaveCount(0);
+    expect(await page.evaluate((key) => localStorage.getItem(key), stored(world.project))).toBe("0");
+    expect(world.errors).toEqual([]);
+  });
+
+for (const closed of [false, true])
+  test(`two windows: the first note opens both, also after a look at the empty panel${closed ? "; closed for good in one, it stays closed in the other" : ""}`, async ({ page }) => {
+    const world = await boot(page);
+    const other = await page.context().newPage();
+    for (const one of [page, other]) {
+      const read = one.waitForResponse((res) => /\/olf\/activity\?.*path=/.test(res.url())); // the read with the open show: no other one runs then
+      await visit(one, world, `/${world.tide.slug}/direct/${LAMP}`);
+      await read;
+      await expect(one.getByTestId("composer")).toBeVisible();
+    }
+    const kept = () => page.evaluate((key) => localStorage.getItem(key), stored(world.project));
+    await button(other).click();
+    await expect(other.getByTestId("activity-empty")).toBeVisible();
+    await other.getByTestId("activity-close").click(); // no choice: nothing was in it
+    await page.getByTestId("composer-text").fill("Warm the lamp");
+    await page.getByTestId("composer-text").press("ControlOrMeta+Enter");
+    await expect(row(page, "Warm the lamp")).toBeVisible();
+    if (closed) await page.getByTestId("activity-close").click();
+    await expect.poll(kept).toBe(closed ? "0" : "1");
+    await other.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the person goes to that window: it reads the list
+    await expect(button(other)).toHaveAccessibleName("Activity, 1 for you");
+    await expect(panel(other)).toHaveCount(closed ? 0 : 1);
+    expect(await kept()).toBe(closed ? "0" : "1");
+    expect(world.errors).toEqual([]);
+  });
+
+for (const where of ["in its show", "while its show still opens", "beside its shot", "on the list of shows", "outside this window"])
+  test(`the last note is deleted ${where}: the panel stays for this visit, and the next one starts without it`, async ({ page }) => {
+    const world = await boot(page);
+    const thread = await note(page, world.tide, "Warm the lamp", { agent: false });
+    const [beside, outside, opens] = [where === "beside its shot", where === "outside this window", where === "while its show still opens"];
+    const inside = where === "in its show" || opens;
+    const last = outside ? await page.context().newPage() : page; // the visit before this one: the browser keeps "open"
+    await visit(last, world, beside ? `/${world.tide.slug}/direct/${LAMP}` : inside ? grid(world.tide) : "");
+    const mine = row(last, "Warm the lamp");
+    await expect(mine).toBeVisible();
+    let open = () => {};
+    if (opens) {
+      const gate = new Promise<void>((done) => (open = done));
+      await page.route("**/olf/project*", async (route) => (await gate, route.fallback()), { times: 1 });
+      await page.reload();
+      await expect(mine).toBeVisible();
+    }
+    if (outside) {
+      await last.close();
+      rmSync(path.join(world.tide.dir, "threads", `${thread}.yaml`));
+      await visit(page, world, "");
+    } else if (beside) {
+      await page.waitForRequest((req) => req.url().includes("/olf/activity")); // the next read by itself comes 3 s later
+      await unnote(page);
+    } else {
+      await act(mine, "delete");
+      await mine.getByTestId("activity-delete").click();
+    }
+    if (opens) {
+      await expect(panel(page)).toContainText("Loading the notes…"); // the row is gone at once, and that show can bring more
+      open();
+    }
+    await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), stored(world.project)), { timeout: beside ? POLL / 2 : undefined }).toBeNull();
+    await expect(page.getByTestId("activity-empty")).toBeVisible(); // the page does not move under the pointer
+    const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
+    await page.reload();
+    await read;
+    await expect(page.getByTestId(beside ? "composer" : inside ? "direct-grid" : "shows-path")).toBeVisible();
+    await expect(panel(page)).toHaveCount(0);
+    expect(world.errors).toEqual([]);
+  });
+
+test("after the last note is deleted, a new one opens the panel together with its row: no empty panel in between", async ({ page }) => {
+  const world = await boot(page);
+  await note(page, world.tide, "Warm the lamp", { agent: false });
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await expect(row(page, "Warm the lamp")).toBeVisible();
+  await unnote(page);
+  await expect(page.getByTestId("activity-empty")).toBeVisible();
+  await page.getByTestId("activity-close").click();
+  let answer = () => {};
+  const gate = new Promise<void>((done) => (answer = done));
+  await page.route("**/olf/activity*", async (route) => (await gate, route.fallback()));
+  await page.getByTestId("composer-text").fill("Cool the lamp");
+  await page.getByTestId("composer-text").press("ControlOrMeta+Enter");
+  await expect(page.getByTestId("thread")).toContainText("Cool the lamp");
+  await expect(panel(page)).toHaveCount(0);
+  answer();
+  await expect(row(page, "Cool the lamp")).toBeVisible();
+  expect(world.errors).toEqual([]);
+});
+
+test("closed for good in this window, then opened in another one: this window stays closed when the last note goes away", async ({ page }) => {
+  const world = await boot(page);
+  await note(page, world.tide, "Warm the lamp", { agent: false });
+  const other = await page.context().newPage();
+  for (const one of [page, other]) await visit(one, world, `/${world.tide.slug}/direct/${LAMP}`);
+  for (const one of [page, other]) await expect(row(one, "Warm the lamp")).toBeVisible();
+  await page.getByTestId("activity-close").click();
+  await other.getByTestId("activity-close").click();
+  await button(other).click();
+  await other.evaluate(() => Object.defineProperty(document, "hidden", { get: () => true })); // it lies under this window: only this one reads the list
+  await unnote(page);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(button(page)).toHaveAccessibleName("Activity"); // no number: the list is empty
+  await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), stored(world.project))).toBeNull();
+  await expect(panel(page)).toHaveCount(0);
+  expect(world.errors).toEqual([]);
+});
+
+test("the only notes are in a show from another folder: they open the panel, and it stays while that show loads", async ({ page }) => {
+  const world = await boot(page, { shows: false });
+  const dir = test.info().outputPath("harbor");
+  cpSync(TIDEWATCH, dir, { recursive: true });
+  const { takes } = await post(page, "/olf/render", { path: dir, shot: LAMP, kind: "keyframe" });
+  await note(page, { dir, slug: "", take: takes[0] }, "Warm the lamp", { agent: false });
+  await visit(page, world, "");
+  await button(page).click();
+  await expect(page.getByTestId("activity-empty")).toBeVisible();
+  await page.getByTestId("activity-close").click(); // no choice: nothing was in it
+  let open = () => {};
+  const gate = new Promise<void>((done) => (open = done));
+  await page.route("**/olf/project*", async (route) => (await gate, route.fallback()), { times: 1 });
+  await page.getByTestId("shows-path").fill(dir);
+  await page.getByRole("button", { name: "Open folder" }).click();
+  const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // a read while that show still opens
+  await read;
+  open();
+  await expect(row(page, "Warm the lamp")).toBeVisible();
+  // At the next visit the first reads of the list do not have that show: it needs longer than the time between two reads.
+  await page.route("**/olf/project*", async (route) => (await page.waitForTimeout(POLL + 500), route.fallback()));
+  await page.addInitScript(() =>
+    new MutationObserver((all) => all.some((one) => [...one.removedNodes].some((node) => (node as HTMLElement).dataset?.testid === "activity")) && ((window as any).gone = true)).observe(document, { childList: true, subtree: true }),
+  );
+  await page.reload();
+  await expect(row(page, "Warm the lamp")).toBeVisible();
+  expect(await page.evaluate(() => (window as any).gone)).toBeUndefined();
+  await expect(group(page, "working").locator(".olf-activity-head")).toHaveAttribute("aria-expanded", "false");
+  expect(world.errors).toEqual([]);
+});
+
+test("a first read that fails, and a later one that fails", async ({ page }) => {
+  const world = await boot(page);
   await note(page, world.tide, "Warm the lamp");
-  await expect(row(page, "Warm the lamp")).toBeVisible(); // the next read
+  await visit(page, world, grid(world.tide));
+  await expect(row(page, "Warm the lamp")).toBeVisible();
   let down = true;
   await page.route("**/olf/activity*", (route) => (down ? route.fulfill({ status: 500, json: { detail: "The disk is away." } }) : route.fallback()));
   await expect(page.getByTestId("activity-error")).toContainText("This list is not up to date.");
@@ -652,6 +946,163 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   expect(world.errors).toEqual([]);
 });
 
+/** What is wrong with a row's open menu: an entry that another box covers or cuts off (with no scroll first, as a click of the test would do), a menu away from its button, past the window, or over its button (a double click then presses an entry). */
+const menuFaults = (row: Locator) =>
+  row.locator(".float-pop:has(> .float-menu)").evaluate((pop) => {
+    const [button, menu] = [...pop.children].map((el) => el.getBoundingClientRect());
+    const near = menu.top <= button.bottom + 12 && menu.bottom >= button.top - 12 && menu.right >= button.left - 12 && menu.left <= button.right;
+    const cut = [...pop.querySelectorAll('[role="menuitem"]')].filter((item) => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return !item.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+    const past = menu.top < 0 || menu.bottom > innerHeight;
+    const over = menu.left < button.right && menu.right > button.left && menu.top < button.bottom && menu.bottom > button.top;
+    return [...cut.map((item) => `${item.textContent} is cut off`), ...(near ? [] : ["away from its button"]), ...(past ? ["past the window"] : []), ...(over ? ["over its button"] : [])];
+  });
+
+test("with many notes the heads of Working, Snoozed and Settled keep their places, an open list has a row to read, and no menu is cut off (COREPRODUC-1011)", async ({ page }) => {
+  const world = await boot(page);
+  const threads: string[] = [];
+  for (let n = 1; n <= 30; n += 1) threads.push(await note(page, world.tide, `Note ${n}`, { agent: false, place: false }));
+  await visit(page, world, grid(world.tide));
+  const rows = (id: string) => group(page, id).getByTestId("activity-row");
+  await expect(rows("you")).toHaveCount(30);
+  /** What is wrong at three window heights: a head over the next one or below the panel, an open list with less than one row. */
+  const faults = async () => {
+    const all: string[] = [];
+    for (const height of [900, 720, 480]) {
+      await page.setViewportSize({ width: 1440, height });
+      all.push(...(await panel(page).evaluate((box, h) => {
+        const heads = [...box.querySelectorAll(".olf-activity-head")].map((head) => ({ name: head.textContent, box: head.getBoundingClientRect() }));
+        const over = heads.filter((head, n) => head.box.bottom > (heads[n + 1]?.box.top ?? box.getBoundingClientRect().bottom) + 0.6);
+        const lists = [...box.querySelectorAll(".olf-activity-list")].filter((list) => list.clientHeight < 51); // one row
+        return [...over.map((head) => `${h}: ${head.name} lies over the next`), ...lists.map((list) => `${h}: ${list.getAttribute("aria-label")} has no room`)];
+      }, height)));
+    }
+    return all;
+  };
+  expect(await faults()).toEqual([]);
+
+  // Twenty of them settled: that list, unfolded, scrolls by itself between the heads.
+  for (const thread of threads.slice(0, 20)) expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread, settled: true } })).ok()).toBe(true);
+  await expect(rows("you")).toHaveCount(10);
+  await unfold(page, "settled");
+  await expect(rows("settled")).toHaveCount(20);
+  expect(await faults()).toEqual([]);
+  // The window is 480 px high now: no list has the room for a menu, and each entry of it still takes a click.
+  const size = (width: number, height: number) => page.setViewportSize({ width, height });
+  const menu = async (at: Locator) => {
+    await at.hover();
+    await at.getByTestId("activity-more").click();
+    expect(await menuFaults(at)).toEqual([]);
+  };
+  const shut = () => page.keyboard.press("Escape");
+  await menu(rows("settled").first());
+  await shut();
+  await menu(rows("you").first());
+  // It stays at its button when the window changes its size and when the page scrolls, and never goes past the top.
+  for (const width of [1380, 1100]) { // from 1240 px on, the top bar has two rows
+    await size(width, 480);
+    await expect.poll(() => menuFaults(rows("you").first())).toEqual([]);
+  }
+  await shut();
+  await size(1440, 400);
+  await menu(rows("you").first());
+  await page.mouse.move(700, 200);
+  await page.mouse.wheel(0, 60);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(20);
+  await expect.poll(() => menuFaults(rows("you").first())).toEqual([]);
+  await shut();
+  await page.evaluate(() => scrollTo(0, 9999));
+  await menu(rows("you").last());
+  // Its button scrolls out of the list: the menu closes, and does not stay over the head of the panel.
+  await rows("you").last().hover();
+  await page.mouse.wheel(0, -900);
+  await expect(page.locator(".olf-activity .float-menu")).toHaveCount(0);
+  await expect(rows("you").last().getByTestId("activity-more")).toBeFocused();
+  // A right-click on a row that shows only its lower part, without its button: the menu opens, and stays.
+  const cut = rows("you").nth(3);
+  await cut.evaluate((el) => (el.parentElement!.scrollTop += el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top + 36));
+  await cut.click({ button: "right", position: { x: 100, y: 46 } });
+  await page.waitForTimeout(200); // more than one look at the button
+  await expect(cut.locator(".float-menu")).toBeVisible();
+  await shut();
+
+  // One snoozed note: its list is as high as its row. First with Settled unfolded too, then alone in a high window.
+  expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread: threads[29], snoozed: true, until: new Date(Date.now() + 3_600_000).toISOString() } })).ok()).toBe(true);
+  await expect(rows("you")).toHaveCount(9);
+  await unfold(page, "snoozed");
+  expect(await faults()).toEqual([]);
+  await menu(rows("snoozed").first());
+  await shut();
+  await group(page, "settled").locator("> .olf-activity-head").click();
+  await size(1440, 900);
+  await menu(rows("snoozed").first());
+  expect(world.errors).toEqual([]);
+});
+
+test("the menu of a short list stays in the window and off its button, also when an entry of it asks again (COREPRODUC-1011)", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  const world = await boot(page);
+  const threads: string[] = [];
+  for (const text of ["Note 1", "Note 2", "Note 3"]) {
+    const thread = await note(page, world.tide, text, { agent: false, place: false });
+    expect((await page.request.post(`${API}/threads`, { data: { path: world.tide.dir, thread, text: "And one more thing" } })).ok()).toBe(true);
+    threads.push(thread);
+  }
+  await visit(page, world, grid(world.tide));
+  const check = async (at: Locator) => {
+    await at.hover();
+    await at.getByTestId("activity-more").click();
+    expect(await menuFaults(at)).toEqual([]);
+    await at.getByTestId("activity-delete").click();
+    await expect(at.getByTestId("activity-delete")).toHaveText("Delete note and answers"); // one line more
+    await expect.poll(() => menuFaults(at)).toEqual([]);
+    await page.keyboard.press("Escape");
+  };
+  await expect(page.getByTestId("activity-row")).toHaveCount(3);
+  for (const at of await page.getByTestId("activity-row").all()) await check(at);
+  // The last group of a higher window: the menu opens upward.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await unfold(page, "settled");
+  const mine = page.locator(`[data-row="${threads[0]}"]`);
+  await mine.hover();
+  await mine.getByTestId("activity-settle-now").click();
+  const settled = group(page, "settled").locator(mine);
+  await check(settled);
+  // The Undo line below goes away: the row moves down, and its open menu with it.
+  await expect(page.getByTestId("activity-undo")).toBeVisible();
+  await settled.hover();
+  await settled.getByTestId("activity-more").click();
+  await expect(page.getByTestId("activity-undo")).toHaveCount(0);
+  await expect.poll(() => menuFaults(settled)).toEqual([]);
+  expect(world.errors).toEqual([]);
+});
+
+test("a menu that opens upward stops below the top bar when its list scrolls, and on a scrolled page at the top of the window (COREPRODUC-1011)", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 600 });
+  const world = await boot(page);
+  for (let n = 1; n <= 9; n += 1) await note(page, world.tide, `Note ${n}`, { agent: false, place: false });
+  await visit(page, world, grid(world.tide));
+  const rows = page.getByTestId("activity-row");
+  await expect(rows).toHaveCount(9);
+  /** The room above the open menu. */
+  const room = () => page.locator(".olf-activity .float-menu").evaluate((el) => el.getBoundingClientRect().top - Math.max(0, document.querySelector(".top")!.getBoundingClientRect().bottom));
+  await rows.nth(5).hover();
+  await rows.nth(5).getByTestId("activity-more").click();
+  expect(await menuFaults(rows.nth(5))).toEqual([]);
+  expect(await room()).toBeGreaterThan(20);
+  await page.mouse.wheel(0, 300);
+  await expect.poll(room).toBeCloseTo(4, 0);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1440, height: 370 }); // lower than the page can be: it scrolls
+  await rows.last().scrollIntoViewIfNeeded();
+  await page.evaluate(() => scrollTo(0, 9999));
+  await rows.last().getByTestId("activity-more").evaluate((el: HTMLElement) => el.click()); // a click of the test scrolls first
+  await expect.poll(room).toBeCloseTo(4, 0);
+  expect(world.errors).toEqual([]);
+});
+
 test("a row shows the picture of its shot, and a note with no place a calm box", async ({ page }) => {
   const world = await boot(page);
   await note(page, world.tide, "Warm the lamp", { agent: false });
@@ -668,9 +1119,13 @@ test("a row shows the picture of its shot, and a note with no place a calm box",
 test("New thread opens the composer of the open shot, else of the episode's first shot", async ({ page }) => {
   const world = await boot(page);
   await visit(page, world, grid(world.tide));
+  await button(page).click(); // with no notes it waits to be opened
   await page.getByTestId("activity-new").click();
   await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/${LAMP}$`)); // the episode's first shot
   await expect(page.getByTestId("composer-text")).toBeFocused();
+  await page.goBack();
+  await expect(page.getByTestId("direct-grid")).toBeVisible();
+  await expect(panel(page)).toBeVisible(); // as with notes: it stays until the person closes it
   // Over a shot in a smaller window: it stays on the shot and closes the panel.
   await page.setViewportSize({ width: 1200, height: 800 });
   await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
@@ -682,13 +1137,49 @@ test("New thread opens the composer of the open shot, else of the episode's firs
   await expect(page.getByTestId("composer-text")).toBeFocused();
   // With no show open there is no shot: the button says why and does nothing.
   await showAction(page, "Close show");
+  await button(page).click();
   await expect(page.getByTestId("activity-new")).toHaveAttribute("aria-disabled", "true");
+  expect(world.errors).toEqual([]);
+});
+
+test("a panel that lies over a page closes with that page: on the way back it is not there", async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 });
+  const world = await boot(page);
+  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
+  await expect(page.locator(".olf-direct")).toContainText("Shot 01");
+  await button(page).click();
+  await expect(panel(page)).toHaveAttribute("data-over", "1");
+  await page.setViewportSize({ width: 1400, height: 800 });
+  await expect(panel(page)).toHaveCount(0); // here it would be a column, and that one is closed
+  await page.setViewportSize({ width: 1200, height: 800 });
+  await page.waitForTimeout(300);
+  await expect(panel(page)).toHaveCount(0);
+  // Away to a page with a column, then to one more page without it.
+  for (const next of [grid(world.tide), `/${world.tide.slug}/direct/${COAT}`]) {
+    await button(page).click();
+    await expect(panel(page)).toHaveAttribute("data-over", "1");
+    await page.evaluate((hash) => void (location.hash = hash), `#shows${next}`);
+    await expect(panel(page)).toHaveCount(0);
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`${LAMP}$`));
+    await expect(page.locator(".olf-direct")).toContainText("Shot 01");
+    await page.waitForTimeout(300);
+    await expect(panel(page)).toHaveCount(0);
+  }
+  await showAction(page, "Close show");
+  await page.getByTestId("shows-new").click();
+  await button(page).click();
+  await expect(panel(page)).toHaveAttribute("data-over", "1");
+  await page.getByTestId("shows-setup").getByRole("button", { name: "Close", exact: true }).press("Enter"); // the panel lies over it: with the keyboard
+  await page.getByTestId("shows-new").click();
+  await expect(page.getByTestId("setup-title")).toBeVisible();
+  await expect(panel(page)).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
 test.describe("on a phone", () => {
   /** A finger on the row: CDP touches give the browser's own pointer events (pointerType "touch"). */
-  const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0 } = {}) => {
+  const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0, last = async () => {} } = {}) => {
     const box = (await of.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -698,6 +1189,7 @@ test.describe("on a phone", () => {
       await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + (by * step) / 8, y: y + (dy * step) / 8 }] });
       await page.waitForTimeout(16);
     }
+    await last(); // the finger is still down
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await cdp.detach();
   };
@@ -727,11 +1219,39 @@ test.describe("on a phone", () => {
     await page.getByTestId("activity-undo").getByRole("button", { name: "Undo" }).tap();
     await expect(group(page, "you").locator(mine)).toBeVisible();
 
-    // A hold opens the row's menu, and its release opens no thread.
-    await swipe(page, mine, 0, { hold: 700 });
+    // A hold opens the row's menu, and its release opens no thread. The finger may drift after it: no swipe, and the row and its menu stay.
+    await swipe(page, mine, 220, { hold: 700, last: async () => expect(await mine.evaluate((el) => el.style.transform)).toBe("") });
     await expect(mine.getByRole("menu")).toBeVisible();
+    await expect(group(page, "you").locator(mine)).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`${grid(world.tide)}$`));
     await expect(panel(page)).toBeVisible();
+    expect(world.errors).toEqual([]);
+  });
+
+  test("held sideways, with Snoozed and Settled unfolded, a finger scrolls the groups to their end (COREPRODUC-1011)", async ({ page }) => {
+    await page.setViewportSize({ width: 844, height: 390 });
+    const world = await boot(page);
+    const [first, second, third] = [await note(page, world.tide, "Warm the lamp", { agent: false }), await note(page, world.tide, "Make it longer", { agent: false }), await note(page, world.tide, "Hold it", { agent: false })];
+    for (const [thread, change] of [[first, { settled: true }], [second, { snoozed: true, until: new Date(Date.now() + 3_600_000).toISOString() }]] as const) expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread, ...change } })).ok()).toBe(true);
+    await visit(page, world, grid(world.tide));
+    for (const id of ["snoozed", "settled"]) await unfold(page, id);
+    /** How far the last group goes past the block of the groups. */
+    const rest = () => group(page, "settled").evaluate((el) => Math.round(el.getBoundingClientRect().bottom - el.parentElement!.getBoundingClientRect().bottom));
+    expect(await rest()).toBeGreaterThan(0);
+    await swipe(page, group(page, "working").locator("> .olf-activity-head"), 0, { dy: -100 });
+    await expect.poll(rest).toBeLessThanOrEqual(0);
+    // A menu there does not move the groups.
+    const mine = page.locator(`[data-row="${first}"]`);
+    await mine.getByTestId("activity-more").tap();
+    expect(await menuFaults(mine)).toEqual([]);
+    expect(await rest()).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    // The top bar has two rows here, and the menu is higher than the room below it: it scrolls, and its last entry takes a tap.
+    await page.setViewportSize({ width: 667, height: 375 });
+    await page.locator(`[data-row="${third}"]`).getByTestId("activity-more").tap();
+    expect(await page.locator(".olf-activity .float-menu").evaluate((el) => innerHeight - el.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+    await page.getByTestId("activity-delete").tap();
+    await expect(page.getByTestId("activity-delete")).toHaveText("Delete for good");
     expect(world.errors).toEqual([]);
   });
 
