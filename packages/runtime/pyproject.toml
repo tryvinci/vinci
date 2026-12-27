@@ -4,26 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-runtime"
-version = "0.5.1"
+version = "0.5.2"
 description = "Scheduler and agent loop (Phase 1)."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
-    "vinci-protocol==0.5.1",
-    "vinci-core==0.5.1",
-    "vinci-storage==0.5.1",
-    "vinci-provider-sdk==0.5.1",
-    "vinci-skills==0.5.1",
-    "vinci-provider-wavespeed==0.5.1",
-    "vinci-provider-google==0.5.1",
-    "vinci-provider-openai==0.5.1",
-    "vinci-provider-fal==0.5.1",
-    "vinci-provider-elevenlabs==0.5.1",
-    "vinci-provider-cloudflare==0.5.1",
-    "vinci-provider-higgsfield==0.5.1",
-    "vinci-provider-magnific==0.5.1",
-    "vinci-media==0.5.1",
-    "vinci-index==0.5.1",
+    "vinci-protocol==0.5.2",
+    "vinci-core==0.5.2",
+    "vinci-storage==0.5.2",
+    "vinci-provider-sdk==0.5.2",
+    "vinci-skills==0.5.2",
+    "vinci-provider-wavespeed==0.5.2",
+    "vinci-provider-google==0.5.2",
+    "vinci-provider-openai==0.5.2",
+    "vinci-provider-fal==0.5.2",
+    "vinci-provider-elevenlabs==0.5.2",
+    "vinci-provider-cloudflare==0.5.2",
+    "vinci-provider-higgsfield==0.5.2",
+    "vinci-provider-magnific==0.5.2",
+    "vinci-media==0.5.2",
+    "vinci-index==0.5.2",
 ]
 
 [tool.setuptools.packages.find]

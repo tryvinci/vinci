@@ -27,6 +27,9 @@ CloseApplications=yes
 AppMutex=VinciStudio
 ; A Cancel in the middle would leave no app, because [InstallDelete] below runs first.
 AllowCancelDuringInstall=no
+; The default (append) keeps the rules of the older versions in the uninstall log. Up to 0.5.1, one of them deletes the
+; person's Library (see [UninstallDelete]), so each setup starts a new log.
+UninstallLogMode=overwrite
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -36,6 +39,13 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\studio"
 Type: filesandordirs; Name: "{app}\skills"
+
+; An update finds these folders there already. Only with the flag are they in the new uninstall log too.
+[Dirs]
+Name: "{app}"; Flags: uninsalwaysuninstall
+Name: "{app}\bin"; Flags: uninsalwaysuninstall
+Name: "{app}\legal"; Flags: uninsalwaysuninstall
+Name: "{app}\legal\npm"; Flags: uninsalwaysuninstall
 
 [Files]
 Source: "app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -49,9 +59,18 @@ Filename: "{app}\Vinci Studio.exe"; Description: "{cm:LaunchProgram,Vinci Studio
 ; The app started this setup to update itself (Program.Main in VinciStudio.cs), so start the app again.
 Filename: "{app}\Vinci Studio.exe"; Flags: nowait skipifnotsilent; Check: Relaunch
 
-; The person's work and keys are in %USERPROFILE%\.vinci: an uninstall keeps them.
+; An uninstall keeps what the person made: the work and the keys in %USERPROFILE%\.vinci, and the Library and the
+; settings in the web view's store, {localappdata}\Vinci\WebView2. Bug fixed (each uninstall since 0.2.0, 2 of 2 in the
+; test of 0.5.1, 0 reports, COREPRODUC-997): the rule here named {localappdata}\Vinci, so the Library was gone.
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\Vinci"
+Type: filesandordirs; Name: "{localappdata}\Vinci\Logs"
+; The web view's copies of pictures and videos.
+Type: filesandordirs; Name: "{localappdata}\Vinci\WebView2\EBWebView\Default\Cache"
+; An update by hand can leave out the desktop icon of the version before it: that one is not in the new log.
+Type: files; Name: "{autodesktop}\Vinci Studio.lnk"
+
+[Messages]
+ConfirmUninstall=Do you want to remove %1?%n%nYour work, your keys, your Library and your settings stay on this computer.
 
 [Code]
 function Relaunch: Boolean;

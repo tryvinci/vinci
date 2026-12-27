@@ -21,7 +21,7 @@ async function tide(page: Page, guide = "done"): Promise<World> {
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   await page.addInitScript((marks) => {
     localStorage.setItem("vinci-onboard-v1", "done");
-    localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
+    localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
     if (marks && !localStorage.getItem("vinci-shows-guide-v1")) localStorage.setItem("vinci-shows-guide-v1", marks);
   }, guide);
   await page.goto("/");
@@ -611,10 +611,9 @@ test("a website: a price question goes away with its episode", async ({ page }) 
   await page.goto(`/#shows/${slug}/storyboard/e02`);
   await page.getByTestId("batch-animate").click();
   await expect(question(page)).toContainText("Spend $1.20 on 1 render?");
-  await move(page, slug, "storyboard/e03");
+  await Promise.all([plans(page), move(page, slug, "storyboard/e03")]); // no plan is still on its way at the end
   await expect(page.getByTestId("batch-animate")).toHaveText("Animate approved · est. $0");
   await expect(question(page)).toHaveCount(0);
-  await page.unrouteAll({ behavior: "wait" }); // the plans of E03 are still on their way
   expect(errors).toEqual([]);
 });
 

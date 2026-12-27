@@ -51,7 +51,7 @@ const sent = async (page: Page, dir: string) => (await (await page.request.get(`
 test.describe("Small faults of the Studio", () => {
   test("a show with videos opens on its shots with Activity beside them, and a long note never pushes the page wide (COREPRODUC-953)", async ({ page }) => {
     const { dir, slug, errors } = await lampOil(page);
-    await page.addInitScript(() => localStorage.removeItem("vinci-shows-activity-open-v1")); // as on a first visit: open
+    await page.addInitScript(() => localStorage.removeItem("vinci-shows-activity-open-v2")); // as on a first visit: open
     await page.setViewportSize({ width: 1440, height: 900 });
     const thread = await ask(page, dir, "e01/s01/sh020/v2", "Mira walks on top of the stone wall in this shot, and she must walk on the dirt path beside it, up to the gate where Tomas waits");
     await page.goto(`/?first#shows/${slug}`); // a new query: one full load of the page, so the script above runs

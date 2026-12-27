@@ -300,5 +300,5 @@ export function useVoice(composer: Composer, see: () => Seen): Voice {
       </p>
     </>
   ) : null;
-  return { on, onSpace: can && choice !== "0" && !composer.busy ? onSpace : undefined, stop, hush: () => said && setSaid(""), button, ask, line, status };
+  return { on, onSpace: can && choice !== "0" ? onSpace : undefined, stop, hush: () => said && setSaid(""), button, ask, line, status };
 }

@@ -34,10 +34,13 @@ const onlyAsks = (path: string, init?: RequestInit) =>
  * A host answers a long step at once (HTTP 202) and runs it after: a render as a run (`run_id`), an
  * export as a job (`export_id`). This waits for its end, so callers get the finished answer either way.
  * `onJob` hears each answer of an export job (its id first), so the page can show its step.
+ *
+ * Raises:
+ *   Error: Its `cause` is the HTTP status; none when no whole answer came.
  */
 export async function olf<T>(path: string, init?: RequestInit, onJob?: (job: ExportJob) => void): Promise<T> {
   const res = await fetch(OLF_API + path, init);
-  if (!res.ok) throw new Error(await parked(await errorText(res))); // a proxy's HTML page (413) becomes a sentence
+  if (!res.ok) throw new Error(await parked(await errorText(res)), { cause: res.status }); // a proxy's HTML page (413) becomes a sentence
   const body = (await res.json().catch((err) => {
     // Bug fixed (found 2026-12-26 in a browser test, no report from a person, COREPRODUC-980): this was an empty answer,
     // and the page went away ("Application error") when it read a list in it. After a change the words do not say "Try

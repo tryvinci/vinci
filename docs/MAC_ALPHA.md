@@ -34,6 +34,8 @@ The app reads one small file of the newest GitHub release (`SHA256SUMS`) at its 
 
 The daemon does the work (`vinci_daemon/updates.py`, the routes `/update…`): it gets the DMG into `$VINCI_HOME/updates`, checks its SHA-256, copies the app out, checks its seal, and then lets the new app and the old one change places in one step. So there is a whole app at each moment, and an error changes nothing. Then it writes `UPDATE <nonce> <path>` to stdout, and the shell closes and starts the new app. `scripts/smoke-update.py` does all of this with the buttons of a built app. When it fails: `~/Library/Logs/Vinci/daemon.log`.
 
+- Bug fixed (since 0.4.0, the first version with **Update**; found on 2026-12-26 in the tests on a busy Mac, 3 of 35 disk images; 0 user reports; COREPRODUC-1001): the update stopped with "Check your connection and your free disk space" after a complete download, because macOS did not close the disk image at once ("Resource busy"). It is a line in the log now, and the image goes away when the Mac starts again. The version that runs does the update, so this helps from 0.5.2 on.
+
 ## Data
 
 - Work and keys: `~/.vinci` (or `VINCI_HOME`), the same folder as the `vinci` command.

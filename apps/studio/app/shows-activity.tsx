@@ -8,20 +8,21 @@ import { ACTIVITY_GROUPS, type ActivityGroup, type ActivityRow, type ActivitySco
 import { stillOf } from "../lib/shows-assets";
 import { shotPlace } from "../lib/shows-recast";
 import { message, olf, send } from "./shows-api";
-import { Armed, More, TitleInput } from "./shows-threads";
+import { Armed, More, NOTE_EVENT, TitleInput } from "./shows-threads";
 import { focusLate } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-activity.css";
 
 /**
  * Activity (COREPRODUC-864): the review threads of every show in one list beside the pages of the
- * director view, as the sidebar of T3 Code. It is open until the person closes it, and covers a phone.
+ * director view, as the sidebar of T3 Code. The first note opens it, and it stays open until the person
+ * closes it (COREPRODUC-999); it covers a phone.
  * In a small window a shot and the full cut have no room for it, so there it opens over the page.
  */
 
 const POLL_MS = 3000; // as the notes of one show
 const QUIET_MS = 15_000; // the number on the button, while the panel is closed
-const OPEN_KEY = "vinci-shows-activity-open-v1"; // "0" once the person closed it
+const OPEN_KEY = "vinci-shows-activity-open-v2"; // the last visit with notes: "1" open, "0" closed (v1 kept the cross of an empty panel too)
 const PHONE = "(max-width: 559.98px)";
 const WIDE = "(min-width: 1280px)"; // the Studio rail, a picture with its conversation, and the panel
 const UNDO_MS = 5000; // how long Undo stays after a row action
@@ -83,6 +84,25 @@ export const usePhone = () => useMedia(PHONE);
 /** True when the panel fits beside a picture and its conversation. */
 export const useWide = () => useMedia(WIDE);
 
+/** The choice of the person, which counts only with notes in the list: open, closed for good, or null before the first note. */
+const kept = (): boolean | null => {
+  try {
+    const word = window.localStorage.getItem(projectKey(OPEN_KEY));
+    return word ? word === "1" : null;
+  } catch {
+    return null; // no storage: as on the first visit
+  }
+};
+/** Keep it for the next visit; null: there is no choice any more. */
+const keep = (choice: boolean | null): void => {
+  try {
+    if (choice === null) window.localStorage.removeItem(projectKey(OPEN_KEY));
+    else window.localStorage.setItem(projectKey(OPEN_KEY), choice ? "1" : "0");
+  } catch {
+    // no storage: the choice lives while the page does
+  }
+};
+
 /**
  * Read the threads of all shows while the Studio is on screen.
  *
@@ -91,22 +111,20 @@ export const useWide = () => useMedia(WIDE);
  *   path: The open show, which can be in a folder that the show list does not have ("" none).
  *   docked: This page has room for the panel as a column.
  *   place: Where the page is: a panel that opened over a page closes when the person leaves it.
+ *   opens: A show still opens: the list can miss its notes.
  */
-export function useActivity(on: boolean, path: string, docked: boolean, place: string): Activity {
+export function useActivity(on: boolean, path: string, docked: boolean, place: string, opens: () => boolean): Activity {
   const [rows, setRows] = useState<ActivityRow[] | null>(null);
   const [loading, setLoading] = useState(0);
   const [error, setError] = useState("");
   const [news, setNews] = useState("");
   const [, setMinute] = useState(0); // the ages go on without a change in the list
-  const [open, setOpen] = useState(() => {
-    try {
-      const choice = window.localStorage.getItem(projectKey(OPEN_KEY));
-      return choice === null ? null : choice !== "0";
-    } catch {
-      return null; // no storage: as on the first visit
-    }
-  });
+  const [choice, setChoice] = useState(kept);
+  const [look, setLook] = useState<boolean | null>(null); // what the person pressed while the list had no notes: for this visit only
+  const pressed = useRef(look); // the same, between an answer and its render
+  pressed.current = look;
   const [over, setOver] = useState("");
+  useEffect(() => setOver(""), [place, docked]); // on the way back to that page, or to this width, it is closed
   const [scope, setScope] = useState<ActivityScope>({ show: "", episodes: [], label: "All shows" });
   const [query, setQuery] = useState("");
   const [folded, setFolded] = useState<ReadonlySet<ActivityGroup>>(new Set(["working", "snoozed", "settled"]));
@@ -115,48 +133,67 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   const run = useRef(0);
   const known = useRef<ActivityRow[] | null>(null);
   const failed = useRef(0); // when the last change failed: its words stay long enough to read
-  // Open until the person closes it. On a phone it covers the page, so with no notes it waits to be opened.
-  const phone = usePhone();
-  const shown = on && (docked ? open ?? (!phone || Boolean(rows?.length)) : over === place);
+  const shown = on && (docked ? (look ?? Boolean(choice)) : over === place);
   const load = useCallback(async () => {
     const mine = ++run.current;
     try {
       const body = await olf<{ threads: ActivityRow[]; loading: number }>(withProject(`/activity${path ? `?path=${encodeURIComponent(path)}` : ""}`));
       if (mine !== run.current || menuOpen()) return; // a newer read owns the list; the next one comes in 3 s
-      const words = known.current ? activityNews(known.current, body.threads) : "";
-      known.current = body.threads;
-      if (words) setNews(words);
-      setRows((old) => (JSON.stringify(old) === JSON.stringify(body.threads) ? old : body.threads));
       setLoading(body.loading);
       setMinute(Math.floor(Date.now() / 60_000));
       if (Date.now() - failed.current > 10_000) setError("");
+      if (!body.threads.length && (body.loading || opens())) { // no note, and more can come: the next read knows
+        if (known.current?.length) setRows((known.current = null)); // the last note in the list is gone
+        return;
+      }
+      const before = known.current;
+      const words = before ? activityNews(before, body.threads) : "";
+      known.current = body.threads;
+      if (words) setNews(words);
+      setRows((old) => (JSON.stringify(old) === JSON.stringify(body.threads) ? old : body.threads));
+      const last = kept(); // now: another window can have changed it
+      if (!body.threads.length) {
+        if (last) keep(null); // the last note is gone: the panel stays for this visit, and the next one starts without it
+      } else if (!before?.length) {
+        // The first note opens it: an empty panel only takes room. A press before the first read is a choice too, a press on an empty panel is none.
+        const next = (before ? null : pressed.current) ?? last ?? true;
+        keep(next);
+        setChoice(next);
+        setLook((old) => old || null);
+        if (last === null) setFolded((old) => new Set([...old].filter((one) => one !== "working"))); // an agent takes that note next: its row stays in view
+      }
     } catch (err) {
       if (mine !== run.current) return;
       console.warn("[activity] could not read the threads", { error: message(err) });
       setError(known.current ? "This list is not up to date. Trying again…" : `Could not load the notes: ${message(err)}`);
     }
-  }, [path]);
+  }, [path, opens]);
   useEffect(() => {
     if (!on) return;
     const tick = () => void (document.hidden || load());
+    const noted = (event: Event) => {
+      // A new note, and the first read still runs: a cross before it was on an empty panel.
+      if ((event as CustomEvent).detail && !known.current && kept() === null) setLook((old) => old || null);
+      tick();
+    };
     tick();
     const timer = window.setInterval(tick, shown ? POLL_MS : QUIET_MS);
     document.addEventListener("visibilitychange", tick);
+    window.addEventListener(NOTE_EVENT, noted);
     return () => {
       run.current += 1; // drop the read that still runs
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", tick);
+      window.removeEventListener(NOTE_EVENT, noted);
     };
   }, [on, shown, load]);
   const show = (next: boolean) => {
     console.info("[activity]", next ? "opened" : "closed", { docked });
     if (!docked) return setOver(next ? place : "");
-    setOpen(next);
-    try {
-      window.localStorage.setItem(projectKey(OPEN_KEY), next ? "1" : "0");
-    } catch {
-      // no storage: the choice lives while the page does
-    }
+    if (!rows?.length) return setLook(next);
+    keep(next);
+    setChoice(next);
+    setLook(null);
   };
   const change: Change = async (row, method, body) => {
     setError("");
@@ -650,7 +687,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
         </>
       ) : rows ? (
         <p className="muted olf-activity-none" data-testid="activity-empty">
-          No notes yet. Open a shot in Direct and write what you want to change.
+          No notes yet. Open a shot and write what you want to change.
         </p>
       ) : activity.error ? null : (
         <p className="muted olf-activity-none">Loading the notes…</p>
