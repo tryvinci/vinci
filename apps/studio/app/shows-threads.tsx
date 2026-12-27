@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, latest, nextCite, noteLive, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
 import { openQuestion } from "../lib/shows-activity";
 import { stillOf, threadPlace } from "../lib/shows-assets";
@@ -31,6 +32,8 @@ import "./shows-direction.css";
 const POLL_MS = 3000;
 const [MAX_CITES, MAX_TEXT] = [20, 4000]; // as in vinci_olf.threads
 const AGENT_KEY = "vinci-shows-agent"; // the agent this computer chose last ("" is No agent)
+/** On the window after a note of the open show changed (sent, deleted, settled): Activity reads its list at once (COREPRODUC-999). `detail`: it is a new note. */
+export const NOTE_EVENT = "vinci-shows-note";
 
 /** The threads of the open show, and what the page does with them. */
 export type Threads = {
@@ -124,11 +127,12 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
   const now = useRef({ show, onRefresh });
   now.current = { show, onRefresh };
   const { path } = show;
-  const load = useCallback(async () => {
+  /** Read the threads, for the page and for the caller (none when the read fails). */
+  const load = useCallback(async (): Promise<OlfThread[]> => {
     const mine = ++run.current;
     try {
       const { threads, turns = {}, stamp } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn>; stamp?: string }>(`/threads?path=${encodeURIComponent(path)}`);
-      if (mine !== run.current) return; // a newer read owns the list
+      if (mine !== run.current) return threads; // a newer read owns the list
       setRows((old) => (JSON.stringify(old) === JSON.stringify(threads) ? old : threads));
       setServed((old) => (JSON.stringify(old) === JSON.stringify(turns) ? old : turns));
       setRead(true);
@@ -142,13 +146,15 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
       const news = [...new Set(takes)].filter((take) => !show.takes[take]);
       // Another stamp: another window approved a take, or a take came that no thread cites (COREPRODUC-874).
       const fresh = [...news, ...(stamp && show.stamp && stamp !== show.stamp ? [stamp] : [])].filter((one) => !asked.current.has(one));
-      if (!fresh.length) return;
+      if (!fresh.length) return threads;
       for (const one of fresh) asked.current.add(one); // one load for each: a take can be gone for good
       console.info("[shows] the takes of the show changed: loading it again", { news: fresh });
       if (!(await now.current.onRefresh())) for (const one of fresh) asked.current.delete(one); // the next read tries again
+      return threads;
     } catch (err) {
       if (mine === run.current) setMisses((n) => Math.min(n + 1, 2));
       console.warn("[shows] could not read the threads", { path, error: message(err) });
+      return [];
     }
   }, [path]);
   useEffect(() => {
@@ -245,6 +251,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
     try {
       for (const body of bodies) await olf("/threads", send(method, { path, ...body }));
       console.info("[shows] thread changed", method, bodies);
+      window.dispatchEvent(new Event(NOTE_EVENT));
     } catch (err) {
       failed.current = Date.now();
       setError(message(err));
@@ -253,8 +260,16 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
     await load();
   };
   const post: Threads["post"] = async (body) => {
-    const done = await olf<Awaited<ReturnType<Threads["post"]>>>("/threads", send("POST", { path, ...body }));
+    const done = await olf<Awaited<ReturnType<Threads["post"]>>>("/threads", send("POST", { path, ...body })).catch(async (err) => {
+      if (err.cause && err.cause !== 503) throw err; // the engine said no; 503 is the Studio's: the engine did not answer
+      // Only the answer can be lost: then the list has the note, and the send is a good one.
+      const rows = (await load()).flatMap((thread) => thread.messages.map((message) => ({ thread: thread.id, message })));
+      const found = rows.find((row) => row.message.id === body.id);
+      if (!found) throw err;
+      return found;
+    });
     console.info("[shows] note sent", { thread: done.thread, message: done.message.id, cites: body.cites.length, files: body.files.length, replaces: body.replaces || null });
+    window.dispatchEvent(new CustomEvent(NOTE_EVENT, { detail: !body.thread }));
     await load();
     return done;
   };
@@ -312,16 +327,22 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
  * was lost, or the page was left) writes no second message. `replaces` is the director's message that
  * the draft corrects; the page's own draft then waits in `held`, and comes back after Send or ×. `agent` is
  * the person's choice in the agent menu for this draft ("" No agent); unset, the composer offers its default.
+ * `ahead`: what the person typed after Send, before the answer: words of the next note.
  */
-type Draft = { thread: string; text: string; cites: OlfDraftCite[]; files: OlfFile[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string };
+type Draft = { thread: string; text: string; cites: OlfDraftCite[]; files: OlfFile[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string; ahead?: string };
 const EMPTY: Draft = { thread: "", text: "", cites: [], files: [], first: 1, id: "" };
 
-/** The draft after `old` was sent: the one that waited, with the numbers from `next` when it answers the same thread. */
+/** A draft and more words below its own. That is another message, so the ID goes. */
+const plus = (draft: Draft, words = ""): Draft => (words ? { ...draft, text: [draft.text, words].filter(Boolean).join("\n"), id: "" } : draft);
+/** A draft that did not go, as one text again: with what the person typed after Send. */
+const whole = ({ ahead, ...draft }: Draft): Draft => plus(draft, ahead);
+
+/** The draft after `old` was sent: the one that waited, with the numbers from `next` when it answers the same thread, and what the person typed after Send. */
 function afterSend(old: Draft, next: number): Draft {
-  const { held } = old;
-  if (!held) return { ...EMPTY, thread: old.thread, agent: old.agent }; // "No agent" in a thread stays for the next reply there
-  if (held.thread !== old.thread || !held.cites.length) return held;
-  return { ...held, first: next, text: citeTokens(held.text, held.first, held.cites.length, (place) => next + place - 1) };
+  const { held, ahead } = old;
+  if (!held) return plus({ ...EMPTY, thread: old.thread, agent: old.agent }, ahead); // "No agent" in a thread stays for the next reply there
+  if (held.thread !== old.thread || !held.cites.length) return plus(held, ahead);
+  return plus({ ...held, first: next, text: citeTokens(held.text, held.first, held.cites.length, (place) => next + place - 1) }, ahead);
 }
 
 /** The composer of one page, from `useDraft`. */
@@ -340,7 +361,7 @@ export type Composer = ReturnType<typeof useDraft>;
 export function useDraft(path: string, place: string, threads: readonly OlfThread[], home = "") {
   const key = `vinci-shows-draft:${path}:${place}`;
   const blank: Draft = { ...EMPTY, thread: home };
-  const [draft, setDraft] = useState<Draft>(() => {
+  const [kept, setDraft] = useState<Draft>(() => {
     try {
       const kept = JSON.parse(window.sessionStorage.getItem(key) || "{}") as Partial<Draft>;
       return { ...blank, ...kept, ...(kept.held && { held: { ...blank, ...kept.held } }) };
@@ -348,6 +369,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
       return blank; // no storage, or a damaged draft
     }
   });
+  const draft = whole(kept);
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploads, setUploads] = useState<{ id: string; name: string }[]>([]); // files on their way to the daemon
@@ -365,7 +387,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
       // no storage: the draft lives while the page does
     }
   };
-  useEffect(() => store(draft), [key, draft, home]); // eslint-disable-line react-hooks/exhaustive-deps -- store only reads the key
+  useEffect(() => store(kept), [key, kept, home]); // eslint-disable-line react-hooks/exhaustive-deps -- store only reads the key
   const gone = useRef(false); // the page is left: a dictation that it cut off still puts its words in the stored draft
   useEffect(() => {
     gone.current = false;
@@ -377,16 +399,18 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     cursor.current = [caret.current, caret.current];
     caret.current = null;
   });
-  const sent = Boolean(draft.id) && threads.some((thread) => thread.messages.some((row) => row.id === draft.id));
-  useEffect(() => {
+  const sent = Boolean(kept.id) && threads.some((thread) => thread.messages.some((row) => row.id === kept.id));
+  // A layout effect: a key that comes before it would keep the old words.
+  useLayoutEffect(() => {
     if (!sent || busy) return; // the show has this draft: its answer was lost, or it came on another page
     setDraft((old) => afterSend(old, nextCite(threads.find((thread) => thread.id === old.thread))));
     setFailed("");
   }, [sent, busy]); // eslint-disable-line react-hooks/exhaustive-deps -- only when the show gets this draft
-  /** Change the draft; not during a send, which clears it. */
+  /** Change the draft. During a send only typed words count: they are for the next note (COREPRODUC-1002). */
   const change = (next: Partial<Draft>) => {
     undo.current = null;
-    if (!sending.current) setDraft((old) => ({ ...old, ...next, id: "" })); // `old`: an upload can end at any time
+    if (!sending.current) setDraft((old) => ({ ...whole(old), ...next, id: "" })); // `old`: an upload can end at any time
+    else if (next.text !== undefined) setDraft((old) => ({ ...old, ahead: next.text }));
     if (gone.current) store({ ...draft, ...next, id: "" });
   };
   const target = threads.find((thread) => thread.id === draft.thread);
@@ -394,7 +418,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   const orphan = Boolean(draft.replaces && target) && !sent && !busy && !target?.messages.some((row) => row.id === draft.replaces && !row.replaced_by);
   useEffect(() => {
     if (!orphan) return;
-    setDraft((old) => ({ ...old, replaces: undefined, id: "" }));
+    setDraft((old) => ({ ...whole(old), replaces: undefined, id: "" }));
     setFailed("This note was changed or deleted in another window. Your words are now a reply.");
     console.warn("[shows] the edited note is gone: the draft is a reply now");
   }, [orphan]);
@@ -418,7 +442,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
         const asset = await uploadFile<{ id: string }>("/vinci-api", file);
         if (!going.current.has(id)) continue;
         const row = { id: `asset/${asset.id}`, name, type: file.type || typeOf(name), size: file.size };
-        const put = (old: Draft): Draft => ({ ...old, id: "", files: [...old.files.filter((one) => one.id !== row.id), row] });
+        const put = (old: Draft): Draft => ({ ...whole(old), id: "", files: [...old.files.filter((one) => one.id !== row.id), row] });
         // To the draft it was added to: the page's own can wait behind an edit, and an edit can be over.
         setDraft((old) => (old.replaces === replaces ? put(old) : !replaces && old.held ? { ...old, held: put(old.held) } : old));
       } catch (err) {
@@ -578,21 +602,34 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     sending.current = true;
     setBusy(true);
     setFailed("");
+    const end = (error: string, next = 0) => {
+      const el = box.current;
+      const [size, from, to] = el ? [el.value.length, el.selectionStart, el.selectionEnd] : [0, 0, 0];
+      sending.current = false;
+      cursor.current = null;
+      // At once: a key that comes before the next drawing is for the text on the screen.
+      flushSync(() => {
+        if (next) setDraft((old) => afterSend(old, next));
+        setFailed(error);
+        setBusy(false);
+      });
+      // Older words came back above the new ones: the caret stays at its place in these.
+      const more = (el?.value.length || 0) - size;
+      if (more > 0 && document.activeElement === el) el?.setSelectionRange(from + more, to + more);
+    };
     try {
       const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, files: draft.files.map(({ id, name }) => ({ id, name })), episode, id, ...(draft.replaces ? { replaces: draft.replaces } : {}) });
-      setDraft(afterSend(draft, Math.max(nextCite(target) - 1, ...done.message.cites.map((one) => one.n)) + 1));
-      cursor.current = null;
+      end("", Math.max(nextCite(target) - 1, ...done.message.cites.map((one) => one.n)) + 1);
       if (pick) void threads.start(done.thread, pick);
     } catch (err) {
-      setFailed(message(err));
+      end(message(err));
       const words = draft.files.reduce((text, one) => text.replaceAll(one.name, "a file"), message(err)); // no names in the log
       console.warn("[shows] the note was not sent", { error: words });
-    } finally {
-      sending.current = false;
-      setBusy(false);
     }
   };
-  return { home, draft, change, target, first, failed, busy, uploads, attach, detach, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
+  // Send clears the composer at once. The page still has the whole draft: its marks stay on the picture until the note has them.
+  const shown: Draft = busy ? { ...EMPTY, thread: (kept.held || kept).thread, text: kept.ahead || "" } : draft;
+  return { home, draft, shown, change, target, first, failed, busy, uploads, attach, detach, box, cursor, add, remove, chip, undoChip, answer, edit, submit, agentOf, choose };
 }
 
 /** What tells two lists of files apart: their IDs in order. */
@@ -623,7 +660,8 @@ const PLACE = ["font-family", "font-size", "font-weight", "font-style", "font-st
  * `about`: what the page shows (`Shot 07`, `the full cut`), "" for nothing.
  */
 export function ComposerBox({ show, composer, threads, chip, about, voice, onSend, onCite }: { show: OlfShow; composer: Composer; threads: Threads; chip: (cite: OlfDraftCite) => string; about: string; voice: Voice; onSend: () => void; onCite?: (cite: OlfDraftCite) => void }) {
-  const { draft, change, target, first, failed, busy, box, cursor } = composer;
+  const { shown: draft, change, first, failed, busy, box, cursor } = composer;
+  const target = threads.threads.find((thread) => thread.id === draft.thread);
   const empty = !draft.text.trim() && !draft.cites.length && !draft.files.length;
   const picker = useRef<HTMLInputElement>(null);
   const clip = useRef<HTMLButtonElement>(null);
@@ -732,7 +770,6 @@ export function ComposerBox({ show, composer, threads, chip, about, voice, onSen
           rows={2}
           maxLength={MAX_TEXT}
           value={draft.text}
-          readOnly={busy} // a send in flight clears the field: no words typed meanwhile are lost
           aria-label={label}
           placeholder={next.text || (draft.replaces ? "Correct your note" : `${draft.thread ? "Reply" : "Start a new thread"}${about && ` about ${about}`}…`)}
           onChange={(event) => (change({ text: event.target.value }), voice.hush())}
@@ -781,8 +818,8 @@ export function ComposerBox({ show, composer, threads, chip, about, voice, onSen
         {/* Above the controls: the composer grows upward, so they stay under the finger. */}
         {voice.line((cite) => citeWords(show, cite, chip(cite)))}
         {voice.button}
-        <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" aria-busy={busy} aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
-          <DockIcon d={DOCK_ICON.up} />
+        <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" onClick={() => window.matchMedia("(pointer: coarse)").matches || box.current?.focus()} aria-busy={busy} aria-disabled={busy || empty || composer.uploads.length > 0} data-testid="composer-send">
+          {busy ? <span className="spinner" aria-hidden /> : <DockIcon d={DOCK_ICON.up} />}
         </button>
       </div>
       {voice.status}

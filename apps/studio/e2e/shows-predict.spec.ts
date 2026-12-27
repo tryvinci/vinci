@@ -41,7 +41,7 @@ async function answered(page: Page, predicted = true): Promise<{ dir: string; th
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   await page.addInitScript(() => {
     for (const key of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(key, "done");
-    localStorage.setItem("vinci-shows-activity-open-v1", "0"); // its own spec: shows-activity
+    localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
   });
   await page.goto("/");
   await expect(page).toHaveURL(/[?&]project=/);

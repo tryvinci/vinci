@@ -307,6 +307,18 @@ def _run(*command: str | Path) -> None:
         raise OSError(f"{command[0]} ended with {done.returncode}: {done.stderr.strip()}")
 
 
+def _eject(mount: Path) -> None:
+    """Close a disk image. A busy Mac can refuse that, and it does not stop the update.
+
+    The app is out of the image by then, or the next step says what is wrong. The image goes away
+    when the Mac starts again.
+    """
+    try:
+        _run("/usr/bin/hdiutil", "detach", "-force", mount)
+    except OSError as exc:
+        log.warning("update: macOS did not close the disk image: %s", exc)
+
+
 def _unpack(image: Path) -> None:
     """Put the app of a disk image beside it, check each file against its seal, delete the image.
 
@@ -315,7 +327,7 @@ def _unpack(image: Path) -> None:
     """
     mount = image.with_suffix("")
     if mount.is_mount():  # the app ended in the middle of this the last time
-        _run("/usr/bin/hdiutil", "detach", "-force", mount)
+        _eject(mount)
     mount.mkdir(exist_ok=True)
     # -noverify: the checksum of the whole file was right, and a second look takes 4 seconds.
     attach = ("/usr/bin/hdiutil", "attach", "-nobrowse", "-readonly", "-noverify", "-mountpoint")
@@ -324,7 +336,7 @@ def _unpack(image: Path) -> None:
         app = next(mount.glob("*.app"))
         _run("/usr/bin/ditto", app, image.with_name(app.name))
     finally:
-        _run("/usr/bin/hdiutil", "detach", "-force", mount)
+        _eject(mount)
     app = image.with_name(app.name)
     _run("/usr/bin/codesign", "--verify", "--deep", "--strict", app)
     needs = plistlib.loads((app / "Contents/Info.plist").read_bytes())["LSMinimumSystemVersion"]

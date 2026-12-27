@@ -1249,7 +1249,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const wide = useWide();
   const grid = route.view === "seasons" || route.view === "season";
   if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" ? !phone : wide))) : !creating;
-  const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : "new");
+  const opens = useCallback(() => opening.current || linking.current > 0, []);
+  const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : creating ? "new" : "list", opens);
   /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
   const openThread = (row: ActivityRow) => {
     const next = activityRoute(row);

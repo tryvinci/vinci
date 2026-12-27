@@ -262,6 +262,27 @@ def test_an_image_that_is_still_mounted_does_not_stop_the_download(
 
 
 @on_a_mac
+def test_a_disk_image_that_macos_does_not_close_does_not_stop_the_update(
+    app: App, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """COREPRODUC-1001: a busy Mac closes the volume, and then it says that the disk is in use."""
+    _mac_app(tmp_path / "new", "1.0.0")
+    app = App(tmp_path, bundle=tmp_path / "Vinci Studio.app")
+    app.publish("1.0.0", _disk_image(tmp_path / "new"), system="arm64-unsigned.dmg")
+    run = updates._run
+
+    def busy(*command: str | Path) -> None:
+        run(*command)
+        if "detach" in command:
+            raise OSError("hdiutil ended with 16: couldn't eject \"disk7\" - Resource busy")
+
+    monkeypatch.setattr(updates, "_run", busy)
+    app.state()
+    state = app.download()
+    assert (state["step"], state["error"]) == ("ready", "")
+
+
+@on_a_mac
 def test_an_old_app_that_nobody_can_delete_does_not_stop_the_next_update(tmp_path: Path) -> None:
     """The first app came from another administrator of this Mac. A locked folder is like that."""
     app = _mac_app(tmp_path / "Applications", "0.9.0")
@@ -304,3 +325,16 @@ def test_each_release_has_the_files_that_the_apps_look_for() -> None:
         updates.WINDOWS_FILE, setup[1].replace("{#Version}", "1.2.3") + ".exe"
     )
     assert "sha256sum *.dmg *.exe >> SHA256SUMS" in flow and "release/SHA256SUMS" in flow
+
+
+def test_an_uninstall_on_windows_keeps_the_library() -> None:
+    """The web view keeps the person's Library in its own store (COREPRODUC-997)."""
+    lines = (ROOT / "scripts/windows/setup.iss").read_text(encoding="utf-8").splitlines()
+    assert [
+        line for line in lines if r"{localappdata}\Vinci" in line and not line.startswith(";")
+    ] == [
+        r'Type: filesandordirs; Name: "{localappdata}\Vinci\Logs"',
+        r'Type: filesandordirs; Name: "{localappdata}\Vinci\WebView2\EBWebView\Default\Cache"',
+    ]
+    # Without this line, an update keeps the rules of the older versions, and theirs delete the store.
+    assert "UninstallLogMode=overwrite" in lines

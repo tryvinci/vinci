@@ -1937,7 +1937,7 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     await page.addInitScript(() => {
       localStorage.setItem("vinci-onboard-v1", "done");
       localStorage.setItem("vinci-shows-guide-v1", "done");
-      localStorage.setItem("vinci-shows-activity-open-v1", "0"); // on a phone it covers the page when other tests left notes
+      localStorage.setItem("vinci-shows-activity-open-v2", "0"); // on a phone it covers the page when other tests left notes
       localStorage.removeItem("vinci-shows-recent-v1");
     });
 

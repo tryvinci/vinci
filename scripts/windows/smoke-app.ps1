@@ -12,9 +12,9 @@ function Stop-Smoke([string]$why) {
   throw "smoke-app: $why"
 }
 function Leftover { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith($app, 'OrdinalIgnoreCase') } }
-# Waits until the check is true, for 5 seconds at most.
+# Waits until the check is true, for 10 seconds at most.
 function Wait-Until([scriptblock]$check) {
-  $end = (Get-Date).AddSeconds(5)
+  $end = (Get-Date).AddSeconds(10)
   while (-not (& $check)) {
     if ((Get-Date) -gt $end) { return $false }
     Start-Sleep -Milliseconds 100
@@ -45,7 +45,17 @@ if ($LASTEXITCODE -ne 0) { throw 'smoke-app: the update failed' }
 if (-not (Wait-Until { -not (Leftover) })) { Leftover | Out-Host; throw 'smoke-app: programs still run after the update' }
 if (Select-String -Path "$data\app\Logs\*.log" -Pattern 'Bearer [0-9a-f]{20}|VINCI_BRIDGE_TOKEN' -Quiet) { throw 'smoke-app: a token is in the logs' }
 
+# The updated app used the folder of a normal start. The person's Library is in the web view's store there, and an
+# uninstall must not touch it (COREPRODUC-997). The web view needs a moment to close its files.
+$local = Join-Path $env:LOCALAPPDATA 'Vinci'
+function WebView { Get-CimInstance Win32_Process -Filter "Name = 'msedgewebview2.exe'" | Where-Object CommandLine -like "*$local*" }
+function Library { "$((Get-ChildItem "$local\WebView2\EBWebView\Default\Local Storage\leveldb" -ErrorAction SilentlyContinue | Get-FileHash).Hash)" }
+if (-not (Wait-Until { -not (WebView) })) { throw 'smoke-app: the web view still runs' }
+$library = Library
+if (-not $library) { throw 'smoke-app: the web view has no store' }
 Start-Process "$app\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait
-if (-not (Wait-Until { -not (Test-Path "$app\Vinci Studio.exe") })) { throw 'smoke-app: the uninstall left the app' }
+if (-not (Wait-Until { -not (Test-Path $app) })) { Get-ChildItem -Recurse $app | Out-Host; throw 'smoke-app: the uninstall left the app' }
+if ((Library) -ne $library) { throw 'smoke-app: the uninstall deleted the Library' }
+if ((Test-Path "$local\Logs") -or (Test-Path "$local\WebView2\EBWebView\Default\Cache")) { throw 'smoke-app: the uninstall left the logs or the cache' }
 Remove-Item -Recurse -Force $data
-Write-Host 'smoke-app ok: installed, used twice at $0, updated, and uninstalled'
+Write-Host 'smoke-app ok: installed, used twice at $0, updated, and uninstalled with the Library kept'
