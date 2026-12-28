@@ -99,6 +99,9 @@ def test_an_open_proposal_needs_the_director(client: TestClient) -> None:
     thread = say(load(path), "A warmer lamp", by=AGENT, proposal=asked)
     row = read(client)["A warmer lamp"]
     assert (row["state"], row["why"]) == ("needs_you", "proposal")
+    say(load(path), "The door", cites=[cite("e02/s03/sh015")])
+    assert read(client)["The door"]["number"] == 2  # as its card counts it, with no show open
+    assert "numbers" not in client.get("/olf/shows").json()["shows"][0]  # it stays on the server
     set_cut(load(path), "e02", [{"take": take, "grade": warm}])  # the director accepted it
     assert read(client)["A warmer lamp"]["state"] == "done"
     set_cut(load(path), "e02", [{"take": take}])
@@ -285,7 +288,7 @@ def test_a_row_counts_the_shots_of_a_thread_and_its_helpers(
     assert read(client)["No shot"]["shots"] == 0
 
 
-def test_the_stamp_changes_with_a_take_and_a_shot_only(client: TestClient) -> None:
+def test_the_stamp_changes_with_the_show_but_not_with_a_note(client: TestClient) -> None:
     path = client.post("/olf/sample").json()["path"]
 
     def stamps() -> tuple[str, str]:
@@ -303,6 +306,13 @@ def test_the_stamp_changes_with_a_take_and_a_shot_only(client: TestClient) -> No
     assert client.patch("/olf/take", json=body).status_code == 200
     after = stamps()
     assert after[0] == after[1] != made[0]
+    # The film, a season, the bible and the title: an agent or an editor writes them (COREPRODUC-1022).
+    for name in ("episodes/e02/episode", "seasons/01", "bible/style", "project"):
+        file = Path(path, f"{name}.yaml")
+        file.write_text(file.read_text() + "\n")
+        now = stamps()
+        assert now[0] == now[1] != after[0], name
+        after = now
 
 
 ASKED = [
@@ -402,3 +412,29 @@ def test_a_row_has_the_picture_of_its_first_citation(client: TestClient, tmp_pat
     assert rows["Warmer"]["picture"] == "takes/e01/s01/sh010/kf1.png"  # the cited still
     assert rows["Slower"]["picture"] == "takes/e01/s01/sh010/kf2.png"  # a video: the newest still
     assert rows["Outside"]["picture"] == ""  # a hand-edited path never leaves the show
+
+
+def test_a_thread_about_the_whole_show_has_the_picture_of_the_show(tmp_path: Path) -> None:
+    """COREPRODUC-1021. A note on a shot with no picture does not get the one of another shot."""
+    lamp = new_show(tmp_path, "lamp")
+    say(lamp, "The film")
+    say(lamp, "One shot", cites=[cite()])
+    card = {"path": str(lamp.root), "title": "Lamp"}
+    for still, expected in (("takes/a/kf1.png", "takes/a/kf1.png"), (None, "")):
+        rows = {
+            row["title"]: row for row in olf_activity.rows([card | {"still": still}])["threads"]
+        }
+        assert (rows["The film"]["picture"], rows["One shot"]["picture"]) == (expected, "")
+
+
+def test_a_note_on_a_shot_with_no_picture_has_its_place(client: TestClient) -> None:
+    """COREPRODUC-1012: a thread that cites nothing can name its shot."""
+    path = client.post("/olf/sample").json()["path"]
+    p = load(path)
+    thread = say(p, "Start on her hands", shot=SHOT)
+    row = read(client)["Start on her hands"]
+    place = {"episode": "e02", "shot": SHOT, "cut": False, "shots": 1, "picture": ""}
+    assert place.items() <= row.items()
+    say(p, "This one too", thread, cites=[cite("e02/s03/sh015")])
+    row = read(client)["Start on her hands"]
+    assert (row["shot"], row["shots"]) == ("e02/s03/sh015", 2)  # two shots: its own page

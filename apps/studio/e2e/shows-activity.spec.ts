@@ -2,6 +2,8 @@ import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { showAction } from "./cite";
+import { shots } from "./lamp-oil";
+import { pageErrors } from "./page-errors";
 
 /**
  * Activity (COREPRODUC-864): the review threads of every show in one panel, as the sidebar of T3 Code.
@@ -43,9 +45,7 @@ async function makeShow(page: Page, project: string, title: string): Promise<Sho
 
 /** The Studio in a new project with two shows, Northwatch and Harbor (not Tidewatch: that folder is the sample's, which other specs use), and the console watched. `flag`: the director view is on. */
 async function boot(page: Page, { flag = true, shows = true, closed = false } = {}): Promise<World> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   const project = String((await post(page, "/projects", { name: `Activity ${Date.now()}` })).id);
   await page.addInitScript(
     ([on, key]) => {
@@ -151,16 +151,15 @@ test("open by default, open from page to page, closed until the person opens it 
   await expect(panel(page)).toBeVisible();
   await visit(page, world, grid(world.tide));
 
-  // The open screen has it too. An editor page has its own columns: the button opens it over the page there.
+  // The open screen has it too, and World.
   await showAction(page, "Close show");
   await expect(panel(page)).toBeVisible();
   await expect(row(page, "Warm the lamp")).toBeVisible();
   await visit(page, world, grid(world.tide));
   await expect(panel(page)).toBeVisible();
-  await showAction(page, "Bible");
-  await expect(panel(page)).toHaveCount(0);
-  await button(page).click();
-  await expect(panel(page)).toHaveAttribute("data-over", "1");
+  await showAction(page, "World");
+  await expect(page.getByTestId("world-grid")).toBeVisible();
+  await expect(panel(page)).toBeVisible();
   await page.goBack();
   await expect(page.getByTestId("direct-grid")).toBeVisible();
   await expect(panel(page)).toBeVisible(); // still open: nobody closed it
@@ -197,7 +196,7 @@ test("rows by state: each names its show and place, and moves to another group w
   await expect(row(page, "Please crash")).toContainText("Failed");
   await expect(row(page, "Please crash")).toContainText("Northwatch · E02 · Shot 01");
   await expect(row(page, "Is the coat dark?")).toContainText("Done");
-  await expect(row(page, "Is the coat dark?")).toContainText("Harbor · E02 · s03/sh014");
+  await expect(row(page, "Is the coat dark?")).toContainText("Harbor · E02 · Shot 01"); // a show that is not open too (COREPRODUC-1022)
   await expect(row(page, "Think about the season").locator(".olf-activity-place")).toHaveText("Harbor"); // no citation: no place
   await expect(button(page)).toHaveAccessibleName("Activity, 4 for you");
   // Working, Snoozed and Settled wait folded at the bottom, with their counts; Settled is never "Approved".
@@ -213,6 +212,29 @@ test("rows by state: each names its show and place, and moves to another group w
   await expect(group(page, "working").filter({ has: row(page, "Take your time") })).toBeVisible();
   await expect(group(page, "you").filter({ has: row(page, "Take your time") })).toBeVisible();
   await expect(page.getByTestId("activity-news")).toHaveText("Take your time with the sea is done.");
+
+  // A title goes up to the age: a long state below it takes no room from it. The note on screen has a mark (COREPRODUC-1022).
+  const line = await row(page, "Please crash").locator(".olf-activity-line").first().evaluate((el) => {
+    const [title, age] = [...el.children].map((one) => one.getBoundingClientRect());
+    return [Math.round(age.left - title.right), Math.round(el.getBoundingClientRect().right - age.right)];
+  });
+  expect(line).toEqual([10, 0]);
+  const marked = panel(page).locator('[aria-current="page"]');
+  await expect(marked).toHaveCount(0);
+  await row(page, "Think about the season").getByRole("button").first().click();
+  await expect(page).toHaveURL(/\/thread\//);
+  await expect(marked).toHaveCount(1);
+  await expect(marked).toContainText("Think about the season");
+  await page.screenshot({ path: path.join(shots, "activity_here.png") });
+  await visit(page, world, grid(world.tide));
+  await expect(marked).toHaveCount(0);
+  // Also beside its shot, where the address names the note. The page is the page of the shot, so the mark is not "page".
+  await row(page, "Nobody has this one").getByRole("button").first().click();
+  await expect(page).toHaveURL(new RegExp(`/direct/${LAMP}/th-`));
+  await expect(panel(page).locator("[aria-current]")).toHaveCount(1);
+  await expect(panel(page).locator('[aria-current="true"]')).toContainText("Nobody has this one");
+  await visit(page, world, grid(world.tide));
+  await expect(panel(page).locator("[aria-current]")).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
@@ -294,17 +316,21 @@ test("Back from a shot gives the focus to its card, also while Activity has a se
   expect(world.errors).toEqual([]);
 });
 
-test("the button has its word or its icon at each width, on the list of shows, a grid and an editor page (COREPRODUC-953)", async ({ page }) => {
+test("the button is an icon that takes little room at each width, on the list of shows, a grid and an editor page (COREPRODUC-1026)", async ({ page }) => {
   const world = await boot(page);
-  for (const hash of ["", grid(world.tide), `/${world.tide.slug}/bible/style`]) {
+  await note(page, world.tide, "Warm the lamp", { agent: false }); // the number lies on the icon and takes no room
+  for (const hash of ["", grid(world.tide), `/${world.tide.slug}/world/style`]) {
     await visit(page, world, hash);
-    await expect(button(page)).toBeVisible();
+    await expect(button(page)).toHaveAccessibleName("Activity, 1 for you");
     await expect(page.getByTestId("spent")).toHaveText(""); // it counts Image and Video runs only
-    for (const width of [1440, 1100, 760, 500, 381, 380, 320]) {
+    for (const width of [1440, 1100, 760, 500, 381, 320]) {
       await page.setViewportSize({ width, height: 800 });
       // Again and again: the bar gets a new button once, when the show arrives, and the old one has no size.
-      const said = () => button(page).evaluate((el) => [...el.children].filter((one) => one.getClientRects().length && !one.matches(".olf-activity-count")).length);
-      await expect.poll(said, `${hash || "the list"} at ${width} px`).toBeGreaterThan(0);
+      const size = () => button(page).evaluate((el) => {
+        const [at, icon, count] = [el, el.querySelector("svg")!, el.querySelector("span")!].map((one) => one.getBoundingClientRect());
+        return { icon: icon.width > 0 && el.textContent === "1", small: at.width <= 44, inside: count.top >= 0 && count.right <= innerWidth && count.right <= at.right + 4 };
+      });
+      await expect.poll(size, `${hash || "the list"} at ${width} px`).toEqual({ icon: true, small: true, inside: true });
     }
   }
   expect(world.errors).toEqual([]);
@@ -381,6 +407,20 @@ test("a note with no place, a note in a deleted thread: the row and the link sti
   // A note that names no shot has a page of its own (COREPRODUC-872).
   await expect(page).toHaveURL(/\/direct\/thread\/th-[0-9a-f]{12}$/);
   await expect(page.getByTestId("thread-page")).toContainText("Think about the season");
+  // Two notes that came in this moment, from another window: Activity has them and the list of the page does not yet.
+  await visit(page, world, grid(world.tide));
+  const old = await page.evaluate((path) => fetch(`/vinci-api/olf/threads?path=${encodeURIComponent(path)}`).then((res) => res.text()), world.tide.dir);
+  await page.route("**/vinci-api/olf/threads?*", (route) => route.fulfill({ body: old, contentType: "application/json" }));
+  const [shot, whole] = [await note(page, world.tide, "Raise the lantern", { agent: false }), await note(page, world.tide, "Think about the end", { agent: false, place: false })];
+  await expect(row(page, "Raise the lantern")).toBeVisible();
+  await expect(row(page, "Think about the end")).toBeVisible();
+  await page.unroute("**/vinci-api/olf/threads?*");
+  await row(page, "Raise the lantern").getByRole("button").first().click();
+  await expect(page.locator(`[data-thread="${shot}"]`)).toBeInViewport();
+  await expect(page.getByTestId("shows-notice")).toHaveCount(0); // before: "That note was deleted."
+  await row(page, "Think about the end").getByRole("button").first().click();
+  await expect(page.locator(`[data-thread="${whole}"]`)).toBeVisible();
+  await expect(page.getByTestId("thread-gone")).toHaveCount(0);
   // The thread is gone: the page says so and stays usable.
   await visit(page, world, `/${world.tide.slug}/direct/${LAMP}/th-000000000000`);
   await expect(page.getByTestId("shows-notice")).toHaveText("That note was deleted.");
@@ -500,7 +540,7 @@ test("with no notes no page has the panel; the first note opens it, and the word
 
   // The button opens it at any time. A look at an empty panel is no choice, so the first note opens it again.
   await button(page).click();
-  await expect(page.getByTestId("activity-empty")).toHaveText("No notes yet. Open a shot and write what you want to change.");
+  await expect(page.getByTestId("activity-empty")).toHaveText("No threads yet. Start one with the pen, or write a note on a shot.");
   await page.getByTestId("activity-close").click();
   await expect(panel(page)).toHaveCount(0);
   await expect(button(page)).toBeFocused();
@@ -595,7 +635,7 @@ for (const more of [false, true])
     await page.reload();
     await expect(page.getByTestId("composer")).toBeVisible();
     await expect(panel(page)).toContainText("Reading 1 more…");
-    await expect(panel(page)).toContainText("Loading the notes…"); // not "No notes yet"
+    await expect(panel(page)).toContainText("Loading the notes…"); // not "No threads yet"
     await page.getByTestId("activity-close").click();
     if (more) {
       await page.getByTestId("composer-text").fill("Cool the lamp");
@@ -672,6 +712,7 @@ for (const where of ["in its show", "while its show still opens", "beside its sh
     await expect(mine).toBeVisible();
     let open = () => {};
     if (opens) {
+      await expect(page.getByTestId("direct-grid")).toBeVisible(); // else this page's own load takes the gate on a slow computer
       const gate = new Promise<void>((done) => (open = done));
       await page.route("**/olf/project*", async (route) => (await gate, route.fallback()), { times: 1 });
       await page.reload();
@@ -697,7 +738,7 @@ for (const where of ["in its show", "while its show still opens", "beside its sh
     const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
     await page.reload();
     await read;
-    await expect(page.getByTestId(beside ? "composer" : inside ? "direct-grid" : "shows-path")).toBeVisible();
+    await expect(page.getByTestId(beside ? "composer" : inside ? "direct-grid" : "shows-new")).toBeVisible();
     await expect(panel(page)).toHaveCount(0);
     expect(world.errors).toEqual([]);
   });
@@ -753,8 +794,9 @@ test("the only notes are in a show from another folder: they open the panel, and
   let open = () => {};
   const gate = new Promise<void>((done) => (open = done));
   await page.route("**/olf/project*", async (route) => (await gate, route.fallback()), { times: 1 });
+  await page.getByTestId("shows-open-folder").click(); // with no show, Shows is the start page
   await page.getByTestId("shows-path").fill(dir);
-  await page.getByRole("button", { name: "Open folder" }).click();
+  await page.locator(".shows-path").getByRole("button", { name: "Open folder" }).click();
   const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // a read while that show still opens
   await read;
@@ -946,16 +988,16 @@ test("Snooze and Settle take the place of the age, every browser sees the snooze
   expect(world.errors).toEqual([]);
 });
 
-/** What is wrong with a row's open menu: an entry that another box covers or cuts off (with no scroll first, as a click of the test would do), a menu away from its button, past the window, or over its button (a double click then presses an entry). */
+/** What is wrong with a row's open menu: an entry that another box covers or cuts off (with no scroll first, as a click of the test would do), a menu away from its button or not at its edge, past the window, or over its button (a double click then presses an entry). */
 const menuFaults = (row: Locator) =>
   row.locator(".float-pop:has(> .float-menu)").evaluate((pop) => {
     const [button, menu] = [...pop.children].map((el) => el.getBoundingClientRect());
-    const near = menu.top <= button.bottom + 12 && menu.bottom >= button.top - 12 && menu.right >= button.left - 12 && menu.left <= button.right;
+    const near = menu.top <= button.bottom + 12 && menu.bottom >= button.top - 12 && (Math.abs(menu.right - button.right) < 1 || Math.abs(menu.right - button.left + 4) < 1);
     const cut = [...pop.querySelectorAll('[role="menuitem"]')].filter((item) => {
       const { x, y, width, height } = item.getBoundingClientRect();
       return !item.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     });
-    const past = menu.top < 0 || menu.bottom > innerHeight;
+    const past = menu.top < 0 || menu.bottom > innerHeight || menu.left < 0 || menu.right > innerWidth;
     const over = menu.left < button.right && menu.right > button.left && menu.top < button.bottom && menu.bottom > button.top;
     return [...cut.map((item) => `${item.textContent} is cut off`), ...(near ? [] : ["away from its button"]), ...(past ? ["past the window"] : []), ...(over ? ["over its button"] : [])];
   });
@@ -1020,13 +1062,21 @@ test("with many notes the heads of Working, Snoozed and Settled keep their place
   await page.mouse.wheel(0, -900);
   await expect(page.locator(".olf-activity .float-menu")).toHaveCount(0);
   await expect(rows("you").last().getByTestId("activity-more")).toBeFocused();
+  expect(await rows("you").first().evaluate((el) => el.parentElement!.scrollTop)).toBe(0); // the focus does not scroll back to it
+  // The window gets lower while the menu is open: no room below its button any more, so the menu goes beside it.
+  await size(1440, 900);
+  await menu(rows("you").nth(1));
+  await size(1440, 440);
+  await expect.poll(() => menuFaults(rows("you").nth(1))).toEqual([]);
+  await shut();
   // A right-click on a row that shows only its lower part, without its button: the menu opens, and stays.
   const cut = rows("you").nth(3);
   await cut.evaluate((el) => (el.parentElement!.scrollTop += el.getBoundingClientRect().top - el.parentElement!.getBoundingClientRect().top + 36));
   await cut.click({ button: "right", position: { x: 100, y: 46 } });
   await page.waitForTimeout(200); // more than one look at the button
   await expect(cut.locator(".float-menu")).toBeVisible();
-  await shut();
+  await page.mouse.wheel(0, 40); // the rest of the row goes out of sight too
+  await expect(page.locator(".olf-activity .float-menu")).toHaveCount(0);
 
   // One snoozed note: its list is as high as its row. First with Settled unfolded too, then alone in a high window.
   expect((await page.request.patch(`${API}/threads`, { data: { path: world.tide.dir, thread: threads[29], snoozed: true, until: new Date(Date.now() + 3_600_000).toISOString() } })).ok()).toBe(true);
@@ -1051,6 +1101,8 @@ test("the menu of a short list stays in the window and off its button, also when
     threads.push(thread);
   }
   await visit(page, world, grid(world.tide));
+  // Scroll bars that take room, as on Windows and on a Mac with a mouse (COREPRODUC-1018). Chromium hides them in a test, WebKit does not.
+  await page.addStyleTag({ content: "* { scrollbar-width: auto !important; scrollbar-color: auto !important } ::-webkit-scrollbar { width: 15px }" });
   const check = async (at: Locator) => {
     await at.hover();
     await at.getByTestId("activity-more").click();
@@ -1061,7 +1113,10 @@ test("the menu of a short list stays in the window and off its button, also when
     await page.keyboard.press("Escape");
   };
   await expect(page.getByTestId("activity-row")).toHaveCount(3);
-  for (const at of await page.getByTestId("activity-row").all()) await check(at);
+  for (const height of [520, 480]) { // at 520 px the menu fits, until Delete asks again
+    await page.setViewportSize({ width: 1280, height });
+    for (const at of await page.getByTestId("activity-row").all()) await check(at);
+  }
   // The last group of a higher window: the menu opens upward.
   await page.setViewportSize({ width: 1280, height: 720 });
   await unfold(page, "settled");
@@ -1103,7 +1158,7 @@ test("a menu that opens upward stops below the top bar when its list scrolls, an
   expect(world.errors).toEqual([]);
 });
 
-test("a row shows the picture of its shot, and a note with no place a calm box", async ({ page }) => {
+test("a row shows the picture of its shot, and a note with no place one of its show", async ({ page }) => {
   const world = await boot(page);
   await note(page, world.tide, "Warm the lamp", { agent: false });
   await note(page, world.tide, "Think about the season", { agent: false, place: false });
@@ -1111,34 +1166,8 @@ test("a row shows the picture of its shot, and a note with no place a calm box",
   const picture = row(page, "Warm the lamp").locator(".olf-activity-pic img");
   await expect(picture).toHaveAttribute("src", /takes%2Fe02%2Fs03%2Fsh014%2F|takes\/e02\/s03\/sh014\//);
   await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(row(page, "Think about the season").locator(".olf-activity-pic")).toBeVisible();
-  await expect(row(page, "Think about the season").locator(".olf-activity-pic img")).toHaveCount(0);
-  expect(world.errors).toEqual([]);
-});
-
-test("New thread opens the composer of the open shot, else of the episode's first shot", async ({ page }) => {
-  const world = await boot(page);
-  await visit(page, world, grid(world.tide));
-  await button(page).click(); // with no notes it waits to be opened
-  await page.getByTestId("activity-new").click();
-  await expect(page).toHaveURL(new RegExp(`#shows/${world.tide.slug}/direct/${LAMP}$`)); // the episode's first shot
-  await expect(page.getByTestId("composer-text")).toBeFocused();
-  await page.goBack();
-  await expect(page.getByTestId("direct-grid")).toBeVisible();
-  await expect(panel(page)).toBeVisible(); // as with notes: it stays until the person closes it
-  // Over a shot in a smaller window: it stays on the shot and closes the panel.
-  await page.setViewportSize({ width: 1200, height: 800 });
-  await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
-  await expect(page.locator(".olf-direct")).toContainText("Shot 01");
-  await button(page).click();
-  await page.getByTestId("activity-new").click();
-  await expect(panel(page)).toHaveCount(0);
-  await expect(page).toHaveURL(new RegExp(`/direct/${LAMP}$`));
-  await expect(page.getByTestId("composer-text")).toBeFocused();
-  // With no show open there is no shot: the button says why and does nothing.
-  await showAction(page, "Close show");
-  await button(page).click();
-  await expect(page.getByTestId("activity-new")).toHaveAttribute("aria-disabled", "true");
+  // No shot of the show has an approved picture: the row has the newest one, as the card of the show (COREPRODUC-1041).
+  await expect(row(page, "Think about the season").locator(".olf-activity-pic img")).toHaveAttribute("src", /takes%2Fe02%2F|takes\/e02\//);
   expect(world.errors).toEqual([]);
 });
 
@@ -1166,20 +1195,21 @@ test("a panel that lies over a page closes with that page: on the way back it is
     await page.waitForTimeout(300);
     await expect(panel(page)).toHaveCount(0);
   }
+  // Beside the start page of a new show it is a column, as beside the list of shows: it stays (COREPRODUC-1042).
   await showAction(page, "Close show");
   await page.getByTestId("shows-new").click();
   await button(page).click();
-  await expect(panel(page)).toHaveAttribute("data-over", "1");
-  await page.getByTestId("shows-setup").getByRole("button", { name: "Close", exact: true }).press("Enter"); // the panel lies over it: with the keyboard
-  await page.getByTestId("shows-new").click();
-  await expect(page.getByTestId("setup-title")).toBeVisible();
-  await expect(panel(page)).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
+  await expect(panel(page)).not.toHaveAttribute("data-over", "1");
+  await page.getByTestId("crumb-shows").press("Enter");
+  await expect(panel(page)).toBeVisible();
   expect(world.errors).toEqual([]);
 });
 
 test.describe("on a phone", () => {
   /** A finger on the row: CDP touches give the browser's own pointer events (pointerType "touch"). */
   const swipe = async (page: Page, of: Locator, by: number, { dy = 0, hold = 0, last = async () => {} } = {}) => {
+    test.skip(page.context().browser()?.browserType().name() !== "chromium", "only Chromium can hold a finger in Playwright");
     const box = (await of.boundingBox())!;
     const cdp = await page.context().newCDPSession(page);
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
@@ -1250,8 +1280,14 @@ test.describe("on a phone", () => {
     await page.setViewportSize({ width: 667, height: 375 });
     await page.locator(`[data-row="${third}"]`).getByTestId("activity-more").tap();
     expect(await page.locator(".olf-activity .float-menu").evaluate((el) => innerHeight - el.getBoundingClientRect().bottom)).toBeGreaterThan(0);
+    expect(await page.locator(".olf-activity .float-menu").evaluate((el) => ((el.scrollTop = 999), el.scrollTop))).toBeGreaterThan(0);
     await page.getByTestId("activity-delete").tap();
     await expect(page.getByTestId("activity-delete")).toHaveText("Delete for good");
+    // The button of a message is 44 px high under a finger, and its menu starts below it. On a note's own page the messages are in no list.
+    await visit(page, world, `/${world.tide.slug}/direct/thread/${third}`);
+    const said = page.getByTestId("thread-message").last();
+    await said.getByTestId("message-more").tap();
+    expect(await menuFaults(said)).toEqual([]);
     expect(world.errors).toEqual([]);
   });
 
@@ -1278,16 +1314,20 @@ test.describe("on a phone", () => {
     const read = page.waitForResponse((res) => res.url().includes("/olf/activity"));
     await visit(page, world, "");
     await read;
-    await expect(page.getByTestId("shows-new")).toBeVisible();
+    await expect(page.getByTestId("composer-text")).toBeVisible(); // with no show, Shows is the start page
     await expect(panel(page)).toHaveCount(0);
     // The button is beside the project, not below it (seen on 2026-12-23, before release).
     const [project, activity] = [(await page.locator(".top-open").boundingBox())!, (await button(page).boundingBox())!];
     expect(Math.abs(project.y + project.height / 2 - activity.y - activity.height / 2)).toBeLessThan(3);
+    // The bar does not cut the menu of the projects.
+    await page.getByTestId("project-switch").tap();
+    await expect(page.getByRole("menuitem", { name: "New project" })).toBeInViewport({ ratio: 1 });
+    await page.getByTestId("project-switch").tap();
     await button(page).tap();
-    await expect(panel(page)).toContainText("No notes yet");
+    await expect(panel(page)).toContainText("No threads yet");
     await page.getByRole("button", { name: "Close Activity" }).tap();
-    await page.getByTestId("shows-new").tap();
-    await expect(page.getByTestId("setup-title")).toBeVisible();
+    await page.getByTestId("composer-text").tap();
+    await expect(page.getByTestId("composer-text")).toBeFocused();
     await expect(panel(page)).toHaveCount(0);
     expect(world.errors).toEqual([]);
   });

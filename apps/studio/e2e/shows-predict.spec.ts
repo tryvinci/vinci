@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { cpSync } from "node:fs";
 import path from "node:path";
+import { pageErrors } from "./page-errors";
 
 /**
  * The predicted next note in a review thread's text field, as in T3 Code. The turn is of the fake
@@ -36,9 +37,7 @@ async function turn(page: Page, dir: string, note: Record<string, unknown>, pred
 
 /** A new show with one keyframe take, one answered note, and its shot page with Reply pressed. */
 async function answered(page: Page, predicted = true): Promise<{ dir: string; thread: string; errors: string[] }> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   await page.addInitScript(() => {
     for (const key of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(key, "done");
     localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
@@ -111,6 +110,11 @@ test("a predicted note: Tab takes it, typing hides it, Escape dismisses it, a fi
   });
   await expect(field).toHaveAttribute("placeholder", long);
   expect(await field.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+  const tall = async () => (await page.getByTestId("composer").boundingBox())!.height;
+  const room = await tall();
+  await field.fill(long);
+  expect(Math.abs((await tall()) - room)).toBeLessThan(1.5); // the same words written need the same room (WebKit gave the suggestion less)
+  await field.fill("");
   await page.unroute("**/vinci-api/olf/threads?*");
 
   // The next answer has its own prediction. It does not come into a field that has words.

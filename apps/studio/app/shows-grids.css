@@ -4,6 +4,11 @@
 .olf-ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 28px 22px; }
 .olf-ggrid.olf-direct-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 26px 20px; }
 .shows-home .shows-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 28px 22px; }
+/* A tall or a square show: its cards have the frame of its pictures, and more of them are in a row (COREPRODUC-1021). The
+   list of all shows has each frame next to the others, so its cards stay wide. */
+.olf-ggrid[data-frame="9:16"] { --olf-frame: 9 / 16; --olf-card: 150px; }
+.olf-ggrid[data-frame="1:1"] { --olf-frame: 1; --olf-card: 160px; }
+.olf-ggrid[data-frame], .olf-ggrid.olf-direct-grid[data-frame] { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--olf-card)), 1fr)); }
 
 .olf-gcard {
   display: flex;
@@ -26,32 +31,47 @@
   position: relative;
   display: block;
   width: 100%;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: var(--olf-frame, 16 / 9);
   overflow: hidden;
   border-radius: 10px;
   background: var(--media);
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .olf-gcard-still img { display: block; width: 100%; height: 100%; object-fit: cover; transition: filter 0.15s; }
+/* A thing shows whole, so a tall can keeps its label; of a tall picture of a person the top shows, with the face. */
+.olf-gcard:is([data-id^="prop/"], [data-entry^="prop/"]) .olf-gcard-still img { object-fit: contain; }
+.olf-gcard:is([data-id^="char/"], [data-entry^="char/"]) .olf-gcard-still img { object-position: 50% 15%; }
 .olf-gcard:hover:not(:disabled) .olf-gcard-still img { filter: brightness(1.1); }
 /* A calm placeholder: the media colour and a soft light, no stripes. */
+.olf-gcard-still:where(:has(> .olf-gcard-ph)) { background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--teal) 7%, transparent), transparent 70%), var(--media); }
+/* Its words are in the middle, on the lines that fit in the frame, with `…` at the end. */
 .olf-gcard-ph {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-content: center;
-  padding: 6px;
+  display: -webkit-box;
+  overflow: hidden;
+  height: fit-content;
+  max-height: 100%;
+  margin: auto;
+  padding: 0 6px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
   text-align: center;
   font-size: 12px;
+  line-height: 1.3;
   color: var(--mute);
-  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--teal) 7%, transparent), transparent 70%);
 }
+[data-frame="9:16"] .olf-gcard-ph { -webkit-line-clamp: 8; }
 /* The one mark on the still: a ring with a dot, on a dark backdrop, so it reads on each picture and in both themes. */
 .olf-gcard-dot { position: absolute; top: 8px; right: 8px; width: 22px; height: 22px; border: 1.5px solid; border-radius: 50%; color: #e1bcff; background: radial-gradient(circle, currentColor 0 4px, rgb(10 12 14 / 0.66) 4.6px); }
 .olf-gcard-dot.is-work { color: #9af7f4; }
+.olf-gcard-dot.is-decide { color: #ffcf80; }
 .olf-gcard-words { display: grid; flex: 1; grid-template-rows: auto 1fr auto; gap: 2px; min-width: 0; } /* the step lines of a row are at one height */
-.olf-gcard-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.olf-gcard-facts { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; }
+/* The padding is room for the high and the deep signs of a name in Vietnamese, Thai, Hindi or Burmese: a line that ends
+   with an ellipsis cut them off, so "Ấn" was "Ân". The margin takes the room back, so nothing moves. Each line with a
+   name has the two. */
+.olf-gcard-name { padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-gcard-facts { display: -webkit-box; padding-top: 0.3em; margin-top: -0.3em; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.45; }
 .olf-gcard-name { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); }
 .olf-gcard:hover:not(:disabled) .olf-gcard-name { color: var(--teal-text); }
 .olf-gcard-facts { font-size: 12px; color: var(--mute); }
@@ -73,7 +93,7 @@
 /* Only the show name shrinks (with an ellipsis): the season, the episode and the menu stay readable on a phone. */
 .olf-crumbs > * { flex-shrink: 0; }
 .olf-crumbs > :first-child { flex-shrink: 1; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
-.olf-crumbs > .top-context { padding: 2px 6px; }
+.olf-crumbs > .top-context { padding: 6px; margin-block: -4px; }
 .olf-crumbs > .top-context:first-child { font-weight: 600; color: var(--ink); }
 .olf-crumb { min-height: 28px; padding: 2px 6px; border: 0; border-radius: var(--pill); font: inherit; color: var(--dim); background: none; cursor: pointer; }
 .olf-crumb:first-child { font-weight: 600; color: var(--ink); }
@@ -98,10 +118,11 @@
 @media (max-width: 600px) {
   .olf-ggrid,
   .olf-ggrid.olf-direct-grid,
+  .olf-ggrid.olf-ggrid[data-frame],
   .shows-home .shows-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
   .olf-gcard { display: grid; grid-template-columns: minmax(0, 0.88fr) minmax(0, 1fr); align-items: start; gap: 8px; min-height: 44px; }
   .olf-gcard-still { border-radius: 6px; }
-  .olf-gcard-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; font-size: 12.5px; line-height: 1.25; }
+  .olf-gcard-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; padding-bottom: 0.2em; margin-bottom: -0.2em; white-space: normal; font-size: 12.5px; line-height: 1.25; } /* more room at the bottom shows the third line */
   .olf-gcard-facts { font-size: 11px; line-height: 1.3; -webkit-line-clamp: 3; }
   .shows-home .olf-gcard-facts { -webkit-line-clamp: none; } /* a show: its age is the last word, so nothing is cut */
   .olf-direct-state ~ span > .olf-gcard-rest { display: none; } /* the shot, its state, and Stale (it asks for a new render); the dot says that it has notes, and the label has it all */
@@ -115,7 +136,7 @@
   .shows-main:has(> .olf-direct > .olf-head) { padding: 14px 12px 40px; }
   /* Find episode has the same places: the crumb's menu gives its room to the path. */
   .olf-crumbs .float-pop { display: none; }
-  .olf-gcard-ph { font-size: 10px; }
+  .olf-gcard-ph { font-size: 10px; -webkit-line-clamp: 3; }
   .olf-gsteps { margin-top: 6px; }
 }
 /* A very narrow phone (320 px): one column, so nothing scrolls sideways; the path starts at the season (one step up has the show). */
@@ -124,5 +145,6 @@
   .olf-direct-state ~ span > .olf-gcard-rest { display: inline; }
   .olf-ggrid,
   .olf-ggrid.olf-direct-grid,
+  .olf-ggrid.olf-ggrid[data-frame],
   .shows-home .shows-grid { grid-template-columns: minmax(0, 1fr); }
 }

@@ -298,6 +298,22 @@ def test_the_address_is_the_one_of_the_studio(monkeypatch: pytest.MonkeyPatch) -
         assert olf_view._url(show_, {}) == f"http://127.0.0.1:4999/#shows/{key}/direct"
 
 
+def test_the_address_has_the_port_of_the_page(
+    show: Show,  # noqa: F811
+    page: Page,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bug fixed (first occurrence, found in the first real test, 0 reports, COREPRODUC-1042): the
+    Mac and Windows apps do not have the port of ``vinci studio``, so the link opened nothing."""
+    client, path, _home = show
+    monkeypatch.setattr(olf_view, "_STUDIO", "")
+    body = {"path": path, "tab": "app", "n": 1, "closed": True}
+    app = {"x-forwarded-host": "127.0.0.1:4312"}
+    assert client.post("/olf/view", json=body, headers=app).status_code == 200
+    page(closed=True)  # a report that names no host changes nothing
+    assert mcp(client, "view", path=path, shot=SHOT)["url"].startswith("http://127.0.0.1:4312/#")
+
+
 def test_a_view_of_another_show_does_not_move(show: Show, page: Page) -> None:  # noqa: F811
     client, path, _home = show
     other = client.post("/olf/new", json={"title": "Night Ferry"}).json()["path"]

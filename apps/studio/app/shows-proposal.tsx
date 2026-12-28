@@ -5,7 +5,7 @@ import type { OlfCut, OlfGradeProposal, OlfProposal, OlfShow } from "../lib/show
 import { gradeText, proposedClip } from "../lib/shows-grade";
 import type { Grading } from "./shows-grade";
 import { useKeptFocus } from "./shows-threads";
-import { justMoved } from "./shows-view";
+import { justMoved, pressedAt } from "./shows-view";
 import { plainError } from "./ui/plain-text";
 
 /** Ms after a save (or after a price arrives) in which the button does nothing: the second press of a double click is no Undo, and it spends nothing. */
@@ -77,7 +77,7 @@ export function ProposalCard({ proposal, place, away, show, cut, grading, copyin
   const canPreview = current && !back && !lost && (state === "open" || Boolean(clip));
   const off = busy || grading.saving || !clip;
   const save = async () => {
-    if (off || !clip || performance.now() < armed.current || justMoved()) return;
+    if (off || !clip || pressedAt() < armed.current || justMoved()) return;
     setBusy(true);
     setFailed({ state, text: "" });
     console.info("[shows] proposed color", back ? "undo" : "use", { clip: clip.index, take: clip.take, grade, before });

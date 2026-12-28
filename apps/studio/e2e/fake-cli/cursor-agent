@@ -8,7 +8,11 @@ director with vinci.olf_ask; "ask me twice" asks again at once). A line that sta
 "!" is a step to do: {"tool": "start", ...} ("$1" is the first thread that it started), {"sleep": 1},
 {"quiet": true} (no last words), {"hold": true} (until the person stops it) or {"die": true}. "helpers" starts a thread for each task
 in "quotes" of the note (a task's own helpers are in ‘quotes’ inside it); "Take your time" works for
-some seconds first; "Markdown" answers in Markdown. "evening" proposes a warm grade for the cited clip, "look back" a new take of it. A file `wide-mode` in its folder makes it refuse its limited mode.
+some seconds first; "Markdown" answers in Markdown. "evening" proposes a warm grade for the cited clip, "look back" a new take of it;
+"Draw it", "Animate it" and "Say it" the next take of the shot; "Start two seconds later",
+"Put Shot 05 before Shot 02" and "Slow piano" another film. "yellow coat", "add a grumpy cat", "take him out", "get it back"
+and "Repair it" change the world of the show (`world`). In the thread that starts a new show it writes
+the plan (`plan`): an ad campaign or a movie when the card or the words say so, and "make it a movie" changes the template. A file `wide-mode` in its folder makes it refuse its limited mode.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
@@ -62,7 +66,7 @@ def mcp(method: str, **params) -> dict:
         return json.loads(answer.read())
 
 
-def tool(name: str, **arguments) -> dict:
+def tool(name: str, /, **arguments) -> dict:
     return mcp("tools/call", name=f"vinci.olf_{name}", arguments=arguments)
 
 
@@ -111,6 +115,263 @@ def steps(session: str, rows: list[str]) -> str:
     return "end_turn"
 
 
+SCRIPT = """INT. LAMP ROOM - NIGHT
+
+[WS 24mm 4s] The great lamp turns slowly above a dark sea.
+
+[MS 35mm 3s] Mira climbs the last step with a can of oil.
+
+[CU 50mm 2s] Her hand stops on the cold brass wheel.
+
+MIRA
+(quietly)
+You are late again.
+
+EXT. CLIFF PATH - DAWN
+
+[EWS 24mm 5s] A small boat comes out of the fog.
+
+[MS 35mm 3s] Tom waves with his red cap.
+
+TOM
+I found the light!
+
+[CU 50mm 3s] {end}
+"""
+MIRA = "A woman of 60, thin and straight. Long grey hair in one braid, a {coat} oilskin coat, one glass eye."
+TOM = "A boy of 9, small and quick. Freckles, short black hair, a blue jumper and a red knitted cap."
+ROOM = "A round room of glass at the top of a lighthouse. Brass wheels, wet windows, one great lens."
+CLIFF = "A narrow path of white stone above the sea. Low grass, a rope as a rail, thick morning fog."
+
+
+def person(name: str, words: str, **more) -> dict:
+    return {"kind": "character", "name": name, "description": words, **more}
+
+
+# A talk with a template (COREPRODUC-1013): the films of an ad campaign, and the scenes of a movie.
+FILMS = {
+    "First rain": """EXT. RUNNING TRACK - DAWN
+
+[CU 50mm 8s] A running shoe comes down in a puddle on a red track.
+
+[MS 35mm 7s] A runner ties a lace with wet hands.
+
+[WS 24mm 9s] She runs alone through the first rain of the year.
+
+[CU 85mm 6s] The shoe stops, and the water falls off it.
+""",
+    "Rooftops": """EXT. ROOFTOPS - DUSK
+
+[WS 24mm 10s] A runner jumps from one wet roof to the next.
+
+[MS 35mm 10s] She lands, and her shoes hold.
+
+[CU 85mm 10s] The city lights come on below the shoe.
+""",
+    "Last light": """EXT. BASKETBALL COURT - DUSK
+
+[WS 24mm 12s] Two friends play one last game below a tree.
+
+[MS 35mm 10s] One of them jumps for the ball.
+
+[CU 50mm 8s] The shoes stand beside the bench in the last sun.
+""",
+}
+TRAIN = """EXT. MARKET STREET - NIGHT
+
+[WS 24mm 6s] A yellow taxi waits in the rain on a street of lights.
+
+[MS 35mm 4s] An old man reads the hour on the station clock.
+
+INT. TEA STALL - NIGHT
+
+[MS 35mm 5s] The seller fills two glasses, and gives him one.
+
+[CU 50mm 3s] A train ticket lies in the spilled tea.
+
+[MS 35mm 4s] A young woman looks at the same ticket.
+
+INT. NIGHT TRAIN - NIGHT
+
+[MS 35mm 7s] They sit face to face, and the city goes by.
+
+EXT. PLATFORM - DAWN
+
+[EWS 24mm 8s] The train leaves. One of them stands on the platform.
+
+[CU 85mm 4s] The old man smiles.
+"""
+# An ad with a photo of its product (COREPRODUC-1039): two shots name it, one name is in capitals.
+SIP = """INT. BUS STAND - DAWN
+
+[WS 24mm 4s] First light. Rain falls on an empty bus stand.
+
+[MS 35mm 3s] Meera sleeps on her bag below a red umbrella.
+
+[CU 50mm 2s] A cold Monsoon Brew can stands on the bench beside her.
+
+[MS 35mm 3s] She opens it and smiles.
+
+[INS 85mm 3s] The can alone, wet with rain.
+"""
+CAN = "A slim, tall drinks can with a deep blue body, a round yellow sun and the name monsoon brew in cream letters."
+RUNNER = "A woman of 25 with short dark hair, a grey running shirt and light green running shoes."
+MAN = "A man of 70 with grey hair, a short beard and a brown wool coat."
+
+
+def choice(question: str, *options: tuple[str, str]) -> dict:
+    return {"question": question, "options": [{"label": a, "detail": b} for a, b in options]}
+
+
+def template(note: str, prompt: str) -> str:
+    """The template that the note names, else the one that the director chose for this talk, else ""."""
+    for name, words in {"ad": r"\bads?\b|campaign", "movie": r"\bmovie\b", "series": r"\bseries\b"}.items():
+        if re.search(words, note, re.I):
+            return name
+    chosen = re.search(r"The director chose the template (\w+)", prompt)
+    return {"Ad": "ad", "Movie": "movie", "Series": "series"}[chosen[1]] if chosen else ""
+
+
+def turned(session: str, note: str) -> bool:
+    """The director changed the mind: "make it a movie"."""
+    if not re.search(r"\bmake it an? ", note, re.I) or not (kind := template(note, "")):
+        return False
+    tool("plan", template=kind)
+    say(session, f"This is {'an ad campaign' if kind == 'ad' else f'a {kind}'} now. Your shots and pictures did not change.")
+    return True
+
+
+def coffee(session: str, photo: str) -> None:
+    """One film for a product: its photo, the script, then who and what is in the picture of each shot."""
+    who = person("MEERA", "A student of 20 with a long black braid, a red scarf and a canvas bag.")
+    can = {"kind": "prop", "name": "Monsoon Brew can", "description": CAN, "picture": photo}
+    umbrella = {"kind": "prop", "name": "Red umbrella", "description": "An old red umbrella with one bent rib."}
+    tool("plan", template="ad", title="Monsoon Brew", look={"medium": "Live-action"}, entries=[who, can, umbrella], episode={"title": "First sip", "script": SIP})
+    alone = {"e01/s01/sh010": [], "e01/s01/sh030": ["Monsoon Brew can"], "e01/s01/sh040": ["Meera", "Monsoon Brew can"], "e01/s01/sh050": ["Monsoon Brew can"]}
+    tool("plan", shots=alone)
+    say(session, "I planned one film with 5 shots. Your can is in three of them.")
+
+
+def drama(session: str, note: str) -> bool:
+    """The first plan of an ad campaign or a movie. False: the talk is about the lighthouse."""
+    prompt = sessions[session][0]
+    kind, picked = template(note, prompt), "The director chose the template" in prompt
+    if "make something" in note and not kind:
+        tool("ask", questions=[choice("Which of these is nearest?", ("Ad campaign", "One film or more for a brand"), ("Movie", "One story, scene by scene"), ("Series", "Seasons and episodes"))])
+        return True
+    if kind not in ("ad", "movie"):
+        return False
+    first = "" if picked else f"I set this up as {'an ad campaign' if kind == 'ad' else 'a movie'}. "
+    tool("plan", template=kind)
+    if kind == "ad" and note.strip() == "I want to make an ad campaign.":
+        tool("ask", questions=[
+            choice("What is it for?", ("A running shoe", "I call the brand Pellow until you name it"), ("A coffee", "One cup, one morning")),
+            choice("How many films?", ("Three films", "One idea each, 30 seconds"), ("One film", "30 seconds"))])
+        return True
+    films = {"First rain": FILMS["First rain"]} if "One film" in note else FILMS
+    look = {"medium": "live action", "grade": "warm evening light, deep greens"}
+    tool("plan", title="Pellow" if kind == "ad" else "The Last Train", look=look)
+    time.sleep(0.3)
+    who = person("The runner", RUNNER) if kind == "ad" else person("The old man", MAN)
+    tool("plan", entries=[who])
+    for n, (title, script) in enumerate(films.items() if kind == "ad" else [("", TRAIN)], 1):
+        tool("plan", episode={"id": f"e{n:02d}", "script": script, **({"title": title} if title else {})})
+    made = (f"{len(films)} films" if len(films) > 1 else "one film") + " for Pellow, 30 seconds each" if kind == "ad" else "four scenes with 8 shots"
+    say(session, f"{first}I planned {made}. I guessed the look: live action, warm evening light, wide.")
+    return True
+
+
+def plan(session: str, note: str) -> str:
+    """The talk of a start thread: it writes the plan in parts, asks two questions, and changes the plan
+    after the answer. A script on the note goes in word for word, and a picture is Mira's."""
+    files = re.findall(r"^File (\S+): \"(.*)\", (\w+)/", note, re.M)
+    text, picture = (next((f for f in files if f[2] == kind), None) for kind in ("text", "image"))
+    now = json.loads(tool("plan")["result"]["content"][0]["text"])
+    if turned(session, note) or (not now["episodes"] and not files and "INT." not in note and drama(session, note)):
+        return "end_turn"
+    if picture and "in a can" in note:
+        coffee(session, picture[0])
+    elif called := re.search(r'call it "?([^".\n]+)', note):
+        tool("plan", title=called[1])
+        say(session, f"The show is called {called[1]} now.")
+    elif text or "INT." in note:
+        given = {"script_file": text[0]} if text else {"script": note[note.index("INT.") :]}
+        tool("plan", title=text[1].rpartition(".")[0].title() if text else "The Script")
+        tool("plan", episode={"title": "Episode 1", **given})
+        say(session, "I used your script word for word. Each paragraph is one shot, and I guessed the look: 2D anime, 16:9.")
+    elif not now["episodes"]:
+        update(session, sessionUpdate="tool_call", toolCallId="p1", title="vinci.olf_plan")
+        slow = 2.5 if "slowly" in note else 0.3
+        tool("plan", title="The Last Light", look={"medium": "2D anime", "grade": "cold blue nights, warm lamp light"})
+        time.sleep(slow)
+        her = person("Mira", MIRA.format(coat="yellow"), **({"picture": picture[0]} if picture else {}))
+        places = [("Lamp Room", ROOM), ("Cliff Path", CLIFF)]
+        tool("plan", entries=[her, person("Tom", TOM), *({"kind": "location", "name": n, "description": d} for n, d in places)])
+        time.sleep(slow)
+        tool("plan", episode={"title": "The Boy in the Fog", "script": SCRIPT.format(end="The lamp goes out behind them.")})
+        if "no questions" in note:
+            say(session, "I planned one episode of 8 shots with Mira and Tom. I guessed the look: 2D anime, 16:9.")
+            return "end_turn"
+        end = {"question": "How does it end?", "options": [
+            {"label": "The lamp goes out", "detail": "An open end, as it is in the plan now"},
+            {"label": "The boat comes home", "detail": "A warm and quiet end"}]}
+        frame = {"question": "Which frame?", "options": [
+            {"label": "Wide, 16:9", "detail": "For a laptop or a TV"}, {"label": "Vertical, 9:16", "detail": "For a phone"}]}
+        tool("ask", questions=[end, frame])
+    elif "Her clothes" in note:
+        tool("ask", questions=[choice("What does she wear?", ("A nurse's uniform", "Light blue, with a small watch on it"), ("A raincoat", "As in the picture"))])
+    elif "uniform" in note:  # as a real agent does: the words in the plan, then her picture (COREPRODUC-1040)
+        words = MIRA.replace("a {coat} oilskin coat", "a light blue nurse's uniform")
+        tool("plan", entries=[person("Mira", words)])
+        done = tool("recast", entry="char/mira", changes={"description": words}, propose=True, text="Mira is a nurse now, in a light blue uniform. Look at her new picture first.")["result"]
+        if done.get("isError"):
+            say(session, f"I cannot propose a new picture of her: {done['content'][0]['text']}")
+    elif "red" in note:
+        tool("plan", entries=[person("Mira", MIRA.format(coat="red"))])
+        say(session, "Mira's coat is red now. The other words of her stay the same.")
+    elif "one more episode" in note:
+        tool("plan", episode={"id": "e02", "title": "Low Tide", "script": "EXT. BEACH - DAY\n\n[WS 24mm 4s] Tom runs over the wet sand.\n"})
+        say(session, "I added episode 2, Low Tide, with one shot.")
+    else:
+        change = {"frame": "9:16" if "Vertical" in note else "16:9"}
+        end = "The boat lies safe below the lamp." if "comes home" in note else "The lamp goes out behind them."
+        tool("plan", **change, episode={"id": "e01", "script": SCRIPT.format(end=end)})
+        say(session, "I changed the plan: one episode of 8 shots with Mira and Tom. I guessed the look, 2D anime with cold nights and warm lamp light.")
+    return "end_turn"
+
+
+def world(session: str, first: str, note: str) -> str:
+    """What a note about the world asks for: its last words, or "" when the note asks for something else.
+    A card has its own words (`text` of the tool), so then this answers a space."""
+    about = re.search(r'This thread is about "([^"]+)" of the show', first)
+    entry = about[1] if about else ""
+    if re.search(r"[Aa]dd a grumpy cat", note):
+        words = "A grumpy black cat with one torn ear. He walks two steps behind Mira and never looks at the camera."
+        tool("world", do="add", kind="character", name="Soot", changes={"description": words}, text="This is Soot. Is he right?")
+        return " "
+    if re.search(r"[Tt]ake him out", note):
+        gone = tool("world", do="remove", entry="char/soot")["result"]
+        return gone["content"][0]["text"] if gone.get("isError") else "Soot is out of the show."
+    if entry and re.search(r"[Gg]et it back", note):
+        found = tool("world", do="find", entry=entry)["result"]
+        lost = found.get("isError") or json.loads(found["content"][0]["text"]).get("lost")
+        return "I found no copy on this computer. Do you have the picture?" if lost else "The picture is back."
+    if entry and "Repair it" in note:
+        broken = json.loads(tool("world", do="file", entry=entry)["result"]["content"][0]["text"])
+        lines = [line for line in broken["source"].splitlines() if not line.startswith(("broken", "]"))]
+        right = {"do": "file", "entry": entry, "source": "\n".join(lines) + "\n"}
+        refused = tool("world", **right)["result"]  # the line had a word: the director must know that it goes
+        fixed = tool("world", **right, text="I took out a line that was not finished.")["result"] if refused.get("isError") else refused
+        return fixed["content"][0]["text"] if fixed.get("isError") else "The file is right again."  # not posted after a text
+    picture = re.search(r'^File (\S+): ".*", image/', note, re.M)
+    if entry and picture and "This is" in note:
+        tool("world", do="picture", entry=entry, file=picture[1], text="Is this the one? The shots you have stay as they are.")
+        return " "
+    if "voice older" in note:
+        return "I cannot change a voice from here. Add a recording of the voice on this page, or say on a shot how the line must sound."
+    return ""
+
+
 def turn(session: str, text: str) -> str:
     """Answer one prompt; its stop reason."""
     sessions[session].append(text)
@@ -126,6 +387,16 @@ def turn(session: str, text: str) -> str:
         sys.exit("fake agent: the plan has no credits left")
     if todo := re.findall(r"^(?:> |Director: )?!(\{.*\})$", text, re.M):
         return steps(session, todo)
+    if "This thread starts a new show" in sessions[session][0]:
+        return plan(session, re.split(r"^Director:", text, flags=re.M)[-1])  # not one in a file
+    if "This thread is about the whole show" in sessions[session][0] and turned(session, note):
+        return "end_turn"
+    if "This thread is about the whole show" in sessions[session][0] and "episode" in note:
+        have = json.loads(tool("plan")["result"]["content"][0]["text"])["episodes"]
+        script = "EXT. BEACH - DAY\n\n[WS 24mm 4s] Tom runs over the wet sand.\n"
+        tool("plan", episode={"id": f"e{int(have[-1]['id'][1:]) + 1:02d}" if have else "e01", "title": "Low Tide", "script": script})
+        say(session, "I added the episode Low Tide, with one shot. Nothing is drawn yet.")
+        return "end_turn"
     if "Markdown" in note:
         say(session, MARKDOWN)
         return "end_turn"
@@ -143,11 +414,38 @@ def turn(session: str, text: str) -> str:
         text = f"{now['description']['now']} Halfway up she stops and looks back at the sea."
         tool("retake", **seen, changes={"description": text}, propose=True, text=words)
         return "end_turn"
+    # The next take of the shot, as the note asks in plain words: the thread names it, or the note cites its picture.
+    about = re.search(r'about shot "([^"]+)"', text) or re.search(r" take (\S+)/\w+, ", note)
+    if about and (asked := re.search(r"Draw it|Animate it|Say it", note)):
+        kind = {"Draw it": "keyframe", "Animate it": "video", "Say it": "voice"}[asked[0]]
+        words = f"Here is the {kind} of this shot, as it is written."
+        tool("retake", shot=about[1], kind=kind, propose=True, text=words)
+        return "end_turn"
+    if film := re.search(r"Start two seconds later|Put (Shot \d+) before (Shot \d+)|Slow piano", note):
+        now = json.loads(tool("cut")["result"]["content"][0]["text"])
+        names = [row["name"] for row in now["clips"]]
+        rows, new = [{"clip": row["clip"]} for row in now["clips"]], {}
+        if film[1]:
+            words = f"{film[1]} now comes before {film[2]}. Nothing else changes."
+            moved = rows.pop(names.index(film[1]))
+            rows.insert(rows.index({"clip": names.index(film[2])}), moved)
+        elif "piano" in film[0]:
+            words = "A slow piano comes in for the last ten seconds, and it is quieter while they speak."
+            piano = {"kind": "music", "description": "Slow piano, distant waves", "duration": 10, "start": now["length"] - 10}
+            new["audio"] = [*({"sound": row["sound"]} for row in now["sounds"]), piano]
+        else:
+            words = "The film now starts two seconds later, when the lighthouse is already in the picture."
+            rows[0].update({"in": now["clips"][0]["in"] + 2, "out": now["clips"][0]["out"]})
+        tool("cut", clips=rows, **new, propose=True, text=words)
+        return "end_turn"
     if "yellow coat" in note:
         words = "Mira now wears a yellow raincoat. Each shot with her needs a new take."
         seen = json.loads(tool("recast", entry="char/mira")["result"]["content"][0]["text"])
         text = seen["fields"]["description"].replace("a navy duffle coat", "a bright yellow raincoat")
         tool("recast", entry="char/mira", changes={"description": text}, propose=True, text=words)
+        return "end_turn"
+    if done := world(session, sessions[session][0], note):
+        say(session, done)
         return "end_turn"
     say(session, "Let me look at it.")
     update(session, sessionUpdate="tool_call", toolCallId="t1", title="vinci.olf_frame")

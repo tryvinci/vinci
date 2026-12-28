@@ -3,6 +3,7 @@ import { appendFileSync, cpSync, readFileSync, readdirSync, writeFileSync } from
 import path from "node:path";
 import { copyLampOil, shots, showKey } from "./lamp-oil";
 import { approveTake, citeFrom, openViewer } from "./cite";
+import { pageErrors } from "./page-errors";
 
 /**
  * A review thread on its own page (COREPRODUC-872) and the panel of the unapproved takes that it touched
@@ -38,9 +39,7 @@ async function twoEpisodes(dir: string): Promise<void> {
 
 /** The Studio in a new project with the show, and the console watched. */
 async function boot(page: Page): Promise<World> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   const project = String((await post(page, "/projects", { name: `Threads ${Date.now()}` })).id);
   await page.addInitScript(() => {
     for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
@@ -182,6 +181,52 @@ test("a note that loads after its page takes no focus from an open menu or from 
   expect(world.errors).toEqual([]);
 });
 
+// Bug fixed (COREPRODUC-1037, found 2026-12-28 in a test run, since v0.3.0; 0 user reports): the event of a scroll comes one
+// frame late. When the talk grew in that frame, it was "far from its end": it went on to no new message, and the answer of
+// the agent was below the text field.
+test("the talk goes on to a new message, also when it grew in the moment of a scroll, and stays where the person reads (COREPRODUC-1037)", async ({ page }) => {
+  test.setTimeout(180_000);
+  const world = await boot(page);
+  const thread = await note(page, world, "A line of the script.\n\n".repeat(60));
+  await visit(page, world, `thread/${thread}`);
+  const talk = page.getByTestId("talk");
+  const messages = page.getByTestId("thread-message");
+  const gap = () => talk.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  const more = (text: string) => post(page, "/olf/threads", { path: world.dir, thread, text });
+  await expect(messages).toHaveCount(1);
+  await expect.poll(gap).toBe(0); // it opens at the newest words
+  /** Scroll, and make the talk longer before the event of that scroll, as the line of a working agent does. */
+  const grow = (from: number) =>
+    talk.evaluate((el, up) => new Promise<void>((done) => {
+      el.scrollTop = el.scrollHeight - el.clientHeight - up;
+      window.setTimeout(() => {
+        el.addEventListener("scroll", () => window.setTimeout(done), { once: true });
+        el.scrollTop = el.scrollHeight;
+        el.append(Object.assign(document.createElement("div"), { style: "height: 200px" }));
+      }, 100);
+    }), from);
+  await grow(20);
+  expect(await gap()).toBeGreaterThanOrEqual(200);
+  await more("A second note");
+  await expect(messages).toHaveCount(2);
+  await expect.poll(gap).toBe(0);
+  // The person scrolls up to read: a new message moves nothing.
+  await talk.hover();
+  await page.mouse.wheel(0, -300);
+  await expect.poll(gap).toBeGreaterThan(250);
+  const at = await talk.evaluate((el) => el.scrollTop);
+  await more("A third note");
+  await expect(messages).toHaveCount(3);
+  expect(await talk.evaluate((el) => el.scrollTop)).toBe(at);
+  // Back at the end: it goes on again.
+  await page.mouse.wheel(0, 9000);
+  await expect.poll(gap).toBe(0);
+  await more("A fourth note");
+  await expect(messages).toHaveCount(4);
+  await expect.poll(gap).toBe(0);
+  expect(world.errors).toEqual([]);
+});
+
 test("words typed while a new name, Settle or an agent's install ends stay in the text field, and Enter gives the focus back (COREPRODUC-973)", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
@@ -308,10 +353,16 @@ test("a thread with no shot, a thread on one shot, a deleted thread, and the old
   const loose = await note(page, world, "Think about the season");
   const one = await note(page, world, "Warm the lamp", [LAMP]);
   await visit(page, world, "e01");
-  // No shot: its own page, with the reason in place of the panel.
+  // About the whole show: its own page, with no word about takes. About an episode: the reason in place of the panel.
   await page.locator(`[data-row="${loose}"]`).getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${loose}$`));
+  await expect(page.getByTestId("thread-page")).toContainText("The whole show");
+  await expect(page.getByTestId("crumb-episode")).toHaveCount(0);
+  await expect(page.getByTestId("takes-why")).toHaveCount(0);
+  const { thread: ofEpisode } = await post(page, "/olf/threads", { path: world.dir, text: "Think about the end", episode: "e01" });
+  await visit(page, world, `thread/${ofEpisode}`);
   await expect(page.getByTestId("takes-why")).toHaveText("This thread has not touched a shot yet.");
+  await expect(page.getByTestId("crumb-episode")).toHaveText("E01"); // the path of a thread names its episode
   await expect(page.getByTestId("composer-text")).toBeVisible();
   await page.screenshot({ path: path.join(shots, "thread_page_no_shot.png") });
   // One shot: the note stays beside its shot, and the menu opens it alone. Browser Back returns there.

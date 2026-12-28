@@ -1,7 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openEditor } from "./cite";
+import { openEditor, showsWay, website } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -9,7 +9,8 @@ const S03 = "episodes/e02/scenes/s03.yaml"; // holds sh014 and sh015
 const SH016 = "episodes/e02/scenes/s03/sh016.yaml"; // a shot in its own file
 
 /**
- * Open the pristine Tidewatch sample on a shot page. The console must stay clean: the only errors
+ * Open the pristine Tidewatch sample in the shot editor of a website: in the local Studio an agent proposes the words
+ * and the cast (COREPRODUC-1012). The console must stay clean: the only errors
  * allowed are the engine's 400s that the shot page shows under a field (a refused cast).
  */
 async function openShot(page: Page, id: string, errors: string[]): Promise<string> {
@@ -25,6 +26,7 @@ async function openShot(page: Page, id: string, errors: string[]): Promise<strin
     localStorage.setItem("vinci-shows-guide-v1", "done");
     localStorage.removeItem("vinci-shows-recent-v1");
   });
+  await website(page);
   const booted = page.waitForResponse((res) => res.url().includes("/vinci-api/runs") && res.request().method() === "GET");
   await page.goto("/");
   await booted;
@@ -32,9 +34,8 @@ async function openShot(page: Page, id: string, errors: string[]): Promise<strin
   rmSync(sample, { recursive: true, force: true });
   cpSync(SAMPLE, sample, { recursive: true });
   await page.locator('nav button[aria-label="Shows"]').click();
-  await page.getByTestId("shows-open-sample").click();
+  await showsWay(page, "shows-open-sample");
   await openEditor(page, id);
-  await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", id);
   return sample;
 }
 
@@ -128,6 +129,14 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     await mira.click();
     await expect(origin).toHaveText("Custom: no cast in this shot");
     expect(file()).toContain("characters: []");
+    // Somebody who is not in the picture can speak: a voice from outside it (COREPRODUC-1047).
+    await shot.getByTestId("shot-dialogue-add").click();
+    await expect(shot.getByTestId("shot-dialogue-speaker").locator("option:checked")).toHaveText("Mira Sol, off screen");
+    await shot.getByTestId("shot-dialogue-text").fill("Listen!");
+    await shot.getByTestId("shot-dialogue-save").click();
+    await expect(shot.getByTestId("shot-dialogue-save")).toHaveCount(0);
+    const { issues } = await (await page.request.get("/vinci-api/olf/project", { params: { path: sample } })).json();
+    expect(issues.filter((issue: { level: string }) => issue.level === "error")).toEqual([]);
     await reload(page, "e02/s03/sh016");
     await openCast(page);
     await expect(origin).toHaveText("Custom: no cast in this shot");
@@ -143,15 +152,14 @@ test.describe("Shot direction: cast, props and dialogue on the shot page (COREPR
     await expect(props).toHaveText("From the scene's props");
     expect(file()).not.toContain("props:");
 
-    // A refused cast: Mira speaks in sh014, so she cannot leave it. The engine's words show; nothing is saved.
+    // A refused cast: Mira has a place in the picture of sh014, so she cannot leave it. The engine's words show; nothing is saved.
     await page.getByTestId("shot-back").click();
-    await page.getByTestId("crumb-episode").click();
     await openEditor(page);
     const before = readFileSync(path.join(sample, S03), "utf8");
     await expect(shot.getByTestId("shot-cast-details")).not.toHaveAttribute("open"); // a new shot opens it closed
     await openCast(page);
     await shot.locator('[data-testid="shot-cast-toggle"][data-entry="char/mira"]').click();
-    await expect(shot.getByTestId("shot-direction-error")).toContainText("char/mira speaks or has blocking in e02/s03/sh014 but is not in its cast");
+    await expect(shot.getByTestId("shot-direction-error")).toContainText("char/mira has blocking in e02/s03/sh014 but is not in its cast");
     await expect(shot.locator('[data-testid="shot-cast-toggle"][data-entry="char/mira"]')).toHaveAttribute("aria-pressed", "true");
     expect(readFileSync(path.join(sample, S03), "utf8")).toBe(before);
     await page.screenshot({ path: path.join(shots, "shot_direction_cast_refused.png") });

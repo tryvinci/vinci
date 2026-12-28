@@ -27,7 +27,7 @@ from vinci_olf.cut import cut_view, usable_takes
 from vinci_olf.edit import span
 from vinci_olf.grade import clean_grade, matrix, read_grade
 from vinci_olf.previs import _font
-from vinci_olf.project import OlfError, Project
+from vinci_olf.project import OlfError, Project, first_picture
 from vinci_olf.resolve import from_keyframe, stale, take_inputs
 
 log = logging.getLogger(__name__)
@@ -39,13 +39,25 @@ MAX_SEEN = 60  # marks in one answer of `frame` (the newest), so it does not fil
 LONG_SIDE = 1280  # px of the frame an agent gets
 
 
-def frame(p: Project, *, marks: bool = False, file: Any = "", **target: Any) -> dict[str, Any]:
-    """Read one frame of a take or of a file on a note, for an agent. Changes nothing.
+def frame(
+    p: Project,
+    *,
+    marks: bool = False,
+    file: Any = "",
+    entry: Any = "",
+    engine: Any = None,
+    **target: Any,
+) -> dict[str, Any]:
+    """Read one frame of a take, of a file on a note or of an entry's picture, for an agent. Changes
+    nothing. A text file on a note gives its ``words`` and no image.
 
     Args:
         p: The show.
         marks: Draw the marks that are on this frame (the director's and the agents').
-        file: In place of a take, a file that is attached to a note (``_attached``).
+        file: In place of a take, a file that is attached to a note (``_attached``), or the new
+            picture of a proposed look (``_look``).
+        entry: In place of a take, an entry of the world (``_entry``).
+        engine: The runtime, which has the new picture of a proposed look.
         **target: ``shot``, ``take``, ``episode`` and ``time`` (see ``_target``).
 
     Returns:
@@ -58,8 +70,11 @@ def frame(p: Project, *, marks: bool = False, file: Any = "", **target: Any) -> 
     """
     from vinci_olf.threads import threads
 
+    if entry:
+        return _entry(p, _words(entry, MAX_TEXT, "entry"), file=file, **target)
     if file:
-        return _attached(p, _words(file, MAX_TEXT, "file"), **target)
+        name = _words(file, MAX_TEXT, "file")
+        return _look(p, name, engine) or _attached(p, name, **target)
     at = _target(p, **target)
     picture = _picture(at)
     here = [
@@ -78,6 +93,49 @@ def frame(p: Project, *, marks: bool = False, file: Any = "", **target: Any) -> 
     if len(here) > MAX_SEEN:
         out["older_marks"] = len(here) - MAX_SEEN
     return out | {"image": _jpeg(picture, out["marks"] if marks else [])}
+
+
+def _entry(p: Project, entry: str, **target: Any) -> dict[str, Any]:
+    """Look at the picture of an entry of the world: the one that a render takes first. So an agent
+    can compare a take with the character in it (``vinci.olf_world`` says only that there is one).
+
+    Raises:
+        OlfError: No such entry, it has no picture, or the file of it is lost.
+    """
+    if any(target.values()):
+        raise OlfError("give entry alone, or a shot, a take, an episode or a file")
+    if entry not in p.docs or p.kind(entry) not in ("character", "location", "prop", "style"):
+        raise OlfError(f"no such entry: {entry} (vinci.olf_world lists them)")
+    doc = p.docs[entry]
+    asset = p.asset_id(first_picture(entry, doc.data), doc.path.parent)
+    if not asset:
+        raise OlfError(f"{entry} has no picture yet")
+    path = p.local_file(asset)
+    at = {"take": f"the picture of {entry}", "path": path, "kind": "keyframe", "time": 0.0}
+    picture = _picture(at)
+    log.info("the picture of %s", entry)
+    return {"entry": entry, "file": asset, "size": at["size"], "image": _jpeg(picture, [])}
+
+
+def _look(p: Project, file: str, engine: Any) -> dict[str, Any] | None:
+    """Look at the new picture of a look that an agent proposed here, also before the director uses
+    it (``drawn`` in ``vinci.olf_threads``). None for another file."""
+    from vinci_olf.threads import threads
+
+    digest = file.removeprefix("asset/")
+    offers = (
+        message.get("proposal") or {}
+        for thread in (threads(p.root, engine=engine) if engine else ())
+        for message in thread["messages"]
+    )
+    drawn = ((offer["entry"], one["asset"]) for offer in offers for one in offer.get("drawn") or ())
+    for entry, asset in drawn:
+        if len(digest) >= 12 and asset.startswith(digest):
+            at = {"take": f"the new picture of {entry}", "kind": "keyframe", "time": 0.0}
+            at["path"] = io.BytesIO(engine.cas.get(asset))
+            out = {"entry": entry, "file": f"asset/{asset}", "image": _jpeg(_picture(at), [])}
+            return out | {"size": at["size"]}
+    return None
 
 
 def _attached(p: Project, file: str, time: Any = None, **target: Any) -> dict[str, Any]:
@@ -111,7 +169,10 @@ def _attached(p: Project, file: str, time: Any = None, **target: Any) -> dict[st
         None,
     )
     if row is None:
-        raise OlfError("no note in this show has that file (vinci.olf_threads lists the files)")
+        raise OlfError(
+            "no note in this show has that file (vinci.olf_threads lists the files). For a picture "
+            "of the world give entry in place of file, for example char/mira"
+        )
     kind, _, _ = row["type"].partition("/")
     name = f"the file {row['id'][:18]}"
     if kind == "audio":
@@ -119,6 +180,9 @@ def _attached(p: Project, file: str, time: Any = None, **target: Any) -> dict[st
     path = attachments.place(folder(p.root), row)
     if path is None:
         raise OlfError(f"{name} is not in the show folder any more")
+    if row["type"] == attachments.TEXT:
+        out = {key: row[key] for key in ("name", "type")} | {"file": row["id"]}
+        return out | {"words": attachments.words(path.read_bytes())}
     with path.open("rb") as source:  # a show from somebody else can say one type and hold another
         if attachments.sniff(source.read(attachments.HEAD)) != row["type"]:
             raise OlfError(f"{name} is not of the type that its note says")

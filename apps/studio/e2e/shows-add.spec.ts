@@ -1,8 +1,9 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { approveTake, expectDecision, openEditor, showAction } from "./cite";
+import { approveTake, expectDecision, openShot, openStage, showAction } from "./cite";
 import { API, lampOil, shots, showKey } from "./lamp-oil";
+import { pageErrors } from "./page-errors";
 
 /**
  * What the director's grids took over from the two old views, Storyboard and Shots (COREPRODUC-971): the last
@@ -16,9 +17,7 @@ type World = { dir: string; slug: string; errors: string[] };
 
 /** The Studio on a fresh Tidewatch (E02 with 3 shots, no takes), its console watched. `guide`: the marks of the Shows guide. */
 async function tide(page: Page, guide = "done"): Promise<World> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   await page.addInitScript((marks) => {
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
@@ -123,8 +122,8 @@ test("the last card adds a shot, also in a new scene with its cast; a refused sh
   await page.unroute(refuse);
   await page.getByTestId("add-shot-submit").click();
 
-  // The editor of the new shot opens. The scene is there one time, and its shots start from their keyframes.
-  await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", "e02/s04/sh010");
+  // The page of the new shot opens. The scene is there one time, and its shots start from their keyframes.
+  await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", "e02/s04/sh010");
   await expect(notice(page)).toHaveText("Added sh010 to e02/s04");
   const now = await project(page, dir);
   expect(now.episodes[0].scenes.map((row: { id: string }) => row.id)).toEqual(["e02/s03", "e02/s04"]);
@@ -140,11 +139,11 @@ test("the last card adds a shot, also in a new scene with its cast; a refused sh
   await page.keyboard.type("Tomas nods.");
   await page.getByTestId("add-shot-scene").selectOption({ index: 0 });
   await page.getByTestId("add-shot-submit").press("Enter");
-  await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", "e02/s03/sh020");
-  // That scene does not say how the videos of its shots start, so the shot says it: Animate approved has it.
+  await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", "e02/s03/sh020");
+  // That scene does not say how the videos of its shots start, so the shot says it: the button for the videos has it.
   await still(page, dir, "e02/s03/sh020");
   await page.goBack();
-  await expect(page.getByTestId("batch-animate")).toHaveText("Animate 1 approved · est. $0", { timeout: 10_000 });
+  await expect(page.getByTestId("batch-animate")).toHaveText("Render 1 video · $0", { timeout: 10_000 });
   expect(errors.filter((line) => !line.includes("400"))).toEqual([]); // the refusal of this test
 });
 
@@ -237,9 +236,8 @@ test("the head renders approved keyframes and stale takes, one price question fo
   await expect(batch).toHaveCount(0); // nothing to render
 
   await still(page, dir, first);
-  await still(page, dir, second);
-  await showAction(page, "Reload");
-  await expect(animate).toHaveText("Animate 2 approved · est. $0");
+  await still(page, dir, second); // the page follows the files by itself
+  await expect(animate).toHaveText("Render 2 videos · $0");
   await expect(animate).toHaveAttribute("title", `${first} video: animate kf1\n${second} video: animate kf1`);
   await expect(stale).toHaveCount(0);
   expect(await top()).toBe(rest);
@@ -247,16 +245,16 @@ test("the head renders approved keyframes and stale takes, one price question fo
 
   // With a price: one question for the whole batch, in the place of the buttons. Cancel renders nothing.
   await priced(page);
-  await showAction(page, "Reload");
-  await expect(animate).toHaveText("Animate 2 approved · est. $2.40");
+  await page.reload();
+  await expect(animate).toHaveText("Render 2 videos · $2.40");
   await animate.click();
   await expect(batch).toContainText("Spend $2.40 on 2 renders?");
   await expect(animate).toHaveCount(0);
   await batch.getByRole("button", { name: "Cancel" }).click();
   await expect(animate).toBeVisible();
   await page.unroute("**/vinci-api/olf/batch");
-  await showAction(page, "Reload");
-  await expect(animate).toHaveText("Animate 2 approved · est. $0");
+  await page.reload();
+  await expect(animate).toHaveText("Render 2 videos · $0");
   expect(Object.keys((await project(page, dir)).takes).filter((id) => id.endsWith("/v1"))).toEqual([]);
 
   await animate.click();
@@ -266,7 +264,6 @@ test("the head renders approved keyframes and stale takes, one price question fo
   // The words of a shot change on disk: its keyframe renders again from the grid.
   const file = path.join(dir, S03);
   writeFileSync(file, readFileSync(file, "utf8").replace("toward the door.", "toward the open door."));
-  await showAction(page, "Reload");
   await expect(stale).toHaveText("Re-render 1 stale");
   await expect(cards(page).first()).toContainText("Stale");
   await stale.click();
@@ -329,9 +326,9 @@ test("after Re-render stale, the grid and the shot's page ask for the new keyfra
   await expect(stale).toHaveText("Re-render 1 stale");
   await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
   await expect(page.getByTestId("batch-animate")).toHaveCount(0);
-  const [mark, box] = [page.locator(".top-crumb").getByText("stale", { exact: true }), page.getByTestId("stale-banner")];
-  await page.goto(`/#shows/${slug}/shot/${shot}`); // the editor
-  await expect(mark).toBeVisible();
+  const box = page.getByTestId("stale-banner");
+  await page.goto(`/#shows/${slug}/direct/${shot}`);
+  await expect(page.getByTestId("render-video")).toHaveText("Render again");
   await expect(box).toContainText("changed after v1 was rendered.");
   await expect(box).not.toContainText("Also stale"); // kf2 has the place of kf1
   await page.goto(`/#shows/${slug}/direct/e02`);
@@ -343,22 +340,21 @@ test("after Re-render stale, the grid and the shot's page ask for the new keyfra
   await expect(takes.first()).toHaveAttribute("data-take", `${shot}/v2`);
   await expect(takes).toHaveCount(2); // v2 and v1: the keyframe has its video
 
-  // The editor asks for nothing either: it counted each old take, so it said "stale" for good (COREPRODUC-983).
+  // The page asks for nothing either: each old take counted before, so a shot said "stale" for good (COREPRODUC-983).
   await approveTake(page);
   await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
-  await page.goto(`/#shows/${slug}/shot/${shot}`);
-  const strip = page.getByTestId("strip-take");
-  await expect(strip).toHaveCount(2);
-  await expect(page.getByTestId("take-actions")).toContainText("v2");
-  await expect(mark).toHaveCount(0);
+  await page.reload();
+  await expect(takes).toHaveCount(2);
+  await expect(takes.first()).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("next-step")).toHaveCount(0);
   await expect(box).toHaveCount(0);
   // Each small picture has a frame; in WebKit they were black (COREPRODUC-988).
-  await expect.poll(() => strip.locator("video").evaluateAll((all) => all.map((el) => (el as HTMLVideoElement).readyState >= 2))).toEqual([true, true]);
-  await page.screenshot({ path: path.join(shots, "stale_editor_done.png") });
-  await strip.filter({ hasText: "v1" }).click(); // an old take on screen still says why
+  await expect.poll(() => takes.locator("video").evaluateAll((all) => all.map((el) => (el as HTMLVideoElement).readyState >= 2))).toEqual([true, true]);
+  await page.screenshot({ path: path.join(shots, "stale_shot_done.png") });
+  await takes.filter({ hasText: "v1" }).click(); // an old take on screen still says why
   await expect(box).toContainText("changed after v1 was rendered.");
   await expect(box).not.toContainText("Also stale");
-  await expect(mark).toHaveCount(0);
+  await expect(page.getByTestId("next-step")).toHaveCount(0); // and the shot asks for no render
   expect(errors).toEqual([]);
 });
 
@@ -447,7 +443,7 @@ test("a stale video with no keyframe to start from gets one first, and a good vi
   await expect(card).toContainText("Shot 01 · Stale");
   await expect(stale).toHaveAttribute("title", `${shot} video: v1 is stale`);
 
-  // New words, and the video at once from the old keyframe, as in the editor. Only keyframes are stale now, and beside
+  // New words, and the video at once from the old keyframe, as an agent can propose it. Only keyframes are stale now, and beside
   // a good video no page of the director shows one: a button would sell a picture that nobody sees.
   await write(page, "patch", "/shot", { path: dir, shot, fields: { description: "Mira looks up from the key, afraid." } });
   await write(page, "post", "/render", { path: dir, shot, kind: "video" });
@@ -455,14 +451,11 @@ test("a stale video with no keyframe to start from gets one first, and a good vi
   await reloadWithPlans(page);
   await expect(card).not.toContainText(/Stale|Unapproved/);
   await expect(page.getByTestId("batch-actions")).toHaveCount(0);
-  // The editor opens on that video and asks for nothing. Its Keyframe step has the stale keyframe on screen.
-  await page.goto(`/#shows/${slug}/shot/${shot}`);
-  await expect(page.getByTestId("take-actions")).toContainText("v2");
-  const [mark, box] = [page.locator(".top-crumb").getByText("stale", { exact: true }), page.getByTestId("stale-banner")];
-  await expect(mark).toHaveCount(0);
-  await expect(box).toHaveCount(0);
-  await page.getByTestId("shot-step-keyframe").click();
-  await expect(box).toContainText("Stale: the shot's description changed after kf2 was rendered.");
+  // The shot opens on that video and asks for nothing.
+  await card.click();
+  await expect(page.locator(`[data-testid="direct-take"][data-take="${shot}/v2"]`)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("next-step")).toHaveCount(0);
+  await expect(page.getByTestId("stale-banner")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
@@ -496,7 +489,7 @@ test("a batch renders what its question said, and no shot twice", async ({ page 
 
   // Two are asked, and while the first one renders, another client renders the second one.
   await still(page, dir, third);
-  await expect(animate).toHaveText("Animate 2 approved · est. $2.40", { timeout: 10_000 });
+  await expect(animate).toHaveText("Render 2 videos · $2.40", { timeout: 10_000 });
   await animate.click();
   await expect(ask).toHaveAccessibleDescription("Spend $2.40 on 2 renders?");
   const hold = await held(page, "**/vinci-api/olf/render");
@@ -509,7 +502,6 @@ test("a batch renders what its question said, and no shot twice", async ({ page 
 
   // Nothing of the batch is left: it says so, and renders nothing.
   writeFileSync(path.join(dir, S03), readFileSync(path.join(dir, S03), "utf8").replace("toward the door.", "toward the open door."));
-  await showAction(page, "Reload");
   await page.getByTestId("batch-stale").click();
   await expect(ask).toHaveAccessibleDescription(/ on 1 render\?$/);
   writeFileSync(path.join(dir, S03), readFileSync(path.join(dir, S03), "utf8").replace("toward the open door.", "toward the door."));
@@ -521,7 +513,7 @@ test("a batch renders what its question said, and no shot twice", async ({ page 
 });
 
 for (const other of [false, true])
-  test(`a batch ${other ? "renders a shot while the editor renders the same one of another show" : "leaves out a shot that its editor renders at that moment"}`, async ({ page }) => {
+  test(`a batch ${other ? "renders a shot while its page renders the same one of another show" : "leaves out a shot that its page renders at that moment"}`, async ({ page }) => {
     const { dir, slug, errors } = await tide(page);
     const [first, second] = ["e02/s03/sh014", "e02/s03/sh015"];
     for (const shot of [first, second]) await still(page, dir, shot);
@@ -533,24 +525,23 @@ for (const other of [false, true])
     await page.getByTestId("batch-animate").click();
     await expect(notice(page)).toHaveText(/^Rendering 1 of 2: /);
     const render = page.getByTestId("render-video");
-    const editorOf = async (shot: string) => {
-      await move(page, other ? `tidewatch-${showKey(copy)}` : slug, `shot/${shot}`);
-      await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", shot);
-      await page.getByTestId("shot-step-video").click();
+    const pageOf = async (shot: string) => {
+      await move(page, other ? `tidewatch-${showKey(copy)}` : slug, `direct/${shot}`);
+      await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", shot);
       await expect(render).toBeVisible();
     };
-    await editorOf(first);
+    await pageOf(first);
     await expect(render).toHaveText(other ? /^Render/ : "Rendering…"); // the batch renders the shot of its own show
-    await expect(render).toBeEnabled({ enabled: other });
-    await editorOf(second);
-    const editor = await held(page, "**/vinci-api/olf/render"); // the newer route gets the request first
+    await expect(render).toHaveAttribute("aria-disabled", String(!other));
+    await pageOf(second);
+    const own = await held(page, "**/vinci-api/olf/render"); // the newer route gets the request first
     await render.click();
     await expect(render).toHaveText("Rendering…");
     batch.go();
     await expect(notice(page)).toHaveText(other ? "Rendered 2 takes for E02 · $0" : "Rendered 1 take for E02 · $0 · 1 left out: it changed in the meantime", { timeout: 60_000 });
-    await expect(render).toHaveText("Rendering…"); // the batch does not end the mark of the editor's own render
-    editor.go();
-    await expect(notice(page)).toHaveText(/^Rendered v1 for /, { timeout: 60_000 });
+    await expect(render).toHaveText("Rendering…"); // the batch does not end the mark of the page's own render
+    own.go();
+    await expect(page.locator(`[data-testid="next-step"]`)).toHaveCount(0, { timeout: 60_000 }); // v1 waits for its approval
     const videos = async (show: string) => Object.keys((await project(page, show)).takes).filter((id) => /\/v\d+$/.test(id)).sort();
     expect(await videos(dir)).toEqual([`${first}/v1`, `${second}/v1`]);
     if (other) expect(await videos(copy)).toEqual([`${second}/v1`]);
@@ -567,7 +558,7 @@ test("the batch buttons are of this visit and this episode; a shot that leaves t
   await still(page, dir, shot);
   await page.goto(`/#shows/${slug}/direct/e02`);
   const animate = page.getByTestId("batch-animate");
-  await expect(animate).toHaveText("Animate 1 approved · est. $0");
+  await expect(animate).toHaveText("Render 1 video · $0");
 
   // The plans take a while from here on. Another episode never shows the ones of this episode.
   let go = () => undefined as void;
@@ -576,11 +567,10 @@ test("the batch buttons are of this visit and this episode; a shot that leaves t
   await move(page, slug, "direct/e03");
   await expect(cards(page)).toHaveCount(1);
   await expect(animate).toHaveCount(0);
-  // And the grid never shows the ones of an earlier visit: the editor rendered the video since then.
-  await move(page, slug, `shot/${shot}`);
-  await page.getByTestId("shot-step-video").click();
+  // And the grid never shows the ones of an earlier visit: the shot's page rendered the video since then.
+  await move(page, slug, `direct/${shot}`);
   await page.getByTestId("render-video").click();
-  await expect(notice(page)).toContainText("Rendered v1", { timeout: 60_000 });
+  await expect(page.getByTestId("next-step")).toHaveCount(0, { timeout: 60_000 });
   await move(page, slug, "direct/e02");
   await expect(cards(page)).toHaveCount(3);
   await expect(animate).toHaveCount(0);
@@ -589,13 +579,14 @@ test("the batch buttons are of this visit and this episode; a shot that leaves t
   await planned;
   await expect(animate).toHaveCount(0);
 
-  // The file of a shot is deleted while its editor is open: the load after its render opens the grid.
+  // The file of a shot is deleted while its page is open: the load after its render opens the grid.
   await page.route("**/vinci-api/olf/render", async (route) => {
     const res = await route.fetch();
+    if (route.request().postDataJSON().dry_run) return route.fulfill({ response: res }); // the price
     rmSync(path.join(dir, "episodes/e02/scenes/s03/sh016.yaml"));
     await route.fulfill({ response: res });
   });
-  await move(page, slug, "shot/e02/s03/sh016");
+  await move(page, slug, "direct/e02/s03/sh016");
   await page.getByTestId("render-keyframe").click();
   await expect(cards(page)).toHaveCount(2);
   expect(await place(page)).toBe("direct/e02");
@@ -633,10 +624,9 @@ test("a done write closes its dialog, also when the show does not load after it;
   await expect(notice(page)).toHaveText("Saved, but the show did not reload: the disk is busy");
   expect(await place(page)).toBe("direct/e02");
   await page.unroute(load);
-  await showAction(page, "Reload");
-  await expect(cards(page)).toHaveCount(4);
+  await expect(cards(page)).toHaveCount(4); // the page tries again by itself
 
-  // The page loads the show by itself just then, and that load replaces the one of the write: the editor opens all the same.
+  // The page loads the show by itself just then, and that load replaces the one of the write: the shot opens all the same.
   let loads = 0;
   let second = () => undefined as void;
   const newer = new Promise<void>((done) => (second = done));
@@ -649,28 +639,28 @@ test("a done write closes its dialog, also when the show does not load after it;
   await expect(words).toHaveValue("");
   await words.fill("Mira waits.");
   await page.getByTestId("add-shot-submit").click();
-  await expect(page.getByTestId("shot-page")).toHaveAttribute("data-shot", "e02/s03/sh030");
+  await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", "e02/s03/sh030");
   await expect(notice(page)).toHaveText("Added sh030 to e02/s03");
   await page.unroute(load);
 
-  // Escape while it writes, then the bible: the page stays there.
+  // Escape while it writes, then World: the page stays there.
   await page.goBack();
   const slow = await held(page, "**/vinci-api/olf/shot");
   await add.click();
   await words.fill("Mira sits.");
   await page.getByTestId("add-shot-submit").click();
   await page.keyboard.press("Escape");
-  await showAction(page, "Bible");
-  await expect.poll(() => place(page)).toMatch(/^bible/);
+  await page.goto(`${page.url().replace(/(#shows\/[^/]+).*/, "$1")}/world`);
+  await expect(page.getByTestId("world-grid")).toBeVisible();
   slow.go();
   await expect(notice(page)).toHaveText("Added sh040 to e02/s03");
-  expect(await place(page)).toMatch(/^bible/);
+  expect(await place(page)).toMatch(/^world/);
 
   // Escape while it writes, then the same dialog of another episode: it stays open with its words.
   await write(page, "post", "/episode", { path: dir, title: "The Third Light", season: "season/01" });
   await page.goBack();
   const loaded = page.waitForResponse((res) => load(new URL(res.url()))); // the 6 cards are there before it too
-  await showAction(page, "Reload");
+  await page.reload();
   await loaded;
   await expect(cards(page)).toHaveCount(6);
   const late = await held(page, "**/vinci-api/olf/shot");
@@ -710,7 +700,7 @@ test("a done write closes its dialog, also when the show does not load after it;
     await expect(words).toHaveValue("Tomas waits.");
   }
 
-  // The same for a new episode, by way of the bible, which has no such dialog.
+  // The same for a new episode, by way of World, which has no such dialog.
   await page.keyboard.press("Escape");
   await page.getByTestId("crumb-season").click();
   const slower = await held(page, "**/vinci-api/olf/episode");
@@ -719,8 +709,8 @@ test("a done write closes its dialog, also when the show does not load after it;
   await title.fill("The Fourth Light");
   await page.getByTestId("new-episode-add").click();
   await page.keyboard.press("Escape");
-  await showAction(page, "Bible");
-  await expect.poll(() => place(page)).toMatch(/^bible/);
+  await page.goto(`${page.url().replace(/(#shows\/[^/]+).*/, "$1")}/world`);
+  await expect(page.getByTestId("world-grid")).toBeVisible();
   await page.goBack();
   await page.getByTestId("new-episode").click();
   await title.fill("The Fifth Light");
@@ -734,8 +724,7 @@ test("a done write closes its dialog, also when the show does not load after it;
   writeFileSync(path.join(dir, "seasons/02.yaml"), "id: season/02\ntitle: Low Tide\nepisodes: [e04]\n");
   writeFileSync(one, readFileSync(one, "utf8").replace(", e04]", "]")); // last: two cards then say that both files are read
   await page.keyboard.press("Escape");
-  await showAction(page, "Reload");
-  await expect(page.getByTestId("grid-card")).toHaveCount(2);
+  await expect(page.getByTestId("grid-card")).toHaveCount(2); // by itself
   await move(page, slug, "season/02");
   await expect(page.getByTestId("grid-card")).toHaveCount(1);
   await page.getByTestId("new-episode").click();
@@ -743,7 +732,7 @@ test("a done write closes its dialog, also when the show does not load after it;
   expect(errors.filter((line) => !/ (500|400) /.test(line))).toEqual([]); // the show that did not load, the refused shot
 });
 
-test("a shot staged in 3D shows its layout on the card; the Cut page has the preview files, the grid has not", async ({ page }) => {
+test("a shot staged in 3D shows its layout on the card; the grid has no preview files", async ({ page }) => {
   const { dir, slug, errors } = await lampOil(page);
   const { shot } = await write(page, "post", "/shot", { path: dir, scene: "e01/s02", description: "Tomas opens the lamp room.", framing: "wide" });
   const frame = readFileSync(path.join(TIDEWATCH, "bible/locations/lighthouse/establishing.png")).toString("base64");
@@ -753,17 +742,7 @@ test("a shot staged in 3D shows its layout on the card; the Cut page has the pre
   await expect(card).toContainText("No takes");
   await expect(card.locator("img")).toHaveAttribute("src", /storyboard/);
   await expect.poll(() => card.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
-  await expect(page.getByTestId("cut-previs")).toHaveCount(0);
-
-  await showAction(page, "Cut");
-  const files = page.getByTestId("cut-previs");
-  await expect(files.getByRole("button")).toHaveText(["E-conte sheet", "Animatic", "Mock render"]);
-  await files.getByRole("button", { name: "E-conte sheet" }).click();
-  const link = page.getByTestId("previs-files").getByRole("link", { name: "previs/e01/e01-sheet.pdf" });
-  await expect(link).toBeVisible({ timeout: 60_000 });
-  expect((await page.request.get(String(await link.getAttribute("href")))).headers()["content-type"]).toBe("application/pdf");
-  await files.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(shots, "cut_preview_files.png") });
+  await expect(page.getByTestId("export-previews")).toBeHidden(); // in Export film (shows-cut-proposal.spec.ts)
   expect(errors).toEqual([]);
 });
 
@@ -779,7 +758,7 @@ async function ringOn(page: Page, target: Locator) {
     .toBe("ok");
 }
 
-test("the Shows guide goes from the grid to a shot's editor and back, up to the Cut", async ({ page }) => {
+test("the Shows guide goes from the grid through one shot, up to the film", async ({ page }) => {
   test.setTimeout(120_000);
   const { slug, errors } = await tide(page, "");
   const guide = page.getByTestId("shows-guide");
@@ -792,48 +771,50 @@ test("the Shows guide goes from the grid to a shot's editor and back, up to the 
   await step("1", "Start a show");
   await ringOn(page, page.locator('[data-guide="shows-start"]'));
   await page.goto(`/#shows/${slug}/direct/e02`);
-  // The bible is in ⋯: the ring goes to ⋯, then to its row in the open menu.
-  await step("3", "Open the bible");
-  await ringOn(page, page.getByTestId("show-more"));
-  await page.getByTestId("show-more").click();
-  await ringOn(page, page.getByTestId("shows-tab-bible"));
-  await page.screenshot({ path: path.join(shots, "guide_menu.png") });
-  await page.getByTestId("shows-tab-bible").click();
-  await step("4", "The character sheet");
+  // World is beside Play cut (COREPRODUC-1024).
+  await step("2", "Open the world");
+  await ringOn(page, page.getByTestId("world-door"));
+  await page.screenshot({ path: path.join(shots, "guide_world.png") });
+  await page.getByTestId("world-door").click();
+  await step("3", "Everyone and everything");
   await page.getByTestId("shows-guide-next").click();
-  await step("5", "Open a shot");
-  await ringOn(page, page.getByTestId("shows-section-direct"));
-  await page.getByTestId("shows-section-direct").click();
+  await step("4", "Open a shot");
+  await page.getByTestId("direct-back").first().click();
   await ringOn(page, cards(page).first());
   await cards(page).first().click();
-  // The page of a shot with no take sends the person to its editor.
-  await step("5", "Open the editor");
-  await ringOn(page, page.getByTestId("direct-open-editor"));
-  await page.getByTestId("direct-open-editor").click();
-  await step("6", "Stage the shot in 3D");
-  await page.getByTestId("render-keyframe").click(); // a person can go past the stage
-  await step("8", "Approve a keyframe");
-  // On the director's page: Approve is in ⋯ of the picture. The approved still renders from the grid.
-  await page.getByTestId("shot-back").click();
-  await step("8", "Approve a keyframe");
+  // The page of the shot: the ring is on the one next step. The stage is a side way with words of its own.
+  await step("5", "Draw a keyframe");
+  await ringOn(page, page.getByTestId("render-keyframe"));
+  await openStage(page);
+  await step("5", "Stage the shot in 3D");
+  await page.getByTestId("direct-back").click();
+  await step("5", "Draw a keyframe");
+  await page.getByTestId("render-keyframe").click();
+  // Approve is in ⋯ of the picture. The approved still renders from the grid too.
+  await step("6", "Approve a keyframe");
   await approveTake(page);
-  await step("9", "Render the video");
+  await step("7", "Render the video");
+  await ringOn(page, page.getByTestId("render-video"));
   await page.getByTestId("crumb-episode").click();
   await page.getByTestId("batch-animate").click();
   await expect(notice(page)).toHaveText("Rendered 1 take for E02 · $0", { timeout: 60_000 });
   await cards(page).first().click();
-  await step("10", "Approve the video");
+  await step("8", "Approve the video");
   await approveTake(page);
-  await step("11", "Open the Cut");
-  await showAction(page, "Cut");
+  // The approved shot is in the film: from its page the ring goes to the way back, then to Play cut, then to Export film.
+  await step("9", "Watch the film");
+  await ringOn(page, page.getByTestId("direct-back"));
+  await page.getByTestId("direct-back").click();
+  await ringOn(page, page.getByTestId("direct-play-cut"));
+  await page.getByTestId("direct-play-cut").click();
   await step("done", "Your first shot is done");
-  await ringOn(page, page.getByTestId("cut-use-approved"));
+  await ringOn(page, page.getByTestId("direct-export"));
   await page.getByTestId("shows-guide-close").click();
   await expect(guide).toHaveCount(0);
   // ⋯ of a grid opens it again.
-  await page.getByTestId("shows-tab-direct").click();
+  await page.getByTestId("direct-back").click();
   await showAction(page, "Guide");
-  await step("3", "Open the bible");
+  await step("2", "Open the world");
   expect(errors).toEqual([]);
 });
 
@@ -873,7 +854,7 @@ test.describe("on a phone", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the batches are a row under the title, and the editor's back button names the shot", async ({ page }) => {
+  test("the batches are a row under the title, and a shot with no take has its next step on the phone", async ({ page }) => {
     const { dir, slug, errors } = await tide(page);
     await still(page, dir, "e02/s03/sh014");
     await page.goto(`/#shows/${slug}/direct/e02`);
@@ -881,9 +862,9 @@ test.describe("on a phone", () => {
     const play = (await page.getByTestId("direct-play-cut").boundingBox())!;
     expect(animate.y).toBeGreaterThanOrEqual(play.y + play.height);
     expect(animate.height).toBeGreaterThanOrEqual(44);
-    await openEditor(page, "e02/s03/sh015"); // Open editor is under the words of the empty shot, with the viewer closed
-    await expect(page.getByTestId("shot-back")).toHaveText("‹ Shot 02");
-    await page.getByTestId("shot-back").tap();
+    await openShot(page, "e02/s03/sh015"); // Draw keyframe is under the words of the empty shot, with the viewer closed
+    await expect(page.getByTestId("render-keyframe")).toBeInViewport();
+    expect((await page.getByTestId("render-keyframe").boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await place(page)).toBe("direct/e02/s03/sh015");
 
     // A take that needs a new render says so on the narrow card too, after the state of its shot.
@@ -899,10 +880,9 @@ test.describe("on a phone", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the guide's card leaves its control free: a row of the open menu, and the stage on each size of phone", async ({ page }) => {
+  test("the guide's card leaves its control free: the door of World, and the stage on each size of phone", async ({ page }) => {
     const { slug, errors } = await tide(page, "show");
     const card = page.getByTestId("shows-guide");
-    const menu = page.getByRole("menu");
     /** The page has scrolled to the target: the ring stands still. */
     const settled = async () => {
       let last = "";
@@ -915,27 +895,21 @@ test.describe("on a phone", () => {
         return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
       });
 
-    // The card is under the open menu. A small phone has no room there: the card waits until the menu closes.
+    // World and back: the card covers neither the door nor the first card.
     await page.goto(`/#shows/${slug}/direct/e02`);
-    await page.getByTestId("show-more").tap();
-    await ringOn(page, page.getByTestId("shows-tab-bible"));
-    const [open, under] = [(await menu.boundingBox())!, (await card.boundingBox())!];
-    expect(under.y).toBeGreaterThanOrEqual(open.y + open.height);
-    await page.setViewportSize({ width: 375, height: 553 });
-    await expect(card).toBeHidden();
-    await page.keyboard.press("Escape");
-    await expect(card).toBeVisible();
-    await page.getByTestId("show-more").tap();
-    await page.getByTestId("shows-tab-bible").tap();
+    await ringOn(page, page.getByTestId("world-door"));
+    await settled();
+    expect(await free(page.getByTestId("world-door"))).toBe(true);
+    await page.getByTestId("world-door").tap();
     await page.getByTestId("shows-guide-next").tap();
-    await page.getByTestId("shows-section-direct").tap();
+    await page.getByTestId("direct-back").first().tap();
 
     // The build card of the stage is too tall for a place beside the card: the page scrolls it, or its button, to the top.
-    await openEditor(page);
+    await openShot(page);
+    await openStage(page);
     for (const [width, height] of [[390, 844], [390, 664], [375, 553], [320, 568], [667, 375]]) {
       await page.setViewportSize({ width, height });
       await page.reload();
-      await page.getByTestId("shot-step-stage").tap();
       await expect(card.locator("h3")).toHaveText("Stage the shot in 3D");
       await expect(page.getByTestId("scene-lab-empty")).toBeVisible();
       await settled();
@@ -960,15 +934,20 @@ test.describe("on a phone", () => {
       }
     }
 
-    // The page of a person with no shows does not scroll far. A low window has no tip in the card, so the card fits there.
+    // The list of shows does not scroll far. A low window has no tip in the card, so the card fits there. With no show
+    // the page has the field for the first message, and no card.
     const { id } = await (await page.request.post("/vinci-api/projects", { data: { name: "e2e guide" } })).json();
+    await page.goto(`/?project=${id}#shows`);
+    await expect(page.getByTestId("composer-text")).toBeVisible();
+    await expect(card).toHaveCount(0);
+    await write(page, "post", "/new", { title: "Harbor", project_id: id });
     for (const [width, height] of [[320, 568], [667, 375]]) {
       await page.setViewportSize({ width, height });
       await page.goto("/");
       await page.goto(`/?project=${id}#shows`);
       await expect(card.locator("h3")).toHaveText("Start a show");
       await settled();
-      expect([await free(page.getByTestId("shows-new")), await free(page.getByTestId("shows-open-sample"))], `${width} × ${height}`).toEqual([true, true]);
+      expect([await free(page.getByTestId("shows-new")), await free(page.getByTestId("shows-more"))], `${width} × ${height}`).toEqual([true, true]);
       await page.screenshot({ path: path.join(shots, `guide_open_${width}x${height}.png`) });
     }
     expect(errors).toEqual([]);

@@ -5,13 +5,13 @@ import { type OlfChoice, type OlfPlan, type OlfShow, andList, autoLabel, choiceL
 import { type TakeChange, newWords } from "../lib/shows-take";
 import { message, olf } from "./shows-api";
 import { ARM_MS } from "./shows-proposal";
-import { justMoved } from "./shows-view";
+import { justMoved, pressedAt } from "./shows-view";
 import { plainError } from "./ui/plain-text";
 import { topWindow } from "./url-part";
 
 /**
- * The money parts of a card for paid work that an agent proposes: a new take (`shows-take-proposal.tsx`)
- * and a new look (`shows-recast-proposal.tsx`).
+ * The money parts of a card for paid work that an agent proposes: a new take (`shows-take-proposal.tsx`), a new look
+ * (`shows-recast-proposal.tsx`) and a new sound of the film (`shows-film-proposal.tsx`).
  *
  * **See the price** is free. **Render for $0.34** is another button, off for a moment after the price
  * arrives, and it never gets the focus by itself: a double click or a held key spends nothing. It sends the
@@ -35,7 +35,7 @@ export type Spend<Plan extends OlfPlan = OlfPlan> = ReturnType<typeof useSpend<P
  *
  * Args:
  *   id: The message with the proposal, for the log. state: Its state: a new one ends the old price.
- *   shot, kind: Where a menu of models comes from when the price needs a pick.
+ *   shot, kind: Where a menu of models comes from when the price needs a pick ("" for work on no shot: no menu).
  *   read: The dry run with the director's models; no `plan` when the work runs already, or is done.
  *   shown: What the card says of a dry run (the chosen shots only). Default: all of it.
  *   confirm: Render at `total`, the price on the card. It ends with the render.
@@ -45,20 +45,20 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
   const [busy, setBusy] = useState<"" | "price" | "render" | "cut">("");
   const [offer, setOffer] = useState<Offer<Plan> | null>(null);
   const [picked, setPicked] = useState<Record<string, string>>({}); // the director's models, by step
-  const [failed, setFailed] = useState({ state, text: "", trim: false }); // a refusal is over when the state changes
+  const [failed, setFailed] = useState({ state, text: "" }); // a refusal is over when the state changes
   const armed = useRef(0);
   const asked = useRef(0);
   const held = useRef(false); // one render or one change of the cut at a time
   const cost = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setOffer(null);
-    setFailed((old) => ({ ...old, text: "", trim: false })); // also when it comes back to a state: failed, rendering, failed
+    setFailed((old) => ({ ...old, text: "" })); // also when it comes back to a state: failed, rendering, failed
   }, [state]);
   const plan = offer?.plan && shown(offer.plan);
   const total = plan?.total;
   const picks = Object.values(offer?.menus || {}).some((rows) => rows.length); // a model to pick
   const priced = Boolean(plan && !plan.unpriced?.length);
-  const say = (text: string, trim = false) => setFailed({ state, text, trim });
+  const say = (text: string) => setFailed({ state, text });
   const arm = () => void (armed.current = performance.now() + ARM_MS);
 
   /** Ask for the price: free, nothing runs. `was`: the price that the render was refused at, and why. */
@@ -68,7 +68,7 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
     say("");
     const seen: Offer<Plan> = { menus: {} };
     // The models to pick from come with the shot's own plan, only when the price needs a pick.
-    const menus = async () => (await olf<{ plans: Record<string, OlfPlan> }>(`/shot?path=${encodeURIComponent(show.path)}&shot=${encodeURIComponent(shot)}`)).plans;
+    const menus = async () => (shot ? (await olf<{ plans: Record<string, OlfPlan> }>(`/shot?path=${encodeURIComponent(show.path)}&shot=${encodeURIComponent(shot)}`)).plans : ({} as Record<string, OlfPlan>));
     const fixed = (rows?: OlfChoice[]) => (rows || []).filter((row) => !row.unpriced); // a price to confirm needs a flat one
     try {
       const answer = await read(models);
@@ -76,7 +76,10 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
       const none = answer.unpriced || [];
       if (none.length) {
         const plans = await menus();
-        for (const row of answer.plan || []) if (none.includes(row.model)) seen.menus[row.node] = fixed(plans[row.node]?.choices);
+        for (const row of answer.plan || []) {
+          const step = plans[row.node] ? row.node : kind; // a voice has a step for each line, and one menu
+          if (none.includes(row.model)) seen.menus[step] = fixed(plans[step]?.choices);
+        }
         seen.error = `${andList(none)} ${none.length === 1 ? "has" : "have"} no flat price, so there is no price to confirm.${Object.values(seen.menus).some((rows) => rows.length) ? " Pick another model." : ""}`;
       }
     } catch (err) {
@@ -99,25 +102,27 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
     if (!seen.plan && !seen.error && !seen.hint) await onReload(); // another tab confirmed it
   };
   const render = async () => {
-    if (busy || held.current || !priced || total === undefined || !offer?.plan || performance.now() < armed.current || justMoved()) return;
+    if (busy || held.current || !priced || total === undefined || !offer?.plan || pressedAt() < armed.current || justMoved()) return;
     held.current = true;
     setBusy("render");
     say("");
     console.info("[shows] render of a proposal confirmed", { message: id, total, models: picked });
     // The answer comes when the render ends; the threads say "rendering" from its start.
     const early = window.setTimeout(() => void onReload(), ARM_MS);
-    const refused = await confirm(picked, total, offer.plan).then(() => "", plainError);
+    let sure = true; // a 4xx: nothing was rendered. With half an answer, or none, nobody knows
+    const refused = await confirm(picked, total, offer.plan).then(() => "", (err) => ((sure = Number((err as Error).cause) < 500), plainError(message(err))));
     window.clearTimeout(early);
     if (refused) console.warn("[shows] the render of a proposal did not start", { message: id, error: refused });
     await onReload();
     held.current = false;
     setOffer((last) => refused && last ? { menus: last.menus } : null); // the old price goes, with the button that confirms it
-    if (!refused) return setBusy("");
-    await ask(picked, { total, why: refused });
+    if (refused && sure) return ask(picked, { total, why: refused });
+    setBusy("");
+    say(refused); // Bug fixed (first occurrence, since 2026-12-23, found in a review, 0 reports): it came with a new price and "Nothing is spent yet"
   };
   /** Change the cut, one press at a time; `change` answers "" or why nothing was saved. */
   const save = async (change: () => Promise<string>) => {
-    if (busy || held.current || performance.now() < armed.current || justMoved()) return "";
+    if (busy || held.current || pressedAt() < armed.current || justMoved()) return "";
     held.current = true;
     setBusy("cut");
     say("");
@@ -132,7 +137,7 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
     setPicked(models);
     void ask(models);
   };
-  return { busy, offer, plan, total, picks, priced, picked, pick, cost, ask, render, save, say, arm, error: failed.state === state ? failed.text : "", trim: failed.state === state && failed.trim };
+  return { busy, offer, plan, total, picks, priced, picked, pick, cost, ask, render, save, say, arm, error: failed.state === state ? failed.text : "" };
 }
 
 /**
@@ -140,16 +145,16 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
  *
  * Args:
  *   start: The words of the first button when it is not See the price.
- *   what: What renders, in the words of the button that spends (`9 shots`).
+ *   verb, what: What the button that spends does, and what renders, in its words (`Render 9 shots`).
  *   connect: A provider is missing. off: Nothing is chosen. quiet: Another button of the card is the main one.
  */
-export function SpendButtons<Plan extends OlfPlan>({ spend, start = "See the price", what, connect, off = false, quiet = false }: { spend: Spend<Plan>; start?: string; what?: string; connect: boolean; off?: boolean; quiet?: boolean }) {
+export function SpendButtons<Plan extends OlfPlan>({ spend, start = "See the price", verb = "Render", what, connect, off = false, quiet = false }: { spend: Spend<Plan>; start?: string; verb?: string; what?: string; connect: boolean; off?: boolean; quiet?: boolean }) {
   const { busy, offer, plan, priced, picks, total } = spend;
   return (
     <>
       {priced || busy === "render" ? (
         <button key="render" type="button" className="run olf-small" aria-disabled={Boolean(busy) || off} onClick={() => void (off || spend.render())} {...press} data-testid="proposal-render">
-          {busy === "render" ? "Starting…" : `Render ${what ? `${what} ` : ""}for ${costText(total, plan?.own)}`}
+          {busy === "render" ? "Starting…" : `${verb} ${what ? `${what} ` : ""}for ${costText(total, plan?.own)}`}
         </button>
       ) : picks ? null : (
         <button key="price" type="button" className={`${connect || quiet ? "ghost" : "run"} olf-small`} aria-disabled={Boolean(busy)} onClick={() => void (busy || spend.ask())} {...press} data-testid="proposal-price">
@@ -212,13 +217,19 @@ export function ChangeList({ changes, children }: { changes: readonly TakeChange
   return (
     <ul className="olf-take-changes" data-testid="proposal-change">
       {changes.map(({ field, label, before, after }) => {
-        if (!/\bdescription$/.test(field)) return (
+        if (!before || !/\bdescription$/.test(field)) return (
           <li key={field}>
-            <b>{label}</b> <span className="muted">{before}</span> <span aria-label="to">→</span> {after}
+            <b>{label}</b>{" "}
+            {before ? (
+              <>
+                <span className="muted">{before}</span> <span aria-label="to">→</span>{" "}
+              </>
+            ) : null}
+            {after}
           </li>
         );
         const fresh = newWords(before, after);
-        const short = fresh.length > LONG ? `${fresh.slice(0, LONG).trimEnd()}…` : fresh;
+        const short = fresh.length > LONG ? `${fresh.slice(0, LONG).replace(/\s+\S{0,24}$/, "")}…` : fresh; // cut at a word
         return (
           <li key={field}>
             <b>{label}</b> {short}

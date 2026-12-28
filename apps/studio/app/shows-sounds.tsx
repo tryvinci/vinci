@@ -1,8 +1,8 @@
 "use client";
 
-import { Fragment, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type OlfCut, type OlfShow, fileUrl } from "../lib/shows";
+import { type OlfCut, type OlfShow, type OlfTake, fileUrl, mediaMissing, takeName } from "../lib/shows";
 import { type OlfCaption, type OlfSound, plainSounds, soundAt, soundLabel, soundName, soundRows, touchScale, wavePath } from "../lib/shows-sounds";
 import { olf, useOlfRoute } from "./shows-api";
 import type { Clock } from "./shows-player";
@@ -14,6 +14,52 @@ import type { Clock } from "./shows-player";
  * a press cites it at that moment; right-click, a hold or ⋯ also plays only that sound.
  */
 
+const SOUND_EVENT = "vinci-shows-sound";
+
+/**
+ * One thing sounds at a time: a viewer, one sound of its track, a voice in a card or below the picture. A dictation counts
+ * too: the microphone would hear the others. What starts stops the rest.
+ *
+ * Args:
+ *   on: It sounds now. stop: Ends it.
+ */
+export function useOneSound(on: boolean, stop: () => void): void {
+  const me = useId();
+  const end = useRef(stop);
+  end.current = stop;
+  useEffect(() => {
+    const hear = (event: Event) => void ((event as CustomEvent<string>).detail === me || end.current());
+    window.addEventListener(SOUND_EVENT, hear);
+    return () => window.removeEventListener(SOUND_EVENT, hear);
+  }, [me]);
+  useEffect(() => {
+    if (on) window.dispatchEvent(new CustomEvent(SOUND_EVENT, { detail: me }));
+  }, [on, me]);
+}
+
+/** Play and Pause of a voice take. `named`: the button also says which one (`Play a1`). Key it by the take. */
+export function VoiceButton({ show, take, named = false }: { show: OlfShow; take: OlfTake; named?: boolean }) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+  useOneSound(playing, () => audio.current?.pause());
+  const file = take.file && !mediaMissing(show, take) ? fileUrl(show.path, take.file) : "";
+  const verb = playing ? "Pause" : "Play";
+  const press = () => {
+    const player = audio.current;
+    if (!player) return;
+    if (!player.paused) return player.pause();
+    player.play().catch((err) => console.warn("[shows] the voice did not play", { take: take.id, error: String(err) }));
+  };
+  return (
+    <>
+      <audio ref={audio} src={file || undefined} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} data-testid="take-audio" />
+      <button type="button" className="ghost olf-small" disabled={!file} aria-label={`${verb} ${takeName(take.id)}`} onClick={press} data-testid="voice-play">
+        {named ? `${verb} ${takeName(take.id)}` : verb}
+      </button>
+    </>
+  );
+}
+
 /** The sounds of a viewer; `captions` unset: the engine did not say when the subtitles show (`cueAt` shares the clip). */
 export type Heard = { sounds: OlfSound[]; captions?: OlfCaption[] };
 
@@ -24,29 +70,33 @@ export type Heard = { sounds: OlfSound[]; captions?: OlfCaption[] };
  * Args:
  *   show: The open show.
  *   query: `episode=<id>` or `take=<id>`; "" asks for nothing.
- *   state: What the answer depends on: a change asks again.
+ *   state: What the answer depends on: a change asks again, and the old answer stays until the new one comes.
+ *   places: Where the clips are: the answer of other places is no answer.
  */
-export function useSounds(show: OlfShow, query: string, state = ""): Heard | null {
+export function useSounds(show: OlfShow, query: string, state = "", places = ""): Heard | null {
   const served = useOlfRoute("/olf/sounds");
   const url = served && query ? `/sounds?path=${encodeURIComponent(show.path)}&${query}` : "";
-  const [got, setGot] = useState<{ url: string; heard: Heard } | null>(null);
+  const [got, setGot] = useState<{ url: string; places: string; heard: Heard } | null>(null);
   useEffect(() => {
     if (!url) return;
     let live = true;
     olf<{ sounds: OlfSound[]; captions: OlfCaption[] }>(url).then(
-      ({ sounds, captions }) => live && setGot({ url, heard: { sounds, captions } }),
+      ({ sounds, captions }) => live && setGot({ url, places, heard: { sounds, captions } }),
       (err) => console.warn("[shows] the sounds did not load", { query, error: String(err) }),
     );
     return () => void (live = false);
-  }, [url, state]); // eslint-disable-line react-hooks/exhaustive-deps -- the query is in the url
-  return got?.url === url ? got.heard : null;
+  }, [url, state, places]); // eslint-disable-line react-hooks/exhaustive-deps -- the query is in the url
+  return got?.url === url && got.places === places ? got.heard : null;
 }
 
 /** The sounds of an episode's cut; until the engine answers, the ones that the cut itself tells. */
 export function useCutSounds(show: OlfShow, cut: OlfCut | null): Heard {
   // The color is not in it, and the voice of a clip is: that is no change of the cut's revision.
   const state = cut ? JSON.stringify([cut.revision, cut.audio, cut.clips.map((clip) => [clip.dialogue_take, clip.dialogue])]) : "";
-  const heard = useSounds(show, cut?.clips.length ? `episode=${cut.episode}` : "", state);
+  // Bug fixed before release (COREPRODUC-1022, seen in its video): an approved shot goes in the middle of the film, and for a
+  // moment its page had the voices and the subtitle of the next clip.
+  const places = cut ? cut.clips.map((clip) => `${clip.shot} ${clip.start} ${clip.length}`).join() : "";
+  const heard = useSounds(show, cut?.clips.length ? `episode=${cut.episode}` : "", state, places);
   return useMemo(() => heard || { sounds: cut ? plainSounds(show, cut) : [] }, [heard, show, state]); // eslint-disable-line react-hooks/exhaustive-deps -- `state` is what the cut gives
 }
 
@@ -66,12 +116,11 @@ const HOLD_MS = 500;
  *   cut, sounds: What the viewer plays.
  *   numbers: The citations of sounds that show now.
  *   onCite: Cites a sound at a second of the cut (`focus`: not a touch); unset when nobody can write here.
- *   onSolo: One sound starts to play: a dictation must not hear it.
  *
  * Returns:
  *   `track` for the player, and `stop`: stops the sound that plays alone (null when none does).
  */
-export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSolo }: { show: OlfShow; cut: OlfCut; sounds: readonly OlfSound[]; clock: Clock; numbers: readonly SoundNumber[]; onCite?: (sound: OlfSound, at: number, focus: boolean) => void; onSolo?: () => void }): { track: Track; stop: (() => void) | null } {
+export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite }: { show: OlfShow; cut: OlfCut; sounds: readonly OlfSound[]; clock: Clock; numbers: readonly SoundNumber[]; onCite?: (sound: OlfSound, at: number, focus: boolean) => void }): { track: Track; stop: (() => void) | null } {
   const [menu, setMenu] = useState<Menu | null>(null);
   const [solo, setSolo] = useState<OlfSound | null>(null); // it plays alone now
   const [tab, setTab] = useState(""); // the block with the one Tab stop: the arrows move it
@@ -90,9 +139,7 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
       player.pause();
     };
   }, [solo]);
-  useEffect(() => {
-    if (clock.playing) setSolo(null); // the film has the sound now
-  }, [clock.playing]);
+  useOneSound(Boolean(solo), () => setSolo(null));
   useEffect(() => () => window.clearTimeout(hold.current.timer), []);
   /** The second of the cut under the pointer, inside the sound; a key press has no place: its start. */
   const moment = (event: MouseEvent<HTMLElement>, sound: OlfSound) => {
@@ -105,12 +152,11 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
     setSolo(null);
     clock.setPlaying(false);
     clock.setTime(Math.min(at, Math.max(cut.duration - 0.001, 0)));
-    onCite?.(sound, at, focus);
+    if (sound.take) onCite?.(sound, at, focus); // a proposed sound has no file to point at yet
   };
   /** Play only this sound, from its start to its end. */
   const alone = (sound: OlfSound) => {
     clock.setPlaying(false);
-    onSolo?.();
     setSolo({ ...sound }); // a copy: the same sound again starts again
     console.info("[shows] one sound plays", { kind: sound.kind, take: sound.take, from: sound.time, to: sound.end });
   };
@@ -155,7 +201,7 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
           style={{ left: pct(sound.from), width: pct(sound.to - sound.from) }}
           tabIndex={key === stop ? 0 : -1}
           aria-label={[soundLabel(sound), ...on.map((one) => `citation ${one.n}`)].join(", ")}
-          title={`${soundName(sound)}${sound.words ? `: ${sound.words}` : ""}${sound.kind === "missing" ? " (no voice yet)" : ""}`}
+          title={`${soundName(sound)}${sound.words ? `: ${sound.words}` : ""}${sound.kind === "missing" ? " (no voice yet)" : sound.take ? "" : " (not made yet)"}`}
           onFocus={() => setTab(key)}
           onPointerDown={start}
           onPointerMove={(event) => Math.hypot(event.clientX - hold.current.x, event.clientY - hold.current.y) > 8 && end()}
@@ -202,10 +248,10 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
     root?.querySelectorAll<HTMLElement>(".olf-sound")[Math.min(Math.max(next, 0), order.length - 1)]?.focus();
   };
   const items = menu ? [
-    ...(onCite ? [{ words: "Cite this sound", testId: "sound-cite", run: () => pick(menu.sound, menu.at, !hold.current.touch) }] : []),
+    ...(onCite && menu.sound.take ? [{ words: "Cite this sound", testId: "sound-cite", run: () => pick(menu.sound, menu.at, !hold.current.touch) }] : []),
     solo && keyOf(solo) === keyOf(menu.sound)
       ? { words: "Stop this sound", testId: "sound-stop", run: () => setSolo(null) }
-      : { words: "Play this sound", testId: "sound-play", run: () => alone(menu.sound), off: file(menu.sound) ? "" : menu.sound.kind === "missing" ? "No voice yet" : "No file" },
+      : { words: "Play this sound", testId: "sound-play", run: () => alone(menu.sound), off: file(menu.sound) ? "" : menu.sound.kind === "missing" ? "No voice yet" : menu.sound.take ? "No file" : "Not made yet" },
   ] : [];
   return {
     stop: solo ? () => setSolo(null) : null,
@@ -226,7 +272,7 @@ export function useSoundTrack({ show, cut, sounds, clock, numbers, onCite, onSol
             {now ? (
               <>
                 <b>{soundName(now)}</b> {now.words}
-                {now.kind === "missing" ? <span className="muted"> · no voice yet</span> : null}
+                {now.kind === "missing" ? <span className="muted"> · no voice yet</span> : now.take ? null : <span className="muted"> · not made yet</span>}
                 {solo ? <span className="muted"> · only this sound</span> : null}
               </>
             ) : (

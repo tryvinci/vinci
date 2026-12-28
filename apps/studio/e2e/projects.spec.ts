@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
-import { showAction } from "./cite";
+import { showAction, showsWay } from "./cite";
 
 // Studio projects (COREPRODUC-702): the tab's project is in the URL, its work stays in it, and a
 // second window cannot overwrite its board.
@@ -91,14 +91,15 @@ test("each project lists only its own shows, and Shows has the switcher", async 
   expect(new URL(page.url()).hash).toBe("#shows");
 
   // The sample opens as this project's own copy; with a show open, the header has no switcher.
-  await page.getByTestId("shows-open-sample").click();
+  await showsWay(page, "shows-open-sample");
   await expect(page.getByTestId("show-more").or(page.getByTestId("shows-health")).first()).toBeVisible(); // a show is open
   await expect(page.getByTestId("project-switch")).toHaveCount(0);
   await showAction(page, "Close show");
   // New show joins the tab's project too.
   await page.getByTestId("shows-new").click();
-  await page.getByTestId("setup-title").fill(`Pilot ${id.slice(0, 6)}`);
-  await page.getByRole("button", { name: "Skip to an empty project" }).click();
+  await page.getByTestId("composer-text").fill(`An empty show, call it Pilot ${id.slice(0, 6)}`); // the fake agent of e2e/fake-cli
+  await page.getByTestId("composer-send").click();
+  await expect(page.locator(".olf-stage h2")).toHaveText(`Pilot ${id.slice(0, 6)}`, { timeout: 30_000 });
   await expect(page.getByTestId("show-more").or(page.getByTestId("shows-health")).first()).toBeVisible(); // a show is open
   await showAction(page, "Close show");
   const grid = page.getByTestId("shows-grid");

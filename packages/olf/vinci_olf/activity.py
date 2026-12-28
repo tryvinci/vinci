@@ -85,7 +85,7 @@ def proposal(root: Path | str, row: dict[str, Any], engine: Any = None) -> str:
     messages = [message | {"proposal": dict(message["proposal"])} for message in row["proposals"]]
     proposals.add_state(folder(root).parent, messages, engine)
     now = [m["proposal"] for m in messages if m["proposal"]["current"]]
-    if any(p["state"] in ("open", "ready", "failed") or p.get("why") for p in now):
+    if any(p["state"] in ("open", "drawn", "ready", "failed") or p.get("why") for p in now):
         return "waits"
     return "renders" if any(p["state"] == "rendering" for p in now) else ""
 
@@ -118,6 +118,7 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
     said = [n for n, m in enumerate(messages) if m["by"]["role"] == "director"]
     cite = next((cite for m in messages for cite in m["cites"]), None)
     cut = cite.get("cut") if cite else None
+    shot = cite["shot"] if cite else data.get("shot", "")
     words = " ".join("".join(p for p in last["parts"] if isinstance(p, str)).split())
     return {
         "id": data["id"],
@@ -143,18 +144,22 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
         "by": last["by"]["role"],
         "agent": agent["by"]["name"] if agent else "",
         "words": words if len(words) <= MAX_WORDS else words[: MAX_WORDS - 1].rstrip() + "…",
-        "episode": cut["episode"] if cut else cite["shot"].split("/")[0] if cite else "",
-        "shot": cite["shot"] if cite else "",
+        # The place: its first citation, else the shot that the thread itself names.
+        "episode": cut["episode"] if cut else shot.split("/")[0],
+        "shot": shot,
         "cut": bool(cut),
-        # Every shot that it names: a citation, the clip of a proposal, or each shot of a proposed
-        # look (Studio: `threadShots`).
+        "entry": data.get("entry", ""),  # what it is about in the show's world, or "world"
+        "start": bool(data.get("start")),  # the talk that started the show
+        # Every shot that it names: its own, a citation, the clip of a proposal, or each shot of a
+        # proposed look (Studio: `threadShots`).
         "shots": sorted(
-            {c["shot"] for m in messages if not m.get("replaced_by") for c in m["cites"]}
+            {one for one in (data.get("shot"),) if one}
+            | {c["shot"] for m in messages if not m.get("replaced_by") for c in m["cites"]}
             | {
                 shot
                 for m in messages
                 if (plan := m.get("proposal")) and not m.get("replaced_by")
-                for shot in plan.get("shots") or [plan["clip"]["take"].rpartition("/")[0]]
+                for shot in proposals.shots_of(plan)
             }
         ),
         "proposals": [

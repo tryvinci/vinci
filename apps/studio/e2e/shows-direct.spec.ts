@@ -4,6 +4,7 @@ import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSy
 import os from "node:os";
 import path from "node:path";
 import { approveTake, citeFrom, closeViewer, expectDecision, openViewer, pageMenu, pictureMenu, showAction, unfoldThreads } from "./cite";
+import { pageErrors } from "./page-errors";
 
 /**
  * Shows director review view (COREPRODUC-850), behind the `vinci-shows-direct-v1` flag: the episode
@@ -61,9 +62,7 @@ async function lampOil(dest: string): Promise<void> {
  * watched. Returns the console errors and the sample folder (Tidewatch, reset to the pristine copy).
  */
 async function boot(page: Page, flag = true): Promise<{ errors: string[]; tidewatch: string }> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   await page.addInitScript((on) => {
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-guide-v1", "done");
@@ -409,7 +408,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     for (const id of E01) {
       const scene2 = id.includes("/s02/");
       await expect(card(page, id)).toHaveAttribute("data-state", scene2 ? "unapproved" : "approved");
-      await expect(card(page, id).locator(".olf-gcard-facts")).toHaveText(scene2 ? /^Shot \d\d · Unapproved take · Not.in.the.cut$/ : /^Shot \d\d$/);
+      await expect(card(page, id).locator(".olf-gcard-facts")).toHaveText(scene2 ? /^Shot \d\d · Unapproved take$/ : /^Shot \d\d$/); // it waits, so it is not in the film: no second word for that
       await expect(card(page, id).getByTestId("card-dot")).toHaveCount(0); // a clean picture
     }
     await page.screenshot({ path: path.join(shots, "direct_grid_1440.png") });
@@ -479,17 +478,10 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.reload();
     await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", E01[2]);
 
-    // Open editor goes to the same shot in the editor; its back button returns to this page (COREPRODUC-971).
-    await pageMenu(page, "direct-editor");
-    await expect(page.getByTestId("shot-page")).toBeVisible();
-    await expect(page.getByTestId("shot-back")).toHaveText("‹ Shot 03");
-    await page.getByTestId("shot-back").click();
-    await expect(page).toHaveURL(new RegExp(`direct/${E01[2]}$`));
-    // The sections of an editor page lead to the grid.
-    await showAction(page, "Bible");
-    await page.getByTestId("shows-section-direct").click();
+    // World is in ⋯ too, and its Back leads to the grid.
+    await showAction(page, "World");
+    await page.getByTestId("direct-back").first().click();
     await expect(page).toHaveURL(new RegExp(`direct/e01$`));
-    await expect(page.locator(".olf-direct h1")).toBeFocused(); // no card to return to: the heading has the focus
     await expect(page.getByTestId("show-more")).toBeVisible(); // the sections are in ⋯
     // A shot the show does not have: the editor's notice, and the episode's Direct grid.
     await page.goto(`/#shows/${slug}/direct/e01/s01/sh999`);
@@ -532,6 +524,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const found = page.getByTestId("find-result");
     await page.keyboard.press("/");
     await expect(page.getByTestId("find-query")).toBeFocused();
+    await page.keyboard.press("Control+k"); // Bug fixed (COREPRODUC-1026, found by a review): the search of the Studio opened behind an open dialog
+    await expect(page.getByTestId("command-box")).toHaveCount(0);
     await expect(found).toHaveCount(5);
     await expect(page.locator('[data-testid="find-result"][aria-current="page"]')).toHaveAttribute("data-episode", "e01");
     for (const [words, ids] of [["s2", ["e04", "e05"]], ["S2 E05", ["e05"]], ["e3", ["e03"]], ["harb", ["e02"]], ["long night", ["e04", "e05"]]] as const) {
@@ -565,7 +559,6 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("direct-desc")).toHaveCount(0);
     await pageMenu(page, "direct-about");
     await expect(page.getByTestId("direct-desc")).not.toBeEmpty();
-    await expect(page.getByTestId("direct-scene")).toBeVisible();
     await pageMenu(page, "direct-about");
     await expect(page.getByTestId("direct-desc")).toHaveCount(0);
     // `/` in the text field is a character.
@@ -677,15 +670,16 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const clips = page.getByTestId("cut-clip");
     await expect(clips).toHaveCount(10);
     expect(await clips.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-shot")))).toEqual(CUT);
+    for (const tip of await clips.evaluateAll((rows) => rows.map((row) => row.getAttribute("title")))) expect(tip).toMatch(/^Shot \d\d · (?!.*\bsh\d).* · \d+\.\d s$/); // words, no code of a shot
     await expect(page.locator('[data-testid="sound"][data-kind="voice"]')).toHaveCount(5); // the lines of four clips (shows-sounds.spec.ts)
-    await expect(page.getByTestId("cut-time")).toHaveText("00:00:00");
-    await expect(page.getByTestId("player-picture")).toBeFocused();
-    await page.keyboard.press(" ");
+    // Play cut plays it, as in the prototype. Bug fixed (since the first version, each press, 0 reports, COREPRODUC-1044): it waited for a second press.
     await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
     await expect(page.getByTestId("cut-time")).not.toHaveText("00:00:00", { timeout: 10_000 });
+    await expect(page.getByTestId("player-picture")).toBeFocused();
     await page.keyboard.press(" ");
     await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Play");
     await page.keyboard.press("Home");
+    await expect(page.getByTestId("cut-time")).toHaveText("00:00:00");
     await page.keyboard.press("Shift+ArrowRight");
     await page.keyboard.press("Shift+ArrowRight");
     await expect(page.getByTestId("cut-time")).toHaveText("00:02:00");
@@ -722,16 +716,11 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("cut-clip")).toHaveCount(10);
     await page.getByTestId("direct-back").click();
     await expect(page).toHaveURL(new RegExp(`direct/e01$`));
-    // The Cut editor shares the viewer: a stray hover after a press that ended outside does not scrub there either.
-    await page.goto(`/#shows/${slug}/cut/e01`);
-    await expect(page.getByTestId("cut-clip")).toHaveCount(10);
-    expect(await strayHover(page)).toBeLessThan(0.05);
-    await expect(page.getByTestId("player-picture")).toBeFocused();
     expect(cutEdits()).toBe(0);
     expect(errors).toEqual([]);
   });
 
-  test("approve a take: Enter, repeat presses, a failed write, Approved · cut unchanged", async ({ page }) => {
+  test("approve a take: Enter, repeat presses, a failed write, and the film plays it (COREPRODUC-1022)", async ({ page }) => {
     test.setTimeout(180_000);
     const { errors, tidewatch } = await boot(page);
     const { dir, slug } = await lampOilShow(tidewatch);
@@ -838,13 +827,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
     expect(takeWrites()).toBe(2);
-    // The reload after the writes is held: a press in that window still writes nothing. A newer load
-    // replaces that reload, and the button waits for the newer one too (last review of #894).
-    const holds: (() => void)[] = [];
+    // The reload after the writes is held: a press in that window still writes nothing (last review of #894).
+    let load = () => {};
+    const loading = new Promise<void>((done) => (load = done));
+    const loads = count(page, "GET", "/project");
     await page.route("**/vinci-api/olf/project?*", async (route) => {
-      if (holds.length < 2) await new Promise<void>((done) => holds.push(done)); // `times` would let the second go early
+      await loading;
       await route.continue();
-    });
+    }, { times: 1 });
     const written = page.waitForResponse((res) => new URL(res.url()).pathname === "/vinci-api/olf/take");
     release();
     await written;
@@ -852,41 +842,38 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
     await expectDecision(page, "An approval of this shot is being saved");
-    await expect.poll(() => holds.length).toBe(1);
-    await showAction(page, "Reload");
-    await expect.poll(() => holds.length).toBe(2);
-    const replaced = page.waitForResponse((res) => new URL(res.url()).pathname === "/vinci-api/olf/project");
-    holds[0]();
-    await replaced;
-    await page.waitForTimeout(300);
+    await expect.poll(loads).toBe(1);
+    await page.waitForTimeout(3500); // longer than the page's own read, which loads nothing during an approval
+    expect(loads()).toBe(1);
     await expect(page.getByTestId("direct-decide")).toContainText("Approving…");
-    await page.getByTestId("player-picture").focus();
+    await page.getByTestId("player-picture").focus(); // the look in ⋯ left the focus on its button
     await page.keyboard.press("Enter");
-    holds[1]();
-    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved · cut unchanged");
+    load();
+    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
     // The slot says so in place of the button, and keeps its height: the timeline does not move.
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     expect([await slot(), await lane()]).toEqual([slotBefore, laneBefore]);
     await expect(page.getByTestId("player-picture")).toBeFocused();
-    await expectDecision(page, "v2 is approved"); // nothing to press
+    await expectDecision(page, ""); // nothing to press
     expect([takeWrites(), selects()]).toEqual([2, 2]);
-    // The cut still plays v1: the view says so (the card says the same) and never rebuilds the cut.
-    expect(readFileSync(path.join(dir, "episodes/e01/episode.yaml"), "utf8")).toContain(`- { take: ${E01[0]}/v1 }`);
+    // The film plays it at once, at the place of the shot. Before COREPRODUC-1022 it kept v1, and the page said "cut unchanged".
+    const film = () => readFileSync(path.join(dir, "episodes/e01/episode.yaml"), "utf8").match(/^cut:\n  - \{ take: ([^ ,]+)/m)?.[1];
+    expect(film()).toBe(`${E01[0]}/v2`);
     expect(readFileSync(path.join(dir, `takes/${E01[0]}/v2.yaml`), "utf8")).toMatch(/status: approved/);
     await framed(page);
-    await page.screenshot({ path: path.join(shots, "direct_approved_cut_unchanged.png") });
+    await page.screenshot({ path: path.join(shots, "direct_approved.png") });
     // Enter on the approved take never sets it back to draft (the editor's toggle would).
     await page.getByTestId("player-picture").focus();
     await page.keyboard.press("Enter");
     expect(takeWrites()).toBe(2);
     await page.getByTestId("direct-back").click();
-    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved · cut unchanged");
-    await expect(card(page, E01[0])).toHaveAttribute("aria-label", "Shot 01 · The lighthouse · Approved · cut unchanged");
+    await expect(card(page, E01[0])).toHaveAttribute("aria-label", "Shot 01 · The lighthouse · Approved");
     // The older approved take is not chosen: it offers Use v1. Chosen again, the cut plays the take in use.
     await card(page, E01[0]).click();
     await page.getByTestId("direct-take").nth(1).click();
     await expectDecision(page, "Use v1");
     await approveTake(page);
+    await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1"); // the shot said Approved before too, for v2
     await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
     expect([takeWrites(), selects()]).toEqual([3, 3]); // a new decision: the approval is sent again, with a new time
     await page.getByTestId("direct-back").click();
@@ -919,16 +906,16 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("direct-back").click();
     await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Unapproved take");
     await expect(page.getByTestId("direct-summary")).toContainText("3 to decide");
-    // A draft that was there at the decision is only a note: Use v2 passes over v4. The cut still plays v1, so
-    // the note says "cut unchanged" too, and the card names the chosen take.
+    // A draft that was there at the decision is only a note: Use v2 passes over v4, and the card names the chosen take.
     await card(page, E01[0]).click();
     await page.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
     await expectDecision(page, "Use v2");
     await approveTake(page);
-    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v4 newer · cut unchanged");
+    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v4 newer");
+    expect(film()).toBe(`${E01[0]}/v2`);
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     await page.getByTestId("direct-back").click();
-    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved v2 · v4 newer · cut unchanged");
+    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved v2 · v4 newer");
     await expect(card(page, E01[0])).toHaveAccessibleDescription(new RegExp(`${E01[0].slice(4)} · v2$`)); // the chosen take, off the card's face
     await expect(page.getByTestId("direct-summary")).toContainText("2 to decide");
 
@@ -948,8 +935,9 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.unroute("**/vinci-api/olf/project?*"); // now a press, or the page's own next read, loads it
     await page.getByTestId("direct-reload").click({ timeout: 1000 }).catch(() => undefined);
     await expect(page.getByTestId("direct-alert")).toHaveText("");
-    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved · cut unchanged");
+    await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
     await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v4");
+    expect(film()).toBe(`${E01[0]}/v4`);
     expect(errors.filter((line) => !/status of 50[03]/.test(line))).toEqual([]);
   });
 
@@ -970,7 +958,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const fresh = await other.newPage();
     const more = await boot(fresh);
     await fresh.goto(`/#shows/${slug}/direct/e01`);
-    await expect(card(fresh, E01[0]).getByTestId("direct-state")).toHaveText("Approved · cut unchanged");
+    await expect(card(fresh, E01[0])).toHaveAttribute("aria-label", "Shot 01 · The lighthouse · Approved");
     // A draft rendered after the approval reopens the shot, in this context too.
     await fresh.request.post("/vinci-api/olf/render", { data: { path: dir, shot: E01[0], kind: "video" } }); // v3
     await fresh.reload();
@@ -986,7 +974,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await fresh.locator(`[data-testid="direct-take"][data-take="${E01[0]}/v2"]`).click();
     await expectDecision(fresh, "Keep v2");
     await approveTake(fresh);
-    await expect(fresh.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer · cut unchanged");
+    await expect(fresh.getByTestId("direct-shot-state")).toHaveText("Approved v2 · v3 newer");
     await expect(fresh.getByTestId("direct-done")).toHaveText("✓ Approved v2");
     expect(stamp()! > first!).toBe(true);
     await framed(fresh);
@@ -994,7 +982,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // The first context reads the same files.
     await page.goto(`/#shows/${slug}/direct/e01`);
     await page.reload();
-    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved v2 · v3 newer · cut unchanged");
+    await expect(card(page, E01[0]).getByTestId("direct-state")).toHaveText("Approved v2 · v3 newer");
     await other.close();
     expect([...errors, ...more.errors]).toEqual([]);
   });
@@ -1016,12 +1004,11 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("shows-banner")).toBeVisible(); // the engine's error for the lost file
     await page.screenshot({ path: path.join(shots, "direct_grid_missing.png") });
 
-    // No cut: the button opens the editor's Cut page, which can build it. A link to the full cut shows
-    // the shots in order, each with Open shot. Nothing builds a cut by itself.
+    // No film yet: its page says how a shot comes in it, and shows the shots in order, each with Open shot.
     await page.getByTestId("direct-play-cut").click();
-    await expect(page).toHaveURL(/\/cut\/e02$/);
-    await page.goto(`/#shows/tidewatch-${showKey(tidewatch)}/direct/e02/cut`);
-    await expect(page.getByTestId("direct-cut-empty")).toBeVisible();
+    await expect(page).toHaveURL(/direct\/e02\/cut$/);
+    await expect(page.getByTestId("direct-cut-empty")).toContainText("No film yet. Approve a shot, and it goes in the film at its place in the story.");
+    await expect(page.getByTestId("direct-use-approved")).toHaveCount(0);
     await expect(page.getByTestId("direct-open-shot")).toHaveCount(3);
     await page.screenshot({ path: path.join(shots, "direct_cut_empty.png") });
     expect(cutEdits()).toBe(0);
@@ -1029,21 +1016,17 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page).toHaveURL(/direct\/e02\/s03\/sh015$/);
     // A take with no file has no Approve: there is nothing to approve (R4).
     await expect(page.getByTestId("direct-approve")).toHaveCount(0);
-    await expect(page.getByTestId("player-flag")).toContainText("missing media");
+    await expect(page.getByTestId("direct-shot-state")).toHaveText("Missing media");
+    await expect(page.getByTestId("direct-decide")).toContainText("This take has no file. Ask for a new one in a note.");
     // The viewer never asks for a missing file: it says so, with no Try again.
     await expect(page.getByTestId("player-missing")).toHaveText("No file for kf1");
     await expect(page.getByTestId("player-retry")).toHaveCount(0);
     expect(lostFile()).toBe(0);
     await page.screenshot({ path: path.join(shots, "direct_shot_missing.png") });
-    // The recovery action opens the shot in the editor; Back returns to the review.
-    await page.getByTestId("player-recover").click();
-    await expect(page.getByTestId("shot-page")).toBeVisible();
-    await page.goBack();
-    await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", "e02/s03/sh015");
-    const lostAgain = seen(page, "GET", "sh015/kf1.png"); // the editor's shot page asks for it; the director view never does
-    // A shot with no take offers the editor.
+    const lostAgain = seen(page, "GET", "sh015/kf1.png");
+    // A shot with no take shows its plan.
     await page.getByTestId("direct-prev").click();
-    await expect(page.getByTestId("direct-shot-empty")).toBeVisible();
+    await expect(page.getByTestId("shot-plan")).toBeVisible();
     await expect(page.getByTestId("direct-next")).toBeFocused(); // the first shot: Previous is off, so Next keeps the focus
 
     // The cut does not load: the page says so in place and offers Try again (the grid says so too).
@@ -1063,6 +1046,30 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     expect(cutEdits()).toBe(0);
     expect(lostAgain()).toBe(0);
     expect(errors.filter((line) => !/status of 500|404/.test(line))).toEqual([]); // 404: the editor's request for the lost file
+  });
+
+  test("a browser that lets no film start by itself (Safari can) leaves it at rest, and the play button plays it", async ({ page }) => {
+    const { errors, tidewatch } = await boot(page);
+    const { slug } = await lampOilShow(tidewatch);
+    await page.addInitScript(() => {
+      const play = HTMLMediaElement.prototype.play;
+      let pressed = false;
+      document.addEventListener("click", (event) => void (pressed ||= Boolean((event.target as HTMLElement).closest('[data-testid="cut-play"]'))), true);
+      HTMLMediaElement.prototype.play = function () {
+        return pressed ? play.call(this) : Promise.reject(new DOMException("a press first", "NotAllowedError"));
+      };
+    });
+    await page.goto(`/#shows/${slug}/direct/e01`);
+    await page.reload(); // with the script
+    await page.getByTestId("direct-play-cut").click();
+    await framed(page);
+    const button = page.getByTestId("cut-play");
+    await expect(button).toHaveAttribute("aria-label", "Play");
+    await expect(page.getByTestId("cut-time")).toHaveText("00:00:00");
+    await button.click();
+    await expect(button).toHaveAttribute("aria-label", "Pause");
+    await expect(page.getByTestId("cut-time")).not.toHaveText("00:00:00", { timeout: 10_000 });
+    expect(errors).toEqual([]);
   });
 
   test("agent marks (COREPRODUC-886, 888): live on the grid, the shot and the cut; hide; another take; a director's note", async ({ page }) => {
@@ -1693,16 +1700,18 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("threads-settled")).toHaveAttribute("open", "");
     expect(edits()).toBe(0);
-    // No picture to point at: the words stay, and the page says why.
+    // No picture to point at: the note names its shot, so the director can ask for a new take there (COREPRODUC-1012).
     rmSync(path.join(dir, "takes", `${E01[3]}/v1.mp4`));
     await page.goto(`/#shows/${slug}/direct/${E01[3]}`);
     await page.reload();
     const before = posts();
     await text.fill("Where does this go?");
     await sendButton.click();
-    await expect(page.getByTestId("composer-error")).toContainText("no picture");
-    await expect(text).toHaveValue("Where does this go?");
-    expect(posts()).toBe(before);
+    await expect(thread.filter({ hasText: "Where does this go?" })).toHaveCount(1);
+    await expect(text).toHaveValue("");
+    expect(posts()).toBe(before + 1);
+    const { threads } = await (await page.request.get("/vinci-api/olf/threads", { params: { path: dir } })).json();
+    expect(threads[0]).toMatchObject({ shot: E01[3], messages: [{ cites: [] }] });
     expect(errors.filter((line) => !/status of 400|404|ERR_FAILED/.test(line))).toEqual([]);
   });
 
@@ -2145,7 +2154,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await text.fill("Keep these words");
     // A wrong type beside a good one: the good one is there, the other says why.
     await add({ name: "page.svg", mimeType: "image/svg+xml", buffer: Buffer.from("<svg/>") }, PICTURE(dir));
-    await expect(failed).toContainText("page.svg is not a picture, video or sound that a note takes: use PNG");
+    await expect(failed).toContainText("page.svg is not a file that a note takes: use PNG");
     await expect(chips).toHaveCount(1);
     await give(text, "drop", [{ name: "long.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(41_000_000) }]);
     await expect(failed).toHaveText("long.mov is 41 MB; this server takes files up to 40 MB.");
@@ -2154,7 +2163,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // An upload that fails, and one that waits: Send says to wait, × stops it.
     await page.route("**/vinci-api/assets", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) }), { times: 1 });
     await add(SOUND);
-    await expect(failed).toHaveText("rain.wav was not added: disk full");
+    await expect(failed).toHaveText("rain.wav was not added: disk full.");
     let release = () => {};
     const held = new Promise<void>((done) => (release = done));
     await page.route("**/vinci-api/assets", async (route) => (await held, route.continue()), { times: 1 });
@@ -2166,6 +2175,15 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("file-upload").getByTestId("file-remove").click();
     await expect(page.getByTestId("file-upload")).toHaveCount(0);
     release();
+    // Bug fixed (first occurrence, found in a review, COREPRODUC-1037): "Your files still upload" stayed when none did.
+    let end = () => {};
+    const slow = new Promise<void>((done) => (end = done));
+    await page.route("**/vinci-api/assets", async (route) => (await slow, route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ detail: "disk full" }) })), { times: 1 });
+    await add(SOUND);
+    await page.getByTestId("composer-send").click({ force: true });
+    await expect(failed).toHaveText("Your files still upload. Send the note when they are there.");
+    end();
+    await expect(failed).toHaveText("rain.wav was not added: disk full.");
     await add(...["a", "b", "c", "d", "e", "f"].map((name, i) => ({ ...SOUND, name: `${name}.wav`, buffer: Buffer.concat([SOUND.buffer, Buffer.alloc(2 * i + 2)]) })));
     await expect(failed).toHaveText("A note has at most 6 files.");
     await expect(chips).toHaveCount(6);
@@ -2177,7 +2195,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     const logs: string[] = [];
     page.on("console", (msg) => logs.push(msg.text()));
     await page.getByTestId("composer-send").click();
-    await expect(failed).toContainText("trick.png is not a picture, video or sound that a note takes");
+    await expect(failed).toContainText("cannot read trick.png: what is in it does not fit its name");
     expect(logs.join("\n")).not.toContain("trick");
     await expect(text).toHaveValue("Keep these words");
     await expect(chips).toHaveCount(2);
@@ -2293,14 +2311,14 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       expect(errors).toEqual([]);
     });
 
-    test("the top bar on a phone: one row of the show, and ⋯ has the sections, Export and Close show (COREPRODUC-947)", async ({ page }) => {
+    test("the top bar on a phone: one row of the show, and ⋯ has the sections, both exports and All shows (COREPRODUC-947, 1022)", async ({ page }) => {
       const { errors, tidewatch } = await boot(page);
       const { slug } = await lampOilShow(tidewatch);
       await page.goto(`/#shows/${slug}/direct/e01`);
       const more = page.getByTestId("show-more");
       await more.tap();
       const menu = page.getByRole("menu", { name: "Show menu" });
-      await expect(menu.getByRole("menuitem")).toHaveText(["Bible", "Cut", "Shot list from script", "New episode", "Guide", "Valid OLF v0.1", "Reload", "Export", "Close show"]);
+      await expect(menu.getByRole("menuitem")).toHaveText(["World", "Shot list from script", "New episode", "Export film", "Export show (.volf)", "Guide", "All shows"]);
       for (const one of await menu.getByRole("menuitem").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await page.screenshot({ path: path.join(shots, "direct_phone_menu.png") });
       await page.keyboard.press("Escape");
@@ -2313,8 +2331,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
       }
       await more.tap();
-      await menu.getByTestId("shows-tab-bible").tap();
-      await expect(page).toHaveURL(/bible/);
+      await menu.getByRole("menuitem", { name: "World" }).tap();
+      await expect(page).toHaveURL(/world$/);
       expect(errors).toEqual([]);
     });
 
@@ -2402,7 +2420,13 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
         await noSideways(page, width);
       }
       await page.getByTestId("direct-back").tap();
+      // Play cut opens the drawer with the film, and plays it. Bug fixed (since the first version, each press, found in a
+      // review, 0 reports, COREPRODUC-1044): the page had only the words, and the film was behind the closed bar.
       await page.getByTestId("direct-play-cut").tap();
+      await expect(page.getByTestId("player-picture")).toBeInViewport({ ratio: 0.9 });
+      await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause");
+      await expect(page.getByTestId("cut-time")).not.toHaveText("00:00:00", { timeout: 10_000 });
+      await page.getByTestId("cut-play").tap();
       await openViewer(page);
       await expect(page.getByTestId("cut-clip")).toHaveCount(10);
       await noSideways(page, 320);
@@ -2411,10 +2435,6 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       expect(scrubbed).toEqual([...scrubbed].sort((a, b) => a - b));
       await framed(page);
       await page.screenshot({ path: path.join(shots, "direct_cut_320.png") });
-      // The Cut editor shares the viewer: a touch drag on its video track scrubs all the way too.
-      await page.goto(`/#shows/${slug}/cut/e01`);
-      await expect(page.getByTestId("cut-clip")).toHaveCount(10);
-      expect(new Set(await touchScrub(page)).size).toBeGreaterThanOrEqual(4);
       expect(errors.filter((line) => !/status of 500/.test(line))).toEqual([]); // 500: the failed approve above
     });
 

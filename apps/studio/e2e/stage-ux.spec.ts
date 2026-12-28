@@ -1,7 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, rmSync } from "node:fs";
 import path from "node:path";
-import { openEditor } from "./cite";
+import { openShot, openStage as toStage, showsWay } from "./cite";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -22,7 +22,7 @@ test.describe("Stage UX: auto-stage, auto-fix, pin drag", () => {
   let sample = "";
   let slots: string[] = [];
 
-  /** Open the sample show's shot on the Stage step (a fresh copy of the sample each test). */
+  /** Open the sample show's shot on its 3D stage (a fresh copy of the sample each test). */
   async function openStage(page: Page): Promise<Locator> {
     errors = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -45,10 +45,9 @@ test.describe("Stage UX: auto-stage, auto-fix, pin drag", () => {
     const project = await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(sample)}`)).json();
     slots = (project.shots[SHOT].pills.start as { slot: string }[]).map((pill) => String(pill.slot));
     await page.locator('nav button[aria-label="Shows"]').click();
-    await page.getByTestId("shows-open-sample").click();
-    await openEditor(page, SHOT);
-    const shot = page.getByTestId("shot-page");
-    await shot.getByTestId("shot-step-stage").click();
+    await showsWay(page, "shows-open-sample");
+    await openShot(page, SHOT);
+    const shot = await toStage(page);
     await expect(shot.getByTestId("scene-lab-empty")).toBeVisible();
     return shot;
   }

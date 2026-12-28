@@ -10,6 +10,7 @@ import {
   entryName,
   episodeOf,
   episodeShots,
+  isWorldProposal,
   fileUrl,
   filmKeyframe,
   findEntry,
@@ -18,6 +19,9 @@ import {
   reviewTakes,
   takeName,
 } from "./shows";
+import { proposalShots } from "./shows-take";
+import { coded, counted, homeOf, isMovie, placed } from "./shows-words";
+import { pointWords } from "./shows-world";
 
 /** What waits for the director: the decision of one shot, and the shots that a review thread touched (COREPRODUC-874). */
 
@@ -26,31 +30,38 @@ export function shotNumber(ids: readonly string[], id: string): string {
   return `Shot ${String(ids.indexOf(id) + 1).padStart(2, "0")}`;
 }
 
+/** The engine's words with the shots of an episode as a director knows them: `e01/s01/sh030/v2` and `takes/e01/s01/sh030/v2.mp4` are `Shot 03 · v2`. */
+export function plainShots(ids: readonly string[], text: string): string {
+  return text.replace(/(?:\btakes\/)?([\w-]+\/[\w-]+\/[\w-]+)(?:\/(\w+)(?:\.\w+)?)?/g, (all: string, id: string, take?: string) =>
+    ids.includes(id) ? `${shotNumber(ids, id)}${take ? ` · ${take}` : ""}` : all,
+  );
+}
+
+/** The engine's words with the names of the world: `char/mira (description) changed` is `Mira (description) changed`. */
+export function plainNames(show: OlfShow, text: string): string {
+  return text.replace(/\b(?:char|loc|prop|cam)\/[\w-]+/g, (id) => entryName(findEntry(show, id), id));
+}
+
 /** The URL of the still that stands for a shot, or for one take of it, or "" when it has none. */
 export function stillOf(show: OlfShow, id: string | undefined, takeId?: string): string {
   const still = id ? filmKeyframe(show, id, takeId) : undefined;
   return still?.file && !mediaMissing(show, still) ? fileUrl(show.path, still.file) : "";
 }
 
-/** The place of a thread by the shots that it touched: `E01 · Shot 07`, `E01 · Shots 03, 07 and 12`, `4 shots in 2 episodes`, or "". */
-export function threadPlace(show: OlfShow, tree: ThreadTree, thread: OlfThread): string {
+/** The place of a thread by the shots that it touched: `E01 · Shot 07`, `E01 · Shots 03, 07 and 12`, `4 shots in 2 episodes`, or "". `bare`: only the shots, where the page names their episode. */
+export function threadPlace(show: OlfShow, tree: ThreadTree, thread: OlfThread, bare = false): string {
+  if (thread.entry) return thread.entry === "world" ? "World" : pointWords(show, { entry: thread.entry, part: "" }); // where the director wrote it
   const touched = threadShots(tree, thread);
   const homes = show.episodes.flatMap((episode) => {
     const ids = episodeShots(episode).filter((id) => touched.has(id));
     return ids.length ? [{ episode, ids }] : [];
   });
-  if (homes.length > 1) return `${homes.reduce((n, home) => n + home.ids.length, 0)} shots in ${homes.length} episodes`;
+  if (homes.length > 1) return `${homes.reduce((n, home) => n + home.ids.length, 0)} shots in ${counted(show, "episode", homes.length)}`;
   if (!homes.length) return "";
   const names = homes[0].ids.map((id) => shotNumber(episodeShots(homes[0].episode), id).slice(5));
   const words = names.length === 1 ? `Shot ${names[0]}` : names.length > 4 ? `${names.length} shots` : `Shots ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-  return `${homes[0].episode.id.toUpperCase()} · ${words}`;
-}
-
-/** Where a shot is in the story: `First Light · Cliff path`, the episode and the location of its scene. */
-export function shotSetting(show: OlfShow, id: string): string {
-  const episode = episodeOf(show, id);
-  const place = findEntry(show, episode?.scenes.find((scene) => scene.shots.includes(id))?.location);
-  return [episode?.title || episode?.id.toUpperCase(), entryName(place)].filter(Boolean).join(" · ");
+  const scenes = new Set(homes[0].ids.map((id) => homeOf(show, homes[0].episode.id, id)));
+  return bare ? words : placed(scenes.size === 1 ? [...scenes][0] : "", words); // a movie: the shots of more scenes have no one place
 }
 
 /**
@@ -82,15 +93,15 @@ export function shotDecision(show: OlfShow, id: string, cut: OlfCut | null, work
 }
 
 /**
- * The shots that a thread touched: it, or a thread that its agents started, cites a take of the shot or
+ * The shots that a thread touched: it, or a thread that its agents started, is about the shot, cites a take of it or
  * proposes a change of its clip or a look that it shows (a new take of a proposal is a take of the same shot). A message that
  * was corrected counts as its correction says. Activity counts the same (`shots` in vinci_olf/activity.py).
  */
 export function threadShots(tree: ThreadTree, thread: OlfThread): Set<string> {
   const own = thread.messages
     .filter((row) => !row.replaced_by)
-    .flatMap(({ cites, proposal }) => [...cites.map((cite) => cite.shot), ...(proposal?.kind === "entry" ? proposal.shots : proposal ? [proposal.clip.take.slice(0, proposal.clip.take.lastIndexOf("/"))] : [])]);
-  return new Set([...own, ...(tree.kids.get(thread.id) || []).flatMap((kid) => [...threadShots(tree, kid)])]);
+    .flatMap(({ cites, proposal }) => [...cites.map((cite) => cite.shot), ...proposalShots(proposal)]);
+  return new Set([...(thread.shot ? [thread.shot] : []), ...own, ...(tree.kids.get(thread.id) || []).flatMap((kid) => [...threadShots(tree, kid)])]);
 }
 
 /** A take that waits for approval, of a shot that the thread touched. */

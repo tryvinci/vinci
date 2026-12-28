@@ -13,8 +13,9 @@ type Area = { top: number; left: number; width: number; height: number };
 /**
  * The target's place on screen, what the card keeps free (the whole menu, for a target in an open one), the card's own
  * height (it grows with a tip), and what the target sits in: an open menu, the top bar, or "" for the page.
+ * `away`: another menu is open. The guide waits until it closes: its card and its dark page covered that menu (COREPRODUC-1012).
  */
-type Box = Area & { clear: Area; card: number; inside: "menu" | "bar" | "" };
+type Box = Area & { clear: Area; card: number; inside: "menu" | "bar" | ""; away: boolean };
 
 /**
  * Read or (with `value`) write the guide's saved state: "done" (closed for good), else its marks
@@ -58,7 +59,7 @@ const areaOf = (el: HTMLElement): Area => {
  *   room: "middle" when the card fits with the target in the middle of the page, "top" when it fits with the target at
  *     the top (a phone), "none" when the two do not fit together (a low window).
  */
-function placeCard({ clear, card, inside }: Box): { place: CSSProperties; room: "middle" | "top" | "none" } {
+function placeCard({ clear, card, inside, away }: Box): { place: CSSProperties; room: "middle" | "top" | "none" } {
   const width = Math.min(CARD_W, window.innerWidth - 32); // as the CSS width: min(300px, 100vw - 32px)
   const bar = document.querySelector(".top")?.getBoundingClientRect().bottom || 0;
   const first = bar + 8;
@@ -70,6 +71,7 @@ function placeCard({ clear, card, inside }: Box): { place: CSSProperties; room: 
   const side = right ? clear.left - 12 - width : clear.left + clear.width + 12;
   const beside = inside !== "bar" && side >= 16 && side + width <= window.innerWidth - 16;
   const room = inside || beside || (window.innerHeight - bar - clear.height) / 2 >= card + 28 ? "middle" : first + clear.height + 12 <= last ? "top" : "none";
+  if (away) return { room, place: { visibility: "hidden" } };
   if (beside && (right || (under > last && over < first))) return { room, place: { left: side, top: Math.max(first, Math.min(clear.top, last)) } };
   const left = Math.max(16, Math.min(right ? clear.left + clear.width - width : clear.left, window.innerWidth - width - 16));
   if (under <= last) return { room, place: { left, top: Math.max(first, under) } };
@@ -90,7 +92,7 @@ function placeCard({ clear, card, inside }: Box): { place: CSSProperties; room: 
  * Args:
  *   show: The open show, or null.
  *   route: Where the Shows page is.
- *   creating: The New show wizard is open.
+ *   creating: The New show page is open.
  *   loading: A show is opening.
  *   stage: The engine has the 3D scene lab: the guide stages the shot before its keyframe.
  */
@@ -100,7 +102,6 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
   const [box, setBox] = useState<Box | null>(null);
   const card = useRef<HTMLElement>(null);
   const closed = saved === "done";
-  const off = closed || !!show?.read_only; // a host's read-only sample: no card, and nothing saved
   const marks = saved.split(" ");
   const save = (value: string) => setSaved(guideSaved(value));
   useEffect(() => {
@@ -115,13 +116,15 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
   }, []);
   const step = finished ? "done" : guideStep(show, route, creating, stage, marks);
   const done = step === "done";
-  const targets = done ? "cut-export-button cut-use-approved" : step.targets.join(" ");
-  const title = done ? "Your first shot is done" : step.title;
+  const off = closed || !step || !!show?.read_only; // a host's read-only sample: no card, and nothing saved
+  const film = route.view === "direct"; // the director's page of the full cut, not the Cut of a website
+  const targets = done ? "direct-export cut-export-button cut-use-approved" : step?.targets.join(" ") || "";
+  const title = done ? "Your first shot is done" : step?.title;
   const hasVideo = !!show && Object.values(show.takes).some((take) => take.kind === "video");
 
   useEffect(() => {
     if (off) return;
-    console.info("[shows-guide] step", done ? { done } : { n: step.n, chapter: step.chapter, title, targets });
+    console.info("[shows-guide] step", done ? { done } : { n: step?.n, chapter: step?.chapter, title, targets });
     if (done && !finished) {
       setFinished(true);
       guideSaved("done"); // a reload after the done card does not show the guide again
@@ -152,7 +155,7 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
     const tick = () => {
       const el = findTarget(targets.split(" "));
       const menu = el?.closest<HTMLElement>('[role="menu"]');
-      const next: Box | null = el ? { ...areaOf(el), clear: areaOf(menu || el), card: card.current?.offsetHeight || 200, inside: menu ? "menu" : el.closest(".top") ? "bar" : "" } : null;
+      const next: Box | null = el ? { ...areaOf(el), clear: areaOf(menu || el), card: card.current?.offsetHeight || 200, inside: menu ? "menu" : el.closest(".top") ? "bar" : "", away: !menu && Boolean(document.querySelector('[role="menu"]')) } : null;
       const key = JSON.stringify(next);
       if (key !== last) {
         last = key;
@@ -185,21 +188,21 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
   };
   return (
     <>
-      {box ? <div className={`shows-guide-ring${!done && step.dim ? " is-dim" : ""}`} style={ring} data-testid="shows-guide-ring" /> : null}
+      {box && !box.away ? <div className={`shows-guide-ring${!done && step.dim ? " is-dim" : ""}`} style={ring} data-testid="shows-guide-ring" /> : null}
       {/* An open menu and a phone's top bar are above the ring: a target in them gets one of its own. */}
-      {box?.inside ? <div className="shows-guide-ring is-over" style={ring} /> : null}
+      {box?.inside && !box.away ? <div className="shows-guide-ring is-over" style={ring} /> : null}
       <aside className="shows-guide" aria-live="polite" aria-label="Shows guide" data-testid="shows-guide" data-step={done ? "done" : step.n} style={place} ref={card}>
-        <p className="eyebrow">{done ? "Cut · done" : `${step.chapter} · ${step.n} of ${step.total}`}</p>
+        <p className="eyebrow">{done ? `${film ? "Film" : "Cut"} · done` : `${step.chapter} · ${step.n} of ${step.total}`}</p>
         <span className="shows-guide-bar" aria-hidden="true">
           <i style={{ width: done ? "100%" : `${(step.n / step.total) * 100}%` }} />
         </span>
         <h3>{title}</h3>
         <p className="muted">
-          {done ? "The Cut plays your approved takes in order. Click Use approved takes, then Export episode for the MP4." : step.copy}
+          {!done ? step.copy : film ? "The film plays your approved shots in order. Click Export film for the MP4." : "The Cut plays your approved takes in order. Click Use approved takes, then Export episode for the MP4."}
         </p>
         {done || step.tip ? (
           <p className="shows-guide-tip">
-            {done ? "Next: approve a keyframe for each shot, then Animate approved renders all the videos in one batch. Click Guide in the top bar anytime to revisit." : step.tip}
+            {!done ? step.tip : film ? "Next: approve the pictures of the other shots. Then one button on the page of the film renders all their videos. Guide, in the ⋯ menu, opens this again." : "Next: approve a keyframe for each shot, then Animate approved renders all the videos in one batch. Click Guide in the top bar anytime to revisit."}
           </p>
         ) : null}
         <div className="shows-guide-actions">

@@ -1,8 +1,8 @@
 import { type Page, type Route, expect, test } from "@playwright/test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
-import { approveTake, openViewer, pictureMenu, showAction } from "./cite";
+import { approveTake, openViewer, pictureMenu, showAction, website } from "./cite";
 
 /**
  * What the final review of the director view found (COREPRODUC-927): Withdraw approval, one frame back
@@ -48,6 +48,7 @@ test("Withdraw approval in the ⋯ menu: the take is a draft again, and Approve 
   await page.getByTestId("direct-alert-dismiss").click();
   await more.click();
   await expect(withdraw).toHaveAttribute("aria-disabled", "false");
+  await expect(page.getByTestId("direct-approve-menu")).toHaveCount(0); // it is approved: no entry that does nothing
   await page.screenshot({ path: shot("withdraw") });
   await withdraw.click();
   await expect(page.getByTestId("direct-shot-state")).toHaveText("Unapproved take");
@@ -55,8 +56,8 @@ test("Withdraw approval in the ⋯ menu: the take is a draft again, and Approve 
   const status = () => readFileSync(path.join(dir, "takes", `${S1}/v1.yaml`), "utf8").match(/^status: (\w+)/m)?.[1];
   expect(status()).toBe("draft");
   await more.click();
-  await expect(withdraw).toContainText("v1 is not approved");
-  await withdraw.click({ force: true }); // off: it says why, and does nothing
+  await expect(page.getByTestId("direct-approve-menu")).toBeVisible();
+  await expect(withdraw).toHaveCount(0);
   await page.keyboard.press("Escape");
   await approveTake(page);
   await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
@@ -70,9 +71,9 @@ test("a menu by keyboard: End, Home, and Tab closes it", async ({ page }) => {
   await page.getByTestId("viewer-more").press("Enter");
   await expect(page.getByTestId("grade-open")).toBeVisible(); // the cut is read
   await page.keyboard.press("End");
-  await expect(page.getByTestId("direct-editor")).toBeFocused();
+  await expect(page.getByTestId("direct-stage")).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(page.getByTestId("direct-approve-menu")).toBeFocused();
+  await expect(page.getByTestId("grade-open")).toBeFocused();
   await page.keyboard.press("End");
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("direct-withdraw")).toHaveCount(0);
@@ -96,7 +97,7 @@ test("a take without its file has one message, and nothing to cite", async ({ pa
   const { takes } = await (await page.request.get(`${API}/project`, { params: { path: dir } })).json();
   rmSync(path.join(dir, takes[`${S1}/v1`].file));
   await open(page, slug, S1);
-  await expect(page.getByTestId("direct-decide")).toHaveText("This take has no file. Re-render it in the editor.");
+  await expect(page.getByTestId("direct-decide")).toHaveText("This take has no file. Ask for a new one in a note.");
   expect(await page.getByTestId("direct-decide").locator(".muted").evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true); // all its words
   await pictureMenu(page);
   for (const item of ["cite-point", "cite-frame", "cite-range-open"]) await expect(page.getByTestId(item), item).toHaveAttribute("aria-disabled", "true");
@@ -116,14 +117,22 @@ test("at the end of a video, the line of the playhead makes no scroll bar (COREP
   expect(errors).toEqual([]);
 });
 
-test("an episode with no cut offers to build it", async ({ page }) => {
+test("an episode with no film: its page says so, and one press puts the approved shots in it (COREPRODUC-1022)", async ({ page }) => {
   const { dir, slug } = await lampOil(page);
   const file = path.join(dir, "episodes/e01/episode.yaml");
   writeFileSync(file, readFileSync(file, "utf8").replace(/^cut:\n(?:[ -].*\n)+/m, ""));
   await open(page, slug);
-  await expect(page.getByTestId("direct-play-cut")).toHaveText("Build the cut");
+  await expect(page.getByTestId("direct-play-cut")).toHaveText("Full cut");
   await page.getByTestId("direct-play-cut").click();
-  await expect(page).toHaveURL(/\/cut\/e01/); // the editor's Cut page has the button that builds it
+  await expect(page).toHaveURL(/\/direct\/e01\/cut$/);
+  await expect(page.getByTestId("direct-cut-empty")).toContainText("No film yet. 10 shots are approved.");
+  await page.screenshot({ path: shot("no-film") });
+  await page.getByTestId("direct-use-approved").click();
+  await expect(page.getByTestId("cut-play")).toBeVisible();
+  await expect(page.getByTestId("direct-left-out")).toHaveCount(0);
+  const { clips } = await (await page.request.get(`${API}/cut`, { params: { path: dir, episode: "e01" } })).json();
+  expect(clips).toHaveLength(10);
+  expect(clips.map((clip: { shot: string }) => clip.shot)).toEqual(clips.map((clip: { shot: string }) => clip.shot).sort()); // in the order of the story
 });
 
 test("the daemon goes away while an agent works: the notes say so until it is back", async ({ page }) => {
@@ -143,6 +152,16 @@ test("the daemon goes away while an agent works: the notes say so until it is ba
   await page.request.delete(`${API}/threads/agent`, { data: { path: dir, thread } });
 });
 
+test("the folder of an open show goes away: the notes say that, and not that Vinci does not answer (COREPRODUC-1037)", async ({ page }) => {
+  const { dir, slug } = await lampOil(page);
+  await open(page, slug, S1);
+  await expect(page.getByTestId("direct-done")).toHaveText("✓ Approved v1");
+  renameSync(dir, `${dir}-away`);
+  await expect(page.getByTestId("threads-error")).toHaveText(`This show is not on this computer: there is no folder ${dir}`); // after two reads
+  renameSync(`${dir}-away`, dir);
+  await expect(page.getByTestId("threads-error")).toHaveCount(0);
+});
+
 test("an answer of the daemon that stops half way is an error, and the page stays (COREPRODUC-980)", async ({ page }) => {
   const { slug, errors } = await lampOil(page);
   await page.route(/\/olf\/(cut|threads|agents|sounds)(\?|$)/, half);
@@ -160,25 +179,31 @@ test("an answer of the daemon that stops half way is an error, and the page stay
 });
 
 test("a render whose answer stops half way shows its take, with no word to do it again (COREPRODUC-980)", async ({ page }) => {
-  const { slug, errors } = await lampOil(page);
-  await page.route("**/olf/render", half);
-  await page.goto(`/#shows/${slug}/shot/${S1}`);
+  const { dir, slug, errors } = await lampOil(page);
+  await page.route("**/olf/render", (route) => (route.request().postDataJSON().dry_run ? route.continue() : half(route))); // the price is there
+  // A new length: the video is stale, and the page has its one next step.
+  await page.request.patch(`${API}/shot`, { data: { path: dir, shot: S1, fields: { duration: 3 } } });
+  await open(page, slug, S1);
   const render = page.getByTestId("render-video");
-  await expect(render).toBeEnabled();
-  let go = () => undefined as void;
-  const free = new Promise<void>((done) => (go = done));
-  await page.route("**/olf/project?**", async (route) => (await free, route.continue()));
+  await expect(render).toHaveAttribute("aria-disabled", "false");
+  // The page loads the show, and so do the notes when they see that it changed: the newer load replaces the first one.
+  const loads: (() => void)[] = [];
+  await page.route("**/olf/project?**", async (route) => (await new Promise<void>((done) => loads.push(done)), route.continue()));
   await render.click();
   await expect(page.getByTestId("shows-notice")).toHaveText("The answer stopped half way. Reload to see what is there now.", { timeout: 60_000 });
-  await expect(render).toBeDisabled(); // until its take is on the page
-  go();
-  await expect(page.locator(`[data-testid="strip-take"][data-take="${S1}/v2"]`)).toBeVisible();
-  await expect(render).toBeEnabled();
+  await expect.poll(() => loads.length, { timeout: 30_000 }).toBe(2);
+  loads[0]();
+  await page.waitForTimeout(500);
+  await expect(render).toHaveAttribute("aria-disabled", "true"); // until its take is on the page
+  loads[1]();
+  await expect(page.locator(`[data-testid="direct-take"][data-take="${S1}/v2"]`)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("next-step")).toHaveCount(0); // v2 waits for the director
   await page.screenshot({ path: shot("half-render") });
   expect(errors).toEqual([]);
 });
 
-test("a done render says so when the show does not load after it (COREPRODUC-980)", async ({ page }) => {
+test("a website: a done render says so when the show does not load after it (COREPRODUC-980)", async ({ page }) => {
+  await website(page); // the shot editor can render a shot that asks for nothing
   const { slug, errors } = await lampOil(page);
   await page.goto(`/#shows/${slug}/shot/${S1}`);
   const render = page.getByTestId("render-video");
@@ -284,9 +309,10 @@ for (const [name, width, height, touch] of [["phone-side", 844, 390, true], ["ph
         expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.9);
       }
       // A long state is readable, also in its small place.
+      await page.getByTestId("direct-take").last().tap();
       await page.getByTestId("direct-approve").tap();
       const state = page.getByTestId("direct-shot-state");
-      await expect(state).toHaveText("Approved · cut unchanged");
+      await expect(state).toHaveText(/^Approved v1 · v\d newer$/);
       expect(await state.evaluate((el) => el.parentElement!.scrollWidth - el.parentElement!.clientWidth)).toBeLessThanOrEqual(0);
       await page.screenshot({ path: shot(`${name}-state`) });
     });

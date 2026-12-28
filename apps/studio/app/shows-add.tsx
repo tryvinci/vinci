@@ -13,6 +13,7 @@ import {
   seasonLabel,
   spendText,
 } from "../lib/shows";
+import { inWords, level, thing } from "../lib/shows-words";
 import { message } from "./shows-api";
 import { Confirm, Field, Pick, focusHeading } from "./shows-parts";
 import { ScriptStep } from "./shows-setup";
@@ -31,9 +32,9 @@ export const LOCKED = "This show has errors. Fix them on the Issues page to add 
 
 export type ShotFields = { description: string; duration: string; framing: string };
 /** The dry runs of an episode's two batches: their jobs and price. */
-export type Batches = { stale: OlfBatch; animate: OlfBatch };
+export type Batches = { stale: OlfBatch; animate: OlfBatch; /** The show changed since, and the plans of now are not here yet. */ old?: boolean };
 /** Runs the jobs of a dry run; `yes`: the person confirmed its price. */
-export type RunBatch = (batch: OlfBatch, yes: boolean) => void;
+export type RunBatch = (batch: OlfBatch, yes: boolean) => unknown;
 /** The dialog that is open on a director's grid, or "". */
 export type Adding = "" | "shot" | "script" | "episode";
 
@@ -66,8 +67,9 @@ function jobList(batch: OlfBatch | undefined): string {
  *   batches: The dry runs of both, or null while they load.
  *   off: Nothing can render now (the show has errors, or a render runs).
  *   quiet: Only the buttons that have something to do, with their number (the director's grid, with `gridBatches`).
+ *   second: Another button of the page is the main one (`usePlanStep`).
  */
-export function BatchButtons({ batches, off, quiet = false, onBatch, children }: { batches: Batches | null; off: boolean; quiet?: boolean; onBatch: RunBatch; children?: ReactNode }) {
+export function BatchButtons({ batches, off, quiet = false, second = false, onBatch, children }: { batches: Batches | null; off: boolean; quiet?: boolean; second?: boolean; onBatch: RunBatch; children?: ReactNode }) {
   // The batch as it was at the press. Bug fixed (first occurrence, since 2026-11-09, found in the review of
   // COREPRODUC-971, 0 reports): the question read the newest plan, so its price grew under the pointer when
   // another keyframe was approved, and Confirm paid for both.
@@ -77,7 +79,11 @@ export function BatchButtons({ batches, off, quiet = false, onBatch, children }:
   const animate = readyJobs(batches?.animate).length;
   // A paid batch, or one with a model that has no flat price, asks once for the whole batch. So does one on
   // the person's own accounts (own, COREPRODUC-615): the account pays.
-  const run = (batch: OlfBatch) => (batch.total || batch.unpriced.length || batch.own?.length ? setAsk(batch) : onBatch(batch, false));
+  const waits = Boolean(batches?.old) && !off;
+  // `aria-disabled`: the pressed button keeps the focus while the batch runs. Bug fixed (since the first version, each press,
+  // found in a review, 0 reports, COREPRODUC-1044): the focus was nowhere after Render, and Escape did nothing.
+  const run = (batch: OlfBatch) => (waits || off ? undefined : batch.total || batch.unpriced.length || batch.own?.length ? setAsk(batch) : onBatch(batch, false));
+  const focus = (mode: OlfBatch["mode"]) => window.setTimeout(() => buttons.current[mode]?.focus(), 0); // the button is back on the page
   if (ask) {
     const count = readyJobs(ask).length;
     return (
@@ -86,10 +92,11 @@ export function BatchButtons({ batches, off, quiet = false, onBatch, children }:
         onYes={() => {
           onBatch(ask, true);
           setAsk(null);
+          focus(ask.mode);
         }}
         onNo={() => {
           setAsk(null);
-          window.setTimeout(() => buttons.current[ask.mode]?.focus(), 0); // the button is back on the page
+          focus(ask.mode);
         }}
       />
     );
@@ -98,13 +105,13 @@ export function BatchButtons({ batches, off, quiet = false, onBatch, children }:
     <>
       {children}
       {stale || !quiet ? (
-        <button ref={(node) => void (buttons.current.stale = node)} type="button" className="ghost olf-stale-btn" disabled={off || !stale} title={jobList(batches?.stale) || "Nothing is stale with a fresh input to render from."} onClick={() => batches && run(batches.stale)} data-testid="batch-stale">
+        <button ref={(node) => void (buttons.current.stale = node)} type="button" className="ghost olf-batch olf-stale-btn" disabled={!stale} aria-disabled={off || waits} title={jobList(batches?.stale) || "Nothing is stale with a fresh input to render from."} onClick={() => batches && run(batches.stale)} data-testid="batch-stale">
           Re-render {stale} stale
         </button>
       ) : null}
       {animate || !quiet ? (
-        <button ref={(node) => void (buttons.current.animate = node)} type="button" className="run" disabled={off || !animate} title={jobList(batches?.animate) || "Approve a keyframe first: the batch animates approved keyframes."} onClick={() => batches && run(batches.animate)} data-testid="batch-animate">
-          Animate {quiet ? `${animate} ` : ""}approved · est. {costText(batches?.animate.total, batches?.animate.own)}
+        <button ref={(node) => void (buttons.current.animate = node)} type="button" className={second ? "ghost olf-batch" : "run"} disabled={!animate} aria-disabled={off || waits} title={jobList(batches?.animate) || "Approve a keyframe first: the batch animates approved keyframes."} onClick={() => batches && run(batches.animate)} data-testid="batch-animate">
+          {waits ? "Checking…" : `${quiet ? `Render ${animate} ${animate === 1 ? "video" : "videos"} ·` : "Animate approved · est."} ${costText(batches?.animate.total, batches?.animate.own)}`}
         </button>
       ) : null}
     </>
@@ -138,7 +145,7 @@ export function ScriptForm({ show, episode, script, onScript, onAdd, onCancel }:
           }}
           data-testid="script-add"
         >
-          Add {view?.scenes.length || 0} {view?.scenes.length === 1 ? "scene" : "scenes"} · {view?.shots || 0} {view?.shots === 1 ? "shot" : "shots"} to {episode.id.toUpperCase()}
+          Add {view?.scenes.length || 0} {view?.scenes.length === 1 ? "scene" : "scenes"} · {view?.shots || 0} {view?.shots === 1 ? "shot" : "shots"} to {inWords(show, episode.id)}
         </button>
       </footer>
     </>
@@ -146,10 +153,10 @@ export function ScriptForm({ show, episode, script, onScript, onAdd, onCancel }:
 }
 
 /**
- * A dialog that adds something. Escape, × and a press outside close it, and the browser gives the focus back to
+ * A dialog that adds something, or exports the film. Escape, × and a press outside close it, and the browser gives the focus back to
  * the control that opened it. What the person typed stays until it is added: the forms keep it.
  */
-function AddDialog({ open, title, wide = false, onClose, testId, children }: { open: boolean; title: string; wide?: boolean; onClose: () => void; testId: string; children: ReactNode }) {
+export function AddDialog({ open, title, wide = false, onClose, testId, children }: { open: boolean; title: string; wide?: boolean; onClose: () => void; testId: string; children: ReactNode }) {
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = box.current;
@@ -239,7 +246,8 @@ type ShotWrites = {
   onShot: (scene: string, fields: ShotFields) => Promise<unknown>;
 };
 
-const NEW = "new"; // the scene menu's last row
+/** The last row of the scene menu. */
+export const NEW_SCENE = "new";
 
 /**
  * The dialogs of the director's grids: a shot in one of the episode's scenes or in a new one, the shot list of a
@@ -248,6 +256,7 @@ const NEW = "new"; // the scene menu's last row
  * Args:
  *   episode: The episode of the grid; unset on the grids above it, which add only an episode.
  *   season: The season that a new episode joins; null: none.
+ *   scene: The scene that a new shot starts in, or `NEW_SCENE`; unset: the last one.
  *   onScene, onCast: Add a scene, which gives its ID, and say who is in it.
  *   onShot, onScript, onEpisode: Add it and show it. Each write throws the engine's words.
  */
@@ -256,6 +265,7 @@ export function AddDialogs({
   show,
   episode,
   season,
+  scene,
   onClose,
   onScript,
   onEpisode,
@@ -265,6 +275,7 @@ export function AddDialogs({
   show: OlfShow;
   episode?: OlfEpisode;
   season: string | null;
+  scene?: string;
   onClose: () => void;
   onScript: (script: string) => Promise<unknown>;
   onEpisode: (title: string, season: string | null) => Promise<unknown>;
@@ -278,8 +289,8 @@ export function AddDialogs({
     <>
       {episode ? (
         <>
-          <AddDialog open={open === "shot"} title="Add a shot" onClose={onClose} testId="add-shot-dialog">
-            <ShotForm show={show} episode={episode} onClose={onClose} {...shot} />
+          <AddDialog open={open === "shot"} title={scene === NEW_SCENE ? "Add a scene" : "Add a shot"} onClose={onClose} testId="add-shot-dialog">
+            <ShotForm show={show} at={scene} episode={episode} onClose={onClose} {...shot} />
           </AddDialog>
           <AddDialog open={open === "script"} title="Shot list from script" wide onClose={onClose} testId="script-import">
             {/* Mounted while it is open: it asks for the text models. */}
@@ -305,7 +316,7 @@ export function AddDialogs({
           </AddDialog>
         </>
       ) : null}
-      <AddDialog open={open === "episode"} title="Add an episode" onClose={onClose} testId="new-episode-dialog">
+      <AddDialog open={open === "episode"} title={`Add ${thing(show, true)}`} onClose={onClose} testId="new-episode-dialog">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -316,10 +327,10 @@ export function AddDialogs({
           }}
         >
           <Field label="Title">
-            <input className="olf-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="The Second Light" aria-label="Episode title" data-testid="new-episode-title" />
+            <input className="olf-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="The Second Light" aria-label={`${level(show, "episode").one} title`} data-testid="new-episode-title" />
           </Field>
-          {joins ? <p className="muted olf-small-text">It joins {seasonLabel(joins)}.</p> : null}
-          <AddFoot error={error} busy={busy} off={!title.trim()} label="Add episode" onClose={onClose} testId="new-episode-add" />
+          {joins ? <p className="muted olf-small-text">It joins {seasonLabel(joins, show)}.</p> : null}
+          <AddFoot error={error} busy={busy} off={!title.trim()} label={`Add ${thing(show)}`} onClose={onClose} testId="new-episode-add" />
         </form>
       </AddDialog>
     </>
@@ -327,22 +338,22 @@ export function AddDialogs({
 }
 
 /** The form of a new shot: what happens, its length and framing, and its scene, with a heading and a cast when that is new. */
-function ShotForm({ show, episode, onClose, onScene, onCast, onShot }: { show: OlfShow; episode: OlfEpisode; onClose: () => void } & ShotWrites) {
+function ShotForm({ show, episode, at = "", onClose, onScene, onCast, onShot }: { show: OlfShow; episode: OlfEpisode; at?: string; onClose: () => void } & ShotWrites) {
   const [description, setDescription] = useState("");
   const [seconds, setSeconds] = useState("3");
   const [framing, setFraming] = useState("medium");
-  const [picked, setPicked] = useState(""); // "": the last scene of the episode
+  const [picked, setPicked] = useState(at); // "": the last scene of the episode
   const [heading, setHeading] = useState("");
   const [cast, setCast] = useState<string[]>([]);
   const [busy, error, write] = useWrite();
   const { scenes } = episode;
-  const scene = scenes.some((row) => row.id === picked) || picked === NEW ? picked : scenes[scenes.length - 1]?.id || NEW;
+  const scene = scenes.some((row) => row.id === picked) || picked === NEW_SCENE ? picked : scenes[scenes.length - 1]?.id || NEW_SCENE;
   const people = show.bible.character || [];
   function submit(event: FormEvent) {
     event.preventDefault();
     void write(async () => {
       let id = scene;
-      if (id === NEW) {
+      if (id === NEW_SCENE) {
         id = await onScene(heading.trim());
         setPicked(id); // a refused cast or shot does not add the scene twice
         if (cast.length) await onCast(id, cast);
@@ -374,11 +385,11 @@ function ShotForm({ show, episode, onClose, onScene, onCast, onShot }: { show: O
                 {i + 1} · {row.heading || row.id}
               </option>
             ))}
-            <option value={NEW}>New scene…</option>
+            <option value={NEW_SCENE}>New scene…</option>
           </select>
         </Field>
       ) : null}
-      {scene === NEW ? (
+      {scene === NEW_SCENE ? (
         <>
           <Field label={scenes.length ? "Where and when" : "Scene: where and when"}>
             <input className="olf-input" value={heading} onChange={(event) => setHeading(event.target.value)} placeholder="INT. LAMP ROOM - NIGHT" aria-label="Scene heading" data-testid="add-scene-heading" />
@@ -397,7 +408,7 @@ function ShotForm({ show, episode, onClose, onScene, onCast, onShot }: { show: O
           ) : null}
         </>
       ) : null}
-      <AddFoot error={error} busy={busy} off={!description.trim() || !(Number(seconds) > 0) || (scene === NEW && !heading.trim())} label="Add shot" onClose={onClose} testId="add-shot-submit" />
+      <AddFoot error={error} busy={busy} off={!description.trim() || !(Number(seconds) > 0) || (scene === NEW_SCENE && !heading.trim())} label={scene === NEW_SCENE ? "Add scene" : "Add shot"} onClose={onClose} testId="add-shot-submit" />
     </form>
   );
 }

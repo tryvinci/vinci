@@ -2219,6 +2219,11 @@ class Engine:
         self._matched.add(ref)
         return ProviderJobRef(provider=str(getattr(provider, "provider_id", "")), ref=ref)
 
+    def still_open(self, run_id: str) -> bool:
+        """True when a provider can still make, and charge for, a job of a run that stopped here."""
+        jobs = self.store.list_jobs()
+        return any(job.workflow_run_id == run_id and _is_open(job) for job in jobs)
+
     def _earlier_submit(self, provider: Any, key: str) -> ProviderJobRef | None:
         """The provider's job of an earlier try of this same request, when it can still give a
         result: a try that ended before the result came (a restart, a lost connection, a timeout)
@@ -3091,7 +3096,7 @@ class Engine:
         return rows
 
     def handshake(self) -> dict[str, str]:
-        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.5.2"}
+        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.6.0"}
 
     def _apply_input_defaults(self, skill: Skill, inputs: dict[str, Any]) -> dict[str, Any]:
         out = dict(inputs)

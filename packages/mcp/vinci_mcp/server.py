@@ -38,10 +38,13 @@ if olf_tools.NAMES:
         "review threads: read them with vinci.olf_threads and answer with vinci.olf_reply, or with "
         "vinci.olf_annotate and its thread. When only the director can choose (two ways, or a "
         "price), ask with vinci.olf_ask. For a note about color or light, try a grade with "
-        "vinci.olf_grade, look at the picture, and propose it in the thread. For new motion or "
+        "vinci.olf_grade, look at the picture, and propose it in the thread. For another order, "
+        "a shorter clip, a fade or music, propose the film with vinci.olf_cut. For new motion or "
         "another composition, propose changed directions with vinci.olf_retake. For another "
         "look of a character, a place, a prop or the style, propose changed words of its bible "
-        "entry with vinci.olf_recast. The person accepts each proposal, and confirms the price of "
+        "entry with vinci.olf_recast. For someone or something new, a picture that the person "
+        "gave, or a lost picture, use vinci.olf_world. The person accepts each proposal, and "
+        "confirms the price of "
         "new takes. To show the director a place, or to read what they look at now, use "
         "vinci.olf_view."
     )
@@ -59,8 +62,8 @@ TOOL_NAMES = (
     "vinci.presets_list",
     "vinci.adapts_run",
     "vinci.batch_status",
-    # The OLF movie engine, when vinci-olf is installed. TEAM is for agents in review threads only.
-    *(name for name in olf_tools.NAMES if name not in olf_tools.TEAM),
+    # The OLF movie engine, when vinci-olf is installed. TEAM and PLAN are for agents in threads.
+    *(name for name in olf_tools.NAMES if name not in (*olf_tools.TEAM, olf_tools.PLAN)),
 )
 
 _TOOL_DESCRIPTIONS = {
@@ -367,7 +370,7 @@ def handle_rpc(
             "result": {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "vinci", "version": "0.5.2"},
+                "serverInfo": {"name": "vinci", "version": "0.6.0"},
                 "instructions": INSTRUCTIONS,
             },
         }

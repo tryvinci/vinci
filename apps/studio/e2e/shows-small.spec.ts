@@ -2,11 +2,11 @@ import { type Page, expect, test } from "@playwright/test";
 import { rmSync } from "node:fs";
 import path from "node:path";
 import { API, ask, lampOil, shots } from "./lamp-oil";
-import { approveTake, citeFrom, closeViewer, openViewer, pageMenu } from "./cite";
+import { approveTake, citeFrom, closeViewer, openViewer, pageMenu, website } from "./cite";
 
 /**
  * Small faults of the Studio, each seen before and fixed (COREPRODUC-877, 878, 882, 885, 900, 903):
- * the cost report, the links to the Bible, a missing file on the Shot page, the decision slot, the top bar and a drawn box.
+ * the cost report, the names on a shot page, a missing file on the Shot page, the decision slot, the top bar and a drawn box.
  */
 
 /** A drag in 6 steps from a point of the page, by a mouse or (CDP) a finger. */
@@ -72,6 +72,39 @@ test.describe("Small faults of the Studio", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a link of an agent to a shot opens it here, a long thread at its newest words, and Activity is beside the start page of a new show (COREPRODUC-1042)", async ({ page }) => {
+    const { dir, slug, errors } = await lampOil(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/#shows/${slug}/direct/thread/new`);
+    // Another port than the one of this page, as the Mac app had it.
+    const link = `http://127.0.0.1:4311/#shows/${slug.split("-").pop()}/direct/e01/s01/sh040`;
+    await page.getByTestId("composer-text").fill(`Which shot is the weakest?\n!${JSON.stringify({ tool: "reply", text: `It is [Shot 04](${link}).` })}\n!{"quiet": true}`);
+    await page.getByTestId("composer-send").click();
+    const said = page.getByTestId("thread-message").getByRole("link", { name: "Shot 04" });
+    await expect(said).toBeVisible();
+    await page.screenshot({ path: path.join(shots, "small_link.png") });
+    await said.click();
+    await expect(page).toHaveURL(/direct\/e01\/s01\/sh040$/);
+    await expect(page.locator(".olf-direct")).toContainText("Shot 04");
+    const [send, activity, toggle] = ["composer-send", "activity", "activity-button"].map((id) => page.getByTestId(id));
+    // Before, it opened at its first words, so the buttons of a proposal were below the view.
+    await ask(page, dir, "e01/s01/sh040/v1", Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of a long note.`).join("\n\n"));
+    await toggle.click();
+    await activity.getByTestId("activity-row").filter({ hasText: "Line 1 of" }).click();
+    await expect(page.getByTestId("thread").getByRole("button", { name: "Reply", exact: true })).toBeInViewport();
+    await page.screenshot({ path: path.join(shots, "small_long_thread.png") });
+    await toggle.click();
+    await page.goto("/#shows/new");
+    await expect(send).toBeVisible();
+    await toggle.click();
+    await expect(activity).toBeVisible();
+    await page.waitForTimeout(400); // it slides in
+    const [button, panel] = [(await send.boundingBox())!, (await activity.boundingBox())!];
+    expect(button.x + button.width).toBeLessThan(panel.x);
+    await page.screenshot({ path: path.join(shots, "small_start_activity.png") });
+    expect(errors).toEqual([]);
+  });
+
   test("the cost report has a row for each provider, the largest first, and says when there is no spend (COREPRODUC-877)", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
     let totals: Record<string, number> = { elevenlabs: 0.02, wavespeed: 1.25, mock: 0 };
@@ -86,6 +119,7 @@ test.describe("Small faults of the Studio", () => {
   });
 
   test("the Shot page never asks for a file that the engine reports missing (COREPRODUC-882)", async ({ page }) => {
+    await website(page); // the shot editor
     const { dir, slug, errors } = await lampOil(page);
     const asked: string[] = [];
     page.on("request", (req) => req.url().includes("/olf/file") && asked.push(decodeURIComponent(req.url())));
@@ -99,19 +133,17 @@ test.describe("Small faults of the Studio", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a shot of the director view links to the Bible pages of its scene, and Back returns to it (COREPRODUC-878)", async ({ page }) => {
+  test("a shot names its people, place and things above its title, and Back returns to it (COREPRODUC-878, 1024)", async ({ page }) => {
     const { slug, errors } = await lampOil(page);
-    const shot = `#shows/${slug}/direct/e01/s01/sh010`;
+    const shot = `#shows/${slug}/direct/e01/s01/sh020`;
     await page.goto(`/${shot}`);
-    const links = page.getByRole("navigation", { name: "In this scene" }).getByRole("button");
-    await pageMenu(page, "direct-about");
-    await expect(links).not.toHaveCount(0);
-    await page.screenshot({ path: path.join(shots, "small_scene_links.png") });
-    for (const name of await links.allInnerTexts()) {
-      if (!(await links.count())) await pageMenu(page, "direct-about"); // folded again after Back
-      await links.getByText(name, { exact: true }).click();
-      await expect(page).toHaveURL(/#shows\/[^/]+\/bible\//);
-      await expect(page.locator('[data-testid="shows-entry"]').getByText(name).first()).toBeVisible();
+    const names = page.getByTestId("shot-name");
+    await expect(names).not.toHaveCount(0);
+    await page.screenshot({ path: path.join(shots, "small_shot_names.png") });
+    for (const name of await names.allInnerTexts()) {
+      await names.getByText(name, { exact: true }).click();
+      await expect(page).toHaveURL(/#shows\/[^/]+\/world\//);
+      await expect(page.getByTestId("world-entry").getByRole("heading", { name })).toBeVisible();
       await page.goBack();
       await expect(page).toHaveURL(new RegExp(`${shot}$`));
     }
@@ -122,7 +154,7 @@ test.describe("Small faults of the Studio", () => {
     const { dir, slug, errors } = await lampOil(page);
     const name = "Lamp Oil and the Keeper of the Last Light on the Northern Coast";
     await page.route("**/vinci-api/cost/report", (route) => route.fulfill({ json: { by: "provider", currency: "USD", totals: { wavespeed: 123.45 }, jobs: 3 } })); // an amount takes room too
-    for (const [title, view] of [["Lamp Oil", "cut/e01"], [name, "bible/style"], [name, "cut/e01"]]) {
+    for (const [title, view] of [["Lamp Oil", "direct/e01/cut"], [name, "world/style"], [name, "direct/e01/cut"]]) {
       await page.route("**/vinci-api/olf/project?*", async (route) => {
         const res = await route.fetch();
         await route.fulfill({ response: res, json: { ...(await res.json()), title } });
@@ -131,7 +163,8 @@ test.describe("Small faults of the Studio", () => {
         await page.setViewportSize({ width, height: 800 });
         await page.goto(`/#shows/${slug}/${view}`);
         await page.reload();
-        const words = page.locator(".top-crumb b");
+        const words = page.getByTestId("crumb-show");
+        if (width === 390 && view.includes("e01")) { await expect(words).toBeHidden(); continue; } // a phone has the episode in its place
         await expect(words).toHaveText(title);
         await expect(words).toHaveAttribute("title", title);
         // The box of the name is all on screen, inside its crumb: what does not fit is an ellipsis.
@@ -139,7 +172,7 @@ test.describe("Small faults of the Studio", () => {
         expect(end, `${title} at ${width}`).toBeLessThanOrEqual(room + 0.5);
         expect(shown, `${title} at ${width}`).toBeGreaterThan(36);
         if (title !== name && width !== 390) expect(shown, `${view} at ${width}`).toBeGreaterThanOrEqual(all); // a short name has its room
-        if (width === 1280 || width === 1440) await page.locator(".top").screenshot({ path: path.join(shots, `small_name_${view.split("/")[0]}_${title.length}_${width}.png`) });
+        if (width === 1280 || width === 1440) await page.locator(".top").first().screenshot({ path: path.join(shots, `small_name_${view.split("/")[0]}_${title.length}_${width}.png`) });
       }
       await page.unroute("**/vinci-api/olf/project?*");
     }
@@ -202,7 +235,7 @@ test.describe("Small faults of the Studio", () => {
     test("a failed approve says why, and a good one does not move the page (COREPRODUC-885)", async ({ page }) => {
       const { dir, slug, errors } = await lampOil(page);
       for (const size of [{ width: 844, height: 390 }, { width: 390, height: 844 }, { width: 320, height: 700 }]) {
-        await page.request.post(`${API}/render`, { data: { path: dir, shot: "e01/s01/sh010", kind: "video" } }); // a new draft: the cut plays v1
+        await page.request.post(`${API}/render`, { data: { path: dir, shot: "e01/s01/sh010", kind: "video" } }); // a new draft
         await page.setViewportSize(size);
         const wide = size.width === 844; // Shot 08 is a still: Approve is beside the other controls
         await page.goto(`/#shows/${slug}/direct/e01/${wide ? "s02" : "s01"}/sh010`);
@@ -225,7 +258,7 @@ test.describe("Small faults of the Studio", () => {
         await page.getByTestId("direct-alert-dismiss").tap();
         await approveTake(page);
         await expect(page.getByTestId("direct-done")).toHaveText(/^✓ Approved (v|kf)\d$/);
-        await expect(page.getByTestId("direct-shot-state")).toHaveText(wide ? "Approved" : "Approved · cut unchanged");
+        await expect(page.getByTestId("direct-shot-state")).toHaveText("Approved");
         await page.screenshot({ path: path.join(shots, `small_approved_${size.width}.png`) });
         expect((await play.boundingBox())!.y, `${size.width}`).toBe(playBox!.y);
       }

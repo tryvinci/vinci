@@ -21,12 +21,14 @@ from vinci_olf.activity import proposal as proposal_waits
 from vinci_olf.activity import summaries
 from vinci_olf.edit import set_select, set_take
 from vinci_olf.proposal import CONFIRMING
+from vinci_olf.threads import threads
 from vinci_provider_sdk.mock import MockProvider
 from vinci_runtime.engine import Engine
 
 from test_olf_agents import Show, note, prompts, show, wait  # noqa: F401
 from test_olf_retake import files, runs
 from test_olf_threads import Call, call, client, director, listed  # noqa: F401
+from ts_module import run_ts
 
 A, B, C, D, E, F = (
     "e02/s03/sh014",  # in the film twice, with a trim, a grade and a fade
@@ -261,7 +263,7 @@ def test_look_shows_the_entry_and_who_uses_it(
         ({"changes": {"forms.summer.description": "x"}}, "cannot change"),
         ({"changes": {"description": " "}}, "must be text, not empty"),
         ({"changes": {"description": ["a"]}}, "must be text"),
-        ({"changes": {"description": WAS}}, "change nothing"),
+        ({"changes": {"description": WAS}, "keep_pictures": True}, "change nothing"),
         ({"entry": "style", "changes": {"look.palette": "red"}}, "must be a list"),
         ({"entry": "style", "changes": {"look.palette": ["red"]}}, "palette"),
         ({"changes": {"description": NEW}, "propose": True}, "needs thread"),
@@ -294,7 +296,8 @@ def test_propose_confirm_use_all_and_undo(
     offer |= {"pictures": ["sheet", "forms.ember.views.front"]}
     assert made["proposal"] == offer
     now = shown(client, path, made)
-    calculated = {"state": "open", "why": "", "renders": [], "current": True}
+    calculated = {"state": "open", "why": "", "renders": [], "drawn": [], "current": True}
+    calculated |= {"worn": "old"}
     calculated |= {"clips": {A: 2, B: 1, C: 1, D: 0}}
     assert set(now.pop("revisions")) == {"e02", "e03"} and now == offer | calculated
     assert activity(path) == "waits"
@@ -365,6 +368,265 @@ def test_propose_confirm_use_all_and_undo(
     assert states(shown(client, path, made))[A] == "ready"
     assert use(client, path, made, undo=True)["changed"] == [B]
     assert {name: files(path)[name] for name in cuts} == cuts
+
+
+def test_the_picture_first_and_then_the_shots(
+    client: TestClient,  # noqa: F811
+    call: Call,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+    spent: list[float],
+) -> None:
+    """The two steps of a new look (COREPRODUC-1024): a wrong idea costs one picture."""
+    was, made = files(path), ask()
+    plan = price(client, path, made, pictures=True)
+    pictures = PICTURE * len(plan["pictures"])
+    assert plan["chosen"] == [] and plan["total"] == pytest.approx(pictures) and pictures
+    whole = price(client, path, made)
+    body = {"pictures": True, "attempt": 1}
+    refused = post(client, path, made, **body, max_total=0)
+    assert refused[0] == 400 and "the price changed" in refused[1] and spent == []
+
+    done = post(client, path, made, **body, max_total=plan["total"])["proposal"]
+    assert (
+        done["state"] == "drawn" and done["renders"] == [] and sum(spent) == pytest.approx(pictures)
+    )
+    paths = [row["path"] for row in done["drawn"]]
+    assert paths == [row["path"] for row in plan["pictures"]] and "sheet" in paths
+    asset = done["drawn"][0]["asset"]
+    assert client.get(f"/assets/{asset}/file").status_code == 200  # the card shows it
+    # The agent looks at it too, before the director decides, and at the one that the entry has.
+    seen, now = call("frame", file=asset), call("frame", entry="char/mira")
+    assert (seen["entry"], seen["file"]) == ("char/mira", f"asset/{asset}")
+    assert seen["picture"] and now["picture"] and now["file"] != seen["file"]
+    changed = {name for name, blob in files(path).items() if was.get(name) != blob}
+    assert all(name.startswith("threads/") for name in changed)  # nothing in the show moved
+    assert activity(path) == "waits"
+    # The same press again, from another window, pays nothing.
+    again = post(client, path, made, **body, max_total=plan["total"])["proposal"]
+    assert again["state"] == "drawn" and sum(spent) == pytest.approx(pictures)
+
+    rest = price(client, path, made)
+    assert rest["attempt"] == 2 and all(row["made"] for row in rest["pictures"])
+    assert rest["total"] == pytest.approx(whole["total"] - pictures)
+    body = {"shots": rest["chosen"], "attempt": 2, "max_total": rest["total"]}
+    done = post(client, path, made, **body)["proposal"]
+    assert done["state"] == "ready" and sum(spent) == pytest.approx(whole["total"])
+    p = load(path)
+    sheet = str(p.asset_id(str(p.docs["char/mira"].data["sheet"]), Path(path) / MIRA / ".."))
+    assert sheet == f"asset/{asset}"  # the picture that the director saw
+    assert call("frame", entry="char/mira")["file"] == sheet
+    for wrong, why in (
+        ({"entry": "char/nobody"}, "vinci.olf_world lists them"),
+        ({"entry": "e01"}, "no such entry"),
+        ({"entry": "char/mira", "shot": A}, "give entry alone"),
+    ):
+        assert why in call("frame", **wrong)["error"]
+
+
+def test_the_old_look_comes_back(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+    spent: list[float],
+) -> None:
+    """Undo all changes only the film. One press gives the entry its old words and pictures again
+    (COREPRODUC-1040)."""
+
+    def back() -> tuple[int, Any]:
+        body = {"path": path, "thread": made["thread"], "message": made["id"]}
+        answer = client.post("/olf/recast/back", json=body)
+        return answer.status_code, answer.json()
+
+    was, made = files(path), ask()
+    assert shown(client, path, made)["worn"] == "old" and back()[0] == 200  # it has it: no change
+    assert files(path)[MIRA] == was[MIRA]
+    done = confirm(client, path, made)
+    assert done["worn"] == "new" and [row["old"] for row in done["drawn"]][0].endswith("sheet.png")
+    assert [row["file"] for row in done["drawn"]][0] == SHEET
+    use(client, path, made)
+    use(client, path, made, undo=True)
+    assert shown(client, path, made)["worn"] == "new"  # the film is as before, the entry is not
+    paid = list(spent)
+    for _ in range(2):  # a second press changes nothing
+        code, now = back()
+        assert (
+            code == 200 and now["proposal"]["worn"] == "old" and now["proposal"]["state"] == "ready"
+        )
+    p = load(path)
+    data = p.docs["char/mira"].data
+    assert data["description"] == WAS and data["sheet"] == "sheet.png"
+    assert data["forms"]["ember"]["views"]["front"] == "forms/ember/front.png"
+    assert spent == paid and SHEET in files(path)  # no new picture, and none goes
+    assert stale(p, f"{A}/v1") is False and stale(p, f"{A}/v2") is True
+    assert client.get("/olf/project", params={"path": path}).json()["issues"] == []
+
+    # The new takes go in the film with their look: they would be stale without it.
+    used = use(client, path, made)["proposal"]
+    assert used["worn"] == "new" and used["state"] == "in_film"
+    p = load(path)
+    assert stale(p, f"{A}/v2") is False and p.docs["char/mira"].data["sheet"] == "sheet-2.png"
+
+    # Its old picture is gone, or the entry has other words now: nothing is written.
+    sheet = Path(path) / "bible/characters/mira/sheet.png"
+    blob = sheet.read_bytes()
+    sheet.unlink()
+    row = shown(client, path, made)
+    assert row["drawn"][0]["old"] is None and back()[0] == 409
+    sheet.write_bytes(blob)
+    mira = Path(path) / MIRA
+    mira.write_text(mira.read_text().replace(NEW, "Somebody else."))
+    assert shown(client, path, made)["worn"] == "" and back()[0] == 409
+
+
+def test_both_looks_come_back_with_no_clip_in_the_film(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+    spent: list[float],
+) -> None:
+    """A new show has takes and no cut. **Use in film** needs a clip, so the new look had no way
+    back, and the paid takes stayed stale (found in a review, 0 reports, COREPRODUC-1040)."""
+    for episode in ("e02", "e03"):
+        file = Path(path) / f"episodes/{episode}/episode.yaml"
+        file.write_text(file.read_text().split("cut:")[0])
+    made = ask()
+
+    def back(look: str) -> tuple[int, Any]:
+        body = {"path": path, "thread": made["thread"], "message": made["id"], "look": look}
+        answer = client.post("/olf/recast/back", json=body)
+        return answer.status_code, answer.json()
+
+    was = files(path)
+    code, why = back("new")
+    assert code == 409 and "No take shows this look yet" in why["detail"] and files(path) == was
+    done = confirm(client, path, made)
+    assert done["worn"] == "new" and {row["clips"] for row in done["renders"]} == {0}
+    paid, new = list(spent), files(path)
+    takes = [row["new_take"] for row in done["renders"]]
+    assert len(takes) == 4 and not any(stale(load(path), take) for take in takes)
+    for look, old in (("old", True), ("old", True), ("new", False), ("new", False)):
+        code, now = back(look)
+        assert (code, now["proposal"]["worn"]) == (200, look)
+        assert [stale(load(path), take) for take in takes] == [old] * 4
+    now = files(path)
+    assert spent == paid and {name for name in now if now[name] != new.get(name)} <= {MIRA}
+    assert load(path).docs["char/mira"].data["sheet"] == "sheet-2.png"
+    assert client.post("/olf/recast/back", json={"path": path, "look": "third"}).status_code == 422
+
+
+def test_the_words_before_a_look_comes_back_count_what_the_engine_marks(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """``swappedShots`` (apps/studio/lib/shows-world.ts) says before the press how many shots will
+    be out of date, or are it only until then. It is compared with the show after the press, while
+    the film plays the old takes, the new ones and none, with nothing approved and with new takes
+    approved."""
+    seen: list[dict[str, Any]] = []
+
+    def project() -> dict[str, Any]:
+        return dict(client.get("/olf/project", params={"path": path}).json())
+
+    def turn(state: str) -> None:
+        """Both looks back, one after the other."""
+        for look in ("old", "new"):
+            before, offer = project(), shown(client, path, made)
+            assert offer["worn"] != look
+            body = {"path": path, "thread": made["thread"], "message": made["id"], "look": look}
+            assert client.post("/olf/recast/back", json=body).status_code == 200
+            seen.append({"state": state, "before": before, "look": offer, "after": project()})
+
+    made = ask()
+    confirm(client, path, made)
+    turn("the film plays the old takes")
+    use(client, path, made)
+    turn("the film plays the new takes")
+    for row in shown(client, path, made)["renders"]:
+        set_take(load(path), row["new_take"], status="approved")
+        kind = "video" if row["new_take"].split("/")[-1].startswith("v") else "keyframe"
+        set_select(load(path), row["shot"], **{kind: row["new_take"].split("/")[-1]})
+    turn("the new takes are approved")
+    for episode in ("e02", "e03"):
+        file = Path(path) / f"episodes/{episode}/episode.yaml"
+        file.write_text(file.read_text().split("cut:")[0])
+    turn("no film")
+    file = Path(path).parent / "seen.json"
+    file.write_text(json.dumps(seen))
+    code = f"""
+import {{ readFileSync }} from "node:fs";
+const {{ shotState }} = await import("./apps/studio/lib/shows.ts");
+const old = (from, to, id) => shotState(from, id) === "fresh" && shotState(to, id) === "stale";
+const turned = (from, to) => Object.keys(from.shots).filter((id) => old(from, to, id)).length;
+const pair = ({{ before, look, after }}) =>
+  [swappedShots(before, look), {{ aged: turned(before, after), fresh: turned(after, before) }}];
+console.log(JSON.stringify(JSON.parse(readFileSync({json.dumps(str(file))}, "utf8")).map(pair)));
+"""
+    proc = run_ts("apps/studio/lib/shows-world.ts", ["swappedShots"], code)
+    assert proc.returncode == 0, proc.stderr
+    for row, (said, true) in zip(seen, json.loads(proc.stdout), strict=True):
+        assert said == true, (row["state"], row["look"]["worn"])
+    assert {said["aged"] for said, _ in json.loads(proc.stdout)} - {0}  # it is no empty comparison
+
+
+def test_another_picture_from_the_words_of_now(
+    client: TestClient,  # noqa: F811
+    path: str,
+    spent: list[float],
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """A person gave her picture and changed her words: the takes and the picture follow them."""
+    made = ask({"description": WAS})
+    assert made["changes"] == made["before"] == {"description": WAS}
+    whole = EVERY + PICTURE  # she has two pictures: the sheet, and one of her form
+    assert made["price"]["total"] == pytest.approx(whole) and made["proposal"]["shots"] == USERS
+    old = (Path(path) / MIRA).read_text()
+    plan = price(client, path, made, pictures=True)
+    assert plan["total"] == pytest.approx(2 * PICTURE)
+    post(client, path, made, pictures=True, attempt=plan["attempt"], max_total=plan["total"])
+    now = shown(client, path, made)
+    assert (now["state"], now["worn"], len(spent)) == ("drawn", "old", 2)
+    assert (Path(path) / MIRA).read_text() == old
+    confirm(client, path, made)
+    now = shown(client, path, made)
+    assert (now["state"], now["worn"], sum(spent)) == ("ready", "new", pytest.approx(whole))
+    assert (Path(path) / SHEET).is_file() and fresh(path, A, B, C) == [True] * 3
+    assert price(client, path, made)["total"] == 0  # nothing is left to pay
+    back = post(client, path, made, "/back")["proposal"]
+    assert back["worn"] == "old" and load(path).docs["char/mira"].data["sheet"] == "sheet.png"
+
+
+def test_another_picture_after_a_new_look(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """A third picture, with the words of the new look: it is neither look, and it stays."""
+    made = ask()
+    confirm(client, path, made)
+    mira = Path(path) / MIRA
+    (mira.parent / "own.png").write_bytes((mira.parent / "sheet.png").read_bytes() + b"0")
+    mira.write_text(mira.read_text().replace('"sheet-2.png"', "own.png"))
+    assert shown(client, path, made)["worn"] == ""
+
+
+def test_a_picture_that_fails_says_why(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = ask()
+    with monkeypatch.context() as broken:
+        breaks(broken, lambda req: "Redraw this reference picture" in str(req.inputs))
+        plan = price(client, path, made, pictures=True)
+        body = {"pictures": True, "attempt": plan["attempt"], "max_total": plan["total"]}
+        done = post(client, path, made, **body)["proposal"]
+    assert done["state"] == "failed" and "busy" in done["why"] and done["drawn"] == []
+    plan = price(client, path, made, pictures=True)
+    body = {"pictures": True, "attempt": plan["attempt"], "max_total": plan["total"]}
+    assert post(client, path, made, **body)["proposal"]["state"] == "drawn"
 
 
 def test_the_director_leaves_shots_out(
@@ -452,9 +714,12 @@ def test_two_presses_start_one_job(
     second = post(client, path, made, **body)["proposal"]  # at once: it does not wait
     assert second["state"] == "rendering" == shown(client, path, made)["state"]
     assert price(client, path, made)["proposal"]["state"] == "rendering"
+    # The show names the shots that wait too, so no page offers one of them.
+    renders = client.get("/olf/project", params={"path": path}).json()["renders"]
+    assert {row["shot"] for row in renders} == set(plan["chosen"]) and len(renders) > 1
     # The renders of two entries would make each other stale: one at a time.
     status, why = post(client, path, other, attempt=1, max_total=9)
-    assert status == 409 and "Another change of the bible renders now" in why
+    assert status == 409 and "Another new look renders now" in why
     go.set()
     first.join(60)
     done = answers[0]["proposal"]
@@ -462,6 +727,28 @@ def test_two_presses_start_one_job(
     paid, count = sum(spent), runs(client)
     late = post(client, path, made, **body)["proposal"]  # the same press, sent again
     assert late == done and sum(spent) == paid and runs(client) == count
+
+
+def test_the_notes_load_at_the_moment_a_confirm_starts(
+    client: TestClient,  # noqa: F811
+    path: str,
+    ask: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runtime accepts a run a moment before the run has its record: the notes answered 500."""
+    made = ask()
+    engine = client.app.state.engine  # type: ignore[attr-defined]
+    accept, seen = engine.accept_run, list[str]()
+
+    def accepted(*args: Any, **kwargs: Any) -> Any:
+        run = accept(*args, **kwargs)
+        rows = [m for row in threads(path, engine=engine) for m in row["messages"]]
+        seen.extend(m["proposal"]["state"] for m in rows if m["id"] == made["id"])
+        return run
+
+    monkeypatch.setattr(engine, "accept_run", accepted)
+    confirm(client, path, made)
+    assert seen and set(seen) == {"rendering"}
 
 
 @pytest.mark.parametrize("broken", ["sheet", "shots"])
@@ -798,8 +1085,33 @@ def test_the_text_of_an_entry() -> None:
     text = "a: 1\nlook:\n  one: >\n    Two\n    lines\n\n  # why\n  two:\n    - x\n    - y\nrefs: [p.png]\n"
     want = 'a: 1\nlook:\n  one: "é"\n\n  # why\n  two: ["z"]\nrefs: ["q.png"]\n'
     assert recast.entry_text(text, {"look.one": "é", "look.two": ["z"], "refs.0": "q.png"}) == want
-    with pytest.raises(recast.OlfError, match=r"no look\.three"):
-        recast.entry_text(text, {"look.three": "x"})
+    with pytest.raises(recast.OlfError, match=r"no place for form\.three"):
+        recast.entry_text(text, {"form.three": "x"})
+
+
+NEW_FIELD = {
+    "look:\n  a: x  # as it is\n# The list\nb: [c]\n": (
+        'look:\n  a: x  # as it is\n  new: "y"\n# The list\nb: [c]\nall: ["z"]\n'
+    ),
+    "look: { a: x }\nb:\n  - c\n  - d  # last": (
+        'look: { a: x, "new": "y" }\nb:\n  - c\n  - d  # last\nall: ["z"]'
+    ),
+    "b: 1\nlook:\n  a: >-\n    x\n    x\n\n  # why\n": (
+        'b: 1\nlook:\n  a: >-\n    x\n    x\n  new: "y"\nall: ["z"]\n\n  # why\n'
+    ),
+    "look:\n  a: x\n  c:\nb: 1\n": 'look:\n  a: x\n  c:\n  new: "y"\nb: 1\nall: ["z"]\n',
+    '{"b": 1, "look": {"a": "x"}}': '{"b": 1, "look": {"a": "x", "new": "y"}, "all": ["z"]}',
+}
+
+
+@pytest.mark.parametrize("text", NEW_FIELD)
+def test_a_new_field_in_the_text_of_an_entry(text: str) -> None:
+    """It comes after the last field of its group, and each other byte stays."""
+    assert recast.entry_text(text, {"look.new": "y", "all": ["z"]}) == NEW_FIELD[text]
+    # And out again (``put_back``): only the last line end can be another one.
+    out = recast.entry_text(NEW_FIELD[text], {"look.new": None, "all": None})
+    assert out.rstrip("\n") == text.rstrip("\n")
+    assert recast.entry_text(text, {"look.none": None}) == text
 
 
 def test_a_proposed_entry_in_a_thread_file(

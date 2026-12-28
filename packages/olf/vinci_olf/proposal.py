@@ -1,7 +1,11 @@
 """What an agent proposes: for one clip of the cut a color grade (COREPRODUC-906) or a new take of
-its shot with changed directions (``kind: take``, COREPRODUC-910, ``vinci_olf.retake``), or a
-changed bible entry with new takes of each shot that uses it (``kind: entry``, COREPRODUC-912,
-``vinci_olf.recast``).
+its shot with changed directions (``kind: take``, COREPRODUC-910, ``vinci_olf.retake``), the next
+take of a shot that no clip has to play (``shot`` and ``makes``, COREPRODUC-1012), or a changed
+bible entry with new takes of each shot that uses it (``kind: entry``, COREPRODUC-912,
+``vinci_olf.recast``). Two are for an entry of the show's world and make no take
+(``vinci_olf.entries``, COREPRODUC-1024): ``kind: picture``, a picture that the director gave as the
+picture of an entry, and ``kind: new``, something new that is in no shot yet. Or for the whole film
+of an episode: another cut and other sounds (``kind: film``, COREPRODUC-1023, ``vinci_olf.film``).
 
 A proposal is a field of a message in a review thread (``vinci_olf.threads``). It changes no cut:
 the director accepts it with ``PATCH /olf/cut``. Its state is never stored: the cut, the take files,
@@ -10,21 +14,24 @@ the shot or the entry, and the runs of the renders say it.
 
 from __future__ import annotations
 
+import filecmp
 import re
 from itertools import count
 from pathlib import Path
 from typing import Any
 
-from vinci_olf.cut import revision_of
+from vinci_olf.cut import PREFIX, film_lists, film_revision, revision_of
+from vinci_olf.edit import KEPT
 from vinci_olf.grade import clean_grade, read_grade
-from vinci_olf.project import KINDS, find, read, seconds
+from vinci_olf.project import KINDS, find, first_picture, own_fields, pictures_of, read, seconds
 
-# The directions that a proposed take can change. Not here: `duration` and `dialogue`, which the cut
-# reads (a clip's length, the subtitles), so the film would change before the director takes the new
-# take; and `template`, `canvas` and `render`, which choose how a shot is made.
+# The directions that a proposed take can change. The cut reads `duration` and `dialogue` (a clip's
+# length, the subtitles), so the older takes keep theirs (`edit.keep`) and the film stays as it is.
+# Not here: `template`, `canvas` and `render`, which choose how a shot is made.
 MOVE = ("move", "direction", "amount", "ease", "hold_start", "hold_end", "center")
 CAMERA = ("framing", "angle", "lens", *MOVE)
-FIELDS = ("description", *CAMERA, "characters", "props")
+FIELDS = ("description", *CAMERA, "characters", "props", *KEPT)
+WORLD = ("picture", "new")  # the kinds that make no take
 CONFIRMING: set[tuple[str, str]] = set()  # (show, message) of each confirm that runs now
 FOLDERS = {"char": "characters", "loc": "locations", "prop": "props"}  # bible/, by the ID's start
 # The fields of a bible entry that can change: words that a render uses. A field inside has a dot.
@@ -52,6 +59,35 @@ def make(
     return seen | offer
 
 
+def target(row: dict[str, Any]) -> tuple[str, str]:
+    """The shot of a proposal, and how the names of its new takes start (``kf``, ``v``, ``a``)."""
+    if "shot" in row:
+        return row["shot"], PREFIX[row["makes"]]
+    shot, _, name = row["clip"]["take"].rpartition("/")
+    return shot, re.sub(r"\d+$", "", name)
+
+
+def shots_of(row: dict[str, Any]) -> list[str]:
+    """The shots that a proposal is about: none for a film, or for an entry that makes no take."""
+    if row.get("kind") in ("film", *WORLD):
+        return []
+    return list(row["shots"] if row.get("kind") == "entry" else [target(row)[0]])
+
+
+def newer(row: Any) -> bool:
+    """True for a proposal that version 0.5.1 does not know: another film, a shot in place of a
+    clip, a new length or dialogue, a field that the entry did not have, a look that no take shows
+    or that has the words of now, or a kind of ``WORLD``. It hides a thread that has one in
+    ``proposal`` (``threads._stored``)."""
+    if row.get("kind") in ("film", *WORLD):
+        return True
+    if row.get("kind") == "entry":
+        same = row.get("before") == row.get("changes")
+        return same or not row.get("shots") or None in (row.get("before") or {}).values()
+    changes = row.get("changes") or {}
+    return row.get("kind") == "take" and ("shot" in row or not changes.keys().isdisjoint(KEPT))
+
+
 def whole(row: dict[str, Any]) -> bool:
     """True when a proposal has every field in its type. The IDs become paths, so they must be IDs.
 
@@ -60,6 +96,23 @@ def whole(row: dict[str, Any]) -> bool:
     """
     if row.get("kind") == "entry":
         return _whole_entry(row)
+    if row.get("kind") in WORLD:
+        kinds = (KINDS["character"], KINDS["location"], KINDS["prop"])
+        given = row["kind"] == "new" or (
+            isinstance(row["was"], str) and re.fullmatch(r"asset/[0-9a-f]{64}", row["file"])
+        )
+        return bool(given and any(re.fullmatch(kind, row["entry"]) for kind in kinds))
+    if row.get("kind") == "film":
+        return _whole_film(row)
+    if "shot" in row:
+        last = row["last"]
+        return bool(
+            re.fullmatch(KINDS["shot"], row["shot"])
+            and row["episode"] == row["shot"].split("/")[0]
+            and row["makes"] in PREFIX
+            and (last is None or re.fullmatch(rf"{row['shot']}/{PREFIX[row['makes']]}\d+", last))
+            and _whole_take(row)
+        )
     clip = row["clip"]
     return bool(
         re.fullmatch(KINDS["episode"], row["episode"])
@@ -83,7 +136,7 @@ def _whole_take(row: dict[str, Any]) -> bool:
     new, old = row["changes"], row["before"]
     return bool(
         row["kind"] == "take"
-        and new
+        and (new or "shot" in row)
         and set(new) == set(old) <= set(FIELDS)
         and all(new[key] != old[key] for key in new)
         and row.get("new_keyframe", True) is True
@@ -97,10 +150,35 @@ def _whole_entry(row: dict[str, Any]) -> bool:
         any(re.fullmatch(kind, row["entry"]) for kind in kinds)
         and new
         and set(new) == set(old)
-        and all(ENTRY_FIELDS.fullmatch(key) and new[key] != old[key] for key in new)
+        and all(ENTRY_FIELDS.fullmatch(key) for key in new)
+        # The words of now, for another picture only: the agent wrote them in the plan before.
+        and (all(new[key] != old[key] for key in new) or (new == old and row.get("pictures")))
         and all(isinstance(path, str) for path in row.get("pictures", []))
-        and row["shots"]
+        and isinstance(row["shots"], list)
         and all(re.fullmatch(KINDS["shot"], shot) for shot in row["shots"])
+    )
+
+
+def _whole_film(row: dict[str, Any]) -> bool:
+    cut, audio = row["cut"], row["audio"]
+    return bool(
+        re.fullmatch(KINDS["episode"], row["episode"])
+        and all(isinstance(text, str) for text in (row["revision"], *row["before"].values()))
+        and set(row["before"]) == {"cut", "audio"}
+        and cut
+        and all(re.fullmatch(KINDS["shot"], one["take"].rpartition("/")[0]) for one in cut)
+        and all(re.fullmatch(KINDS["take"], one["take"]) for one in [*cut, *audio] if "take" in one)
+        and all(
+            one["kind"] in ("music", "sfx")
+            and isinstance(one["description"], str)
+            and seconds(one["duration"]) > 0
+            for one in audio
+            if "take" not in one
+        )
+        and row["changes"]
+        and all(isinstance(one["text"], str) and one["at"] >= 0 for one in row["changes"])
+        and len(row["length"]) == 2
+        and min(row["length"]) >= 0
     )
 
 
@@ -112,7 +190,8 @@ def add_state(root: Path, messages: list[dict[str, Any]], engine: Any = None) ->
     third grade). A take has more of them, and ``new_take`` and ``why`` (``_take_state``).
     ``at``: the clip's place and the cut's revision now, for ``PATCH /olf/cut``; None when stale.
     ``current``: no newer proposal in this thread is for the same clip (a take: the same shot; an
-    entry: the same entry). An entry has other fields in place of ``at`` (``_entry_state``).
+    entry: the same entry; a film: the same episode). An entry has other fields in place of ``at``
+    (``_entry_state``), and so has a film (``_film_state``).
 
     Reads the episode file, the take files and the shot's file only, each parsed again only when it
     changed. ``engine`` has the runs of the renders; without one, a render shows only when it ended.
@@ -121,10 +200,12 @@ def add_state(root: Path, messages: list[dict[str, Any]], engine: Any = None) ->
     for message in reversed(messages):
         if not (row := message.get("proposal")):
             continue
-        entry = row.get("kind") == "entry"
-        clip = {} if entry else row["clip"]
-        if "kind" in row:
-            key = (row["kind"], row["entry"] if entry else clip["take"].rsplit("/", 1)[0], 0)
+        entry, film = row.get("kind") == "entry", row.get("kind") == "film"
+        clip = row.get("clip", {})
+        if film:
+            key = ("film", row["episode"], "")
+        elif "kind" in row:
+            key = (row["kind"], *((row["entry"], "") if "entry" in row else target(row)))
         else:
             key = (row["episode"], clip["take"], clip["nth"])
         row["current"] = key not in newer and not message.get("replaced_by")
@@ -132,6 +213,12 @@ def add_state(root: Path, messages: list[dict[str, Any]], engine: Any = None) ->
             newer.add(key)
         if entry:
             _entry_state(root, message["id"], row, engine)
+            continue
+        if film:
+            _film_state(root, message["id"], row, engine)
+            continue
+        if row.get("kind") in WORLD:
+            _world_state(root, row)
             continue
         rows = _file(root / "episodes" / row["episode"] / "episode").get("cut")
         rows = rows if isinstance(rows, list) else []
@@ -160,15 +247,24 @@ def _take_state(
     - ``failed``: no take was made (``why``). The director can confirm again.
     - ``stale``: the clip or its take is gone, or the shot has other directions now.
 
+    A proposal for a shot has no clip, so its place is None. When ``new_take`` is there, the
+    director approves or rejects it: ``ready``, then ``approved`` or ``rejected``. One that changes
+    nothing in the shot is ``stale`` also when the shot got another take of that kind since.
+
+    Bug fixed before release (first occurrence, found with a real agent, COREPRODUC-1042): one with
+    changed directions was stale then too. An agent proposed a new look of a street, and with it a
+    new picture of the shot; the first one drew the shot again, so nobody could use the second.
+
     The new take is the one whose file names the message (``extensions.x-vinci.proposal``): only
     the render of this proposal writes that.
     """
-    clip = row["clip"]
-    shot, _, name = clip["take"].rpartition("/")
-    kind = re.sub(r"\d+$", "", name)
+    shot, kind = target(row)
     row["new_take"] = new = _made(root, shot, kind, message)
-    index, why = _find(root, rows, clip, new), ""
-    if new:
+    index, why = _find(root, rows, row["clip"], new) if "clip" in row else None, ""
+    if new and "shot" in row:
+        said = _file(root / "takes" / new).get("status")
+        state = said if said in ("approved", "rejected") else "ready"
+    elif new:
         plays = rows[index]["take"] if index is not None else ""
         state = "stale" if index is None else "in_film" if plays == new else "ready"
     elif (str(root), message) in CONFIRMING:
@@ -179,10 +275,53 @@ def _take_state(
         if run and run["state"] == "awaiting_approval":
             row["run"] = run["id"]
         if state != "rendering":
-            now = stated(_shot(root, shot), row["changes"])
-            state = "stale" if index is None or now != row["before"] else state
+            data = _shot(root, shot)
+            here = index is not None
+            if "shot" in row:
+                here = bool(data)
+                if not row["changes"]:  # the shot as it is written: a take since did that already
+                    here = here and _last(root, shot, kind) == row["last"]
+            same = stated(data, row["changes"]) == row["before"]
+            state = state if here and same else "stale"
     row["state"], row["why"] = state, why if state in ("rendering", "failed") else ""
     return index
+
+
+def _world_state(root: Path, row: dict[str, Any]) -> None:
+    """Put ``state`` on a proposal that makes no take.
+
+    A picture: ``picture_state``, and ``src`` is its file in the show. Something new is ``open``
+    (words only), ``used`` (it has a picture) or ``stale`` (it is out of the show).
+    """
+    if row["kind"] == "new":
+        data = entry_file(root, row["entry"])[1]
+        row["state"] = "stale" if not data else "used" if pictures_of(data) else "open"
+        return
+    given = _given(root, row["file"])
+    row["src"] = given.relative_to(root).as_posix() if given else None
+    row["state"] = picture_state(root, row)
+
+
+def picture_state(root: Path, row: dict[str, Any]) -> str:
+    """``used``: the first picture of the entry has the bytes of the proposed one. ``open``: it is
+    the picture from before (``was``). ``stale``: a third one.
+
+    Bug fixed before release (first occurrence, found in a review, COREPRODUC-1024): the lock file
+    said whose picture it is, and it has one row for the same bytes. With one picture for two
+    entries, the first card said that its entry has another picture, and its Undo was refused.
+    """
+    home, data = entry_file(root, row["entry"])
+    ref, given = first_picture(row["entry"], data), _given(root, row["file"])
+    now = home / ref if ref and ".." not in ref else None
+    if ref == row["file"] or (given and now and now.is_file() and filecmp.cmp(now, given, False)):
+        return "used"
+    return "open" if data and ref == row["was"] else "stale"
+
+
+def _given(root: Path, asset: str) -> Path | None:
+    """The file of a picture that is on a note of the show."""
+    files = (root / "threads" / "files").glob(f"{asset.removeprefix('asset/')}.*")
+    return next(files, None)
 
 
 def _entry_state(root: Path, message: str, row: dict[str, Any], engine: Any) -> None:
@@ -201,8 +340,16 @@ def _entry_state(root: Path, message: str, row: dict[str, Any], engine: Any) -> 
     - ``rendering``: at least one render is not at its end.
     - ``stale``: the entry has a third text now: not the one from before, nor the proposed one.
       Not when each new take is in the film: then there is nothing left to decide.
-    - ``ready``: a new take can go in the film. ``failed``: a shot has no new take.
+    - ``ready``: a new take can go in the film. ``failed``: a shot has no new take, or a picture
+      was not drawn (``why``).
+    - ``drawn``: the new reference pictures are there and no shot is asked yet.
+
     - ``in_film``: nothing is left to do. ``open``: the director did not confirm yet.
+    - ``used``: only for a look with no ``shots`` (no take showed the entry): the entry has it.
+
+    ``drawn`` has each new reference picture: ``path``, ``asset`` (its hash in the runtime's store),
+    ``file`` (in the show, once the entry had it) and ``old``, the file of the picture that it takes
+    the place of. Each is None when the show does not have that file. ``worn``: see ``_worn``.
     """
     _, runs, held = tried(root, message, engine)
     busy = (str(root), message) in CONFIRMING
@@ -239,7 +386,7 @@ def _entry_state(root: Path, message: str, row: dict[str, Any], engine: Any) -> 
         renders.append(one)
     waits = [run for step, run in runs.items() if run and run["state"] == "awaiting_approval"]
     states = {one["state"] for one in renders}
-    now = entry_says(_entry(root, row["entry"]), row["changes"])
+    now = entry_says(entry_file(root, row["entry"])[1], row["changes"])
     if busy or waits or "rendering" in states:
         state = "rendering"
     elif now not in (row["before"], row["changes"]) and states != {"in_film"}:
@@ -247,10 +394,128 @@ def _entry_state(root: Path, message: str, row: dict[str, Any], engine: Any) -> 
     else:
         order = ("ready", "failed", "in_film")
         state = next((name for name in order if name in states), "open")
+    pictures = {step: run for step, run in runs.items() if "/" not in step}
+    done = {step: run for step, run in pictures.items() if (run or {}).get("state") == "completed"}
     row["state"], row["renders"], row["why"] = state, renders, ""
+    lock = _file(root / "assets" / "lock") if done else {}
+    row["drawn"] = [
+        {
+            "path": step,
+            "asset": (asset := str(run["nodes"]["i2i"]["output"])),
+            "old": _locked(root, lock, entry_job(run).get("old", ""))
+            or _there(root, entry_job(run).get("old_file")),
+            "file": _locked(root, lock, asset),
+        }
+        for step, run in done.items()
+        if run
+    ]
+    row["worn"] = _worn(root, row, lock)
+    if state == "open" and pictures:  # the first step ran, and no shot is asked yet
+        lost = next((step for step in pictures if step not in done), None)
+        row["state"] = "failed" if lost else "drawn"
+        if lost:
+            row["why"] = _run_state(pictures[lost], engine)[1] or held.get(lost, "")
+    if not row["shots"] and row["state"] in ("open", "drawn"):  # one free step in place of renders
+        row["state"] = {"new": "used", "": "stale"}.get(row["worn"], row["state"])
     if waits:  # a reference picture or a shot
         row["why"], row["run"] = _run_state(waits[0], engine)[1], waits[0]["id"]
     row["revisions"] = {episode: revision_of(rows) for episode, rows in cuts.items()}
+
+
+def _locked(root: Path, lock: dict[str, Any], digest: str) -> str | None:
+    """The file in the show of a picture that the lock file knows, or None when it is not there."""
+    row = lock.get(f"asset/{digest}")
+    return _there(root, row.get("uri") if isinstance(row, dict) else "")
+
+
+def _there(root: Path, uri: Any) -> str | None:
+    """A file of the show by its path in it, or None when it is not there."""
+    uri = str(uri or "")
+    return uri if uri and ".." not in uri.split("/") and (root / uri).is_file() else None
+
+
+def _worn(root: Path, row: dict[str, Any], lock: dict[str, Any]) -> str:
+    """Which look a bible entry has now: ``new`` or ``old`` (its words and each drawn picture).
+
+    "" when a person changed one of them since. The film can play the other look: **Undo** changes
+    the film only. With the old pictures the look is the old one, also when the new words are there
+    already: an agent can write them in the plan first."""
+    home, data = entry_file(root, row["entry"])
+    says = entry_says(data, row["changes"])
+    if says not in (row["before"], row["changes"]):
+        return ""
+    drawn = {one["path"]: one for one in row["drawn"]}
+    refs = entry_says(data, dict.fromkeys([*row.get("pictures", []), *drawn]))
+    if any(ref and path not in drawn for path, ref in refs.items()):
+        return "old"  # a picture of it is not drawn yet
+
+    def has(path: str, want: str | None) -> bool:
+        ref = str(refs[path] or "").partition("#")[0]
+        have = lock.get(ref) if ref.startswith("asset/") else None
+        now = root / str(have["uri"]) if isinstance(have, dict) else home / ref
+        # The lock file has one row for the same bytes, so two files can be the same picture.
+        return bool(want and now.is_file() and filecmp.cmp(now, root / want, False))
+
+    if says == row["changes"] and all(has(path, one["file"]) for path, one in drawn.items()):
+        return "new"
+    return "old" if all(has(path, one["old"]) for path, one in drawn.items()) else ""
+
+
+def _film_state(root: Path, message: str, row: dict[str, Any], engine: Any) -> None:
+    """Put ``state``, ``why``, ``at``, ``to_make`` and ``run`` on a proposed film.
+
+    - ``open``: the film has the same clips and sounds as when the agent looked.
+    - ``rendering``: the director confirmed the price of its new sounds. ``why`` and ``run`` as in
+      ``_take_state``.
+    - ``failed``: a new sound was not made (``why``). The director can confirm again.
+    - ``in_film``: the film is the proposed one.
+    - ``stale``: the film has other clips or sounds now.
+
+    ``at``: the ``revision`` of the film now, for ``POST /olf/film``. ``to_make``: how many new
+    sounds have no file yet. Each new row of ``audio`` that has one names it (``take``).
+    """
+    now = film_lists(_file(root / "episodes" / row["episode"] / "episode"))
+    row["audio"] = made = film_sounds(root, message, row)
+    left = [n for n, one in enumerate(made) if "take" not in one]
+    row["at"], row["to_make"], row["why"] = {"revision": film_revision(now)}, len(left), ""
+    fresh = row["at"]["revision"] == row["revision"]
+    if (str(root), message) in CONFIRMING:
+        row["state"] = "rendering"
+    elif not left and now == {"cut": row["cut"], "audio": [placed(one) for one in made]}:
+        row["state"] = "in_film"
+    else:
+        row["state"] = "open" if fresh else "stale"
+        for n in left if fresh else ():
+            run = attempts(root, f"{message}/{n}", engine)[1]
+            state, why = _run_state(run, engine)
+            if run and state != "open":
+                row["state"], row["why"] = state, why
+                row |= {"run": run["id"]} if run["state"] == "awaiting_approval" else {}
+                break
+
+
+def film_sounds(root: Path, message: str, row: dict[str, Any]) -> list[dict[str, Any]]:
+    """The sounds of a proposed film. A new one that is made has its ``take`` too: the file of that
+    take names the message and the place of the sound in the list (``extensions.x-vinci``)."""
+    if all("take" in one for one in row["audio"]):
+        return list(row["audio"])
+    made = {}
+    for path in (root / "takes" / row["episode"] / "cue").glob("*/a*.yaml"):
+        ours = own_fields(_file(path.with_suffix("")))
+        if ours.get("proposal") == message:
+            made[ours.get("sound")] = f"{row['episode']}/cue/{path.parent.name}/{path.stem}"
+    return [
+        one | ({"take": made[n]} if "take" not in one and n in made else {})
+        for n, one in enumerate(row["audio"])
+    ]
+
+
+def placed(sound: dict[str, Any]) -> dict[str, Any]:
+    """A sound of a proposed film as the file of the episode has it. The words of a new one are in
+    its cue, not in the list."""
+    if "description" not in sound:
+        return sound
+    return {k: sound[k] for k in ("take", "start", "volume", "duck_under_dialogue")}
 
 
 def shot_plays(rows: list[Any], take: str) -> list[int]:
@@ -270,7 +535,8 @@ def tried(
     """What the confirms of a proposed entry started.
 
     A confirm is a list of steps, in order: the entry's pictures, then the shots. Its first run
-    holds that list (``steps``), so it is also there after a restart.
+    holds that list (``steps``), so it is also there after a restart. The runtime accepts a run a
+    moment before it has that record (``render._start``): until then the confirm did not start.
 
     Returns:
         The number of the next confirm; the last run of each step (None: it has none); and why a
@@ -286,7 +552,7 @@ def tried(
 
     for n in count(1):
         first = run_of(n, 0) if engine else None
-        if first is None:
+        if first is None or not first.get("olf"):
             return n, runs, held
         ours = entry_job(first)
         for place, step in enumerate(ours["steps"]):
@@ -364,17 +630,18 @@ def entry_says(data: Any, keys: Any) -> dict[str, Any]:
     return found
 
 
-def _entry(root: Path, entry: str) -> dict[str, Any]:
-    """A bible entry as its file has it (``project.load`` finds it in the same places)."""
+def entry_file(root: Path, entry: str) -> tuple[Path, dict[str, Any]]:
+    """The folder of a bible entry and what its file says, {} for none (``project.load`` finds it
+    in the same places)."""
     if entry == "style":
-        return _file(root / "bible" / "style")
+        return root / "bible", _file(root / "bible" / "style")
     kind, _, slug = entry.rpartition(":")[2].partition("/")
     home = root / "bible" / FOLDERS[kind]
     first = _file(home / slug / slug)
     if first.get("id") == entry:
-        return first
-    others = (_file(folder / folder.name) for folder in home.glob("*") if folder.is_dir())
-    return next((data for data in others if data.get("id") == entry), {})
+        return home / slug, first
+    others = ((one, _file(one / one.name)) for one in home.glob("*") if one.is_dir())
+    return next((row for row in others if row[1].get("id") == entry), (home, {}))
 
 
 def _shot(root: Path, shot: str) -> dict[str, Any]:
@@ -393,11 +660,17 @@ def _made(root: Path, shot: str, kind: str, message: str) -> str | None:
     return next((f"{shot}/{name}" for name in found), None)
 
 
+def _last(root: Path, shot: str, kind: str) -> str | None:
+    """The newest take of a shot by its kind (``kf``, ``v``, ``a``), or None."""
+    paths = (root / "takes" / shot).glob(f"{kind}*.yaml")
+    numbers = [path.stem.removeprefix(kind) for path in paths]
+    last = max((int(n) for n in numbers if n.isdigit()), default=None)
+    return None if last is None else f"{shot}/{kind}{last}"
+
+
 def _made_for(stem: Path) -> Any:
     """The message whose proposal a take was rendered for, or None."""
-    extensions = _file(stem).get("extensions")
-    ours = extensions.get("x-vinci") if isinstance(extensions, dict) else None
-    return ours.get("proposal") if isinstance(ours, dict) else None
+    return own_fields(_file(stem)).get("proposal")
 
 
 def _find(root: Path, rows: list[Any], clip: dict[str, Any], new: str | None = None) -> int | None:

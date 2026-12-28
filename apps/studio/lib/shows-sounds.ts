@@ -1,4 +1,4 @@
-import { type OlfCite, type OlfClip, type OlfCut, type OlfShow, type OlfSoundRef, entryName, findEntry } from "./shows";
+import { type OlfCite, type OlfClip, type OlfCut, type OlfShow, type OlfSoundRef, entryName, findEntry, firstName } from "./shows";
 
 /**
  * The sounds of a cut in the viewer (COREPRODUC-867): `GET /olf/sounds` gives each spoken line, own
@@ -116,7 +116,7 @@ export function plainSounds(show: OlfShow, cut: OlfCut): OlfSound[] {
     if (!take?.file) return [];
     const length = Math.min(take.length || clip.length, clip.length);
     const [who, ...others] = new Set(clip.dialogue.map((row) => row.speaker).filter(Boolean));
-    const name = who && !others.length ? entryName(findEntry(show, who), who).split(" ")[0] : "";
+    const name = who && !others.length ? firstName(entryName(findEntry(show, who), who)) : "";
     return [{ ...base, kind: "voice", clip: clip.index, take: take.take, name, words: clip.dialogue.map((row) => row.line).filter(Boolean).join(" "), from: clip.start, to: clip.start + length, end: length, stale: take.stale ?? null }];
   });
   const cues = cut.audio.map((row): OlfSound => {

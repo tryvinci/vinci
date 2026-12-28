@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pageErrors } from "./page-errors";
 
 /**
  * The question card (`vinci.olf_ask`, COREPRODUC-913): an agent asks the director to choose, and the
@@ -24,9 +25,7 @@ const post = async (page: Page, route: string, data: Record<string, unknown>) =>
 
 /** A new project with a copy of the Tidewatch sample (one mock take of the lamp shot), and the console watched. */
 async function boot(page: Page): Promise<World> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && !/Failed to load resource/.test(msg.text()) && errors.push(msg.text()));
+  const errors = pageErrors(page, /Failed to load resource/);
   const project = String((await post(page, "/projects", { name: `Questions ${Date.now()}` })).id);
   await page.addInitScript(() => {
     for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
@@ -80,10 +79,17 @@ test("the card sits above the composer: an option or own words, Submit answers, 
   expect((await longer.boundingBox())!.width).toBe(16); // with no size of its own, the Mac app drew no mark (COREPRODUC-950)
   await longer.check();
   await expect(submit).toBeEnabled();
-  await card(page).getByTestId("question-text").fill("Make it 9 s"); // own words clear the option
+  await longer.click(); // a second press takes it back
   await expect(longer).not.toBeChecked();
-  await longer.check(); // and the option clears the words
-  await expect(card(page).getByTestId("question-text")).toHaveValue("");
+  await expect(submit).toBeDisabled();
+  await longer.press("Space");
+  await expect(longer).toBeChecked();
+  await longer.press("Space"); // and so does the space bar, which a browser ignores on a chosen radio
+  await expect(longer).not.toBeChecked();
+  await longer.press("Space");
+  // Own words go with the option: an agent asks "On the sign: write the name here" (COREPRODUC-1042).
+  await card(page).getByTestId("question-text").fill("with the lamp at the end");
+  await expect(longer).toBeChecked();
   // It folds to one line and keeps the choice.
   await card(page).getByTestId("question-fold").click();
   await expect(page.getByTestId("question-pill")).toHaveText("1 question");
@@ -91,12 +97,17 @@ test("the card sits above the composer: an option or own words, Submit answers, 
   await page.getByTestId("question-pill").click();
   await expect(card(page).getByTestId("question-fold")).toBeFocused();
   await expect(longer).toBeChecked();
+  // The answers so far are a draft: a reload does not lose them (COREPRODUC-1042).
+  await page.reload();
+  await expect(longer).toBeChecked();
+  await expect(card(page).getByTestId("question-text")).toHaveValue("with the lamp at the end");
+  await expect(submit).toBeEnabled();
 
   const before = readFileSync(path.join(world.dir, "project.yaml"), "utf8");
   await submit.click();
   await expect(card(page)).toHaveCount(0);
   await expect(page.getByTestId("composer-text")).toBeFocused(); // the card took its button away
-  await expect.poll(() => saved(world, thread)).toContain("Make it 10 s");
+  await expect.poll(() => saved(world, thread)).toContain("Make it 10 s: with the lamp at the end");
   await expect.poll(() => (saved(world, thread).match(/role: agent/g) || []).length, { timeout: 30_000 }).toBeGreaterThanOrEqual(2); // the next turn answered
   expect(readFileSync(path.join(world.dir, "project.yaml"), "utf8")).toBe(before); // it approved nothing
   expect(world.errors).toEqual([]);
@@ -190,5 +201,40 @@ test("a shot with more notes: the folded note says Needs you, and its question s
   await expect(card(page)).toHaveCount(0);
   await mine.getByTestId("thread-row").click();
   await expect(card(page)).toContainText(ASKED);
+  expect(world.errors).toEqual([]);
+});
+
+test("an answer and a note that are sent before the list of agents is there start the agent when it comes (COREPRODUC-861)", async ({ page }) => {
+  const world = await boot(page);
+  const thread = await ask(page, world);
+  await page.addInitScript(() => localStorage.setItem("vinci-shows-agent", "cursor_agent"));
+  const answers = () => (saved(world, thread).match(/role: agent/g) || []).length;
+  let list = () => {};
+  /** The list of agents waits until `list()`. */
+  const hold = async () => {
+    const held = new Promise<void>((done) => (list = done));
+    await page.unroute("**/vinci-api/olf/agents");
+    await page.route("**/vinci-api/olf/agents", async (route) => (await held, route.continue()));
+  };
+  await hold();
+  await visit(page, world, `/direct/${LAMP}/${thread}`);
+  await card(page).getByRole("radio", { name: /Make it 10 s/ }).check();
+  const asked = answers();
+  await card(page).getByTestId("question-submit").click();
+  await expect.poll(() => saved(world, thread)).toContain("Make it 10 s"); // saved at once
+  await expect(page.getByTestId("agent-chosen")).toHaveCount(0); // the page has no agents yet
+  list();
+  await expect.poll(answers, { timeout: 30_000 }).toBeGreaterThan(asked);
+
+  await hold();
+  await page.reload();
+  await page.getByTestId("composer-text").fill("Too dark at the door");
+  await page.getByTestId("composer-send").click();
+  const note = page.getByTestId("thread").filter({ hasText: "Too dark at the door" });
+  await expect(note).toBeVisible();
+  await expect(page.getByTestId("agent-chosen")).toHaveCount(0);
+  await expect(note.getByTestId("agent-turn")).toHaveCount(0);
+  list();
+  await expect(note.getByTestId("thread-message")).toHaveCount(2, { timeout: 30_000 }); // the note and the agent's answer
   expect(world.errors).toEqual([]);
 });

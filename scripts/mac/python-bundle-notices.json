@@ -115,7 +115,7 @@
       "version": "workspace"
     }
   ],
-  "lock_sha256": "f5f5f6034d10f807f67b53805ce69b00f8bc3d97cfb1e2100aea75947ae03686",
+  "lock_sha256": "08611ee249f80e683a6e52ca428697423f307ee48556a40c23109be8b5205dc8",
   "pypi": [
     {
       "license": "MIT",
@@ -314,6 +314,12 @@
       "name": "requests",
       "source": "pypi",
       "version": "2.34.2"
+    },
+    {
+      "license": "MIT",
+      "name": "resvg-py",
+      "source": "pypi",
+      "version": "0.6.0"
     },
     {
       "license": "MIT",

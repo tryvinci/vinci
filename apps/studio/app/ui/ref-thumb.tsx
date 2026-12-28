@@ -62,8 +62,31 @@ export function RefThumb({
   );
 }
 
+/** The words of a text file, as they are; never as HTML. */
+function TextView({ src, label }: { src: string; label: string }) {
+  const [text, setText] = useState("Loading…");
+  useEffect(() => {
+    let live = true;
+    fetch(src)
+      .then(async (res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((words) => live && setText(words))
+      .catch((err) => {
+        console.warn("[ref-view] a text file did not load", { error: String(err) });
+        if (live) setText("This file did not load.");
+      });
+    return () => {
+      live = false;
+    };
+  }, [src]);
+  return (
+    <pre className="ref-view-text" tabIndex={0} aria-label={label}>
+      {text}
+    </pre>
+  );
+}
+
 /**
- * The picture (or a video, or a sound with its controls) large, over the page (a portal: the prompt bar's backdrop-filter would hold a fixed
+ * The picture (or a video, a text, or a sound with its controls) large, over the page (a portal: the prompt bar's backdrop-filter would hold a fixed
  * overlay inside it). Focus goes in, Tab stays in, and focus goes back to the thumbnail on close.
  * Keys stop here: Escape closes only this view, and Delete cannot reach the canvas behind it.
  */
@@ -82,7 +105,7 @@ export function RefView({ src, kind, label = "Reference", onClose }: { src: stri
   return createPortal(
     // Only a press on the backdrop closes it, not one on the picture or the video controls.
     <div ref={root} className="ref-view" role="dialog" aria-modal="true" aria-label={label} onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
-      {kind === "video" ? <video src={src} controls autoPlay muted tabIndex={0} /> : kind === "audio" ? <audio src={src} controls autoPlay tabIndex={0} /> : <img src={src} alt={`${label}, large`} />}
+      {kind === "video" ? <video src={src} controls autoPlay muted tabIndex={0} /> : kind === "audio" ? <audio src={src} controls autoPlay tabIndex={0} /> : kind === "text" ? <TextView src={src} label={label} /> : <img src={src} alt={`${label}, large`} />}
       <button type="button" className="ref-view-close" aria-label="Close" onClick={onClose}>
         ×
       </button>

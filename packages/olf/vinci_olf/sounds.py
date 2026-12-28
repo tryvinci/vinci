@@ -32,7 +32,9 @@ from typing import Any
 
 from vinci_olf.api import file_of
 from vinci_olf.cut import cut_view, dialogue_take
-from vinci_olf.project import OlfError, Project, seconds
+from vinci_olf.edit import kept
+from vinci_olf.names import first_name
+from vinci_olf.project import OlfError, Project, own_fields, seconds
 from vinci_olf.resolve import cue_view, resolve
 
 log = logging.getLogger(__name__)
@@ -190,10 +192,9 @@ def take_lines(p: Project, take_id: str, dialogue: list[dict[str, Any]]) -> dict
     # One line of the prompt for each line of the shot (render), unless a line has a line break.
     same = len(spoken) == len(script)
     words = spoken if same else [str(line["line"]) for line in script]
-    extra = (data.get("extensions") or {}).get("x-vinci") or {}
     out: list[dict[str, Any]] = []
     if row and script:
-        pieces, source = _pieces(row, extra.get("lines"), len(script))
+        pieces, source = _pieces(row, own_fields(data).get("lines"), len(script))
         for n, (start, end) in enumerate(pieces):
             voice = [part for part in row["talk"] if part[1] > start and part[0] < end]
             if not voice:  # a line with no voice in it: the count of lines is wrong
@@ -212,10 +213,6 @@ def take_lines(p: Project, take_id: str, dialogue: list[dict[str, Any]]) -> dict
             )
         log.debug("%s: times of %d lines from %r", take_id, len(out), source)
     return {"lines": out, "row": row, "script": script}
-
-
-def _first_name(data: dict[str, Any], key: str) -> str:
-    return (str(data.get("name") or "").split() or [key])[0]
 
 
 def _plays(clip: dict[str, Any]) -> str | None:
@@ -260,7 +257,7 @@ def sounds(p: Project, view: dict[str, Any]) -> list[dict[str, Any]]:
         ``stale``. A voice also has ``source``: how its times are known (the top of this file), ""
         when they are not.
     """
-    names = {k: _first_name(d.data, k) for k, d in p.of_kind("character").items()}
+    names = {k: first_name(d.data.get("name"), k) for k, d in p.of_kind("character").items()}
     out: list[dict[str, Any]] = []
 
     def add(
@@ -357,13 +354,14 @@ def take_view(p: Project, take_id: str) -> dict[str, Any]:
     if take is None or shot not in p.of_kind("shot"):
         raise OlfError(f"no such take of a shot: {take_id[:80] or '(empty)'}")
     kind, file = take.data.get("kind"), file_of(p, str(take.data.get("output") or ""))
+    was = {k: p.docs[shot].data.get(k) for k in ("duration", "dialogue")} | kept(p, take_id)
     length = seconds(take.data.get("duration"))
     if kind == "audio":
         speech: Any = {"take": take_id, "file": file, "length": length}
         length = (measure(p, file) or {}).get("length") or length
     else:
         speech = dialogue_take(p, shot)
-        length = length or seconds(p.docs[shot].data.get("duration"), 3.0)
+        length = length or seconds(was["duration"], 3.0)
     clip = {
         "index": 0,
         "take": take_id,
@@ -377,7 +375,7 @@ def take_view(p: Project, take_id: str) -> dict[str, Any]:
         "audio": "separate" if kind == "audio" else "own",
         "dialogue_take": speech,
         "missing": file is None,
-        "dialogue": [x for x in resolve(p, shot).get("dialogue") or [] if isinstance(x, dict)],
+        "dialogue": [x for x in was["dialogue"] or [] if isinstance(x, dict)],
     }
     return {"episode": shot.split("/")[0], "clips": [clip], "duration": length, "audio": []}
 
@@ -449,7 +447,8 @@ def cited(p: Project, take_id: str, sound: Any, at: dict[str, Any]) -> dict[str,
         return {"sound": out | {"words": label}} | ({"shot": shot} if shot else {})
     if kind == "clip":
         return {"sound": out}
-    rows = [x for x in resolve(p, home).get("dialogue") or [] if isinstance(x, dict)]
+    said = kept(p, take_id).get("dialogue", resolve(p, home).get("dialogue"))
+    rows = [x for x in said or [] if isinstance(x, dict)]
     script = [row for row in rows if row.get("line")]
     if line is not None and line > len(script):
         raise OlfError(f"{home} has {len(script)} lines of dialogue, not {line}")
@@ -464,7 +463,7 @@ def cited(p: Project, take_id: str, sound: Any, at: dict[str, Any]) -> dict[str,
             out |= {"words": row["words"], "from": row["time"], "to": row["end"]}
     out["words"] = out["words"][:MAX_WORDS]
     if speaker := p.docs.get(str(out["speaker"])):
-        out["name"] = _first_name(speaker.data, str(out["speaker"]))
+        out["name"] = first_name(speaker.data.get("name"), out["speaker"])
     return {"sound": {k: v for k, v in out.items() if v not in (None, "")}}
 
 

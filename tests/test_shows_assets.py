@@ -94,7 +94,7 @@ def test_where_activity_opens_a_thread() -> None:
 const row = (more) => ({ id: "th-1", episode: "e02", shot: "e02/s03/sh014", cut: false, ...more });
 const at = (more) => { const { at, episode } = activityRoute(row(more)); return `${at} ${episode}`.trim(); };
 eq([at({ shots: 1 }), at({ shots: 1, cut: true }), at({ shots: 3 }), at({ shots: 0, episode: "", shot: "" }), at({})], ["e02/s03/sh014 e02", "cut e02", "thread", "thread", "e02/s03/sh014 e02"], "places; no number is an older daemon");
-eq([activityPlace(row({ shots: 1 })), activityPlace(row({ shots: 3 })), activityPlace(row({ shots: 0, episode: "" }))], ["E02 \\u00b7 s03/sh014", "3 shots", ""], "words");
+eq([activityPlace(row({ shots: 1, number: 7 })), activityPlace(row({ shots: 1 })), activityPlace(row({ shots: 3 })), activityPlace(row({ shots: 0, episode: "" }))], ["E02 \\u00b7 Shot 07", "E02 \\u00b7 s03/sh014", "3 shots", ""], "words; no number: an older daemon, or a shot that is gone");
 """,
     )
     assert proc.returncode == 0, proc.stderr
@@ -126,6 +126,28 @@ eq(openQuestion([thread("a", asked.messages, "4")]), null, "settled");
 const newer = thread("b", [msg("m4", "agent", "5", { questions: q })]);
 eq(openQuestion([asked, newer])?.row.id, "m4", "the newer question");
 eq([answerText(q, [""]), answerText(q, [" Yes "])], [null, "Longer?\\nYes"], "the answer waits for every question");
+""",
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_the_engine_s_words_name_a_shot_as_the_page_does() -> None:
+    """Bug fixed (first occurrence, found by a review, 0 reports, COREPRODUC-1042): the reason why
+    a film cannot be exported named a file path."""
+    proc = run_ts(
+        "apps/studio/lib/shows-assets.ts",
+        ["plainShots", "plainNames"],
+        HELPERS
+        + SHOW
+        + """
+show.bible = { character: [{ id: "char/mira", data: { name: "Mira Sol" }, files: {}, used_in: [] }], location: [], prop: [], voice: [], camerawork: [] };
+eq(plainNames(show, "char/mira (description) and 1 more changed"), "Mira Sol (description) and 1 more changed", "a person");
+eq(plainNames(show, "loc/old-pier (light) changed"), "Old pier (light) changed", "a place that the show lost");
+eq(plainNames(show, "the shot's description changed"), "the shot's description changed", "no name");
+const ids = ["e02/s01/sh010", "e02/s03/sh016"];
+eq(plainShots(ids, "the film needs takes/e02/s03/sh016/v1.mp4, which is not in the show any more"), "the film needs Shot 02 · v1, which is not in the show any more", "a file");
+eq(plainShots(ids, "e02/s01/sh010/kf2 is stale. See e02/s03/sh016."), "Shot 01 · kf2 is stale. See Shot 02.", "a take and a shot");
+eq(plainShots(ids, "takes/e01/s01/sh010/v1.mp4 and exports/e02/e02.srt stay"), "takes/e01/s01/sh010/v1.mp4 and exports/e02/e02.srt stay", "not in this episode");
 """,
     )
     assert proc.returncode == 0, proc.stderr

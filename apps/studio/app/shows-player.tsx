@@ -23,7 +23,7 @@ import {
 import { stillOf } from "../lib/shows-assets";
 import { type OlfCaption, captionAt } from "../lib/shows-sounds";
 import { useGradeFilter } from "./shows-grade";
-import { type Track, useFollow } from "./shows-sounds";
+import { type Track, useFollow, useOneSound } from "./shows-sounds";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 
 /**
@@ -63,6 +63,7 @@ export function useClock(duration: number): Clock {
     setOn(on);
     if (!on) setStop(null);
   };
+  useOneSound(playing, () => setPlaying(false));
   // A seek clears it too: the play goes on from the new place, not back to the end of a range.
   const setTime: Clock["setTime"] = (at) => {
     setAt(at);
@@ -128,6 +129,7 @@ function toggle(clock: Clock, duration: number) {
  *   selected: The clip the Cut editor edits; a click on a clip selects it.
  *   tall: Also draw the 9:16 crop (the Cut editor).
  *   actions: More buttons at the end of the transport row.
+ *   changed: Seconds to mark on the timeline: where a proposed film is different.
  *   between: A row between the transport and the timeline (the director view's take strip).
  *   recover: A way out for a stale, missing or failed clip (the director view opens the shot).
  *   over: Drawn over the picture, for the take and its second under the playhead (agent marks).
@@ -154,6 +156,7 @@ export function Player({
   onSelect,
   tall = false,
   actions,
+  changed = [],
   between,
   recover,
   over,
@@ -174,6 +177,7 @@ export function Player({
   onSelect?: (index: number) => void;
   tall?: boolean;
   actions?: ReactNode;
+  changed?: readonly number[];
   between?: ReactNode;
   recover?: { label: string; run: (clip: OlfClip) => void };
   over?: (take: string, offset: number) => ReactNode;
@@ -379,7 +383,7 @@ export function Player({
           onClick={(event) => (hold.current.held ? void (hold.current.held = false) : dragged.current ? void (dragged.current = false) : onPin && !playing ? pin(event) : toggle(clock, duration))}
           data-testid="player-picture"
         >
-          <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound={!muted} className="olf-cut-wide" testId="cut-preview" />
+          <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} sound={!muted} onRefused={time < 0.5 ? () => clock.setPlaying(false) : undefined} className="olf-cut-wide" testId="cut-preview" />
           {over && at && !(fade && playing) && !at.clip.missing ? over(at.clip.take, at.offset) : null}
           {drawn ? (
             <div className="olf-marks" data-testid="draw-box">
@@ -400,7 +404,7 @@ export function Player({
         {tall ? <Preview show={show} at={at} fade={fade} playing={rolling} still={!playing} cue={cue} className="olf-cut-tall" testId="cut-preview-tall" /> : null}
         <DialogueSound show={show} at={at} playing={rolling} muted={muted} />
         {cut.audio.map((row) => (
-          <CueSound key={row.take} show={show} row={row} time={time} playing={rolling} muted={muted} />
+          <CueSound key={row.index} show={show} row={row} time={time} playing={rolling} muted={muted} />
         ))}
         {/* The next clips load before the playhead reaches them; their clip then plays at once. */}
         {upcomingVideos(cut, time).map((file) => (
@@ -470,7 +474,7 @@ export function Player({
                 type="button"
                 className={`olf-clip${on ? " on" : ""}${clip.stale ? " is-stale" : ""}${clip.missing ? " is-missing" : ""}`}
                 style={{ left: pct(clip.start), width: pct(clip.length), backgroundImage: still ? `url("${still}")` : undefined }}
-                title={`${clip.take} · ${clip.length.toFixed(1)} s`}
+                title={`${named?.words || words.shot} · ${words.take} · ${clip.length.toFixed(1)} s`}
                 aria-label={`${named?.words || words.shot} · ${words.take}, at ${clockText(clip.start)}`}
                 onClick={(event) => {
                   event.stopPropagation();
@@ -500,7 +504,7 @@ export function Player({
                     key={clip.index}
                     className={`olf-cue-block${clip.dialogue_take?.file ? "" : " is-missing"}${clip.dialogue_take?.stale ? " is-stale" : ""}`}
                     style={{ left: pct(clip.start), width: pct(Math.min(clip.dialogue_take?.length || clip.length, clip.length)) }}
-                    title={clip.dialogue_take ? `${clip.dialogue_take.take} · ${clip.dialogue_take.length.toFixed(1)} s` : ""}
+                    title={clip.dialogue_take ? `${names?.(clip)?.words || clipLabel(clip).shot} · ${takeName(clip.dialogue_take.take)} · ${clip.dialogue_take.length.toFixed(1)} s` : ""}
                     data-testid="cut-dialogue"
                   >
                     {dialogueLabel(show, clip)}
@@ -516,10 +520,10 @@ export function Player({
               {cut.audio.length ? (
                 cut.audio.map((row) => (
                   <span
-                    key={row.take}
+                    key={row.index}
                     className={`olf-cue-block is-music${row.missing ? " is-missing" : ""}${row.stale ? " is-stale" : ""}`}
                     style={{ left: pct(row.start), width: pct(Math.min(row.length || 1, Math.max(duration - row.start, 0.5))) }}
-                    title={`${row.take} · ${row.length.toFixed(1)} s from ${clockText(row.start)} · volume ${row.volume}${row.duck ? " · ducked under dialogue" : ""}`}
+                    title={`${row.label} · ${takeName(row.take)} · ${row.length.toFixed(1)} s from ${clockText(row.start)} · volume ${row.volume}${row.duck ? " · ducked under dialogue" : ""}`}
                     data-testid="cut-cue"
                   >
                     {row.label} · {takeName(row.take)} · vol {row.volume}
@@ -535,6 +539,9 @@ export function Player({
         )}
         {range ? <RangeBand range={range} duration={duration} fps={cut.format.fps || 24} clock={clock} /> : null}
         <div className="olf-playhead-lane" aria-hidden>
+          {changed.map((at) => (
+            <span key={at} className="olf-change" style={{ left: pct(at) }} data-testid="film-change" />
+          ))}
           <span className="olf-playhead" style={{ left: pct(time) }} />
           {sounds ? (
             // It stays inside the timeline: at the start it is right of the line, at the end left of it.
@@ -691,6 +698,7 @@ function Preview({
   still,
   cue,
   sound = false,
+  onRefused,
   className,
   testId,
 }: {
@@ -703,6 +711,8 @@ function Preview({
   cue: string;
   /** Play the take's own sound (only when the clip does not play separate dialogue). */
   sound?: boolean;
+  /** The browser lets no film with sound start before a press on its page (Safari can): the viewer waits for one. */
+  onRefused?: () => void;
   className: string;
   testId: string;
 }) {
@@ -714,7 +724,7 @@ function Preview({
           <Layer show={show} at={fade.to} playing={playing} still={still} sound={sound} opacity={fade.mix} />
         </>
       ) : (
-        <Layer show={show} at={at} playing={playing} still={still} sound={sound} />
+        <Layer show={show} at={at} playing={playing} still={still} sound={sound} onRefused={onRefused} />
       )}
       {cue ? <span className="olf-cue">{cue}</span> : null}
     </div>
@@ -744,7 +754,7 @@ export function stopOnLeave(video: HTMLVideoElement | null) {
  * engine reports missing is never asked for: the placeholder says so, and the flag offers the way out.
  * A clip with a color grade gets its filter (each clip of a fade its own); the black bars stay black.
  */
-function Layer({ show, at, playing, still, sound, opacity }: { show: OlfShow; at: At | null; playing: boolean; still: boolean; sound: boolean; opacity?: number }) {
+function Layer({ show, at, playing, still, sound, opacity, onRefused }: { show: OlfShow; at: At | null; playing: boolean; still: boolean; sound: boolean; opacity?: number; onRefused?: () => void }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [failed, setFailed] = useState(""); // the file that did not load
   const [tries, setTries] = useState(0);
@@ -756,7 +766,7 @@ function Layer({ show, at, playing, still, sound, opacity }: { show: OlfShow; at
     // Seek once the file's index is in (onLoadedMetadata seeks first), and not over a running seek.
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA && !video.seeking) follow(video, at.offset, still);
     // An ended file (shorter than its clip) keeps its last frame: play() started it again from its first one.
-    if (playing && video.paused && !video.ended) void video.play().catch(() => undefined);
+    if (playing && video.paused && !video.ended) void video.play().catch((error) => error?.name === "NotAllowedError" && onRefused?.());
     if (!playing && !video.paused) video.pause();
   });
   const clip = at?.clip;

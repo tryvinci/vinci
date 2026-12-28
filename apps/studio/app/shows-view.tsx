@@ -14,8 +14,12 @@ import { message, olf, send, useOlfRoute } from "./shows-api";
 /** A place of the director view: where a key, a click and an agent go (`open` in shows-direct.tsx). */
 export type Place = {
   episode: string;
-  /** "" for the grid, "cut" for the full cut, "thread" for a thread's own page, or a shot ID. */
+  /** "" for the grid, "cut" for the full cut, "thread" for a thread's own page, "world" for World, or a shot ID. */
   at: string;
+  /** The entry of World on screen; none: all of it. */
+  entry?: string;
+  /** The scene of a movie whose shots are on the screen, on its grid. */
+  scene?: string;
   take?: string;
   /** Seconds in the take's file, or in the full cut. */
   time?: number;
@@ -49,9 +53,17 @@ let answered: { done?: string; result?: "moved" | "offered" | "failed" } = {}; /
 let landing: Place | null = null;
 let kept: Line | null = null;
 
+/**
+ * When the key or the mouse was pressed (ms), for the guards against a second press. A slow page gets to the second
+ * press of a double click late, when it would count as a new one: it approved a take that nobody had seen yet.
+ */
+export function pressedAt(): number {
+  return window.event?.timeStamp ?? performance.now();
+}
+
 /** True just after an agent moved the view: a key or a click that was meant for the page before approves nothing. */
 export function justMoved(): boolean {
-  return performance.now() - movedAt < SETTLE;
+  return pressedAt() - movedAt < SETTLE;
 }
 
 /** What the director does outside the viewer that a move would break, else "". */
@@ -64,7 +76,7 @@ function working(): string {
 
 /** True when the page can show a place: a new take or shot can be missing until the show loads again. */
 function has(show: OlfShow, { episode, at, take }: Place): boolean {
-  if (at === "thread") return true; // the page says it when the thread is gone
+  if (at === "thread" || at === "world") return true; // the page says it when the thread is gone
   const own = show.episodes.find((one) => one.id === episode);
   return Boolean(own) && (!at || at === "cut" || episodeShots(own).includes(at)) && (!take || reviewTakes(show, at).some((one) => one.id === take));
 }
@@ -104,7 +116,7 @@ export function useAgentView({
   onRefresh,
 }: {
   show: OlfShow;
-  here: { episode: string; at: string; thread?: string };
+  here: { episode: string; at: string; entry?: string; thread?: string; scene?: string; /** The 3D stage of the shot is in the place of its page. */ stage?: true };
   route: (place: Place) => void;
   toThread: (thread: string, at: string) => void;
   busy: string;
@@ -117,7 +129,7 @@ export function useAgentView({
   const [seek, setSeek] = useState(() => landing);
   const [line, setShown] = useState<Line | null>(null);
   const setLine = (next: Line | null) => setShown((kept = next));
-  const same = (place: Place) => place.at === here.at && (here.at === "thread" ? place.thread === here.thread : place.episode === here.episode);
+  const same = (place: Place) => place.at === here.at && place.scene === here.scene && !here.stage && (here.at === "thread" ? place.thread === here.thread : here.at === "world" ? place.entry === here.entry : place.episode === here.episode);
   useEffect(() => {
     landing = null;
     // After the first paint, so that a screen reader reads the words of a line that came with the page.
@@ -140,7 +152,8 @@ export function useAgentView({
   };
   const screen = () => {
     const seen = read.current?.() || {};
-    return { ...here, ...seen, work: seen.work || busy || working() };
+    const { stage: _stage, scene: _scene, ...at } = here; // the daemon knows the shot and the grid; `work` says that a shot is staged
+    return { ...at, ...seen, work: seen.work || busy || working() };
   };
   /** Move the view for an agent, and keep the way back; moves one after the other keep the director's own place. */
   const move = ({ by, place }: Pick<Move, "by" | "place">, own = false) => {

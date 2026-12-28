@@ -1,9 +1,9 @@
 /**
- * Studio shell navigation. One format-grouped rail, plus All tools and Ctrl+K.
+ * Studio shell navigation. One format-grouped rail, plus the search (the icon in the top bar, or Ctrl+K).
  *
  * The rail is the format groups (Explore, Image, Video, Canvas, Shows, Library) with
  * Features|Models flyouts and one Settings button at the bottom (SETTINGS_SECTIONS).
- * All tools and Ctrl+K index those same entries. They are not a second menu.
+ * The search indexes those same entries. It is not a second menu.
  * Home, Assets, Edit, Find, Supercomputer, 3D, and Collab have no rail slot; they
  * stay in that same index so the pages remain reachable.
  *
@@ -44,7 +44,6 @@ export type Tool = {
   blurb: string;
   page: PageId;
   category: ToolCategory;
-  pinable: boolean;
 };
 
 export type FlyoutKind = "image" | "video";
@@ -94,21 +93,7 @@ export const LEGACY_PAGES: PageId[] = [
   "keys",
 ];
 
-export const PIN_STORAGE_KEY = "vinci-pinned-tools-v1";
 export const COLLAPSE_STORAGE_KEY = "vinci-sidebar-collapsed-v1";
-
-/** Magnific All-tools tabs. Empty categories stay hidden in the popover. */
-export const TOOL_CATEGORIES: ("all" | ToolCategory)[] = [
-  "all",
-  "image",
-  "video",
-  "audio",
-  "edit",
-  "canvas",
-  "library",
-  "templates",
-  "utilities",
-];
 
 export const TAB_LABEL: Record<string, string> = {
   all: "All",
@@ -187,7 +172,7 @@ export function settingsSection(page: PageId): { id: PageId; title: string } | u
   return SETTINGS_SECTIONS.find((row) => row.id === page);
 }
 
-/** Feature column of the Image and Video flyouts. All tools lists these rows. */
+/** Feature column of the Image and Video flyouts. */
 export const FLYOUT_FEATURES: Record<FlyoutKind, FlyoutFeature[]> = {
   image: [
     { id: "image", title: "Create Image", blurb: "Make a still from a prompt or a reference" },
@@ -208,39 +193,38 @@ export function railItemOn(item: RailItem, page: PageId): boolean {
 }
 
 /**
- * Index rows for the format rail and its flyouts. All tools and Ctrl+K
- * search this list. Pin stays inside All tools; it does not add a rail icon.
+ * Index rows for the format rail and its flyouts: the search lists them.
  */
 const RAIL_INDEX: Tool[] = [
-  { id: "explore", title: "Explore", blurb: "Starter templates on this computer", page: "explore", category: "templates", pinable: true },
-  { id: "image", title: "Create Image", blurb: "Make a still from a prompt or a reference", page: "image", category: "image", pinable: false },
-  { id: "upscale", title: "Upscale Still", blurb: "Make a still sharper", page: "upscale", category: "edit", pinable: true },
-  { id: "adapts", title: "Adapts", blurb: "Resize one still into ad sizes", page: "adapts", category: "edit", pinable: true },
-  { id: "video", title: "Create Video", blurb: "Make a clip from a prompt or a still", page: "video", category: "video", pinable: false },
-  { id: "speak", title: "Talking Head", blurb: "A still that speaks a line", page: "speak", category: "audio", pinable: false },
-  { id: "canvas", title: "Canvas", blurb: "Chain steps on the board", page: "canvas", category: "canvas", pinable: false },
-  { id: "shows", title: "Shows", blurb: "Episodes from a show bible: render shots, review takes", page: "shows", category: "video", pinable: false },
-  { id: "library", title: "Library", blurb: "People, places, props, and styles to @mention", page: "library", category: "library", pinable: false },
-  { id: "skills", title: "Skills", blurb: "Workflows installed on this computer", page: "skills", category: "templates", pinable: true },
-  { id: "cost", title: "Cost report", blurb: "What you have spent, by provider", page: "cost", category: "utilities", pinable: true },
-  { id: "keys", title: "Connect", blurb: "Add a provider key", page: "keys", category: "utilities", pinable: true },
+  { id: "explore", title: "Explore", blurb: "Starter templates on this computer", page: "explore", category: "templates" },
+  { id: "image", title: "Create Image", blurb: "Make a still from a prompt or a reference", page: "image", category: "image" },
+  { id: "upscale", title: "Upscale Still", blurb: "Make a still sharper", page: "upscale", category: "edit" },
+  { id: "adapts", title: "Adapts", blurb: "Resize one still into ad sizes", page: "adapts", category: "edit" },
+  { id: "video", title: "Create Video", blurb: "Make a clip from a prompt or a still", page: "video", category: "video" },
+  { id: "speak", title: "Talking Head", blurb: "A still that speaks a line", page: "speak", category: "audio" },
+  { id: "canvas", title: "Canvas", blurb: "Chain steps on the board", page: "canvas", category: "canvas" },
+  { id: "shows", title: "Shows", blurb: "Episodes from a show bible: render shots, review takes", page: "shows", category: "video" },
+  { id: "library", title: "Library", blurb: "People, places, props, and styles to @mention", page: "library", category: "library" },
+  { id: "skills", title: "Skills", blurb: "Workflows installed on this computer", page: "skills", category: "templates" },
+  { id: "cost", title: "Cost report", blurb: "What you have spent, by provider", page: "cost", category: "utilities" },
+  { id: "keys", title: "Connect", blurb: "Add a provider key", page: "keys", category: "utilities" },
 ];
 
 /**
- * Pages with no format-rail slot. They share the All tools / Ctrl+K index
+ * Pages with no format-rail slot. They share the index of the search
  * and are not drawn as a second rail.
  */
 export const OFF_RAIL_TOOLS: Tool[] = [
-  { id: "home", title: "Home", blurb: "Templates on this computer", page: "home", category: "templates", pinable: true },
-  { id: "edit", title: "Edit", blurb: "Tools that start from a file you upload", page: "edit", category: "edit", pinable: false },
-  { id: "assets", title: "Assets", blurb: "Everything you have made", page: "assets", category: "library", pinable: false },
-  { id: "find", title: "Find", blurb: "Search files on this computer", page: "find", category: "utilities", pinable: true }, // top-bar search icon (2026-12-21)
-  { id: "agent", title: "Supercomputer", blurb: "Describe a job. Get steps you can run.", page: "agent", category: "utilities", pinable: true },
-  { id: "space", title: "3D", blurb: "Turn the last still and make a new angle", page: "space", category: "utilities", pinable: true },
-  { id: "collab", title: "Collab", blurb: "Share a session on this computer", page: "collab", category: "utilities", pinable: true },
+  { id: "home", title: "Home", blurb: "Templates on this computer", page: "home", category: "templates" },
+  { id: "edit", title: "Edit", blurb: "Tools that start from a file you upload", page: "edit", category: "edit" },
+  { id: "assets", title: "Assets", blurb: "Everything you have made", page: "assets", category: "library" },
+  { id: "find", title: "Find", blurb: "Search files on this computer", page: "find", category: "utilities" },
+  { id: "agent", title: "Supercomputer", blurb: "Describe a job. Get steps you can run.", page: "agent", category: "utilities" },
+  { id: "space", title: "3D", blurb: "Turn the last still and make a new angle", page: "space", category: "utilities" },
+  { id: "collab", title: "Collab", blurb: "Share a session on this computer", page: "collab", category: "utilities" },
 ];
 
-/** All tools and Ctrl+K. Rail entries first, then pages that have no rail slot. */
+/** The rows of the search. Rail entries first, then pages that have no rail slot. */
 export const TOOLS: Tool[] = [...RAIL_INDEX, ...OFF_RAIL_TOOLS];
 
 /** Score a haystack. Prefix beats a word prefix beats a substring. Miss is -1. */
@@ -252,62 +236,19 @@ function hitScore(haystack: string, query: string): number {
 }
 
 /**
- * All-tools rows for `query` and `category`. Empty query keeps catalog order.
- * Typing filters the active tab the way Magnific filters as you type.
+ * Tool rows for `query`, the best match first: a hit in the name comes before each hit in the other words, so `edit`
+ * finds Edit before the tools of its category. Empty query keeps catalog order.
  */
-export function filterTools(query: string, category: string = "all", tools: readonly Tool[] = TOOLS): Tool[] {
-  const tab = category.trim().toLowerCase() || "all";
-  const rows = tab === "all" ? tools.slice() : tools.filter((tool) => tool.category === tab);
+export function filterTools(query: string, tools: readonly Tool[] = TOOLS): Tool[] {
+  const rows = tools.slice();
   const q = query.trim().toLowerCase();
   if (!q) return rows;
+  const best = (parts: string[]) => Math.min(...parts.map((part) => hitScore(part, q)).filter((n) => n >= 0), 99);
   return rows
-    .map((tool, index) => ({
-      tool,
-      index,
-      score: Math.min(
-        ...[tool.title, tool.blurb, tool.category, tool.page].map((part) => hitScore(part, q)).filter((n) => n >= 0),
-        99,
-      ),
-    }))
+    .map((tool, index) => ({ tool, index, score: Math.min(best([tool.title]), 3 + best([tool.blurb, tool.category, tool.page])) }))
     .filter((row) => row.score < 99)
     .sort((a, b) => a.score - b.score || a.index - b.index)
     .map((row) => row.tool);
-}
-
-/** Tabs that still have a row after the current query. */
-export function visibleCategories(query: string, tools: readonly Tool[] = TOOLS): ("all" | ToolCategory)[] {
-  return TOOL_CATEGORIES.filter((tab) => tab === "all" || filterTools(query, tab, tools).length > 0);
-}
-
-/**
- * Pin a pinable tool. Core sidebar tools are ignored. Order is pin order.
- */
-export function pinTool(pinned: readonly string[], id: string, tools: readonly Tool[] = TOOLS): string[] {
-  const tool = tools.find((row) => row.id === id);
-  if (!tool || !tool.pinable) return pinned.slice();
-  if (pinned.includes(id)) return pinned.slice();
-  return [...pinned, id];
-}
-
-/** Drop a pinned id. Unknown ids are ignored. */
-export function unpinTool(pinned: readonly string[], id: string): string[] {
-  return pinned.filter((row) => row !== id);
-}
-
-/** Toggle pin. Returns the next list. */
-export function togglePin(pinned: readonly string[], id: string, tools: readonly Tool[] = TOOLS): string[] {
-  return pinned.includes(id) ? unpinTool(pinned, id) : pinTool(pinned, id, tools);
-}
-
-/** Pinned tools that still exist, in pin order, for the sidebar strip. */
-export function sidebarPins(pinned: readonly string[], tools: readonly Tool[] = TOOLS): Tool[] {
-  const known = new Map(tools.map((tool) => [tool.id, tool]));
-  const rows: Tool[] = [];
-  for (const id of pinned) {
-    const tool = known.get(id);
-    if (tool && tool.pinable) rows.push(tool);
-  }
-  return rows;
 }
 
 const PAGE_IDS: readonly PageId[] = [
@@ -336,21 +277,6 @@ export function pageFromUrl(search: string, hash: string): PageId | "" {
 
 /** Session key of the Image and Video form draft (prompt, model picks, frames). */
 export const DRAFT_STORAGE_KEY = "vinci-draft-v1";
-
-export function parsePinned(raw: string | null | undefined): string[] {
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((id): id is string => typeof id === "string" && id.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-export function serializePinned(ids: readonly string[]): string {
-  return JSON.stringify(sidebarPins(ids).map((tool) => tool.id));
-}
 
 export function parseCollapsed(raw: string | null | undefined): boolean {
   return raw === "1" || raw === "true";
@@ -392,7 +318,7 @@ export function commandSearch(
   tools: readonly Tool[] = TOOLS,
 ): CommandHit[] {
   const q = query.trim().toLowerCase();
-  const toolHits: CommandHit[] = filterTools(query, "all", tools).map((tool) => ({
+  const toolHits: CommandHit[] = filterTools(query, tools).map((tool) => ({
     kind: "tool" as const,
     id: tool.id,
     title: tool.title,
@@ -475,7 +401,7 @@ export function isCommandHotkey(ev: { key: string; metaKey?: boolean; ctrlKey?: 
   return (Boolean(ev.metaKey) || Boolean(ev.ctrlKey)) && ev.key.toLowerCase() === "k";
 }
 
-/** Union of the All tools index and the Settings sections. Used to prove no page is lost. */
+/** Union of the index of the search and the Settings sections. Used to prove no page is lost. */
 export function reachablePages(tools: readonly Tool[] = TOOLS): PageId[] {
   return [...new Set<PageId>([...tools.map((tool) => tool.page), ...SETTINGS_SECTIONS.map((row) => row.id)])];
 }

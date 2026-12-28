@@ -16,12 +16,13 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
 from vinci_olf.cut import dialogue_take, play_order, usable_takes
 from vinci_olf.layout import staging
+from vinci_olf.names import capitals, first_name
 from vinci_olf.project import FRAMES, OlfError, Project, frames, swapped
-from vinci_olf.resolve import resolve
+from vinci_olf.resolve import people, resolve
 
 log = logging.getLogger(__name__)
 CUTS = 5  # cuts on one page of the sheet (the e-conte layout)
@@ -102,11 +103,10 @@ def best_take(p: Project, shot_id: str, kind: str) -> Path | None:
 
 
 def _font(size: int) -> Any:
-    """The sheet's font at ``size`` px: the font file of ffmpeg's text, else Pillow's own."""
-    from vinci_media.ops import _fontfile
+    """The font of the sheet and of the subtitles at ``size`` px."""
+    from vinci_media.letters import font
 
-    path = _fontfile()
-    return ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+    return font(size)
 
 
 def _drawing(frame: tuple[int, int], aspect: str) -> tuple[int, int]:
@@ -141,9 +141,12 @@ def _placed(pills: list[dict[str, Any]], window: Box) -> dict[str, dict[str, Any
     }
 
 
-def _pill(draw: Any, pill: dict[str, Any], x: float, eye: float, head: float, ghost: bool) -> None:
+def _pill(
+    image: Image.Image, pill: dict[str, Any], x: float, eye: float, head: float, ghost: bool
+) -> None:
     """Draw one pill: a body 7 heads tall with the stripe of its slot, and a white dot at the
     eye line on the side it looks to (no dot when it looks away). A ghost is the end place."""
+    draw = ImageDraw.Draw(image)
     color = str(pill.get("color") or SLOTS.get(str(pill["slot"]), MUTED))
     wide, top = head * 1.6, eye - head * 0.6
     box = (x - wide / 2, top, x + wide / 2, top + head * 7)
@@ -160,9 +163,11 @@ def _pill(draw: Any, pill: dict[str, Any], x: float, eye: float, head: float, gh
         r = max(2.0, head * 0.12)
         draw.ellipse((dot - r, eye - r, dot + r, eye + r), fill="white", outline=INK)
     if head >= 24 and pill.get("name"):  # the first name, on the forehead: clear of subtitles
+        from vinci_media.letters import write
+
         size = max(10, min(28, round(head * 0.3)))
-        name = str(pill["name"]).split()[0]
-        draw.text((x, eye - head * 0.32), name, font=_font(size), fill=INK, anchor="mm")
+        name = first_name(pill["name"])
+        write(image, (x, eye - head * 0.32), name, _font(size), INK, "mm")
 
 
 def _scene(
@@ -187,9 +192,9 @@ def _scene(
     horizon = (dh * 0.55 - y0) * sy
     draw.line((0, horizon, size[0], horizon), fill=MUTED, width=2)
     for pill in ghosts or []:
-        _pill(draw, pill, (pill["x"] - x0) * sx, (pill["y"] - y0) * sy, pill["size"] * sy, True)
+        _pill(image, pill, (pill["x"] - x0) * sx, (pill["y"] - y0) * sy, pill["size"] * sy, True)
     for pill in sorted(pills, key=lambda pill: float(pill["size"])):
-        _pill(draw, pill, (pill["x"] - x0) * sx, (pill["y"] - y0) * sy, pill["size"] * sy, False)
+        _pill(image, pill, (pill["x"] - x0) * sx, (pill["y"] - y0) * sy, pill["size"] * sy, False)
     return image
 
 
@@ -316,23 +321,6 @@ def _cell(image: Image.Image, first: Box, last: Box, size: tuple[int, int]) -> I
     return cell
 
 
-def _wrap(text: str, font: Any, width: float) -> list[str]:
-    """Wrap text to a width in pixels."""
-    measure = ImageDraw.Draw(Image.new("RGB", (1, 1)))
-    lines: list[str] = []
-    for paragraph in text.split("\n"):
-        line = ""
-        for word in paragraph.split():
-            trial = f"{line} {word}".strip()
-            if line and measure.textlength(trial, font=font) > width:
-                lines.append(line)
-                line = word
-            else:
-                line = trial
-        lines.append(line)
-    return lines
-
-
 def _runtime(seconds: float) -> str:
     """A runtime as minutes, seconds and frames: ``3:12+08``."""
     minutes, rest = divmod(round(seconds * FRAMES), 60 * FRAMES)
@@ -366,6 +354,8 @@ def write_sheet(
     frame marks of the move, the action, the dialogue and the time (``3+00``). Each page ends
     with its time and the running total; the last page also has the cut count and the runtime.
     """
+    from vinci_media.letters import depth, wrap, write
+
     defaults = p.manifest.get("defaults") or {}
     w, _, h = str(defaults.get("resolution") or "1920x1080").partition("x")
     frame = (int(w), int(h)) if w.isdigit() and h.isdigit() and int(w) and int(h) else (1920, 1080)
@@ -381,7 +371,7 @@ def write_sheet(
     for n in range(count):
         page = Image.new("RGB", PAGE, "white")
         draw = ImageDraw.Draw(page)
-        draw.text((margin, 60), f"{title} · {episode_id} {episode}".strip(), font=head, fill=INK)
+        write(page, (margin, 60), f"{title} · {episode_id} {episode}".strip(), head, INK)
         draw.text(
             (PAGE[0] - margin, 70),
             f"E-conte · page {n + 1} of {count}",
@@ -400,12 +390,12 @@ def write_sheet(
             image, first, last = _picture(p, shot, view, plans[shot], frame)
             picture = _cell(image, first, last, (COLUMNS[1][1] - 16, row - 16))
             page.paste(picture, (lefts[1] + 8, y + 8))
-            names = {c["id"]: c.get("name") or c["id"] for c in view.get("characters") or []}
+            names = {c["id"]: c.get("name") for c in people(view)}
             said = [line for line in view.get("dialogue") or [] if isinstance(line, dict)]
             lines = [
-                f"{str(names.get(line.get('speaker'), line.get('speaker'))).split()[0].upper()}: "
-                f"{line.get('line')}"
+                f"{capitals(first_name(names.get(who), who))}: {line.get('line')}"
                 for line in said
+                for who in [line.get("speaker")]
             ]
             cells = (
                 (f"C-{n * CUTS + i + 1:03d}", 0, head),
@@ -415,9 +405,11 @@ def write_sheet(
             )
             for text, column, font in cells:
                 width = COLUMNS[column][1] - 16
-                rows = _wrap(text, font, width)[: (row - 16) // (font.size + 6)]
-                at = (lefts[column] + 8, y + 12)
-                draw.multiline_text(at, "\n".join(rows), font=font, fill=INK, spacing=6)
+                rows = wrap(text, font, width)
+                step = max(depth(words, font) for words in rows) + 2
+                step = max(step, int(draw.textbbox((0, 0), "A", font=font)[3]) + 6)
+                for k, words in enumerate(rows[: (row - 16) // max(step, font.size + 6)]):
+                    write(page, (lefts[column] + 8, y + 12 + k * step), words, font, INK)
             draw.text((margin + 8, y + 56), shot, font=_font(17), fill=MUTED)
             draw.line((margin, y + row, PAGE[0] - margin, y + row), fill=LINE, width=1)
         foot = f"Page {frames(total - start)} · running total {frames(total)}"
@@ -506,9 +498,7 @@ def write_mock(
         length = float(view.get("duration") or 0)
         check(*frame, fps, length)
         plan.append((shot, round((at + length) * fps) - round(at * fps)))
-        names = {
-            c["id"]: str(c.get("name") or c["id"]).split()[0] for c in view.get("characters") or []
-        }
+        names = {c["id"]: first_name(c.get("name"), c["id"]) for c in people(view)}
         said = [
             line
             for line in view.get("dialogue") or []

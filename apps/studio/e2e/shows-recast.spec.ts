@@ -50,8 +50,11 @@ const card = (page: Page) => page.getByTestId("proposal");
 const state = (root: Page | Locator) => root.getByTestId("proposal-state");
 const button = (root: Page | Locator, name: string) => root.getByTestId(`proposal-${name}`);
 const row = (page: Page, shot: string) => page.locator(`[data-testid="recast-row"][data-shot="${shot}"]`);
-/** Wait until the card's button takes a press again (a double click is one press). */
-const settle = (page: Page) => page.waitForTimeout(450);
+/** Wait until the card's button takes a press again: 0.4 s after the last save ended (a double click is one press). */
+const settle = async (page: Page) => {
+  await expect(card(page).locator('button[aria-disabled="true"]')).toHaveCount(0);
+  await page.waitForTimeout(450);
+};
 const goTo = (page: Page, slug: string, at = SHOT) => page.goto(`/#shows/${slug}/direct/${at}`);
 
 /** The take of each clip that plays one of the shots, in the saved cut of an episode. */
@@ -76,7 +79,8 @@ const limit = async (page: Page, over: number) => expect((await page.request.pat
 
 /**
  * Put a price on the fake provider: $0.04 for a picture and $0.30 for a video, `rise` times as much. A confirm
- * below the price of its shots gets the engine's refusal. `paid`: the shots of each confirm that reached the engine.
+ * below the price of its shots gets the engine's refusal. `paid`: the shots of each confirm that reached the engine,
+ * or `picture` for the first step. `asked`: how many times the card asked for a price.
  */
 async function priced(page: Page) {
   const seen = { rise: 1, asked: 0, refused: 0, paid: [] as string[][] };
@@ -85,7 +89,7 @@ async function priced(page: Page) {
   await page.route("**/olf/recast", async (route) => {
     const body = route.request().postDataJSON();
     if (body.dry_run) {
-      seen.asked += 1;
+      if (!body.pictures) seen.asked += 1; // the first step asks for both prices at once
       was = seen.rise;
       const res = await route.fetch();
       plan = await res.json();
@@ -96,19 +100,20 @@ async function priced(page: Page) {
       }
       return route.fulfill({ response: res, json: plan });
     }
-    const total = [...plan.pictures.map((one: any) => one.amount), ...plan.shots.filter((one: any) => body.shots.includes(one.shot)).map((one: any) => one.total)].reduce((a, b) => a + b, 0) * (seen.rise / was);
+    const steps = body.pictures ? [] : plan.shots.filter((one: any) => body.shots.includes(one.shot)).map((one: any) => one.total);
+    const total = [...plan.pictures.map((one: any) => one.amount), ...steps].reduce((a, b) => a + b, 0) * (seen.rise / was);
     if (body.max_total < total - 1e-9) {
       seen.refused += 1;
       return route.fulfill({ status: 400, json: { detail: `the price changed: these renders cost $${total.toFixed(2)}, more than the $${body.max_total.toFixed(2)} you confirmed. Check the price again` } });
     }
-    seen.paid.push(body.shots);
+    seen.paid.push(body.pictures ? ["picture"] : body.shots);
     return route.continue();
   });
   return seen;
 }
 
 test("from the note to the film: nine shots in two episodes, one left out, render, compare, use all, undo (COREPRODUC-912)", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(330_000);
   const { dir, slug, errors } = await twoEpisodes(page);
   const before = { bible: bible(dir), e01: readFileSync(path.join(dir, "episodes/e01/episode.yaml"), "utf8"), e02: readFileSync(path.join(dir, "episodes/e02/episode.yaml"), "utf8") };
   const spend = await priced(page);
@@ -120,26 +125,28 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await page.getByTestId("composer-send").click();
   await expect(card(page)).toContainText("New look · Mira · character");
   await expect(page.getByTestId("proposal-change")).toContainText("a bright yellow raincoat");
-  await expect(page.getByTestId("proposal-pictures")).toHaveText("It also draws its reference picture again. The old one stays in the show.");
-  await expect(state(page)).toHaveText("Not rendered yet");
+  // Two steps (COREPRODUC-1024): the new picture alone first, with the price of the shots beside it.
+  await expect(state(page)).toHaveText("Then 9 new takes for $2.16.");
+  await expect(button(page, "render")).toHaveText("Draw the new picture for $0.04");
   await expect(page.getByTestId("recast-shots").locator("summary")).toHaveText("9 shots in 2 episodes");
-  await expect(page.getByTestId("recast-pick")).toHaveCount(0); // nothing to choose before the price
-  expect(spend.asked).toBe(0);
+  expect(spend.asked).toBe(1);
   await shoot(page, "open", card(page));
-
-  await button(page, "price").click();
-  await expect(button(page, "render")).toHaveText("Render 9 shots for $2.20"); // 9 first pictures, 6 videos and the reference picture
-  await expect(page.getByTestId("take-price")).toBeFocused(); // not the button that spends
-  await expect(page.getByTestId("take-step").first()).toContainText("Reference picture");
+  await settle(page);
+  await button(page, "render").dblclick();
+  await expect(state(page)).toHaveText("Nothing is in the film yet.", { timeout: 60_000 });
+  await expect(page.getByTestId("proposal-picture")).toBeVisible();
+  await expect(button(page, "render")).toHaveText("Render 9 shots for $2.16"); // 9 first pictures and 6 videos
+  expect([spend.paid, bible(dir)]).toEqual([[["picture"]], before.bible]); // one picture, and nothing changed in the show
+  await shoot(page, "drawn", card(page));
   await list(page);
   await expect(page.getByTestId("recast-row")).toHaveCount(9);
   await expect(row(page, "e01/s02/sh010")).toContainText("Not in the film");
   await expect(row(page, DAY)).toContainText("Shot 01 In the film");
   const last = row(page, "e01/s03/sh090");
   await last.getByTestId("recast-pick").uncheck();
-  await expect(button(page, "render")).toHaveText("Render 8 shots for $1.86");
+  await expect(button(page, "render")).toHaveText("Render 8 shots for $1.82");
   await expect(page.getByTestId("recast-left")).toHaveText("E01 Shot 12 keeps the old look, and shows as stale after this.");
-  expect(spend.asked).toBe(1); // the check boxes ask for nothing
+  expect(spend.asked).toBe(2); // one for each step: the check boxes ask for nothing
   await expect(page.getByTestId("recast-pick").first()).toBeVisible();
   await shoot(page, "price", button(page, "render"));
   expect(bible(dir)).toBe(before.bible);
@@ -149,10 +156,10 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await expect(state(page)).toContainText(/Rendering… \d of 8 ready\. The film still plays the old takes\. You can leave this page\./);
   await page.reload(); // leave, and come back in the middle
   await expect(state(page)).toHaveText("8 of 8 ready. The film still plays the old takes.", { timeout: 60_000 });
-  expect(spend.paid.map((one) => one.length)).toEqual([8]);
+  expect(spend.paid.map((one) => one.length)).toEqual([1, 8]);
   expect(bible(dir)).toContain("a bright yellow raincoat");
   expect([readFileSync(path.join(dir, "episodes/e01/episode.yaml"), "utf8"), readFileSync(path.join(dir, "episodes/e02/episode.yaml"), "utf8")]).toEqual([before.e01, before.e02]);
-  await expect(page.getByTestId("take-approval")).toHaveText("The new takes are drafts: approve each one on its shot page.");
+  await expect(page.getByTestId("take-approval")).toHaveText("The new takes are drafts: the page of the episode has the button to approve them.");
   await expect(button(page, "price")).toHaveText("Price the shot left out");
   await list(page);
   await expect(row(page, SHOT)).toContainText("v3 ready");
@@ -220,8 +227,9 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await expect(button(page, "render")).toHaveText("Render 1 shot for $0.34");
   await settle(page);
   await button(page, "render").click();
-  await expect(state(page)).toHaveText("9 of 9 ready. The film still plays the old takes.", { timeout: 60_000 });
-  expect(spend.paid[1]).toEqual(["e01/s03/sh090"]);
+  // The engine draws the camera move of this shot picture by picture: 60 s and more on a busy computer.
+  await expect(state(page)).toHaveText("9 of 9 ready. The film still plays the old takes.", { timeout: 200_000 });
+  expect(spend.paid[2]).toEqual(["e01/s03/sh090"]);
   expect(errors).toEqual([]);
 });
 
@@ -238,6 +246,26 @@ async function lampRoom(page: Page) {
 /** The threads' state of the one proposal, from the engine. */
 const engine = async (page: Page, dir: string) => (await (await page.request.get(`${API}/threads`, { params: { path: dir } })).json()).threads.flatMap((one: any) => one.messages).map((one: any) => one.proposal).filter(Boolean).at(-1);
 
+test("a look gets a field that its file did not have: the card has the new words alone, and the file takes them (COREPRODUC-1024)", async ({ page }) => {
+  test.setTimeout(120_000);
+  const { dir, slug, errors } = await lampOil(page);
+  const before = bible(dir, "style");
+  await propose(page, dir, await ask(page, dir, V2, "Less contrast in the whole film"), { entry: "style", changes: { "look.contrast": "low, as in an old print" }, keep_pictures: true }, "Low contrast in each shot.");
+  await goTo(page, slug);
+  await expect(page.getByTestId("proposal-change")).toHaveText("Contrast low, as in an old print"); // no arrow from nothing
+  await expect(button(page, "render")).toContainText("Render ");
+  await list(page);
+  for (const pick of await page.locator(`[data-testid="recast-row"]:not([data-shot="${SHOT}"])`).getByTestId("recast-pick").all()) await pick.uncheck();
+  await settle(page);
+  expect(bible(dir, "style")).toBe(before);
+  await button(page, "render").click();
+  await expect(row(page, SHOT)).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
+  const added = '  contrast: "low, as in an old print"';
+  expect(bible(dir, "style").split("\n").filter((line) => line !== added).join("\n")).toBe(before);
+  expect(bible(dir, "style")).toContain(`\n${added}\n`);
+  expect(errors).toEqual([]);
+});
+
 test("a higher price renders nothing; a double click and a held Enter spend once; a lost connection loses nothing", async ({ page }) => {
   test.setTimeout(180_000);
   const { dir, slug, errors } = await lampRoom(page);
@@ -248,18 +276,19 @@ test("a higher price renders nothing; a double click and a held Enter spend once
   await page.getByTestId("activity-button").click();
   await expect(page.getByTestId("activity-you").getByTestId("activity-row").filter({ hasText: "Give it a red floor" }).first()).toBeVisible();
   await page.getByTestId("activity-button").click();
-  await button(page, "price").dblclick();
-  await expect(button(page, "render")).toHaveText("Render 3 shots for $0.76");
-  expect(spend).toMatchObject({ asked: 1, paid: [] });
-  await page.reload();
-  await button(page, "price").focus();
+  // A key that is held from before the price: each press after the first is a repeat, and it draws one picture.
+  await button(page, "render").focus();
+  await settle(page);
   for (let i = 0; i < 25; i += 1) {
-    await page.keyboard.down("Enter"); // each one after the first is a repeat
+    await page.keyboard.down("Enter");
     await page.waitForTimeout(40);
   }
   await page.keyboard.up("Enter");
-  await expect(button(page, "render")).toHaveText("Render 3 shots for $0.76");
-  expect(spend).toMatchObject({ asked: 2, paid: [], refused: 0 });
+  await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72", { timeout: 60_000 });
+  expect(spend).toMatchObject({ asked: 2, paid: [["picture"]], refused: 0 });
+  spend.paid.length = 0;
+  await page.reload();
+  await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72");
 
   // Nothing chosen: nothing to press.
   await list(page);
@@ -268,15 +297,15 @@ test("a higher price renders nothing; a double click and a held Enter spend once
   await expect(button(page, "render")).toHaveAttribute("aria-disabled", "true");
   await button(page, "render").click({ force: true });
   for (const shot of [WICK, BEAM]) await row(page, shot).getByTestId("recast-pick").check();
-  await expect(button(page, "render")).toHaveText("Render 2 shots for $0.72");
+  await expect(button(page, "render")).toHaveText("Render 2 shots for $0.68");
 
   spend.rise = 2;
   await settle(page);
   // The engine says the new price when the render is confirmed at the old one.
   await button(page, "render").click();
-  await expect(button(page, "render")).toHaveText("Render 2 shots for $1.44");
-  await expect(page.getByTestId("proposal-error")).toHaveText("The price went up from $0.72 to $1.44. Nothing was rendered.");
-  await expect(page.getByTestId("take-price")).toBeFocused();
+  await expect(button(page, "render")).toHaveText("Render 2 shots for $1.36");
+  await expect(page.getByTestId("proposal-error")).toHaveText("The price went up from $0.68 to $1.36. Nothing was rendered.");
+  await expect(page.getByTestId("take-price")).toBeFocused(); // in the open list: not the button that spends
   expect(spend).toMatchObject({ paid: [], refused: 1 });
   await shoot(page, "price_up", button(page, "render"));
 
@@ -302,7 +331,7 @@ test("a higher price renders nothing; a double click and a held Enter spend once
 });
 
 test("some shots fail: what is made stays, and Try again pays for the rest only", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(330_000);
   const { dir, slug, errors } = await lampRoom(page);
   const main = await ask(page, dir, V2, "Check the lamp room");
   const helper = await ask(page, dir, V2, "Make the floor red");
@@ -313,10 +342,9 @@ test("some shots fail: what is made stays, and Try again pays for the rest only"
     await goTo(page, slug);
     await expect(page.getByTestId("helper")).toContainText("New look proposed");
     await page.getByTestId("helper-open").click();
-    await button(page, "price").click();
-    await expect(button(page, "render")).toHaveText("Render 3 shots for $0.76");
-    // A limit stops the first render, the reference picture, for the Cost page: nothing after it starts.
+    // A limit stops the first step, the new picture, for the Cost page: nothing after it starts.
     await limit(page, -1);
+    await expect(button(page, "render")).toHaveText("Draw the new picture for $0.04");
     await settle(page);
     await button(page, "render").dblclick();
     await expect(state(page)).toHaveText("It is over a spend limit: approve or cancel it on the Cost page.");
@@ -332,17 +360,27 @@ test("some shots fail: what is made stays, and Try again pays for the rest only"
 
     await goTo(page, slug);
     await page.getByTestId("helper-open").click();
-    await expect(state(page)).toHaveText("3 of 3 failed: A spend limit stopped the renders before this one.");
+    await expect(state(page)).toHaveText("Nothing is in the film yet.");
+    await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72"); // the picture is made: it is not paid again
+    // Now a limit stops the renders of the shots: none is made, and none is lost.
+    await settle(page);
+    await limit(page, -1);
+    await button(page, "render").click();
+    await expect(state(page)).toHaveText("It is over a spend limit: approve or cancel it on the Cost page.");
+    await page.request.post(`/vinci-api/runs/${(await engine(page, dir)).run}/cancel`);
+    await limit(page, 1e6);
+    await expect(state(page)).toContainText("3 of 3 failed: ");
     await expect(page.getByTestId("helper")).toContainText("New look failed");
     await expect(button(page, "price")).toHaveText("Try 3 again");
     await button(page, "price").click();
-    await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72"); // the picture is made: it is not paid again
+    await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72");
     await list(page);
     await row(page, BEAM).getByTestId("recast-pick").uncheck();
     await expect(button(page, "render")).toHaveText("Render 2 shots for $0.38");
     await settle(page);
     await button(page, "render").click();
-    await expect(state(page)).toHaveText("1 of 3 failed: A spend limit stopped the renders before this one. 2 of 3 ready. The film still plays the old take of 1 shot.");
+    await expect(state(page)).toContainText("1 of 3 failed: ");
+    await expect(state(page)).toContainText("2 of 3 ready. The film still plays the old take of 1 shot.");
     const kept = bible(dir, "locations/lamp-room/lamp-room");
     expect(kept).toContain("on a red floor");
     await expect(button(page, "price")).toHaveText("Try 1 again");
@@ -356,8 +394,8 @@ test("some shots fail: what is made stays, and Try again pays for the rest only"
     await settle(page);
     await button(page, "render").click();
     await expect(state(page)).toContainText("Rendering…");
-    await expect(state(page)).toHaveText("3 of 3 ready. The film still plays the old takes.", { timeout: 60_000 });
-    expect(spend.paid).toEqual([[WIDE, WICK, BEAM], [WIDE, WICK], [BEAM]]);
+    await expect(state(page)).toHaveText("3 of 3 ready. The film still plays the old takes.", { timeout: 200_000 }); // one is a drawn camera move: more than a minute on a busy computer
+    expect(spend.paid).toEqual([["picture"], [WIDE, WICK, BEAM], [WIDE, WICK], [BEAM]]);
     expect((await engine(page, dir)).renders.map((one: any) => one.new_take)).toEqual([`${WIDE}/kf4`, `${WICK}/v4`, `${BEAM}/v6`]); // one new take each
     expect(bible(dir, "locations/lamp-room/lamp-room")).toBe(kept);
     await expect(page.getByTestId("helper")).toContainText("New look ready");
@@ -369,6 +407,9 @@ test("some shots fail: what is made stays, and Try again pays for the rest only"
     await expect(state(page)).toHaveText("2 in the film. Shot 10 has only a new first picture: approve it, then render the video.");
     await expect(button(page, "use")).toHaveText("Undo all");
     expect(plays(dir, "e01", WIDE, WICK, BEAM)).toEqual([`${WIDE}/v5`, `${WICK}/v4`, `${BEAM}/v6`]);
+    const approval = await page.request.patch("/vinci-api/olf/take", { data: { path: dir, take: `${WIDE}/kf4`, status: "approved" } });
+    expect(approval.ok(), await approval.text()).toBe(true);
+    await expect(state(page)).toHaveText("2 in the film. Shot 10 has only a new first picture: render its video.");
   } finally {
     await limit(page, 1e6); // null changes nothing
   }
@@ -401,8 +442,10 @@ test("replaced, stale and read-only proposals; a new take that does not fit is n
 
   readOnly = false;
   await page.reload();
-  await button(last, "price").click();
-  await expect(button(last, "render")).toHaveText("Render 3 shots for $0");
+  await expect(button(last, "render")).toHaveText("Draw the new picture for $0");
+  await settle(page);
+  await button(last, "render").click();
+  await expect(button(last, "render")).toHaveText("Render 3 shots for $0", { timeout: 60_000 });
   await settle(page);
   await button(last, "render").click();
   await expect(button(last, "use")).toBeVisible({ timeout: 60_000 });
@@ -420,17 +463,18 @@ test("replaced, stale and read-only proposals; a new take that does not fit is n
   answer = null;
   await settle(page);
   await button(last, "use").click();
-  await expect(last.getByTestId("proposal-error")).toHaveText("Shot 12 keeps its take: its trim (1 s to 9 s) does not fit v6 (8 s long).");
+  await expect(last.getByTestId("proposal-error")).toHaveText("Shot 12 keeps its take: its trim (1 s to 9 s) does not fit v6 (8 s long). Ask here for a trim that fits.");
   await expect(state(last)).toHaveText("3 of 3 ready, 1 in the film. The film still plays the old take of 1 shot.");
-  await expect(button(last, "trim")).toBeVisible();
-  await shoot(page, "left", button(last, "trim"));
+  await shoot(page, "left", state(last));
   // The director writes other words in the bible: the proposal is over, and its takes stay.
   const file = path.join(dir, "bible/locations/lamp-room/lamp-room.yaml");
   writeFileSync(file, readFileSync(file, "utf8").replace("red floor", "green floor"));
   await expect(state(last)).toHaveText("Lamp room changed after this proposal. The new takes stay as drafts.");
   await expect(button(last, "price")).toHaveCount(0);
   await shoot(page, "stale", state(last));
+  await page.unrouteAll({ behavior: "ignoreErrors" }); // the page still reads the show
   expect(errors.filter((line) => !/status of 409/.test(line))).toEqual([]);
+  await page.unrouteAll({ behavior: "ignoreErrors" }); // the page still loads the show for the new words of the bible
 });
 
 test.describe("phone", () => {
@@ -443,6 +487,7 @@ test.describe("phone", () => {
     await priced(page);
     await goTo(page, slug, WICK);
     const fits = async () => {
+      await list(page); // the folded rows have no size
       for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         for (const control of await card(page).locator("button, summary, select, label").all()) expect((await control.boundingBox())!.height, await control.innerText()).toBeGreaterThanOrEqual(44);
@@ -456,11 +501,15 @@ test.describe("phone", () => {
         await shoot(page, `phone_${name}_${theme}`, button(page, at));
       }
     };
-    await button(page, "price").tap();
-    await expect(button(page, "render")).toBeVisible();
-    await page.getByTestId("recast-shots").locator("summary").tap();
+    await expect(button(page, "render")).toHaveText("Draw the new picture for $0.04");
+    await settle(page);
+    await fits();
+    await themes("picture", "render");
+    await button(page, "render").tap();
+    await expect(button(page, "render")).toHaveText("Render 3 shots for $0.72", { timeout: 60_000 });
+    await list(page);
     await row(page, BEAM).locator("label").tap(); // the whole row is the target
-    await expect(button(page, "render")).toHaveText("Render 2 shots for $0.42");
+    await expect(button(page, "render")).toHaveText("Render 2 shots for $0.38");
     await fits();
     await themes("price", "render");
     await settle(page);

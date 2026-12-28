@@ -66,6 +66,11 @@ def until(show: Show, test: Callable[[dict[str, Any]], Any]) -> dict[str, dict[s
     raise AssertionError(json.dumps(found, indent=1)[:6000])
 
 
+def state(thread: dict[str, Any]) -> str | None:
+    """What its agent does now. None in the moment before it starts."""
+    return (thread["turn"] or {}).get("state")
+
+
 def quiet(found: dict[str, Any]) -> bool:
     """No agent works or waits."""
     return all(not t["turn"] or t["turn"]["state"] in ("failed", "stopped") for t in found.values())
@@ -187,7 +192,7 @@ def test_a_stop_before_the_last_answer(show: Show, ask: Ask) -> None:  # noqa: F
     parent = ask(start(start({"hold": True}, to="cursor_agent")))
     found = until(
         show,
-        lambda t: len(t) == 3 and sum(r["turn"]["state"] == "waiting" for r in t.values()) == 2,
+        lambda t: len(t) == 3 and sum(state(r) == "waiting" for r in t.values()) == 2,
     )
     (child,) = children(found, parent)
     stop = {"path": path, "thread": child, "stop": True}
@@ -237,7 +242,7 @@ def test_every_agent_has_the_same_closed_tools(show: Show, ask: Ask) -> None:  #
     # One of the tools, and none that renders, spends, approves, settles or reads a file.
     assert {n.removeprefix("vinci.olf_") for n in names} == {
         *("validate", "resolve", "status", "frame", "threads", "annotate", "grade", "reply", "ask"),
-        *("retake", "recast", "view", "agents", "start", "send", "wait", "stop"),
+        *("cut", "retake", "recast", "world", "view", "agents", "start", "send", "wait", "stop"),
     }
     assert olf_agents.SERVER == "vinci_thread"
 
@@ -304,7 +309,7 @@ def test_a_stop_goes_down_the_tree(show: Show, ask: Ask) -> None:  # noqa: F811
 def test_the_director_goes_before_agents(show: Show, ask: Ask) -> None:  # noqa: F811
     client, path, home = show
     busy = ask({"sleep": 2}, text="Work")
-    until(show, lambda t: t[busy]["turn"]["state"] == "working")
+    until(show, lambda t: state(t[busy]) == "working")
     other = ask({"tool": "send", "thread": busy, "text": "An agent asks"}, text="Other")
     found = until(show, lambda t: len(t[other]["messages"]) > 1)
     assert said(found, other)[0]["state"] == "queued"
@@ -317,7 +322,7 @@ def test_the_director_goes_before_agents(show: Show, ask: Ask) -> None:  # noqa:
 
 def test_a_note_ends_a_wait(show: Show, ask: Ask) -> None:  # noqa: F811
     parent = ask(start({"sleep": 6}), {"tool": "wait", "thread": "$1", "seconds": 30})
-    until(show, lambda t: len(t) == 2 and t[parent]["turn"]["state"] == "working")
+    until(show, lambda t: len(t) == 2 and state(t[parent]) == "working")
     time.sleep(0.5)
     began = time.monotonic()
     ask(thread=parent, text="Stop waiting")
@@ -449,7 +454,7 @@ def test_a_stop_finds_its_turns_under_the_lock(show: Show) -> None:  # noqa: F81
 def test_a_settled_thread_starts_no_more(show: Show, ask: Ask) -> None:  # noqa: F811
     client, path, _home = show
     parent = ask({"sleep": 1.5}, start())
-    until(show, lambda t: t[parent]["turn"]["state"] == "working")
+    until(show, lambda t: state(t[parent]) == "working")
     body = {"path": path, "thread": parent, "settled": True}
     assert client.patch("/olf/threads", json=body).status_code == 200
     found = until(show, quiet)
@@ -509,13 +514,13 @@ def test_a_restart_starts_nothing_and_loses_nothing(show: Show, ask: Ask) -> Non
     _client, _path, home = show
     parent = ask(start({"hold": True}))
     found = until(
-        show, lambda t: len(t) == 2 and {r["turn"]["state"] for r in t.values()} >= {"waiting"}
+        show, lambda t: len(t) == 2 and {state(r) for r in t.values()} >= {"waiting"}
     )
     (child,) = children(found, parent)
     kept = json.loads((home / "agents/turns.json").read_text())["turns"]
     assert {(row["thread"], row["parent"]) for row in kept} == {(parent, ""), (child, parent)}
     # The daemon ends: its processes die, nobody is told now, and its memory is gone.
-    until(show, lambda t: t[child]["turn"]["state"] == "working")
+    until(show, lambda t: state(t[child]) == "working")
     client = olf_agents._TURNS[str(Path(_path).resolve()), child].client
     olf_agents.shut_down()
     assert client and client._process.poll() is not None
@@ -540,7 +545,7 @@ def test_a_restart_starts_nothing_and_loses_nothing(show: Show, ask: Ask) -> Non
 def test_an_agent_stops_only_what_it_started(show: Show, ask: Ask) -> None:  # noqa: F811
     client, path, _home = show
     theirs = ask({"hold": True}, text="The director's")
-    until(show, lambda t: t[theirs]["turn"]["state"] == "working")
+    until(show, lambda t: state(t[theirs]) == "working")
     parent = ask(
         start(start({"hold": True}, text="Third"), {"hold": True}),
         {"tool": "stop", "thread": theirs},
@@ -554,7 +559,7 @@ def test_an_agent_stops_only_what_it_started(show: Show, ask: Ask) -> None:  # n
     assert (
         set(stopped["stopped"]) == {child, *children(found, child)} and len(stopped["stopped"]) == 2
     )
-    found = until(show, lambda t: t[child]["turn"]["state"] == "stopped")
+    found = until(show, lambda t: state(t[child]) == "stopped")
     assert found[child]["turn"]["error"] == "Stopped by the agent that started it."
     assert rows(show)[theirs]["turn"]["state"] == "working"
     client.post("/olf/threads/agent", json={"path": path, "thread": theirs, "stop": True})
@@ -573,7 +578,7 @@ def test_an_agent_stops_only_what_it_started(show: Show, ask: Ask) -> None:  # n
 def test_a_note_of_the_director_protects_a_child(show: Show, ask: Ask) -> None:  # noqa: F811
     client, path, _home = show
     parent = ask(start({"hold": True}), {"sleep": 3}, {"tool": "stop", "thread": "$1"})
-    found = until(show, lambda t: len(t) == 2)
+    found = until(show, lambda t: len(t) == 2 and all(map(state, t.values())))
     (child,) = children(found, parent)
     posted = client.post("/olf/threads", json={"path": path, "thread": child, "text": "Mine now"})
     assert posted.status_code == 200

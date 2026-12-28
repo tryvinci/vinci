@@ -29,18 +29,6 @@ FFMPEG = _resolve_tool("ffmpeg", "VINCI_FFMPEG")
 FFPROBE = _resolve_tool("ffprobe", "VINCI_FFPROBE")
 
 
-def _fontfile() -> str | None:
-    for candidate in (
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-        Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
-        Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
-        Path("C:/Windows/Fonts/arial.ttf"),
-    ):
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
 class MediaError(RuntimeError):
     pass
 

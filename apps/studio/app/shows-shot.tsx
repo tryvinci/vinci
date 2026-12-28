@@ -38,6 +38,7 @@ import {
   takeName,
   takesOf,
 } from "../lib/shows";
+import { plainNames } from "../lib/shows-assets";
 import { olf, useOlfRoute } from "./shows-api";
 import { MovePreview, PresetPicker } from "./shows-camera-preview";
 import { CastLegend, Confirm, Field, PillFrame, Pick, PinStale, PlayBar, RefThumb, StalePill, StatusPill, usePick } from "./shows-parts";
@@ -121,6 +122,7 @@ export function ShotView({
   onOpenCut,
   onDirection,
   onSceneCast,
+  onStaged,
 }: {
   show: OlfShow;
   id: string;
@@ -154,6 +156,8 @@ export function ShotView({
   /** Set the shot's own cast, props or dialogue (`PATCH /olf/shot/direction`); throws the engine's words. */
   onDirection: (fields: DirectionFields) => Promise<unknown>;
   onSceneCast: (characters: string[]) => Promise<unknown>;
+  /** Show the 3D stage only, for the director's page (COREPRODUC-1012); called when a try became the layout. */
+  onStaged?: () => void;
 }) {
   const shot = show.shots[id];
   const labRoute = useOlfRoute("/olf/scene"); // an older host has no scene lab: no Stage step
@@ -228,19 +232,6 @@ export function ShotView({
   const asking = staleTakes(show, id);
   // The banner explains the take on screen when it is stale, else the first one that asks for a new take.
   const banner = take?.stale ? take : asking[0];
-  const others = asking.filter((row) => row.id !== banner?.id);
-  const [cause, setCause] = useState<OlfStaleCause | null>(null);
-  const [diff, setDiff] = useState(false);
-  useEffect(() => {
-    let live = true;
-    setCause(null);
-    setDiff(false);
-    if (banner) onExplain(banner.id).then((body) => live && setCause(body)).catch(() => undefined);
-    return () => {
-      live = false;
-    };
-    // A reload (new `show`) can change the cause; onExplain is a new function on every render.
-  }, [banner?.id, show]);
   const resolved = (detail?.resolved || {}) as OlfData;
   const origins = detail?.origins;
   const location = resolved.location as OlfData | undefined;
@@ -501,7 +492,8 @@ export function ShotView({
       if (!out) return out; // the save failed: its notice shows, and the person stays on the Stage
       const next = cam.render === "reference" ? null : "keyframe";
       console.info("[shows] used try as keyframe layout", { shot: id, try: n, step: next || "auto" });
-      setStep(next);
+      if (onStaged) onStaged();
+      else setStep(next);
       return out;
     });
   }
@@ -520,47 +512,11 @@ export function ShotView({
     );
   }
 
+  const lab = <SceneLab show={show} id={id} locked={locked} onUse={useLayout} camera={cameraFields(true)} onCopy={onCopy} />;
+  if (onStaged) return lab;
   return (
     <section className="olf-shot" data-testid="shot-page" data-shot={id}>
-      {banner ? (
-        <div className="olf-stale-banner" role="status" data-testid="stale-banner">
-          <span>
-            Stale: {cause?.summary || "an input changed"} after {takeName(banner.id)} was rendered.
-            {cause && !cause.known ? " The engine kept no inputs for this take, so it cannot say what changed." : ""}
-            {others.length ? ` Also stale: ${others.map((row) => takeName(row.id)).join(", ")}.` : ""}
-          </span>
-          <span className="olf-row">
-            {cause?.changes.length ? (
-              <button type="button" className="ghost olf-small olf-stale-btn" aria-expanded={diff} onClick={() => setDiff(!diff)} data-testid="see-change">
-                See change
-              </button>
-            ) : null}
-            <button type="button" className="ghost olf-small olf-stale-btn" disabled={locked} onClick={() => onKeep(banner.id)} data-testid="keep-take">
-              Keep {takeName(banner.id)} anyway
-            </button>
-          </span>
-        </div>
-      ) : null}
-      {diff && cause ? (
-        <table className="olf-diff" data-testid="stale-diff">
-          <thead>
-            <tr>
-              <th>Changed</th>
-              <th>Before</th>
-              <th>Now</th>
-            </tr>
-          </thead>
-          <tbody>
-            {cause.changes.map((row) => (
-              <tr key={row.field} title={row.field}>
-                <td>{row.label}</td>
-                <td>{shown(row.before)}</td>
-                <td>{shown(row.after)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
+      {banner ? <StaleNote show={show} take={banner} others={asking.filter((row) => row.id !== banner.id)} locked={locked} className="olf-stale-banner" keep={`Keep ${takeName(banner.id)} anyway`} onExplain={onExplain} onKeep={onKeep} /> : null}
       {steps.length ? (
         <nav className="olf-steps" aria-label="Steps of this shot" data-testid="shot-steps">
           {steps.map(([key, label, state], index) => (
@@ -575,7 +531,7 @@ export function ShotView({
         </nav>
       ) : null}
       {step === "stage" ? (
-        <SceneLab show={show} id={id} locked={locked} onUse={useLayout} camera={cameraFields(true)} onCopy={onCopy} />
+        lab
       ) : (
         <div className="olf-shot-grid">
           <div className="olf-shot-main">
@@ -972,6 +928,78 @@ export function ShotView({
         </div>
       )}
     </section>
+  );
+}
+
+/** What the page of a shot does in the show: the director's page has the same (`shows-direct.tsx`). */
+export type ShotTools = Omit<Parameters<typeof ShotView>[0], "show" | "id" | "onNextShot" | "onOpenCut" | "onStaged"> & {
+  /** The last render of the shot when it did not happen: why, and the price it was asked at. */
+  refused?: { kind: RenderKind; total: number; why: string };
+  /** The director read it. */
+  onRefused?: () => void;
+};
+
+/**
+ * Why a take is stale, what changed since (**See change**), and **Keep**: one line, and the changes below it.
+ *
+ * Args:
+ *   take: The stale take that the line is about. `others`: the other ones that ask for a new take.
+ *   className: The look of the line: the editor's banner, or the quiet line of the director's page.
+ *   keep: The words of Keep.
+ */
+export function StaleNote({ show, take, others, locked, className, keep, onExplain, onKeep }: { show: OlfShow; take: OlfTake; others: readonly OlfTake[]; locked: boolean; className: string; keep: string } & Pick<ShotTools, "onExplain" | "onKeep">) {
+  const [cause, setCause] = useState<OlfStaleCause | null>(null);
+  const [diff, setDiff] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setCause(null);
+    setDiff(false);
+    onExplain(take.id).then((body) => live && setCause(body)).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // A reload (new `show`) can change the cause; onExplain is a new function on every render.
+  }, [take.id, show]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <>
+      <div className={className} role="status" data-testid="stale-banner">
+        <span>
+          Stale: {plainNames(show, cause?.summary || "an input changed")} after {takeName(take.id)} was rendered.
+          {cause && !cause.known ? " The engine kept no inputs for this take, so it cannot say what changed." : ""}
+          {others.length ? ` Also stale: ${others.map((row) => takeName(row.id)).join(", ")}.` : ""}
+        </span>
+        <span className="olf-row">
+          {cause?.changes.length ? (
+            <button type="button" className="ghost olf-small olf-stale-btn" aria-expanded={diff} onClick={() => setDiff(!diff)} data-testid="see-change">
+              See change
+            </button>
+          ) : null}
+          <button type="button" className="ghost olf-small olf-stale-btn" disabled={locked} onClick={() => onKeep(take.id)} data-testid="keep-take">
+            {keep}
+          </button>
+        </span>
+      </div>
+      {diff && cause ? (
+        <table className="olf-diff" data-testid="stale-diff">
+          <thead>
+            <tr>
+              <th>Changed</th>
+              <th>Before</th>
+              <th>Now</th>
+            </tr>
+          </thead>
+          <tbody>
+            {cause.changes.map((row) => (
+              <tr key={row.field} title={row.field}>
+                <td>{plainNames(show, row.label)}</td>
+                <td>{shown(row.before)}</td>
+                <td>{shown(row.after)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </>
   );
 }
 

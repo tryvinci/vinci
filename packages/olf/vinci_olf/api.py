@@ -11,10 +11,19 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from vinci_olf import templates
 from vinci_olf.layout import shot_plan, staging
 from vinci_olf.project import ASSET_REF, LIBRARY, OlfError, Project, read
 from vinci_olf.render import _staging, prompt, references
-from vinci_olf.resolve import awaits_keyframe, inputs_hash, origins, resolve, stale, take_frames
+from vinci_olf.resolve import (
+    awaits_keyframe,
+    inputs_hash,
+    origins,
+    people,
+    resolve,
+    stale,
+    take_frames,
+)
 from vinci_olf.validate import validate
 
 log = logging.getLogger(__name__)
@@ -95,11 +104,9 @@ def _files(
 
 
 def _uses(view: dict[str, Any]) -> set[str]:
-    """Bible entries a resolved shot uses."""
-    used = {c["id"] for c in view.get("characters") or []}
-    used |= {
-        c["voice"]["id"] for c in view.get("characters") or [] if isinstance(c.get("voice"), dict)
-    }
+    """Bible entries a resolved shot uses, also the ones of a voice from outside its picture."""
+    used = {c["id"] for c in people(view)}
+    used |= {c["voice"]["id"] for c in people(view) if isinstance(c.get("voice"), dict)}
     used |= {prop["id"] for prop in view.get("props") or []}
     if isinstance(view.get("location"), dict):
         used.add(view["location"]["id"])
@@ -149,24 +156,34 @@ def _scene_looks(p: Project, scene: dict[str, Any], episode_id: str) -> dict[str
 
 def summary(p: Project) -> dict[str, Any]:
     """Return the whole project as one JSON document: issues, bible, episodes, shots and takes."""
-    issues = [{"level": i.level, "where": i.where, "message": i.message} for i in validate(p)]
+    from vinci_olf.cast import wants  # it draws, and its own imports come back here
+    from vinci_olf.world import KINDS, faults, four_views, heard, uses
+
+    found = validate(p)
+    issues = [{"level": i.level, "where": i.where, "message": i.message} for i in found]
     # Wrong shapes in an invalid project can break a view in many ways; the issues list names
     # them. In a valid project, the same failure is an engine bug, so it raises.
     invalid = any(i["level"] == "error" for i in issues)
     cache: dict[str, dict[str, Any]] = {}
-    usage: dict[str, list[str]] = defaultdict(list)
+    usage: dict[str, list[str]] = defaultdict(list)  # a character: the shots that show them
+    voices: dict[str, list[str]] = defaultdict(list)  # and the shots that only have their voice
     shots: dict[str, Any] = {}
     take_ids = sorted(p.of_kind("take"))
     for shot_id in sorted(p.of_kind("shot")):
+        outside = heard(p, shot_id)
+        for entry in sorted(outside):
+            voices[entry].append(shot_id)
         try:
             view, error = resolve(p, shot_id), None
             cache[shot_id] = view
-            for entry in sorted(_uses(view)):
+            for entry in sorted(_uses(view) - outside):
                 usage[entry].append(shot_id)
         except Exception as exc:
             if not (invalid or isinstance(exc, OlfError)):
                 raise
             view = p.docs[shot_id].data
+            for entry in sorted(uses(p, shot_id)):  # who is in it does not need the picture
+                usage[entry].append(shot_id)
             error = str(exc) if isinstance(exc, OlfError) else "fix the errors on the issues page"
         shots[shot_id] = {
             "id": shot_id,
@@ -177,6 +194,7 @@ def summary(p: Project) -> dict[str, Any]:
                 k: view.get(k)
                 for k in ("title", "duration", "description", "camera", "select", "control")
             },
+            "dialogue": view.get("dialogue"),
         }
         board = _map(_map(view).get("control")).get("storyboard")  # `control: x` is a schema error
         shots[shot_id]["storyboard"] = file_of(p, board) if isinstance(board, str) else None
@@ -242,7 +260,11 @@ def summary(p: Project) -> dict[str, Any]:
         if p.kind(key) in BIBLE:
             row = entry_row(key, p.kind(key), doc, usage.get(key, []))
             if p.kind(key) == "character":
+                row["heard_in"] = voices.get(key, [])
                 row["forms_usage"] = dict(forms_usage.get(key, {}))
+                row["views"] = four_views(p, key)
+            if p.kind(key) in KINDS:
+                row["draw"] = wants(p, key)  # "new" or "again": the next step draws it
             bible[p.kind(key)].append(row)
     style = p.docs.get("style")
     seasons = [
@@ -280,8 +302,12 @@ def summary(p: Project) -> dict[str, Any]:
         "spec": p.manifest.get("spec"),
         "show": p.manifest.get("show"),
         "title": p.manifest.get("title") or p.manifest.get("show"),
+        **templates.words(p),  # ``template`` and ``levels``, when the show has its own words
+        "frame": (p.manifest.get("defaults") or {}).get("aspect"),
         "license": p.manifest.get("license"),
         "issues": issues,
+        # the ones that have a place in the show's world
+        "faults": [row | {"used_in": usage.get(row["entry"], [])} for row in faults(p, found)],
         "style": None if style is None else entry_row("style", "style", style, sorted(cache)),
         "bible": bible,
         "seasons": seasons,
@@ -307,23 +333,41 @@ def show_card(p: Project) -> dict[str, Any]:
 
     Returns:
         ``seasons``, ``episodes`` and ``shots`` counts; ``still``: the file of the first approved
-        keyframe of the first episode, in story order (``None``: the card shows a placeholder);
-        ``steps``: the state of each episode in story order.
+        keyframe of the first episode, in story order, else its first picture that is not rejected
+        (``None``: the card shows a placeholder);
+        ``steps``: the state of each episode in story order; ``numbers``: the number of each shot
+        in its episode, as the Studio counts them (**Shot 03**). With words of its own
+        (``templates``) also ``template`` and ``levels``, and ``homes``: the name of each episode
+        that has no code (``First rain``), and in a movie of each scene (``Scene 4``). A movie
+        has a step for each scene, and their number in ``scenes``.
     """
     listed = [e for s in sorted(p.of_kind("season")) for e in _list(p.docs[s].data.get("episodes"))]
     order = [e for e in dict.fromkeys(listed) if p.kind(e) == "episode" and e in p.docs]
     episodes = order + sorted(e for e in p.of_kind("episode") if e not in order)
+    given, homes = templates.words(p), {}
+    movie = given.get("template") == "movie" and len(episodes) == 1  # its scenes are its first page
     takes: dict[str, list[tuple[str, dict[str, Any]]]] = {}  # shot -> its takes, newest first
     for take_id in sorted(p.of_kind("take"), key=_number, reverse=True):
         takes.setdefault(take_id.rsplit("/", 1)[0], []).append((take_id, p.docs[take_id].data))
     shots: dict[str, list[str]] = {}  # scene -> its shots
     for shot_id in sorted(p.of_kind("shot")):
         shots.setdefault(shot_id.rsplit("/", 1)[0], []).append(shot_id)
-    still, steps, count = None, [], 0
+    still, spare, steps = None, None, []
+
+    def card(take: dict[str, Any]) -> str | None:
+        rel = file_of(p, str(take.get("output") or ""))
+        return rel if rel and (p.root / rel).is_file() else None  # never a 404 card
+
+    numbers: dict[str, int] = {}
     for episode in episodes:
         scenes = [s for s in _list(p.docs[episode].data.get("scenes")) if isinstance(s, str)]
         loose = (s for s in p.of_kind("scene") if s.startswith(f"{episode}/") and s not in scenes)
         scenes += sorted(loose)
+        if given and not templates.coded(given):
+            title = str(p.docs[episode].data.get("title") or "")
+            homes[episode] = "" if movie else title or templates.usual_title(given, episode)
+        if movie and len(scenes) > 1:
+            homes |= {scene: f"Scene {n}" for n, scene in enumerate(scenes, 1)}
         states = []
         for shot in (s for scene in scenes for s in shots.get(scene, ())):
             own = [(t, d) for t, d in takes.get(shot, ()) if d.get("status") != "rejected"]
@@ -344,19 +388,34 @@ def show_card(p: Project) -> dict[str, Any]:
                 first = approved[0] if approved else None
                 take = next((t for t in approved if t.endswith(f"/{picked}")), first)
                 if take:
-                    rel = file_of(p, str(p.docs[take].data.get("output") or ""))
-                    still = rel if rel and (p.root / rel).is_file() else None  # never a 404 card
-        count += len(states)
-        done = bool(states) and "empty" not in states
-        steps.append("unapproved" if "unapproved" in states else "approved" if done else "empty")
-    seasons = len(p.of_kind("season"))
+                    still = card(p.docs[take].data)
+                elif spare is None and kinds[1]:
+                    spare = card(kinds[1][0])
+            numbers[shot] = len(states)
+        if movie:
+            at = 0
+            for size in (len(shots.get(scene, ())) for scene in scenes):
+                steps.append(_step(states[at : at + size]))
+                at += size
+            given |= {"scenes": len(scenes)}
+        else:
+            steps.append(_step(states))
     return {
-        "seasons": seasons,
+        "seasons": len(p.of_kind("season")),
         "episodes": len(episodes),
-        "shots": count,
-        "still": still,
+        "shots": len(numbers),
+        "still": still or spare,
         "steps": steps,
+        "numbers": numbers,
+        **given,
+        **({"homes": homes} if homes else {}),
     }
+
+
+def _step(states: list[str]) -> str:
+    """The state of an episode or a scene from the ones of its shots."""
+    done = bool(states) and "empty" not in states
+    return "unapproved" if "unapproved" in states else "approved" if done else "empty"
 
 
 def shot_detail(p: Project, shot_id: str) -> dict[str, Any]:

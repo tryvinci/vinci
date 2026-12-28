@@ -22,6 +22,7 @@ from vinci_olf.author import (
     set_shot_direction,
 )
 from vinci_olf.project import Project, read
+from vinci_olf.world import heard
 
 
 @pytest.fixture
@@ -254,11 +255,9 @@ def test_set_direction_on_a_shot_in_its_own_file(tmp_path: Path) -> None:
     root = Path(shutil.copytree(sample_path(), tmp_path / "show"))
     shot, path = "e02/s03/sh016", root / "episodes/e02/scenes/s03/sh016.yaml"
     line = [{"speaker": "char/mira", "line": "Who's there?"}]
-    before = path.read_text()
-    # Its cast is `{ $remove: [char/mira] }`: she cannot speak here (validate's rule).
-    with pytest.raises(OlfError, match="char/mira speaks .* not in its cast.*nothing was saved"):
-        set_shot_direction(load(root), shot, dialogue=line)
-    assert path.read_text() == before
+    # Its cast is `{ $remove: [char/mira] }`: she is a voice from outside the picture then.
+    set_shot_direction(load(root), shot, dialogue=line)
+    assert _errors(load(root)) == [] and heard(load(root), shot) == {"char/mira"}
     set_shot_direction(load(root), shot, characters=["char/mira"], dialogue=line)
     text = path.read_text()
     assert (

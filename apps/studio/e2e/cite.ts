@@ -1,4 +1,4 @@
-import { type Page, expect } from "@playwright/test";
+import { type Locator, type Page, expect } from "@playwright/test";
 
 /** A narrow page has the viewer in a drawer: open it (a wide page has no bar). */
 export async function openViewer(page: Page) {
@@ -52,9 +52,12 @@ export async function unfoldThreads(page: Page) {
   for (let n = await folded.count(); n > 0; n -= 1) await folded.first().click();
 }
 
+/** One place of the show has a plainer name in ⋯ of a director page than on the editor's pages (COREPRODUC-1022). */
+const IN_MENU: Record<string, string> = { "Close show": "All shows" };
+
 /**
  * Press an item of the show's actions: in ⋯ of the top bar on a director page, a button of the bar on the
- * editor's pages (`Close show`, `Reload`).
+ * editor's pages (`Close show`, `Reload`). A director page has no Reload: it follows the files by itself.
  */
 export async function showAction(page: Page, name: string) {
   const more = page.getByTestId("show-more");
@@ -62,14 +65,47 @@ export async function showAction(page: Page, name: string) {
   await expect(more.or(plain).first()).toBeVisible();
   if (await more.count()) {
     await more.click();
-    await page.getByRole("menuitem", { name, exact: true }).click();
+    await page.getByRole("menuitem", { name: IN_MENU[name] || name, exact: true }).click();
   } else await plain.click();
 }
 
-/** The editor of a shot with no approved take, as a person opens it: its card on the grid, then Open editor. */
-export async function openEditor(page: Page, id = "e02/s03/sh014"): Promise<void> {
+/** The page of a shot, as a person opens it: its card on the grid. */
+export async function openShot(page: Page, id = "e02/s03/sh014"): Promise<void> {
   await page.locator(`[data-testid="direct-card"][data-shot="${id}"]`).click();
-  await page.getByTestId("direct-open-editor").click();
+  await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", id);
+}
+
+/**
+ * Each page as a website has it, by the local switch: only the old views (Storyboard and Shots) and the shot editor.
+ * The local Studio has the grid and the shot page in place of them (COREPRODUC-971, 1012).
+ */
+export const website = (page: Page) => page.addInitScript(() => localStorage.setItem("vinci-shows-direct-v1", "0"));
+
+/**
+ * The bible of the open show, which only a website has: the local Studio has World in its place (COREPRODUC-1024). The
+ * page stays a website until its storage says other words.
+ */
+export async function openBible(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/#shows\/[^/]+\/./); // the show is open: its address stays over the reload
+  await page.evaluate(() => localStorage.setItem("vinci-shows-direct-v1", "0"));
+  await page.reload();
+  await page.getByTestId("shows-section-bible").click();
+}
+
+/** The shot editor of a website, from the card of the shot on the Storyboard. */
+export async function openEditor(page: Page, id = "e02/s03/sh014"): Promise<Locator> {
+  await page.locator(`[data-testid="shot-card"][data-shot="${id}"]`).click();
+  const editor = page.getByTestId("shot-page");
+  await expect(editor).toHaveAttribute("data-shot", id);
+  return editor;
+}
+
+/** The 3D stage of the shot on screen, from ⋯ of its page. */
+export async function openStage(page: Page): Promise<Locator> {
+  await pageMenu(page, "direct-stage");
+  const stage = page.getByTestId("shot-stage");
+  await expect(stage).toBeVisible();
+  return stage;
 }
 
 /** Approve the take on screen: in ⋯ of a wide page, with the drawer's button on a narrow one. */
@@ -79,9 +115,32 @@ export async function approveTake(page: Page) {
   else await pageMenu(page, "direct-approve-menu");
 }
 
-/** What ⋯ of a wide shot page says about the decision: "Approve", "Keep v2" or "Use v1", or why it is off. */
+/** What ⋯ of a wide shot page says about the decision: "Approve", "Keep v2" or "Use v1", or why it is off; "": it asks for none. */
 export async function expectDecision(page: Page, words: string | RegExp) {
   await page.getByTestId("viewer-more").click();
-  await expect(page.getByTestId("direct-approve-menu")).toContainText(words);
+  if (words) await expect(page.getByTestId("direct-approve-menu")).toContainText(words);
+  else {
+    await expect(page.getByTestId("direct-stage")).toBeVisible();
+    await expect(page.getByTestId("direct-approve-menu")).toHaveCount(0);
+  }
   await page.keyboard.press("Escape");
+}
+
+/**
+ * A way of the page Shows: in its ⋯ menu, or on the page itself when there are no shows. A website draws the page with no
+ * shows until its list is there, so this tries again.
+ */
+export async function showsWay(page: Page, id: "shows-open-sample" | "shows-import" | "shows-open-folder" | "shows-guide-open"): Promise<void> {
+  const [way, more] = [page.getByTestId(id), page.getByTestId("shows-more")];
+  await expect(async () => {
+    if (!(await way.isVisible())) await more.click({ timeout: 1000 });
+    await way.click({ timeout: 1000 });
+  }).toPass();
+}
+
+/** Open a folder with its path, from the page Shows. */
+export async function openFolder(page: Page, dir: string): Promise<void> {
+  if (!(await page.getByTestId("shows-path").isVisible())) await showsWay(page, "shows-open-folder");
+  await page.getByTestId("shows-path").fill(dir);
+  await page.locator(".shows-path").getByRole("button", { name: "Open folder" }).click();
 }

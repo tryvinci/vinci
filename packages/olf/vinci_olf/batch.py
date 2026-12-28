@@ -13,7 +13,7 @@ from typing import Any
 
 from vinci_olf.cut import play_order, rejected, takes
 from vinci_olf.project import OlfError, Project, load
-from vinci_olf.render import render
+from vinci_olf.render import at_work, render, renders_now
 from vinci_olf.resolve import from_keyframe, resolve, stale, take_inputs
 
 log = logging.getLogger(__name__)
@@ -97,6 +97,30 @@ def jobs(p: Project, episode_id: str, mode: str) -> list[dict[str, Any]]:
     return out
 
 
+def render_job(
+    p: Project, shot_id: str, mode: str, *, kind: str, engine: Any, **options: Any
+) -> dict[str, Any]:
+    """Render one job of a batch: ``render`` with ``options``, for a page that runs them one by one.
+
+    Bug fixed (since the first batch, found in two reviews, 0 reports, COREPRODUC-1044): a page asks
+    for the plan, then for the render, which makes a plan of its own before it starts. Two windows
+    that began one batch within 2 seconds both drew, and paid, the same shot.
+
+    Raises:
+        OlfError: ``status`` 412: another window renders this now, or did since the page asked for
+            its plan, so there is nothing to do. Else as ``render``.
+    """
+    with at_work(p.root, [(shot_id, kind)], alone=True) as mine:
+        now = load(p.root, hashes=p.known)  # after the claim: with the take of another window
+        todo = {(job["shot"], job["kind"]) for job in jobs(now, shot_id.split("/")[0], mode)}
+        if not mine or (shot_id, kind) not in todo:
+            log.info("batch %s: %s %s is done elsewhere", mode, shot_id, kind)
+            gone = OlfError(f"the {kind} of {shot_id} is made in another window")
+            gone.status = 412
+            raise gone
+        return render(now, shot_id, kind=kind, engine=engine, **options)
+
+
 def render_batch(
     p: Project,
     episode_id: str,
@@ -133,7 +157,10 @@ def render_batch(
         from vinci_runtime.engine import Engine
 
         engine = Engine()
-    todo = jobs(p, episode_id, mode)
+    # What renders now is in no plan. Bug fixed (since the first batch, found in a review,
+    # 0 reports, COREPRODUC-1042): two windows that drew one film at once paid twice for a picture.
+    busy = renders_now(p.root)
+    todo = [job for job in jobs(p, episode_id, mode) if (job["shot"], job["kind"]) not in busy]
     for job in (job for job in todo if not job.get("error")):
         try:
             count = job.get("count", 1)
@@ -143,6 +170,9 @@ def render_batch(
             job |= {"plan": plan["plan"], "total": plan["total"], "unpriced": plan["unpriced"]}
         except OlfError as exc:
             job["error"] = str(exc)
+    # Nor what another window started while this plan was made: that can take seconds.
+    busy = renders_now(p.root)
+    todo = [job for job in todo if (job["shot"], job["kind"]) not in busy]
     ready = [job for job in todo if not job.get("error")]
     total = sum(job["total"] for job in ready)
     unpriced = sorted({model for job in ready for model in job["unpriced"]})
@@ -174,21 +204,22 @@ def render_batch(
         raise OlfError(
             f"this batch costs ${total:.2f}{extra} for {renders}. Run again with --yes to spend it"
         )
-    for job in ready:  # synchronous: one shot after another, in play order
-        try:
-            fresh = load(p.root, hashes=p.known)  # sees the takes and lock entries before it
-            done = render(
-                fresh,
-                job["shot"],
-                kind=job["kind"],
-                count=job.get("count", 1),
-                yes=True,
-                max_total=job["total"],
-                engine=engine,
-            )
-            job["takes"] = done["takes"]
-        except OlfError as exc:
-            job["error"] = str(exc)
-            log.warning("batch %s: %s %s failed: %s", episode_id, job["shot"], job["kind"], exc)
+    with at_work(p.root, [(job["shot"], job["kind"]) for job in ready]):
+        for job in ready:  # synchronous: one shot after another, in play order
+            try:
+                fresh = load(p.root, hashes=p.known)  # sees the takes and lock entries before it
+                done = render(
+                    fresh,
+                    job["shot"],
+                    kind=job["kind"],
+                    count=job.get("count", 1),
+                    yes=True,
+                    max_total=job["total"],
+                    engine=engine,
+                )
+                job["takes"] = done["takes"]
+            except OlfError as exc:
+                job["error"] = str(exc)
+                log.warning("batch %s: %s %s failed: %s", episode_id, job["shot"], job["kind"], exc)
     result["takes"] = [take for job in ready for take in job.get("takes") or []]
     return result

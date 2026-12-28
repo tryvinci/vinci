@@ -195,6 +195,29 @@ test("a higher price renders nothing and shows for a new press; a double click a
   expect(errors.filter((line) => !/status of 400/.test(line))).toEqual([]);
 });
 
+test("a confirm with no whole answer brings no new price, and no word that nothing was spent", async ({ page }) => {
+  const { dir, slug, errors } = await lampOil(page);
+  await propose(page, dir, await ask(page, dir, V2, "She must look back"));
+  await priced(page, 0.34);
+  let answer = { status: 503, body: JSON.stringify({ detail: "Vinci does not answer." }) };
+  const lost = "wavespeed did not answer. It can still have started this job and charge for it: check your history there before you try again.";
+  await page.route("**/olf/retake", (route) => (route.request().postDataJSON().dry_run ? route.fallback() : route.fulfill({ contentType: "application/json", ...answer })));
+  await goTo(page, slug);
+  // Bug fixed (first occurrence, found in a review): the card said "The price is $0.34. Nothing is spent yet.", with the button.
+  for (const words of ["Vinci does not answer.", "The answer stopped half way. Reload to see what is there now.", `The render failed: ${lost}`]) {
+    await button(page, "price").click();
+    await expect(button(page, "render")).toHaveText("Render for $0.34");
+    await settle(page);
+    await button(page, "render").click();
+    await expect(card(page)).toContainText(words);
+    await expect(state(page)).toHaveText("Not rendered yet"); // the engine has no render for it
+    await expect(button(page, "render")).toHaveCount(0);
+    await expect(button(page, "price")).toHaveText("Check the price again");
+    answer = answer.status === 503 ? { status: 200, body: '{"proposal": {"st' } : { status: 502, body: JSON.stringify({ detail: `run 1a2b3c is failed: ${lost}` }) };
+  }
+  expect(errors.filter((line) => !/status of 50[23]/.test(line))).toEqual([]);
+});
+
 test("a press just as an agent moves the page spends nothing (COREPRODUC-861)", async ({ page }) => {
   test.setTimeout(180_000);
   const { dir, slug, errors } = await lampOil(page);
@@ -351,12 +374,13 @@ test("a new take with a new picture: the drawer, the card of the shot and the ne
   const made = await page.request.post(`${API}/retake`, { data: { path: dir, thread, message, max_total: 0 } });
   expect((await made.json()).proposal.new_take).toBe(V3);
   const still = async (at: Locator, name: string) => expect(at.locator("img")).toHaveAttribute("src", new RegExp(`sh020%2F${name}\\.`));
-  // Before the decision: the row of v3 shows its own picture, and the card shows the picture of the film (v2).
+  // Before the decision: the row of v3 shows its own picture, and so does the card, because one press on the page approves what its cards show.
   await goTo(page, slug, `thread/${thread}`);
   await still(page.locator(`[data-testid="takes-row"][data-take="${V3}"]`), "kf5");
   const shot = page.locator(`[data-testid="direct-card"][data-shot="${SHOT}"]`);
   await goTo(page, slug, "e01");
-  await still(shot, "kf4");
+  await still(shot, "kf5");
+  await expect(shot).toContainText("Unapproved take");
   await goTo(page, slug);
   await button(page, "use").click();
   await expect(state(page)).toHaveText("✓ In the film");
@@ -365,10 +389,9 @@ test("a new take with a new picture: the drawer, the card of the shot and the ne
   await goTo(page, slug, "e01");
   await still(shot, "kf5");
   await page.screenshot({ path: path.join(shots, "take_new_picture.png") });
-  // The editor shows the picked keyframe, as before. The next note on v3 starts from the picture of v3.
-  await page.goto(`/#shows/${slug}/shot/${SHOT}`);
-  await page.getByTestId("shot-step-keyframe").click();
-  await expect(page.locator(`[data-take="${SHOT}/kf4"]`)).toHaveClass(/chosen/);
+  // The picked keyframe of the shot is the same. The next note on v3 starts from the picture of v3.
+  const { shots: now } = await (await page.request.get(`${API}/project`, { params: { path: dir } })).json();
+  expect(now[SHOT].select.keyframe).toBe("kf4");
   const look = { name: "vinci.olf_retake", arguments: { path: dir, take: V3 } };
   const { result } = await (await page.request.post("/vinci-api/mcp", { data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: look } })).json();
   expect(JSON.parse(result.content[0].text).starts_from).toBe("kf5");
@@ -388,7 +411,7 @@ test("a trim that does not fit the new take, and a refused save", async ({ page 
   let answer: Record<string, unknown> | null = { status: 400, json: { detail: `clip 2 keeps ${V2}: its trim (1 s to 4.5 s) does not fit v3 (4 s long). Change the trim (in, out) too` } };
   await page.route("**/olf/cut", (route) => (answer && route.request().method() === "PATCH" ? route.fulfill(answer) : route.continue()));
   await button(page, "use").click();
-  await expect(page.getByTestId("proposal-error")).toHaveText("Its trim (1 s to 4.5 s) does not fit v3 (4 s long). Set a trim that fits in the Cut editor, then press Use in film again.");
+  await expect(page.getByTestId("proposal-error")).toHaveText("Its trim (1 s to 4.5 s) does not fit v3 (4 s long). Ask here for a trim that fits.");
   await card(page).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(shots, "take_trim.png") });
   answer = { status: 409, json: { detail: "the cut changed since you read it: load it again" } };

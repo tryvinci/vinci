@@ -98,8 +98,9 @@ def test_look_shows_the_directions_and_writes_nothing(
     assert "push_in" in seen["directions"]["move"]["one_of"]
     assert "50mm" in seen["directions"]["lens"]["one_of"]
     assert "prop/bell" in seen["directions"]["props"]["one_of"]
-    assert seen["fixed"]["duration"] == 4 and "price" not in seen
-    assert not {"duration", "dialogue", "render", "template"} & set(seen["directions"])
+    assert now["duration"] == 4 and now["dialogue"][0]["line"] == "You kept the key?"
+    assert seen["fixed"] == {"trim": {"in": "0.5s", "out": "1.5s"}} and "price" not in seen
+    assert not {"render", "template"} & set(seen["directions"])
     # Changes without propose: what they are in the file, and the price.
     tried = call("retake", take=V2, changes={"description": TURN, "move": "push_in"})
     assert tried["changes"] == {"description": TURN} and tried["before"] == {"description": WAS}
@@ -233,6 +234,12 @@ def test_two_presses_start_one_render(
     assert started.wait(20)
     second = confirm(client, film, made, max_total=0)["proposal"]  # at once: it does not wait
     assert second["state"] == "rendering" == proposals(client, film)[0]["state"]
+    # The show names it, so its page does not offer the same render, also with the thread settled.
+    done = client.patch(
+        "/olf/threads", json={"path": film, "thread": made["thread"], "settled": True}
+    )
+    now = client.get("/olf/project", params={"path": film}).json()
+    assert done.is_success and now["renders"] == [{"shot": SHOT, "kind": "video"}]
     go.set()
     first.join(20)
     assert answers[0]["proposal"]["state"] == "ready"
@@ -654,8 +661,15 @@ def test_the_model_of_the_take_in_the_film_makes_the_new_one(
         ({"changes": {}}, "at least one direction"),
         ({"changes": "wide"}, "at least one direction"),
         ({"changes": {"model": "best"}}, "model cannot change"),
-        ({"changes": {"duration": "9s"}}, "duration cannot change"),
-        ({"changes": {"dialogue": []}}, "dialogue cannot change"),
+        ({"changes": {"duration": "soon"}}, "duration must be seconds"),
+        ({"changes": {"dialogue": "Hello"}}, "dialogue must be a list"),
+        ({"changes": {"dialogue": [{"speaker": "char/none", "line": "Hi"}]}}, "no such character"),
+        ({"take": KF1, "changes": {"duration": "9s"}}, "duration cannot change"),
+        ({"shot": SHOT, "kind": "video"}, "not both"),
+        ({"take": "", "shot": SHOT}, "a kind: keyframe, video, voice"),
+        ({"take": "", "shot": SHOT, "kind": "audio"}, "a kind: keyframe, video, voice"),
+        ({"take": "", "shot": "../../x", "kind": "video"}, "give a shot of this show"),
+        ({"take": "", "shot": SHOT, "kind": "voice"}, "description cannot change for a new voice"),
         ({"changes": {"render": "engine"}}, "render cannot change"),
         ({"changes": {"description": WAS}}, "has these directions now"),
         ({"changes": {"description": " "}}, "needs a description"),

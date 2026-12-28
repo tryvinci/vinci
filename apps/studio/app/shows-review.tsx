@@ -14,9 +14,18 @@ import "./shows-review.css";
 const NARROW = 784; // px of the window beside the rail below which the picture and the words do not fit side by side
 
 /** The viewer of a page: beside the conversation, or (`narrow`) in the drawer above it. */
-export type Stage = { root: RefObject<HTMLDivElement | null>; /** The ref of the page: it can come later than the hook (a cut that loads). */ attach: (node: HTMLDivElement | null) => void; narrow: boolean; open: boolean; set: (open: boolean) => void; /** Close it and give the focus to its button. */ close: () => void; /** The next page opens its drawer too: a step to another shot. */ keep: () => void };
+export type Stage = { root: RefObject<HTMLDivElement | null>; /** The ref of the page: it can come later than the hook (a cut that loads). */ attach: (node: HTMLDivElement | null) => void; narrow: boolean; open: boolean; set: (open: boolean) => void; /** Close it and give the focus to its button. */ close: () => void; /** The next page opens its drawer too: a step to another shot. */ keep: () => void; /** A press on Play opened this page (`playNext`): its film starts. */ plays: boolean };
 
-let carried = false; // a step from a shot with its drawer open
+let carried: "" | "open" | "play" = ""; // what the page before leaves: a step from a shot with its drawer open, or a press on Play
+
+/**
+ * Call it for a press on **Play**, just before the page of the film opens: the film is on the screen there (a narrow page
+ * opens its drawer), and it starts, as in the prototype.
+ *
+ * Bug fixed (since the first version of the page, each press, found in two reviews, 0 reports, COREPRODUC-1044): the film
+ * waited for a second press, and on a phone **Play** showed a page with no film.
+ */
+export const playNext = () => void (carried = "play");
 
 /**
  * The open state of a page's viewer.
@@ -33,14 +42,17 @@ export function useStage(key = ""): Stage {
       return true; // no storage: open, as on the first visit
     }
   });
-  const [drawer, setDrawer] = useState(() => carried);
+  const [plays] = useState(() => carried === "play");
+  const [drawer, setDrawer] = useState(() => Boolean(carried));
   const [narrow, setNarrow] = useState(false);
   const [node, attach] = useState<HTMLDivElement | null>(null);
   const root = useRef(node);
   root.current = node;
   useLayoutEffect(() => {
+    carried = ""; // this page has it
+  }, []);
+  useLayoutEffect(() => {
     if (!node) return;
-    carried = false;
     // The width around the page, not of the page: a narrow page has less padding, so at 784-811 px its own width
     // changed the layout, and the layout changed its width, without end (COREPRODUC-953).
     const room = node.closest<HTMLElement>(".shows-main") ?? node;
@@ -65,7 +77,7 @@ export function useStage(key = ""): Stage {
     set(false);
     root.current?.querySelector<HTMLElement>('[data-testid="takes-toggle"]')?.focus();
   };
-  return { root, attach, narrow, open: narrow ? drawer : open, set, close, keep: () => void (carried = narrow && drawer) };
+  return { root, attach, narrow, open: narrow ? drawer : open, set, close, plays, keep: () => void (carried = narrow && drawer ? "open" : "") };
 }
 
 /**
@@ -102,12 +114,12 @@ export function ReviewPage({ stage, still, shown, bar, children, onKeyDown, clas
 }
 
 /** The bar of the drawer on a narrow page: a small picture, what it shows, and how many takes wait (`count`). */
-export function StageBar({ back, still, title, line, label, count = 0, open, off = false, onToggle }: { back: ReactNode; still: string; title: string; line: string; label?: string; count?: number; open: boolean; /** Nothing to show: the bar stays and says why. */ off?: boolean; onToggle: () => void }) {
+export function StageBar({ back, still, views = false, title, line, label, count = 0, open, off = false, onToggle }: { back: ReactNode; still: string; /** Four views side by side: the face of the first one. */ views?: boolean; title: string; line: string; label?: string; count?: number; open: boolean; /** Nothing to show: the bar stays and says why. */ off?: boolean; onToggle: () => void }) {
   return (
     <div className="olf-stage-row">
       {back}
       <button type="button" className="olf-stage-bar" aria-label={label} aria-expanded={open} aria-disabled={off} onClick={() => off || onToggle()} data-testid="takes-toggle">
-        {off ? null : <span className="olf-stage-thumb">{still ? <img src={still} alt="" /> : null}</span>}
+        {off ? null : <span className={`olf-stage-thumb${views ? " w-four" : ""}`}>{still ? <img src={still} alt="" /> : null}</span>}
         <span className="olf-stage-words">
           <b>{title}</b>
           <span>{line}</span>
@@ -119,19 +131,27 @@ export function StageBar({ back, still, title, line, label, count = 0, open, off
   );
 }
 
-/** The viewer's side of the page: where we are, the name of the picture, then the player (`children`). `closes`: also beside the words. */
-export function StagePane({ stage, back, eyebrow, title, more, label, closes = stage.narrow, children }: { stage: Stage; back: ReactNode; eyebrow: string; title: string; more?: ReactNode; label: string; closes?: boolean; children: ReactNode }) {
+/** The viewer's side of the page: where we are, the name of the picture, then the player (`children`). `line`: in place of the place, words below the name. `closes`: also beside the words. */
+export function StagePane({ stage, back, eyebrow, title, line, more, label, closes = stage.narrow, children }: { stage: Stage; back: ReactNode; eyebrow?: ReactNode; title: string; line?: string; more?: ReactNode; label: string; closes?: boolean; children: ReactNode }) {
   return (
     <>
       {stage.narrow ? <div className="olf-takes-dim" onClick={stage.close} data-testid="takes-dim" /> : null}
       <section className="olf-stage" aria-label={label} data-testid="takes">
         <header>
+          {line === undefined || stage.narrow ? null : back}
           <div>
-            <p className="olf-eyebrow">
-              {stage.narrow ? null : back}
-              <span>{eyebrow}</span>
-            </p>
-            <h2>{title}</h2>
+            {line === undefined ? (
+              <p className="olf-eyebrow">
+                {stage.narrow ? null : back}
+                <span>{eyebrow}</span>
+              </p>
+            ) : null}
+            <h2 title={title}>{title}</h2>
+            {line === undefined ? null : (
+              <p className="olf-stage-line" data-testid="stage-line">
+                {line}
+              </p>
+            )}
           </div>
           {more}
           {closes ? (

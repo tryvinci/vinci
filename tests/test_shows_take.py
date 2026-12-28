@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ts_module import run_ts
 
-NAMES = "takeChanges newWords takeClip takeWaits inPlace pageThreads"
+NAMES = "takeChanges newWords takeClip takeWaits takeOffer inPlace pageThreads heldBy"
 HELPERS = """
 const { threadTree } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
@@ -27,7 +27,14 @@ const say = (changes, before) => takeChanges(show, { changes, before }).map(({ l
 eq(say({ framing: "close_up", lens: null, amount: 0.2, hold_start: 1 }, { framing: "wide", lens: "50mm", amount: null, hold_start: 0 }),
   ["Framing: Wide > Close up", "Lens: 50mm > Not set", "Amount: Not set > 0.2", "Hold at start: 0 > 1"], "camera");
 eq(say({ characters: ["char/mira", "char/gone"], props: [], center: [0.5, 0.4] }, { characters: null, props: ["prop/oil-can"], center: null }),
-  ["Characters: Not set > Mira and char/gone", "Props: Oil can > None", "Center: Not set > 0.5, 0.4"], "lists");
+  ["Characters: Not set > Mira and Gone", "Props: Oil can > None", "Center: Not set > 0.5, 0.4"], "lists");
+const shot = "e01/s01/sh010";
+const film = { episodes: [{ scenes: [{ shots: [shot], characters: ["char/ira"] }] }], bible: { character: [{ id: "char/ira", data: {}, files: {}, used_in: [] }, { id: "char/mira", data: {}, files: {}, used_in: [shot] }] } };
+const lines = (changes, before) => takeChanges(film, { shot, changes, before }).filter((row) => row.field === "dialogue").map((row) => [row.before, row.after])[0];
+const said = [{ speaker: "char/ira", line: "Go." }];
+eq(lines({ dialogue: said }, { dialogue: null }), ["Not set", "Ira, off screen: “Go.”"], "the shot shows only Mira (COREPRODUC-1047)");
+eq(lines({ dialogue: said, characters: ["char/ira"] }, { dialogue: said, characters: ["char/mira"] }), ["Ira, off screen: “Go.”", "Ira: “Go.”"], "the new take shows the speaker");
+eq(lines({ dialogue: said, characters: [] }, { dialogue: said, characters: null }), ["Ira: “Go.”", "Ira, off screen: “Go.”"], "the shot had the cast of its scene");
 eq(newWords("She walks. It is dark.", "She walks. She stops. It is dark."), "… She stops. …", "only the new sentence");
 eq(newWords("She walks.", "She runs."), "She runs.", "all of it is new");
 eq(newWords("She walks. It is dark.", "She walks."), "She walks.", "a sentence went away");
@@ -45,7 +52,9 @@ eq(["ready", "failed", "in_film", "stale", "rendering"].map((state) => waits({ s
 eq(waits({ state: "rendering", run: "r1" }), "New take waits for approval", "over a spend limit");
 eq(waits({ state: "ready", current: false }, { state: "in_film" }), "", "a replaced one waits for nothing");
 eq(takeWaits({ messages: [{ proposal: { state: "open", current: true } }] }), "", "a color is no take");
-eq(["open", "ready", "failed", "in_film"].map((state) => waits({ kind: "entry", state })), ["New look proposed", "New look ready", "New look failed", ""], "a changed bible entry");
+const film = (state, current = true) => takeWaits({ messages: [{ proposal: { kind: "film", state, current } }] });
+eq([film("open"), film("failed"), film("in_film"), film("stale"), film("open", false)], ["New film proposed", "New film failed", "", "", ""], "a film (COREPRODUC-1023)");
+eq(["open", "ready", "failed", "in_film", "used"].map((state) => waits({ kind: "entry", state })), ["New look proposed", "New look ready", "New look failed", "", ""], "a changed bible entry");
 """
     )
 
@@ -66,6 +75,75 @@ eq([put.length, put[0].index, put[0].take, put[0].file, put[0].in, put[0].out, p
 eq(inPlace({ takes: {} }, cut, pair, take("a/v3")) === cut, true, "a third take");
 eq(inPlace({ takes: {} }, cut, { ...pair, index: 2 }, take("a/v2")) === cut, true, "the clip moved");
 eq(inPlace({ takes: {} }, cut, null, take("a/v2")) === cut, true, "no compare");
+"""
+    )
+
+
+def test_the_card_that_has_the_price_of_a_shot() -> None:
+    """The page of the shot has its own button only when no card of the list has that price (COREPRODUC-1012)."""
+    _run(
+        """
+const show = { takes: { "s/kf1": { kind: "keyframe" }, "s/v1": { kind: "video" } } };
+const offer = (row) => ({ kind: "take", current: true, state: "open", shot: "s", makes: "keyframe", ...row });
+const by = { role: "agent" };
+const thread = (id, proposal, more) => ({ id, created: "1", messages: [{ by, proposal }, { by }], ...more });
+const found = (rows, kind = "keyframe") => takeOffer(show, rows, threadTree(rows), "s", kind);
+eq(found([]), undefined, "no thread");
+eq(["open", "failed", "rendering"].map((state) => found([thread("a", offer({ state }))])),
+  [{ thread: "a", rendering: false }, { thread: "a", rendering: false }, { thread: "a", rendering: true }], "it waits, can be tried again, or renders");
+eq(["ready", "approved", "rejected", "stale", "in_film"].map((state) => found([thread("a", offer({ state }))])), [undefined, undefined, undefined, undefined, undefined], "nothing to pay");
+eq([offer({ current: false }), offer({ shot: "t" }), offer({ makes: "video" })].map((row) => found([thread("a", row)])), [undefined, undefined, undefined], "a replaced one, another shot, another kind");
+eq(found([thread("a", offer({ shot: undefined, makes: undefined, clip: { take: "s/v1" } }))], "video"), { thread: "a", rendering: false }, "the clip of a cut");
+const hidden = thread("a", offer());
+hidden.messages[0].hidden = true;
+eq(found([hidden]), undefined, "a hidden message");
+eq(found([thread("a", offer(), { settled_at: "2" })]), undefined, "a settled thread");
+const kid = thread("kid", offer(), { started_by: { thread: "top", agent: "A" } });
+eq(found([thread("top"), kid]), { thread: "kid", rendering: false }, "the thread of a helper");
+eq(found([thread("top", undefined, { settled_at: "2" }), kid]), undefined, "the list folds a helper below its settled thread");
+eq(found([thread("a", offer(), { settled_at: "2" }), thread("b", offer())]), { thread: "b", rendering: false }, "the one that is open");
+"""
+    )
+
+
+def test_a_note_that_the_take_does_not_answer_keeps_its_shot_out_of_one_press() -> None:
+    """``heldBy``. Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): a note
+    counted until a person settled it, so the button did not come back after the change was made."""
+    _run(
+        """
+const take = { id: "e01/s01/sh010/kf2", provenance: { created: "2026-12-28T10:00:30Z" } };
+const by = { d: "director", a: "agent" };
+// "d 20 here": the director writes at 10:00:20 and cites the shot; "there": another shot; "hidden": the marks are.
+const message = (text, proposal) => { const [who, at, ...words] = text.split(" "), cite = { here: "e01/s01/sh010", there: "e01/s01/sh020" }; return { by: { role: by[who] }, created: `2026-12-28T10:00:${at}Z`, text: "Darker", hidden: words.includes("hidden"), ...(words.includes("old") && { replaced_by: "m-2" }), cites: words.flatMap((word) => (cite[word] ? [{ shot: cite[word] }] : [])), proposal }; };
+const held = (rows, more, proposal, one = take) => { const threads = [{ id: "th-1", created: "1", settled_at: null, messages: rows.map((row) => message(row, proposal)), ...more }, { id: "top", created: "0", settled_at: "2026-12-28T10:00:40Z", messages: [] }]; return Boolean(heldBy(threads, threadTree(threads), one)); };
+const on = { shot: "e01/s01/sh010" }, below = { started_by: { thread: "top", agent: "A" } }; // the talk above is settled at 10:00:40
+for (const [what, want, ...given] of [
+  ["a frame of it, after the take", true, ["d 31 here"]],
+  ["in the same second", true, ["d 30 here"]],
+  ["before the take: it is the answer", false, ["d 20 here"]],
+  ["a mark of an agent", true, ["a 31 here"]],
+  ["another shot", false, ["d 31 there"]],
+  ["a note beside the shot that cites nothing", true, ["d 31"], on],
+  ["the same, and its answer is the take", false, ["d 20", "a 25"], on],
+  ["the agent only says that it is done", false, ["d 20", "a 40"], on],
+  ["still too dark", true, ["d 20 here", "a 25", "d 40"]],
+  ["about two shots: later words name no shot", false, ["d 20 here there", "d 40"]],
+  ["the talk that made the show goes on", false, ["d 20 here", "d 40"], { start: true }],
+  ["a picture in that talk", true, ["d 40 here"], { start: true }],
+  ["settled", false, ["d 31 here"], { settled_at: "2026-12-28T10:00:40Z" }],
+  ["a helper's note below a settled talk", false, ["a 31 here"], below],
+  ["the director's words in it from before that", false, ["a 31 here", "d 35"], below],
+  ["a new no of the director in it", true, ["a 31 here", "d 45"], below],
+  ["that no in the same second", true, ["a 31 here", "d 40"], below],
+  ["a late answer of the helper", false, ["a 31 here", "a 45 here"], below],
+  ["its marks are hidden", false, ["d 31 here hidden"]],
+  ["a corrected message", false, ["d 31 here old"]],
+  ["a take with no time", true, ["d 20 here"], {}, undefined, { id: take.id }],
+  ...["open", "rendering", "failed"].map((state) => [`an agent offers another take: ${state}`, true, ["d 20 here", "a 25"], {}, { kind: "take", shot: on.shot, current: true, state }]),
+  ...["ready", "approved", "rejected", "stale", "in_film"].map((state) => [`that offer is ${state}`, false, ["d 20 here", "a 25"], {}, { kind: "take", shot: on.shot, current: true, state }]),
+  ["a newer offer took its place", false, ["d 20 here"], {}, { kind: "take", shot: on.shot, current: false, state: "open" }],
+  ["an offer for another shot", false, ["d 20 here"], {}, { kind: "take", shot: "e01/s01/sh020", current: true, state: "open" }],
+]) eq(held(...given), want, what);
 """
     )
 

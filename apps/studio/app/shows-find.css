@@ -4,6 +4,7 @@
 .olf-find-btn > svg { display: none; }
 .top-actions .float-menu { z-index: 40; min-width: 190px; }
 .top-actions .float-menu hr { width: 100%; height: 1px; margin: 5px 0; border: 0; background: var(--line); }
+.top-actions .float-menu hr:first-child { display: none; }
 
 /* The glass panel of a dialog over the director pages: Find episode, and what adds to a show (shows-add.css). */
 .olf-dialog { padding: 0; overflow: hidden; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; background: var(--glass-sheen) var(--glass-panel); box-shadow: var(--glass-inset), var(--glass-drop-modal); color: var(--ink); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
@@ -25,13 +26,28 @@
 .olf-find-list button:is(:hover, :focus-visible) { background: var(--hover); }
 .olf-find-list code { flex: none; min-width: 34px; color: var(--teal-text); font: 500 12px var(--font-ui, inherit); }
 .olf-find-list span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-find-list button > span { padding-block: 0.3em; margin-block: -0.3em; } /* not the picture of a row in the picker below */
 .olf-find-list small { color: var(--dim); font-size: 12px; }
+/* The picker of New thread (shows-pick.tsx): the picture of a show, its name and facts, and its key. */
+.olf-find.olf-pick { width: min(600px, calc(100vw - 32px)); }
+.olf-pick [role="option"] { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 10px; border-radius: 10px; cursor: pointer; scroll-margin: 6px; }
+.olf-pick [role="option"][aria-selected="true"] { background: var(--hover); }
+.olf-pick .olf-activity-pic { flex: none; overflow: hidden; }
+.olf-pick .olf-activity-pic[data-new] { display: grid; place-items: center; border: 1px dashed var(--line-2); background: none; color: var(--dim); }
+.olf-pick .olf-pick-words { display: grid; gap: 1px; overflow: visible; } /* each line has its own end */
+.olf-pick-words > * { padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.olf-pick-words b { font-size: 14px; font-weight: 500; }
+.olf-pick kbd { flex: none; min-width: 18px; padding: 0 5px; border: 0; border-radius: 5px; background: var(--hover); color: var(--dim); font: 11px/18px var(--font-ui, inherit); text-align: center; }
+.olf-pick [aria-selected="true"] kbd { background: none; }
+.olf-find form > .olf-pick-keys { display: flex; gap: 18px; padding: 9px 18px 11px; border-top: 1px solid var(--line); color: var(--dim); font-size: 12px; }
+.olf-pick-keys kbd { margin-right: 3px; }
+@media (forced-colors: active) { .olf-pick [aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; } }
 @media (max-width: 1240px) {
   .olf-find-btn { justify-content: center; padding-inline: 8px; }
   .olf-find-btn > svg { display: block; }
   .olf-find-word, .olf-find-btn kbd { display: none; }
 }
-@media (max-width: 600px) { .olf-find { margin-top: 12px; max-height: calc(100svh - 24px); } }
+@media (max-width: 600px) { .olf-find { margin-top: 12px; max-height: calc(100svh - 24px); } .olf-find.olf-pick { width: calc(100vw - 16px); max-width: none; } }
 @media (pointer: coarse) {
   .olf-find-list button { min-height: 48px; }
   .olf-find .olf-x { width: 44px; height: 44px; }

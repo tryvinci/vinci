@@ -98,7 +98,7 @@ export function ImagePage({
   selected?: ImageModel;
   modelId: string;
   onModelId: (id: string) => void;
-  /** The model a person last picked on each page (this page's picker, the rail flyout, All tools, Ctrl+K). Read in effects. */
+  /** The model a person last picked on each page (this page's picker, the rail flyout, the search). Read in effects. */
   modelPicks: { readonly current: Partial<Record<string, string>> };
   /** On a host (Vinci Platform): no vinci:// link button on the cards. */
   hosted?: boolean;
@@ -196,7 +196,7 @@ export function ImagePage({
 
   useEffect(() => {
     // Keep a model a person picked. Bug fixed (first occurrence 2026-11-12, reported in production, COREPRODUC-622):
-    // the page had its own "picked" flag, false on each open, so a rail flyout, All tools or Ctrl+K
+    // the page had its own "picked" flag, false on each open, so a rail flyout, a search or Ctrl+K
     // pick, or an earlier pick here, was replaced by this default.
     if (modelPicks.current.image === modelId && imageRows.some((row) => row.id === modelId)) return;
     const next = defaultImageModelId(imageRows, ready);

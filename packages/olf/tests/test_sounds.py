@@ -102,6 +102,16 @@ def test_the_file_of_an_older_take_shows_its_lines(spoken: Path, parts: Any, sou
     assert two["end"] == pytest.approx(2.8, abs=0.02)
 
 
+@pytest.mark.parametrize("wrong", ["later", "{ x-vinci: later }"])
+def test_extensions_that_a_person_changed_do_not_stop_the_sounds(spoken: Path, wrong: str) -> None:
+    """The times then come from the file (found in the review of COREPRODUC-1012)."""
+    recorded(spoken, (HUM, 0.2), (0.5, 1.3), (HUM, 0.3), (0.5, 1.0))
+    with (spoken / f"takes/{SHOT}/a1.yaml").open("a", encoding="utf-8") as take:
+        take.write(f"extensions: {wrong}\n")
+    assert [line["source"] for line in lines(spoken)] == ["pauses", "pauses"]
+    assert len(sound_view(load(spoken), episode="e02")["sounds"]) == 2
+
+
 def test_no_times_when_the_parts_do_not_fit_the_lines(spoken: Path) -> None:
     three = ((0.5, 0.5), (HUM, 0.4), (0.5, 0.5), (HUM, 0.4), (0.5, 0.5))
     recorded(spoken, *three)

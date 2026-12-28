@@ -6,7 +6,7 @@ import { projectKey, withProject } from "../lib/projects";
 import { type OlfShow, episodeShots, fileUrl, partRoute, updatedText } from "../lib/shows";
 import { ACTIVITY_GROUPS, type ActivityGroup, type ActivityRow, type ActivityScope, SNOOZE_CHOICES, type SnoozeChoice, activityGroup, activityNews, activityPlace, activityScopes, activityTitle, activityWords, agoText, matchActivity, snoozeUntil } from "../lib/shows-activity";
 import { stillOf } from "../lib/shows-assets";
-import { shotPlace } from "../lib/shows-recast";
+import { newThreadTip, onMac } from "../lib/shows-new-thread";
 import { message, olf, send } from "./shows-api";
 import { Armed, More, NOTE_EVENT, TitleInput } from "./shows-threads";
 import { focusLate } from "./ui/focus";
@@ -55,7 +55,7 @@ export type Activity = {
   fold: (group: ActivityGroup) => void;
   scroll: RefObject<number>;
   button: RefObject<HTMLButtonElement | null>;
-  /** Where the page is (`routePart`): New thread uses the composer of an open shot. */
+  /** Where the page is (`routePart`): the light behind the panel has the colours of an open shot. */
   place: string;
 };
 
@@ -152,9 +152,10 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
       if (words) setNews(words);
       setRows((old) => (JSON.stringify(old) === JSON.stringify(body.threads) ? old : body.threads));
       const last = kept(); // now: another window can have changed it
+      const noted = (list: ActivityRow[] | null) => Boolean(list?.some((row) => !row.start)); // the talk that starts a show is on its own page
       if (!body.threads.length) {
         if (last) keep(null); // the last note is gone: the panel stays for this visit, and the next one starts without it
-      } else if (!before?.length) {
+      } else if (!noted(before) && (last !== null || noted(body.threads))) {
         // The first note opens it: an empty panel only takes room. A press before the first read is a choice too, a press on an empty panel is none.
         const next = (before ? null : pressed.current) ?? last ?? true;
         keep(next);
@@ -236,23 +237,22 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   };
 }
 
-/** The button in the Studio's top bar, on every page of Shows: how many notes wait for the director. */
+/** The button in the Studio's top bar, on every page of Shows: an icon, with the number of notes that wait for the director on its corner. */
 export function ActivityButton({ activity }: { activity: Activity }) {
   const waits = activity.rows?.filter((row) => activityGroup(row) === "you").length || 0;
   return (
     <button
       ref={activity.button}
       type="button"
-      className="ghost olf-small olf-activity-btn"
+      className="olf-x olf-activity-btn"
       aria-expanded={activity.shown}
       aria-label={waits ? `Activity, ${waits} for you` : "Activity"}
-      title="The notes of all shows"
+      title="Activity: the notes of all shows"
       onClick={activity.toggle}
       data-testid="activity-button"
     >
-      <DockIcon d={DOCK_ICON.side} />
-      <span className="olf-activity-word">Activity</span>
-      {waits ? <span className="olf-activity-count">{waits}</span> : null}
+      <DockIcon d={activity.shown ? DOCK_ICON.closeRight : DOCK_ICON.openRight} />
+      {waits ? <span className="olf-activity-amber">{waits}</span> : null}
     </button>
   );
 }
@@ -263,9 +263,9 @@ export function ActivityButton({ activity }: { activity: Activity }) {
  * Args:
  *   show: The open show: its seasons and episodes are in the scope menu.
  *   onOpen: Go to the thread, also in another show.
+ *   onNew: New thread; `here`: in the open show, with no question (Shift and a press).
  */
-export function ActivityPanel({ activity, show, onOpen }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void }) {
-  // New thread goes through the same way as a row: a row with no thread opens the shot's composer.
+export function ActivityPanel({ activity, show, onOpen, onNew }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void; onNew: (here: boolean) => void }) {
   const phone = usePhone();
   if (!activity.shown) return null;
   const body = (
@@ -276,6 +276,7 @@ export function ActivityPanel({ activity, show, onOpen }: { activity: Activity; 
         if (!activity.docked) activity.toggle(); // it lies over the notes that the row goes to
         onOpen(row);
       }}
+      onNew={onNew}
     />
   );
   if (phone) return <Cover onClose={activity.close}>{body}</Cover>;
@@ -316,19 +317,6 @@ function Cover({ children, onClose }: { children: ReactNode; onClose: () => void
       {children}
     </dialog>
   );
-}
-
-/** The composer of the page that New thread opened: it starts a new thread there, also when it answered one before. */
-async function focusComposer(): Promise<void> {
-  for (let tries = 0; tries < 90; tries += 1) {
-    await new Promise((done) => window.setTimeout(done, 16));
-    const box = document.querySelector<HTMLTextAreaElement>('[data-testid="composer-text"]');
-    if (!box) continue;
-    document.querySelector<HTMLElement>('[data-testid="composer-new"][aria-label^="Write a new note"]')?.click();
-    window.setTimeout(() => focusLate(box), 0);
-    return;
-  }
-  console.warn("[activity] new thread: the page has no composer");
 }
 
 /**
@@ -389,7 +377,7 @@ function openMenu(el: HTMLElement): void {
   if (more?.getAttribute("aria-expanded") === "false") more.click();
 }
 
-function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void }) {
+function Panel({ activity, show, onOpen, onNew }: { activity: Activity; show: OlfShow | null; onOpen: (row: ActivityRow) => void; onNew: (here: boolean) => void }) {
   const { rows, scope, query, folded, scroll } = activity;
   const [renaming, setRenaming] = useState("");
   // The search field, behind its icon as in the prototype. "asked": a press on the icon, which moves the focus to it;
@@ -464,24 +452,17 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
     if (side === "right") return void settle(row);
     if (row.state !== "settled") void snooze(row, row.snoozed ? null : "hour");
   });
-  /** New thread: the composer of the open shot or cut, else of the first shot of the open episode (a thread starts with its first note). */
+  // The light behind the glass: the picture of the open shot, else of the first shot of the open episode, else of the first note.
   const at = partRoute(activity.place);
   const episode = show && (show.episodes.find((one) => at?.view === "direct" && one.id === at.episode) || show.episodes[0]);
   const shots = episodeShots(episode || undefined);
-  const shot = at?.view === "direct" && (at.at === "cut" || shots.includes(at.at)) ? at.at : shots[0] || "";
-  // The light behind the glass: the picture of the open shot, else of the first note, so the panel has the colours of the work.
-  const glow = (show && stillOf(show, shot === "cut" ? shots[0] : shot)) || rows?.flatMap((row) => (row.picture ? [fileUrl(row.show, row.picture)] : []))[0];
-  const create = () => {
-    if (!show || !episode || !shot) return;
-    console.info("[activity] new thread", { show: show.path, at: shot });
-    if (!activity.docked) activity.close(); // over the shot: its composer is under the panel
-    onOpen({ show: show.path, show_title: show.title, id: "", episode: episode.id, shot: shot === "cut" ? "" : shot, cut: shot === "cut", shots: 1 } as ActivityRow);
-    void focusComposer();
-  };
+  const shot = at?.view === "direct" && shots.includes(at.at) ? at.at : shots[0] || "";
+  const glow = (show && stillOf(show, shot)) || rows?.flatMap((row) => (row.picture ? [fileUrl(row.show, row.picture)] : []))[0];
   const item = (row: ActivityRow) => {
-    const [title, place, words] = [activityTitle(row), activityPlace(row, show?.path === row.show ? (shot) => shotPlace(show, shot) : undefined), activityWords(row)];
+    const [title, place, words] = [activityTitle(row), activityPlace(row), activityWords(row)];
     const where = [row.show_title, place].filter(Boolean).join(" · ");
     const settled = row.state === "settled";
+    const here = show?.path === row.show && at?.view === "direct" && at.thread === row.id && (at.at === "thread" ? "page" : "true"); // open on its own page, or beside its shot or the full cut
     return (
       <li
         key={row.show + row.id}
@@ -507,26 +488,31 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
           <button
             type="button"
             className="olf-activity-open"
+            aria-current={here || undefined}
             aria-label={[title, where, words, updatedText(row.updated)].filter(Boolean).join(", ")}
             title={row.words || undefined}
             aria-description={query ? row.words : undefined}
             onClick={() => onOpen(row)}
           >
-            <span className="olf-activity-pic" aria-hidden>
-              {row.picture ? <img src={fileUrl(row.show, row.picture)} alt="" loading="lazy" decoding="async" onError={(event) => event.currentTarget.remove()} /> : null}
+            <span className={`olf-activity-pic${row.views ? " w-four" : ""}`} data-none={row.picture ? undefined : "1"} aria-hidden>
+              {row.picture ? <img src={fileUrl(row.show, row.picture)} alt="" loading="lazy" decoding="async" onError={(event) => event.currentTarget.remove()} /> : <DockIcon d={DOCK_ICON.film} />}
             </span>
-            <b>{title}</b>
-            <time dateTime={row.updated}>{agoText(row.updated)}</time>
-            <span className="olf-activity-place">
-              <span className="olf-activity-show" data-tone={tones.get(row.show)}>{row.show_title}</span>
-              {place ? ` · ${place}` : ""}
+            <span className="olf-activity-line">
+              <b>{title}</b>
+              <time dateTime={row.updated}>{agoText(row.updated)}</time>
             </span>
-            {words ? (
-              <span className="olf-activity-state" data-state={row.state} data-why={row.why || undefined}>
-                {row.state === "working" ? <i className="olf-turn-dot" data-state={row.turn?.state} /> : null}
-                {words}
+            <span className="olf-activity-line">
+              <span className="olf-activity-place">
+                <span className="olf-activity-show" data-tone={tones.get(row.show)}>{row.show_title}</span>
+                {place ? ` · ${place}` : ""}
               </span>
-            ) : null}
+              {words ? (
+                <span className="olf-activity-state" data-state={row.state} data-why={row.why || undefined}>
+                  {row.state === "working" ? <i className="olf-turn-dot" data-state={row.turn?.state} /> : null}
+                  {words}
+                </span>
+              ) : null}
+            </span>
             {query && row.words ? <span className="olf-activity-said">{row.words}</span> : null}
           </button>
         )}
@@ -620,7 +606,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
         >
           <DockIcon d={DOCK_ICON.zoom} />
         </button>
-        <button type="button" className="olf-x" aria-label="New thread" title={shot ? "New thread" : "Open a show to start a thread"} aria-disabled={!shot} onClick={create} data-testid="activity-new">
+        <button type="button" className="olf-x" aria-label="New thread" title={newThreadTip(onMac())} aria-haspopup="dialog" onClick={(event) => onNew(event.shiftKey)} data-testid="activity-new">
           <DockIcon d={DOCK_ICON.pen} />
         </button>
         <button type="button" className="olf-x" aria-label="Close Activity" onClick={activity.close} data-testid="activity-close">
@@ -688,7 +674,7 @@ function Panel({ activity, show, onOpen }: { activity: Activity; show: OlfShow |
         </>
       ) : rows ? (
         <p className="muted olf-activity-none" data-testid="activity-empty">
-          No notes yet. Open a shot and write what you want to change.
+          No threads yet. Start one with the pen, or write a note on a shot.
         </p>
       ) : activity.error ? null : (
         <p className="muted olf-activity-none">Loading the notes…</p>

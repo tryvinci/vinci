@@ -778,7 +778,7 @@ export function SceneLab({
               <b>Room</b> · {roomText}
             </span>
             <span>
-              <b>Look</b> · colors come from the bible&apos;s references, not this frame
+              <b>Look</b> · colors come from the pictures of the people and places, not from this frame
             </span>
           </div>
           {readOnly ? (
@@ -819,7 +819,7 @@ export function SceneLab({
                   </button>
                 )}
                 <span className="muted olf-small-text">
-                  Sends this 3D framing to Keyframe: the next keyframe follows it{cam.render === "reference" ? ", and the video follows its pin video" : ""}.
+                  The next keyframe follows this framing{cam.render === "reference" ? ", and the video follows its pin video" : ""}.
                 </span>
               </div>
               <button type="button" className="ghost olf-small" disabled={locked} onClick={() => setBuilding(!building)} data-testid="scene-lab-new-try">

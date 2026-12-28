@@ -1,0 +1,19 @@
+/* The template cards of the start page of a new show (shows-templates.tsx): the card of every grid, with a small view of the page in it. */
+.olf-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; width: 100%; margin-top: 4px; }
+.olf-tpl .olf-gcard-still.olf-mini { display: grid; gap: 7px; aspect-ratio: 16 / 11; padding: 10px; background: var(--media); }
+.olf-tpl[aria-checked="true"] .olf-gcard-still { box-shadow: 0 0 0 2px var(--teal); }
+.olf-mini.is-ad { grid-template: repeat(2, minmax(0, 1fr)) / repeat(3, minmax(0, 1fr)); row-gap: 9px; }
+.olf-mini.is-movie { grid-template: repeat(3, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
+.olf-mini.is-series { grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); row-gap: 9px; }
+.olf-mini > span { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; }
+.olf-mini i { min-width: 0; min-height: 0; border-radius: 3px; background: var(--hover) center / cover; }
+.olf-mini u { display: flex; gap: 2px; height: 2px; margin-top: 3px; }
+.olf-mini b { flex: 1; border-radius: 1px; background: color-mix(in srgb, var(--ink) 34%, transparent); }
+.olf-mini b.is-work { background: var(--teal); }
+.olf-mini b.is-decide { background: var(--stale); }
+@media (max-width: 760px) {
+  /* One row that scrolls sideways, to both edges of the screen: a cut card says that there is more. */
+  .olf-tpls { display: flex; gap: 12px; width: calc(100% + 32px); margin: 0 -16px; padding: 3px 16px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 16px; scrollbar-width: none; }
+  .olf-tpl { flex: 0 0 min(56vw, 240px); scroll-snap-align: start; }
+}
+@media (forced-colors: active) { .olf-tpl[aria-checked="true"] .olf-gcard-still { outline: 3px solid Highlight; } }

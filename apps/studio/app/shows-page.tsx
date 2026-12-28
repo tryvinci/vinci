@@ -3,12 +3,16 @@
 import { type FormEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { daemonPathsStrict } from "../lib/daemon-routes";
-import { currentProject, projectKey, runBody, uploadForm, withProject } from "../lib/projects";
+import { currentProject, projectHref, projectKey, runBody, uploadForm, withProject } from "../lib/projects";
 import {
   CLOSED_KEY,
+  HOME_EVENT,
+  NEW_THREAD,
   OLF_API,
   RECENT_KEY,
+  type OlfBatch,
   type OlfBatchJob,
+  type OlfEpisode,
   type OlfCut,
   type OlfData,
   type OlfExport,
@@ -27,11 +31,14 @@ import {
   episodeGroups,
   episodeOf,
   episodeRoute,
+  episodeShots,
   findEntry,
   folderName,
   issueCounts,
+  looseErrors,
   matchShows,
   neighbors,
+  openErrors,
   parseRecent,
   price,
   markMissing,
@@ -39,31 +46,46 @@ import {
   pushRecent,
   routePart,
   shotLabel,
+  shotRoute,
   shotTitle,
   showSlug,
   slugKey,
+  showFacts,
   showKey,
   readyJobs,
   runtimeText,
   takeName,
+  takesOf,
+  threadRoute,
+  undrawn,
   updatedText,
 } from "../lib/shows";
+import { coded, inWords, level, movieScenes, small, thing } from "../lib/shows-words";
+import type { OlfCast, PlanState, PlanWork } from "./shows-plan";
+import { StartPage, draftOf } from "./shows-start";
+import { ShowPicker } from "./shows-pick";
+import { type PickRow, type ThreadKey, onMac, pickRows, threadKey } from "../lib/shows-new-thread";
+import { More, moveDraft } from "./shows-threads";
 import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, planBatch, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
+import { plainError } from "./ui/plain-text";
 import { setUrlPart, topWindow, urlParts } from "./url-part";
 import { ActivityButton, ActivityPanel, useActivity, usePhone, useWide } from "./shows-activity";
-import { AddDialogs, type Adding, type Batches, type RunBatch } from "./shows-add";
+import { AddDialogs, type Adding, type Batches, NEW_SCENE, type RunBatch } from "./shows-add";
 import { BibleView, IssuesView } from "./shows-bible";
 import { OlfOnly, focusHeading } from "./shows-parts";
 import { type ActivityRow, activityRoute } from "../lib/shows-activity";
+import { plainShots, shotNumber } from "../lib/shows-assets";
 import { directUploads, sendDirect, tooLarge } from "../lib/upload";
-import { CutView, type PrevisKind } from "./shows-cut";
+import { CutView, type Previs, type PrevisKind } from "./shows-cut";
 import { DirectView } from "./shows-direct";
+import { ExportDialog } from "./shows-export";
 import { GridCard, ShowGrids } from "./shows-grids";
+import { stepTrail, worldEntry, worldRoute } from "../lib/shows-world";
 import { type Step, directTop, groupOf, reviewTone } from "../lib/shows-grids";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
 import { NewShow } from "./shows-setup";
-import { ShotView } from "./shows-shot";
+import { type ShotTools, ShotView } from "./shows-shot";
 import { ShotsTable, StoryboardView } from "./shows-storyboard";
 import { EmptyState } from "./ui/empty-state";
 import "./shows.css";
@@ -87,13 +109,14 @@ function markClosed(closed: boolean): void {
 /**
  * Where a show opens: on its top grid (`directTop`), with Activity beside it, as in the prototype (COREPRODUC-953,
  * and since COREPRODUC-971 also a show with no video). On a website, on the Storyboard of its first episode. A
- * show whose files have errors and no episode opens on the issues page. A `direct` link that the show cannot
+ * show whose files have errors and no episode opens on World (a website: the issues page). A `direct` link that the show cannot
  * open opens the grid of its episode, else of the first one.
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
   if (!directOn()) return episode ? episodeRoute(episode) : { view: "issues" };
-  if (!episode && issueCounts(show.issues).errors) return { view: "issues" };
+  if (show.start) return threadRoute(show.start); // a draft: its talk and its plan (COREPRODUC-1013)
+  if (!episode && issueCounts(show.issues).errors) return worldRoute();
   if (link?.view === "direct" && episode) return episodeRoute(show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode);
   return directTop(show);
 }
@@ -115,30 +138,55 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
   }
   // `direct` alone opens the top level of the show: its seasons, a season's episodes, or the one episode's shots.
   if (route.view === "direct" && !route.episode && !route.at && !route.thread && directOn()) return directTop(show);
+  // A scene of a movie: another show has no page for it, so its film opens (the agent can change the template).
+  if (route.view === "direct" && route.scene) {
+    const { scene, ...film } = route;
+    if (!show.episodes.some((ep) => ep.scenes.some((one) => one.id === scene))) return null;
+    if (!movieScenes(show).some((one) => one.id === scene)) return knownRoute(show, film, active);
+  }
+  if (route.view === "direct" && route.thread === NEW_THREAD && directOn()) return route;
   if (route.view === "direct") {
     const has = (id: string) => show.episodes.some((ep) => ep.id === id);
     const first = has(active) ? active : episodeGroups(show)[0]?.episodes[0]?.id;
     // A thread is not tied to its place: when that is gone, the page looks for the thread.
     const episode = route.thread && !has(route.episode) ? first : route.episode || first;
+    if (route.at === "world" && directOn()) return !route.entry || worldEntry(show, route.entry) ? { ...route, episode: episode || "" } : route.thread ? { ...threadRoute(route.thread), episode: episode || "" } : null;
+    if (route.at === "thread" && !show.episodes.length && directOn()) return { ...route, episode: "" }; // a new show, before its first episode
     if (!episode || !has(episode)) return null;
     if (!directOn()) return episodeRoute(episode); // a website: the episode's Storyboard
-    // A shot the show does not have is an unknown place, as in the editor (the notice says so).
+    // A shot the show does not have is an unknown place (the notice says so).
     if (!route.at || route.at === "cut" || route.at === "thread" || show.shots[route.at]) return { ...route, episode };
     return route.thread ? { ...route, episode, at: "" } : null;
   }
-  if (route.view === "shot") return show.shots[route.shot] ? route : null;
+  if (route.view === "shot") return show.shots[route.shot] ? shotRoute(route.shot) : null; // an old link: the director's page (COREPRODUC-1012)
+  // The old pages of the bible and of the issues: World has their work (COREPRODUC-1024).
+  if (directOn() && route.view === "issues") return worldRoute();
+  if (directOn() && route.view === "bible") {
+    const entry = worldEntry(show, route.entry);
+    return entry || findEntry(show, route.entry) ? worldRoute(entry) : null; // a camera preset has no page
+  }
   if (route.view === "bible") return route.entry === "style" || findEntry(show, route.entry) ? route : null;
   if (route.view === "storyboard" || route.view === "shots" || route.view === "cut") {
     if (!episodeGroups(show).some((group) => group.episodes.some((ep) => ep.id === route.episode))) return null;
-    return directOn() && route.view !== "cut" ? episodeRoute(route.episode) : route; // an old link: the grid of the episode (COREPRODUC-971)
+    if (!directOn()) return route;
+    return route.view === "cut" ? { view: "direct", episode: route.episode, at: "cut" } : episodeRoute(route.episode); // an old link: the full cut or the grid (COREPRODUC-971, 1023)
   }
   return route;
 }
 
+/** The addresses of the New show page (`#shows/new`), and of its form. */
+const NEW_SHOW = "new";
+const BY_HAND = "new/by-hand";
+/** The New show page that an address names, or "": a website has no address for it. */
+const newPage = (slug: string, part: string) => (!directOn() || slug !== NEW_SHOW ? "" : part ? "form" : "talk");
+
+/** In the place of an episode, for a show that has none yet. */
+const NO_EPISODE: OlfEpisode = { id: "", scenes: [] };
+
 /** The answer of `POST /olf/script`, and what the notice says about it. */
 type ScriptAdded = { scenes: string[]; locations: string[]; characters: string[] };
 const scriptAdded = ({ scenes, characters }: ScriptAdded, episode: string): string =>
-  [`Added ${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"} to ${episode.toUpperCase()}`, ...(characters.length ? [`add a sheet for ${andList(characters)}`] : [])].join(" · ");
+  [`Added ${scenes.length} ${scenes.length === 1 ? "scene" : "scenes"} to ${episode}`, ...(characters.length ? [`add a sheet for ${andList(characters)}`] : [])].join(" · ");
 
 /** The show slug and the place in it that the URL names (`#shows/lamp-oil-b1b8cc8b/cut/e01`). */
 function urlShow(): { slug: string; part: string } {
@@ -222,10 +270,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   /** Mark the render of a shot that starts (its kind) or ended (null). */
   const mark = (path: string, shot: string, kind: RenderKind | null) =>
     setRenders(({ [`${path}\n${shot}`]: _old, ...rest }) => (kind ? { ...rest, [`${path}\n${shot}`]: kind } : rest));
+  // Bug fixed (found in the review of COREPRODUC-1012, 0 reports): a page that loaded again during a slow render forgot
+  // it, and offered the same paid render again. The engine names the renders that run (`show.renders`), also the ones of
+  // another window; the director's pages load the show again when one starts or ends (`useThreads`).
   const busy = useMemo(() => {
     const here = `${show?.path}\n`;
-    return Object.fromEntries(Object.entries(renders).flatMap(([key, kind]) => (key.startsWith(here) ? [[key.slice(here.length), kind]] : [])));
-  }, [renders, show?.path]); // of the show on screen, by shot
+    const local = (show?.renders || []).flatMap((row) => (row.run_id ? [] : [[row.shot, row.kind]]));
+    return Object.fromEntries([...local, ...Object.entries(renders).flatMap(([key, kind]) => (key.startsWith(here) ? [[key.slice(here.length), kind]] : []))]);
+  }, [renders, show]); // of the show on screen, by shot
+  // The last render that did not happen, by "<show path>\n<shot>": the director's page of the shot says why, with the new
+  // price, until the shot has another take of that kind (`takes`: how many it had).
+  const [refused, setRefused] = useState<{ key: string; kind: RenderKind; takes: number; total: number; why: string } | null>(null);
   // The Cut screen: the cut of one episode, what it is doing ("approved", "clip", "export"), the last export.
   const [cut, setCut] = useState<OlfCut | null>(null);
   const [cutBusy, setCutBusy] = useState("");
@@ -248,23 +303,29 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       alive.current = false;
     };
   }, []);
+  const [filming, setFilming] = useState(false); // the dialog that exports the film is open
+  const filmingRef = useRef(filming);
+  filmingRef.current = filming;
+  const [exportError, setExportError] = useState({ key: "", text: "" }); // why the last export of a Cut key stopped
   // The one previs slot: `key` names its show and episode; the newest request owns it.
-  const [previs, setPrevis] = useState<{ key: string; result: OlfPrevis | null; busy: string }>({ key: "", result: null, busy: "" });
+  const [previs, setPrevis] = useState<Previs & { key: string }>({ key: "", result: null, busy: "", error: "" });
   const previsRun = useRef(0);
   const [notice, setNotice] = useState("");
   // The batch buttons of an episode's grid (a website: its Storyboard): dry runs of both (jobs and price).
-  const [planned, setPlanned] = useState<(Batches & { key: string }) | null>(null);
+  const [planned, setPlanned] = useState<(Batches & { key: string; stamp?: string }) | null>(null);
+  const [planTry, setPlanTry] = useState(0); // raise it to ask for them again after a failure
   const [adding, setAdding] = useState<Adding>(""); // the dialog that adds to the show, on a director's grid
-  const [creating, setCreating] = useState(false); // the New show wizard is open
+  // The New show page: "talk" with an agent, or "form" (the wizard: on a website, and where no agent is, COREPRODUC-1013).
+  const [creating, setCreating] = useState<"" | "talk" | "form">("");
+  const [listed, setListed] = useState<"" | "yes" | "no">(""); // the show list was read, or did not load: before it, no shows means "not known yet"
   const [library, setLibrary] = useState<OlfData[]>([]); // the camerawork library of the engine
   const mainRef = useRef<HTMLElement>(null);
-  const shotId = route.view === "shot" ? route.shot : null;
-  const cutEpisode = route.view === "cut" ? route.episode : null;
-  // The Cut editor and the director view read the same saved cut (the director view never edits it).
+  const shotId = route.view === "shot" ? route.shot : route.view === "direct" && route.at.includes("/") ? route.at : null;
+  // The Cut editor of a website and the director view read the same saved cut.
   const reviewEpisode = route.view === "cut" || route.view === "direct" ? route.episode : null;
   const boardEpisode = route.view === "storyboard" || (route.view === "direct" && !route.at) ? route.episode : null;
   const boardKey = `${show?.path}\n${boardEpisode}`;
-  const batches = planned?.key === boardKey ? planned : null; // never the plans of another show's episode
+  const batches = planned?.key === boardKey ? { ...planned, old: planned.stamp !== show?.stamp } : null; // never the plans of another show's episode
   const page = `${show?.path}\n${routePart(route)}`;
   const visit = useMemo(() => Symbol(page), [page]); // a new one each time that a person comes to a page
   const dialog = useRef({ adding, visit }); // the dialog that is open now, for a write that ends later
@@ -295,8 +356,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   /**
    * Load a show; returns true when its answer was shown. `start` is the place a link names. `quiet`: a reload
    * that the page makes by itself and tries again, so a failure goes to the log and no notice moves the page.
+   * `first` runs when the show is there, just before its page.
    */
-  const load = useCallback(async (path: string, keepView = false, start: Route | null = null, quiet = false): Promise<boolean> => {
+  const load = useCallback(async (path: string, keepView = false, start: Route | null = null, quiet = false, first?: () => void): Promise<boolean> => {
     if (keepView && (opening.current || linking.current || path !== shownPath.current)) {
       console.info("[shows] reload skipped: another show is on screen or opening", { path });
       return false;
@@ -312,6 +374,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         console.info("[shows] older load dropped", { path, run });
         return false;
       }
+      first?.();
       setShow(body);
       setRecent((rows) => pushRecent(rows, body.path));
       if (!keepView) {
@@ -320,6 +383,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         if (start && !known) setNotice("That place is not in this show. It opens at its start.");
         // `direct` resolved to its episode (or to a Storyboard, flag off): that place replaces the link's entry.
         if (start && known && routePart(known) !== routePart(start)) restoring.current = true;
+        setCreating("");
         setRoute(known || firstRoute(body, start));
       }
       console.info("[shows] opened", {
@@ -379,9 +443,18 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     mainRef.current?.scrollTo({ top: 0 });
     setAdding(""); // a dialog belongs to its page
   }, [show?.path, routePart(route)]);
-  // A shot that left the show (its file was edited away): its episode takes its place.
+  // A shot or a film that left the show (its file was edited away, or an agent took it out of the plan): the place above it opens.
+  // Bug fixed before release (first occurrence, found in a review, 0 reports, COREPRODUC-1042): the page of a film that was gone
+  // said "This show has no films yet", with no way to the others.
+  // With a note in the address (Open shot in a talk) the page looks for the note: it has a page of its own.
   useEffect(() => {
-    if (show && shotId && !show.shots[shotId]) navigate(knownRoute(show, episodeRoute(shotId.split("/")[0])) || firstRoute(show), true);
+    if (!show || (route.view === "direct" && route.at === "thread")) return;
+    const film = shotId ? shotId.split("/")[0] : route.view === "direct" && (!route.at || route.at === "cut") ? route.episode : "";
+    const here = show.episodes.some((ep) => ep.id === film);
+    if (!film || (here && (!shotId || show.shots[shotId]))) return;
+    const noted = route.view === "direct" && route.thread ? knownRoute(show, route) : null;
+    navigate(noted || (here && knownRoute(show, episodeRoute(film))) || firstRoute(show), true);
+    if (!here) setNotice(`That ${small(level(show, "episode").one)} is not in the show any more.`);
   }, [show, shotId]);
 
   useEffect(() => {
@@ -413,22 +486,31 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
 
   useEffect(() => {
     // The open screen lists the shows; it loads again each time a show closes.
-    if (!available || show || !routes?.has("/olf/shows")) return;
+    if (show) return setListed((old) => (shows.length ? old : "")); // it was empty before this show
+    if (!available || !routes) return;
+    if (!routes.has("/olf/shows")) return setListed("yes");
     let live = true;
     olf<{ shows: OlfShowRow[] }>(withProject("/shows"))
-      .then((body) => live && setShows((body.shows || []).filter((row) => !deletedPaths.current.has(row.path)))) // a list read before a delete must not bring it back
-      .catch((err) => console.warn("[shows] list failed", message(err)));
+      .then((body) => {
+        if (!live) return;
+        setShows((body.shows || []).filter((row) => !deletedPaths.current.has(row.path))); // a list read before a delete must not bring it back
+        setListed("yes");
+      })
+      .catch((err) => {
+        console.warn("[shows] list failed", message(err));
+        if (live) setListed((old) => old || "no");
+      });
     return () => {
       live = false;
     };
-  }, [available, show, routes, listKey]);
+  }, [available, show, routes, listKey]); // eslint-disable-line react-hooks/exhaustive-deps -- `shows` is only read
 
   useEffect(() => {
     // A host runs renders after its answer: poll the ones that are still running (after a reload
     // too). A render this page started is polled already (`polling`).
     if (!show) return;
     for (const row of show.renders || []) {
-      if (polling.has(row.run_id)) continue;
+      if (!row.run_id || polling.has(row.run_id)) continue;
       mark(show.path, row.shot, row.kind);
       console.info("[shows] polling a render", row);
       void waitRun(row.run_id)
@@ -452,14 +534,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
 
   /**
    * Open the show a URL slug names, at the place the URL names: from the show list (a host, or a daemon
-   * that lists shows), else from the recent shows. An unknown show leaves the open screen with a notice.
+   * that lists shows), else from the recent shows. A show of another project opens there. An unknown show leaves the open
+   * screen with a notice.
    */
   const linking = useRef(0); // the lookup that is finding a URL's show (0: none); the URL keeps naming it meanwhile
   const lookups = useRef(0);
   const quiet = useRef(false); // the page opened a show by itself: its place replaces the bare `#shows`
   const restoring = useRef(false); // Back or Forward set the place: a place fixed up replaces its entry
   const held = useRef(false); // the show list failed: the URL keeps the link, so a reload can try again
-  const [switching, setSwitching] = useState(false); // Back or Forward to another show: its lookup runs
+  // A link, a reload, Back or Forward to a show: its lookup and its load run. Bug fixed (since the first link to a show, each
+  // reload, found in a recording, COREPRODUC-1021): the list of all shows was on screen for about a second before the show.
+  const [switching, setSwitching] = useState(() => {
+    const { slug, part } = urlShow();
+    return slug ? !newPage(slug, part) : Boolean(parseRecent(window.localStorage.getItem(projectKey(RECENT_KEY)))[0]) && !window.localStorage.getItem(projectKey(CLOSED_KEY));
+  });
   const openSlug = useCallback(
     async (slug: string, part: string, recentRows: string[]) => {
       const lookup = ++lookups.current;
@@ -474,6 +562,14 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
           })
         : [];
       const path = [...listed.map((row) => row.path), ...recentRows].find((row) => showKey(row) === slugKey(slug));
+      // Bug fixed (since the projects, first occurrence, found in a real test, COREPRODUC-1042): the address that an agent gives
+      // in a terminal names no project, so with a second project the page said "That show is not in this project."
+      const others = path || failed || !currentProject() ? [] : await olf<{ shows: OlfShowRow[] }>("/shows").then((body) => body.shows || []).catch(() => [] as OlfShowRow[]);
+      const home = others.find((row) => showKey(row.path) === slugKey(slug))?.projects?.[0];
+      if (home && run === openRun.current) {
+        console.info("[shows] the show is in another project", { slug, project: home });
+        return topWindow().location.replace(projectHref(topWindow().location.href, home)); // the Studio loads again there
+      }
       console.info("[shows] url show", { slug, part, found: Boolean(path), failed, stale: run !== openRun.current });
       if (run === openRun.current) {
         if (path) {
@@ -503,15 +599,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     const rows = parseRecent(window.localStorage.getItem(projectKey(RECENT_KEY)));
     setRecent(rows);
     const { slug, part } = urlShow();
-    if (slug) void openSlug(slug, part, rows); // a link or a reload names the show
+    const page = newPage(slug, part);
+    if (page) {
+      setCreating(page);
+      setSwitching(false);
+    } else if (slug) void openSlug(slug, part, rows); // a link or a reload names the show
     // Bug fixed (first occurrence, 2026-11-18 user report, COREPRODUC-700): Close show did not stick;
     // the newest recent show opened again on the next visit. After Close show, nothing opens by itself.
     else if (rows[0] && !window.localStorage.getItem(projectKey(CLOSED_KEY))) {
       quiet.current = true;
       void open(rows[0]).then((shown) => {
         if (!shown) quiet.current = false; // only this automatic open replaces the bare entry
+        setSwitching(false);
       });
-    }
+    } else setSwitching(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the engine and its routes are known
   }, [available, routes]);
 
@@ -532,18 +633,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (loading || !available) return;
     const { slug, part } = urlShow();
     if (!show) {
-      if (!linking.current && !held.current) setUrlPart("shows", ""); // closed, or never opened
+      if (!linking.current && !held.current) setUrlPart("shows", !creating || !directOn() ? "" : creating === "form" ? BY_HAND : NEW_SHOW); // closed, or never opened
       return;
     }
     held.current = false;
     const mine = showSlug(show.path, show.title || folderName(show.path));
-    const bare = (slugKey(slug) === showKey(show.path) && !part) || (quiet.current && !slug) || restoring.current;
+    // The same place under a new title (an agent gives a draft its name) is no Back step.
+    const bare = (slugKey(slug) === showKey(show.path) && (!part || part === routePart(route))) || (quiet.current && !slug) || restoring.current;
     quiet.current = false;
     restoring.current = false;
     setUrlPart("shows", `${mine}/${routePart(route)}`, bare);
-  }, [show, route, loading, available, error]);
+  }, [show, route, loading, available, error, creating]);
 
   // Back and Forward: open the show and place the URL names, or the open screen.
+  const [placed, setPlaced] = useState({ thread: "", episode: "" }); // the episode of the thread on its own page, for the path
   const showRef = useRef(show);
   useEffect(() => {
     showRef.current = show;
@@ -553,6 +656,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const before = useRef<Route | null>(null);
   const shown = useRef<Route | null>(null);
   if (shown.current !== route) [before.current, shown.current] = [shown.current, route];
+  const trail = useRef<{ path?: string; at: Route; places: Route[] }>({ at: route, places: [] }); // the way to this place (`stepTrail`)
+  if (trail.current.at !== route || trail.current.path !== show?.path) trail.current = { path: show?.path, at: route, places: stepTrail(trail.current.path === show?.path ? trail.current.places : [], route) };
   // The page that a thread's own page goes back to (COREPRODUC-872): the last one of this show that is no thread page.
   const from = useRef<{ path?: string; route: Route }>({ route });
   useEffect(() => {
@@ -585,8 +690,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       openRun.current += 1; // a pending lookup or load is stale now
       linking.current = 0;
       setNotice("");
-      if (!slug) {
+      const page = newPage(slug, part);
+      if (directOn()) setCreating(page);
+      if (!slug || page) {
         opening.current = false;
+        setSwitching(false);
         setLoading(false);
         return setShow(null);
       }
@@ -620,9 +728,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     setNotice((now) => now || message(err));
   };
 
+  const detailed = route.view === "shot" || (route.view === "direct" && Boolean(route.stage)); // the pages that edit a shot
   useEffect(() => {
     // A shot that cannot resolve has no plan; its page shows the engine's reason instead.
-    if (!show || !shotId || !show.shots[shotId] || show.shots[shotId].error) return;
+    if (!show || !detailed || !shotId || !show.shots[shotId] || show.shots[shotId].error) return;
     let live = true;
     const gen = ++detailGen.current;
     olf<OlfShotDetail>(`/shot?path=${encodeURIComponent(show.path)}&shot=${encodeURIComponent(shotId)}`)
@@ -631,7 +740,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     return () => {
       live = false;
     };
-  }, [show, shotId]);
+  }, [show, shotId, detailed]);
 
   useEffect(() => {
     if (!show || !reviewEpisode) return;
@@ -655,18 +764,30 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     };
   }, [show, reviewEpisode, cutTry]);
 
+  useEffect(() => setFilming(false), [page]); // a dialog belongs to its page
+
   useEffect(() => {
     if (!boardEpisode) setPlanned(null); // the next visit asks again: the page in between can render what they name
+    // Until the plans of the show of now are here, the buttons wait (`old`). Bug fixed before release (found in a review, 0
+    // reports, COREPRODUC-1044): after the last approval the button had the number from before it, so a quick press left a scene out.
     // A show with errors renders nothing, so it gets no batch plans (they would only repeat the errors).
     if (!show || !boardEpisode || issueCounts(show.issues).errors) return;
     let live = true;
+    let again = 0;
     Promise.all([planBatch(show.path, boardEpisode, "stale"), planBatch(show.path, boardEpisode, "animate")])
-      .then(([stale, animate]) => live && setPlanned({ key: boardKey, stale, animate }))
-      .catch((err) => live && loadFailed("batch plans")(err));
+      .then(([stale, animate]) => live && setPlanned({ key: boardKey, stamp: show.stamp, stale, animate }))
+      .catch((err) => {
+        if (!live) return;
+        setPlanned(null);
+        loadFailed("batch plans")(err);
+        // The show does not change when an engine starts again, so the buttons did not come back (found in a review).
+        again = window.setTimeout(() => setPlanTry((n) => n + 1), 5000);
+      });
     return () => {
       live = false;
+      window.clearTimeout(again);
     };
-  }, [show, boardEpisode]);
+  }, [show, boardEpisode, planTry]);
 
   /** Load the cut again after a failure. */
   function retryCut() {
@@ -713,20 +834,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (!show || !episode) return;
     const [id, key, run] = [episode.id, `${show.path}\n${episode.id}`, ++previsRun.current];
     /** An older run must not clear a newer one, for this or another episode or show (CodeRabbit, #530). */
-    const settle = (result: OlfPrevis | null) => {
-      if (previsRun.current === run) setPrevis({ key, result, busy: "" });
+    const settle = (result: OlfPrevis | null, error = "") => {
+      if (previsRun.current === run) setPrevis({ key, result, busy: "", error });
     };
-    setPrevis({ key, result: null, busy: kind });
+    setPrevis({ key, result: null, busy: kind, error: "" });
     try {
       const body = { path: show.path, episode: id, sheet: kind === "sheet", animatic: kind === "animatic", mock: kind === "mock" };
       const result = await olf<OlfPrevis>("/previs", send("POST", body));
       settle(result);
       const what = { sheet: "E-conte sheet", animatic: "Animatic", mock: "Mock render" }[kind];
-      setNotice(`${what} for ${body.episode}: ${result.cuts} cuts · ${runtimeText(result.runtime)} · $0`);
+      if (!filmingRef.current) setNotice(`${what} for ${coded(show) ? id : inWords(show, id)}: ${result.cuts} cuts · ${runtimeText(result.runtime)} · $0`);
       console.info("[shows] previs", { kind, episode: body.episode, ...result });
     } catch (err) {
-      settle(null);
-      setNotice(message(err));
+      settle(null, message(err));
+      if (!filmingRef.current) setNotice(message(err)); // the open dialog says it
     }
   }
 
@@ -740,7 +861,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    *   start: Starts the export (or waits for a kept one); it reports each answer of the job.
    */
   async function followExport(key: string, start: (onJob: (job: ExportJob) => void) => Promise<unknown>) {
-    const episode = key.split("\n")[1];
+    const [path, episode] = key.split("\n");
     const since = Date.now();
     const attempt = ++attempts.current;
     let id = "";
@@ -755,6 +876,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         return changed ? { ...rest, [key]: changed } : rest;
       });
     const before = exportViewsRef.current[key]; // a rejected click leaves the view it found
+    setExportError({ key: "", text: "" });
     setExportViews((views) => ({ ...views, [key]: { attempt, stage: "", since, result: null } }));
     try {
       const result = (await start((job) => {
@@ -767,11 +889,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         mine((view) => ({ ...view, stage: job.stage || "", since: job.created_at ? Date.parse(job.created_at) : since }));
       })) as OlfExport;
       mine((view) => ({ ...view, result }));
-      setNotice(`Exported ${result.files.length} files for ${episode} · ${result.duration.toFixed(1)} s`);
+      if (!filmingRef.current) setNotice(`Exported ${result.files.length} ${result.files.length === 1 ? "file" : "files"} for ${showRef.current?.path === path ? inWords(showRef.current, episode) : episode.toUpperCase()} · ${result.duration.toFixed(1)} s`);
+      setCutTry((n) => n + 1); // the cut names the files of its exports
       console.info("[shows] exported", { episode, ...result });
     } catch (err) {
       reachable = !(err instanceof ExportUnreachable);
-      if (alive.current) setNotice(message(err));
+      setExportError({ key, text: message(err) });
+      if (alive.current && !filmingRef.current) setNotice(message(err)); // the dialog says it itself
       mine(() => (id ? null : before || null)); // a rejected click (no job) gives the Cut back its view
     } finally {
       following.current.delete(id);
@@ -780,16 +904,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     }
   }
 
-  /** Export the cut of the open episode: one MP4 for each aspect, with the subtitles, sound, C2PA and OTIO that the user picks. */
+  /** Export the cut of the open episode: one MP4 for each aspect, with the subtitles, sound, C2PA and OTIO that the person picks. */
   function exportEpisode(aspects: string[], subtitles: boolean, c2pa: boolean, otio: boolean, sound: boolean) {
-    if (!show || !cutEpisode) return;
-    const body = { path: show.path, episode: cutEpisode, aspects, subtitles, c2pa, otio, sound };
-    void followExport(`${show.path}\n${cutEpisode}`, (onJob) => olf<OlfExport>("/export", send("POST", body), onJob));
+    if (!show || !reviewEpisode) return;
+    const body = { path: show.path, episode: reviewEpisode, aspects, subtitles, c2pa, otio, sound };
+    void followExport(`${show.path}\n${reviewEpisode}`, (onJob) => olf<OlfExport>("/export", send("POST", body), onJob));
   }
 
-  // Cut opens on an episode whose export this tab kept (a reload, another page): wait for it again.
-  const cutKey = show && cutEpisode ? `${show.path}\n${cutEpisode}` : "";
+  // A page opens on an episode whose export this tab kept (a reload, another page): wait for it again.
+  const cutKey = show && reviewEpisode ? `${show.path}\n${reviewEpisode}` : "";
   const cutView = cutKey ? exportViews[cutKey] : undefined;
+  const previews = cutKey && previs.key === cutKey ? previs : { result: null, busy: "", error: "" };
   useEffect(() => {
     openCut.current = cutKey;
     const id = cutKey ? keptExport(cutKey) : "";
@@ -941,24 +1066,36 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (!show) return;
     mark(show.path, id, kind);
     setNotice("");
+    setRefused(null);
     try {
       // A confirmed render sends the price the person saw; the engine stops if the plan costs more.
       const body = { path: show.path, shot: id, kind, yes, count, model, max_total: yes ? total || 0 : undefined };
       const result = await olf<OlfPlan>("/render", send("POST", body));
       const made = andList((result.takes || []).map(takeName));
       const said = `Rendered ${made} for ${id} · ${price(result.total)}`;
-      setNotice(said);
+      const { current: at } = routeRef;
+      if (at.view !== "direct" || at.at !== id) setNotice(said); // the director's page of the shot shows the take
       console.info("[shows] rendered", { shot: id, kind, count, takes: result.takes, total: result.total });
       // These words stay when the reload fails: without them the person renders, and pays, again.
       if (!(await reload(show.path)) && reloadError.current) setNotice(`${said}, but the show did not reload: ${reloadError.current}`);
     } catch (err) {
       const text = message(err);
+      const { current: at } = routeRef;
       // A paid render stops before it runs; the shot page shows the price and asks first.
       const paid = text.includes("--yes");
-      if (paid) setRoute({ view: "shot", shot: id });
-      setNotice(paid ? "This render costs money. Check the price on the shot page, then confirm." : text);
-      // Its take can be there: an answer can stop half way after the render. The render buttons wait for it.
-      await open(show.path, true, null, true);
+      const why = paid ? "This render costs money. Check the price on the shot page, then confirm." : text;
+      // The director's page of the shot says why, beside its button. One that waits for an approval did not fail. And only
+      // a 4xx says that nothing was made: with half an answer, or none (503), the render can be done, and a question with a
+      // price would be about a second one.
+      if (Number((err as Error).cause) < 500 && at.view === "direct" && at.at === id && !at.stage && !text.startsWith("This run waits")) {
+        setRefused({ key: `${show.path}\n${id}`, kind, takes: takesOf(show, id, kind).length, total: total || 0, why: plainError(why) });
+      } else {
+        if (paid) setRoute(shotRoute(id));
+        setNotice(why);
+      }
+      // Its take can be there: an answer can stop half way after the render. The render buttons wait for it, also when
+      // another load replaces this one (bug fixed: before, the button that pays was free too early).
+      await reload(show.path, true);
     } finally {
       mark(show.path, id, null);
     }
@@ -968,16 +1105,18 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    * Run a batch for the episode on screen: one request per job, each bounded by its planned
    * price (their sum is the confirmed total), and the grid reloads after each job.
    *
+   * Args:
+   *   episode: Unset: the one on screen. tell: Gets each step in place of the notices.
+   *
    * Bug fixed (first occurrence, since 2026-11-09, found in the review of COREPRODUC-971, 0 reports): the plan
    * can be older than the show. A shot that the editor, an agent or another window rendered since then was
    * rendered, and paid, again. Now the engine plans again before each job. A job that is not in the plan any
    * more, or whose shot this page renders at that moment, is left out, and the notice at the end counts it.
    */
-  const runBatch: RunBatch = async (batch, yes) => {
-    if (!show || !boardEpisode) return;
+  const runBatch = async (batch: OlfBatch, yes: boolean, episode = boardEpisode, tell?: (done: number, of: number) => void): Promise<{ failed: { shot: string; error: string }[] } | undefined> => {
+    if (!show || !episode) return;
     const { path } = show;
     const jobs = readyJobs(batch);
-    let left = 0; // the jobs that are left out
     let mine = ""; // the shot that this batch marks as busy
     const working = (job: OlfBatchJob | null) => {
       if (mine) mark(path, mine, null);
@@ -985,28 +1124,62 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       if (job) mark(path, job.shot, job.kind || "keyframe");
     };
     setNotice("");
-    const result = await runJobs(path, jobs, yes, async (done, job) => {
+    const result = await runJobs(path, batch, yes, async (done, job) => {
       if (done) await open(path, true); // the finished job shows at once
       const taken = !!job && job.shot !== mine && !!rendering.current[`${path}\n${job.shot}`]; // its editor renders it now
       working(taken ? null : job); // before the plan: a second press finds the buttons off
       if (!job) return;
-      const now = taken ? [] : readyJobs(await planBatch(path, boardEpisode, batch.mode));
-      if (!now.some((row) => row.shot === job.shot && row.kind === job.kind)) {
-        left += 1;
-        return false;
-      }
+      const now = taken ? [] : readyJobs(await planBatch(path, episode, batch.mode));
+      if (!now.some((row) => row.shot === job.shot && row.kind === job.kind)) return false;
+      if (tell) return tell(done + 1, jobs.length);
       setNotice(`Rendering ${done + 1} of ${jobs.length}: ${shotTitle(show, job.shot)} · ${job.kind || "keyframe"}…`);
     });
-    const made = result.takes.length;
+    const { takes: { length: made }, left } = result;
+    console.info("[shows] batch", { episode, mode: batch.mode, asked: jobs.length, takes: result.takes, total: result.total, failed: result.failed, left });
+    if (tell) return result;
     setNotice(
       made || result.failed.length
-        ? `Rendered ${made} ${made === 1 ? "take" : "takes"} for ${boardEpisode.toUpperCase()} · ${price(result.total)}` +
+        ? `Rendered ${made} ${made === 1 ? "take" : "takes"} for ${inWords(show, episode)} · ${price(result.total)}` +
             (result.failed.length ? ` · ${result.failed.length} failed: ${result.failed[0].error}` : "") +
             (left ? ` · ${left} left out: ${left === 1 ? "it" : "they"} changed in the meantime` : "")
-        : `Nothing rendered: ${boardEpisode.toUpperCase()} changed in the meantime.`,
+        : `Nothing rendered: ${inWords(show, episode)} changed in the meantime.`,
     );
-    console.info("[shows] batch", { episode: boardEpisode, mode: batch.mode, asked: jobs.length, takes: result.takes, total: result.total, failed: result.failed, left });
+    return result;
   };
+
+  // What this page draws for the plan of a show, by its path: a visit to another page of Shows keeps it.
+  const [works, setWorks] = useState<Record<string, PlanState>>({});
+  /** Do what the next step of a plan offers (`usePlanStep`), at the total that the person saw. The page shows each take as it comes. */
+  async function drawPlan(work: PlanWork, total: number) {
+    if (!show || works[show.path]?.words) return;
+    const { path } = show;
+    const entries = work.kind === "cast" ? work.entries || work.cast.characters.map((row) => row.character) : [];
+    const say = (words: string, error = "") => setWorks((old) => ({ ...old, [path]: { words, error, entries } }));
+    const doing = { cast: "Drawing", pictures: "Drawing", videos: "Rendering", approve: "Approving" }[work.kind];
+    say(`${doing}…`);
+    let error = "";
+    try {
+      if (work.kind === "approve") {
+        const film: string[] = []; // what the cut says about the new clips
+        const refused = await patch(work.takes.flatMap(filmCalls), true, (answer) => film.push(...answer.notes, ...(answer.error ? [answer.error] : [])));
+        error = plainShots(episodeShots(show.episodes.find((ep) => ep.id === work.takes[0]?.id.split("/")[0])), [refused, ...new Set(film)].filter(Boolean).join(" "));
+        console.info("[shows] approved the takes of a film", { takes: work.takes.length, refused, film });
+      } else if (work.kind !== "cast") {
+        const failed = (await runBatch(work.batch, true, work.episode, (done, of) => say(`${doing} ${done} of ${of}…`)))?.failed || [];
+        if (failed.length) error = `${failed.length} ${failed.length === 1 ? "shot has" : "shots have"} no ${work.kind === "videos" ? "video" : "picture"}: ${failed[0].error}`;
+      } else {
+        const { characters } = await olf<OlfCast>("/cast", send("POST", { path, entries: work.entries, yes: true, max_total: total }));
+        console.info("[shows] drew the characters", characters.map(({ character, amount, error: why }) => ({ character, amount, why })));
+        const names = (words: string) => characters.filter((row) => row.error === words).map((row) => row.name).join(" and ");
+        error = [...new Set(characters.map((row) => row.error).filter(Boolean))].map((words) => `No picture of ${names(words)}: ${words}`).join(" · ");
+      }
+    } catch (err) {
+      error = message(err);
+      console.warn("[shows] the plan was not drawn", { kind: work.kind, error });
+    }
+    await reload(path, true);
+    say("", error);
+  }
 
   /**
    * Author the show (vinci_olf.author): edit a shot, add a shot, scene or episode, replace a sheet,
@@ -1037,14 +1210,14 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
 
   /**
    * Load the show again after an edit, and wait for the newest load of it: another one (an approval, Reload, the
-   * page's own) can replace this one.
+   * page's own) can replace this one. `quiet`: as for `load`.
    *
    * Returns:
    *   True when the edit is on screen; false when the show did not load (`reloadError`) or another one is there.
    */
-  async function reload(path: string): Promise<boolean> {
+  async function reload(path: string, quiet = false): Promise<boolean> {
     reloadError.current = ""; // a reload that is skipped (another show opens) must not report an old error
-    let shown = await open(path, true);
+    let shown = await open(path, true, null, quiet);
     for (let seen: Promise<boolean> | null = null; !opening.current && seen !== lastLoad.current; ) shown = await (seen = lastLoad.current);
     return shown && shownPath.current === path;
   }
@@ -1061,7 +1234,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     try {
       return await run(waits);
     } catch (err) {
-      if (!waits()) setNotice(`The ${kind} was not added: ${message(err)}`);
+      if (!waits()) setNotice(`The ${kind === "episode" && show ? thing(show) : kind} was not added: ${message(err)}`);
       throw err;
     }
   }
@@ -1082,7 +1255,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   /** A new episode opens, empty: its page has the ways to add shots. `waits`: see `add`. */
   const episodeAdded = (title: string, o: { episode: string }, waits = true) => {
     if (waits) navigate(episodeRoute(o.episode));
-    return waits && directOn() ? "" : `Added episode ${o.episode.toUpperCase()} · ${title}`; // its grid has the title as its heading
+    return waits && directOn() ? "" : `Added ${show && !coded(show) ? thing(show) : `episode ${o.episode.toUpperCase()}`} · ${title}`; // its grid has the title as its heading
   };
 
   /** Load the show and the shot's detail again after a direction edit: ShotDirection stays busy until both are new. */
@@ -1105,16 +1278,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    *   director: The director view's Approve: the page reloads after a failed write too (an earlier edit of
    *     the list may have landed), and the caller shows the error. Editor callers keep the dev behaviour:
    *     a failed edit is a notice, and only a done edit reloads (review round 3 of #894).
+   *   film: Hears what the film (the cut) did with an approved take (`cut` of the answer).
    *
    * Returns:
    *   The error of a failed write, else "" (`reloadError` then says if the reload after it failed).
    */
-  async function patch(calls: [string, Record<string, unknown>][], director = false): Promise<string> {
+  async function patch(calls: [string, Record<string, unknown>][], director = false, film?: (answer: { notes: string[]; error: string }) => void): Promise<string> {
     if (!show) return "";
     const { path } = show;
     let failed = "";
     try {
-      for (const [route, body] of calls) await olf(route, send("PATCH", { path, ...body }));
+      for (const [route, body] of calls) {
+        const answer = await olf<{ cut?: { notes: string[]; error: string } }>(route, send("PATCH", { path, ...body }));
+        if (answer.cut) film?.(answer.cut);
+      }
       console.info("[shows] edited", calls);
     } catch (err) {
       failed = message(err);
@@ -1155,6 +1332,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     ];
   }
 
+  /** `approveCalls` of the director's pages: the take goes in the film too, at the place of its shot (COREPRODUC-1022). */
+  const filmCalls = (take: OlfTake) => approveCalls(take).map(([route, body]): [string, Record<string, unknown>] => [route, route === "/take" ? { ...body, cut: true } : body]);
+
   // The director view's approvals that run, by "<show path>\n<shot>": every Approve of that shot waits
   // until the write and the reload after it end (bugs fixed in review round 1 of #894: a press in the
   // reload window, or Use v1 while v2 was written, sent a second /take + /select).
@@ -1168,16 +1348,17 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const [, setApprovals] = useState(0); // a write that starts or ends draws the button again
 
   /**
-   * Approve a take and choose it, from the director view (COREPRODUC-850). Unlike `approve`, it sets
-   * an approved take back to draft only with `withdraw` (Withdraw approval in the ⋯ menu, COREPRODUC-927), and
-   * it ignores a press while an approval of the same shot runs.
+   * Approve a take and choose it, from the director view (COREPRODUC-850). The take also goes in the film (`cut`), at
+   * the place of its shot: before COREPRODUC-1022 only the old Cut editor put it there, and the film kept the old take, or
+   * no take. Unlike `approve`, it sets an approved take back to draft only with `withdraw` (Withdraw approval in the ⋯
+   * menu, COREPRODUC-927), which leaves the film as it is, and it ignores a press while an approval of the same shot runs.
    */
   async function approveTake(take: OlfTake, withdraw = false) {
     if (!show) return;
     const shot = take.id.slice(0, take.id.lastIndexOf("/"));
     const key = `${show.path}\n${shot}`;
     const name = takeName(take.id);
-    const calls: [string, Record<string, unknown>][] = withdraw ? [["/take", { take: take.id, status: "draft" }]] : approveCalls(take);
+    const calls: [string, Record<string, unknown>][] = withdraw ? [["/take", { take: take.id, status: "draft" }]] : filmCalls(take);
     if (approving.current.has(key)) {
       console.info("[shows] direct approve skipped", { take: take.id, running: approving.current.has(key) });
       return;
@@ -1188,16 +1369,37 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     try {
       // The feedback sits in the shot's decision slot ("✓ Approved v2", or this alert), not in a toast over
       // the header (review round 3 of #894); a failed reload is part of the alert, not a second notice.
-      const failed = await patch(calls, true);
+      let film = "";
+      const failed = await patch(calls, true, ({ notes, error }) => {
+        film = plainShots(episodeShots(episode), error);
+        if (notes.length) setNotice(plainShots(episodeShots(episode), notes.join(" ")));
+      });
       const lost = reloadError.current;
       if (lost) setNotice((now) => (now === lost ? "" : now));
       // A done write whose reload failed says so too: the page still shows the old state (review round 4 of #894).
-      const said = failed ? `Could not ${withdraw ? "withdraw the approval of" : "approve"} ${name} · ${shotLabel(shot)}: ${failed}` : `${withdraw ? "Withdrew the approval of" : "Approved"} ${name}`;
-      if (failed || lost) setSlip({ key, text: lost ? `${said}, but the show did not reload: ${lost}` : said, reload: Boolean(lost) });
-      console.info("[shows] direct approve done", { take: take.id, withdraw, failed, lost });
+      const said = failed ? `Could not ${withdraw ? "withdraw the approval of" : "approve"} ${name} · ${coded(show) ? shotLabel(shot) : shotNumber(episodeShots(episode), shot)}: ${failed}` : `${withdraw ? "Withdrew the approval of" : "Approved"} ${name}${film ? `, but it is not in the film: ${film}` : ""}`;
+      if (failed || lost || film) setSlip({ key, text: lost ? `${said}, but the show did not reload: ${lost}` : said, reload: Boolean(lost) });
+      console.info("[shows] direct approve done", { take: take.id, withdraw, failed, lost, film });
     } finally {
       approving.current.delete(key); // only after the reload: the button then shows what the files say
       setApprovals((n) => n + 1);
+    }
+  }
+
+  /**
+   * Put approved takes in the film, each at the place of its shot (COREPRODUC-1022): the shots that a person approved
+   * before Approve did it, or whose clip plays another take. Their approvals stay as they are.
+   */
+  async function putInFilm(takes: OlfTake[]) {
+    if (!show || cutBusy) return;
+    const said: string[] = [];
+    setCutBusy("approved");
+    try {
+      const failed = await patch(takes.map((take) => ["/take", { take: take.id, status: "approved", cut: "use" }]), true, ({ notes, error }) => said.push(...notes, ...(error ? [error] : [])));
+      if (failed || said.length) setNotice(plainShots(episodeShots(episode), [failed, ...said].filter(Boolean).join(" ")));
+      console.info("[shows] approved takes in the film", { takes: takes.map((take) => take.id), failed, said });
+    } finally {
+      setCutBusy("");
     }
   }
 
@@ -1210,11 +1412,8 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     if (lost) setNotice((now) => (now === lost ? "" : now)); // the slot's alert says it already
   }
 
-  /**
-   * Close show: drop pending loads and link lookups, so a late answer (a reload after a render, a
-   * link) cannot bring the show back, and remember the close for the next visit.
-   */
-  function closeShow() {
+  /** Leave the open show: drop pending loads and link lookups, so a late answer (a reload after a render, a link) cannot bring it back. */
+  function leaveShow() {
     openRun.current += 1;
     linking.current = 0;
     held.current = false;
@@ -1223,43 +1422,125 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     setLoading(false);
     setSwitching(false);
     setNotice("");
-    markClosed(true);
-    console.info("[shows] closed: the next visit opens no show", { path: show?.path });
     setShow(null);
   }
+  /** Close show, and remember it for the next visit. */
+  function closeShow() {
+    markClosed(true);
+    console.info("[shows] closed: the next visit opens no show", { path: show?.path });
+    leaveShow();
+  }
 
-  // Clear transient action notices when the user navigates between show views (COREPRODUC-836).
+  // The rail button Shows is the way back to all shows, from each page of one. Bug fixed (since the first Shows page, each
+  // press, 0 reports, COREPRODUC-1022): it did nothing in an open show, and only Close show in ⋯ led there. From the start
+  // page of a new show too: its words wait there (COREPRODUC-1021).
+  const leave = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    const onHome = () => leave.current();
+    window.addEventListener(HOME_EVENT, onHome);
+    return () => window.removeEventListener(HOME_EVENT, onHome);
+  }, []);
+
+  // Clear transient action notices when the user navigates between show views (COREPRODUC-836). A page that corrects
+  // its own address (`replace`) keeps them.
   const navigate = (next: Route, replace = false) => {
     if (replace) restoring.current = true;
-    setNotice("");
+    else setNotice("");
     setSlip(noSlip);
-    setRoute(next);
+    // World belongs to the whole show: the episode on screen stays, so its cut and its notes do not load again.
+    setRoute(next.view === "direct" && next.at === "world" && !next.episode ? { ...next, episode: routeEpRef.current } : next);
   };
   // The show's header goes into the Studio top bar (as Canvas puts its view switch there).
   const has = (path: string) => !routes || routes.has(path);
   // Another show opens: neither the top bar nor the page keeps the previous one under the new link. Bug fixed (first
   // occurrence 2026-12-21, review of #894, COREPRODUC-879): its Storyboard, Cut and Shot page stayed, and took clicks.
   const switchingShow = switching || (loading && opening.current);
-  // Activity (COREPRODUC-864) is a column beside the open screen and each director page. A thread's own page has it
-  // unless it is on a phone, where it would cover the thread; a shot and the full cut have it when the window is wide,
+  // Activity (COREPRODUC-864) is a column beside the open screen and each director page. A thread's own page and the
+  // start page have it unless it is on a phone, where it would cover the words; a shot and the full cut when the window is wide,
   // so their picture stays in view. A page keeps its layout while another show opens.
   const activityOn = directOn() && Boolean(routes?.has("/olf/activity"));
   const column = useRef(true);
   const phone = usePhone();
   const wide = useWide();
   const grid = route.view === "seasons" || route.view === "season";
-  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" ? !phone : wide))) : !creating;
+  const { errors } = show ? { errors: openErrors(show) } : { errors: 0 };
+  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" ? !phone : wide && !route.stage))) : creating === "talk" ? !phone : !creating;
+  // New thread: the shows of its open picker, its list that loads, a message that is on its way, and its shortcuts.
+  const [picking, setPicking] = useState<PickRow[] | null>(null);
+  const asking = useRef(false);
+  const starting = useRef(false);
+  const shortcut = useRef<(key: ThreadKey) => void>(() => undefined);
+  useEffect(() => {
+    if (!activityOn) return;
+    const mac = onMac();
+    const onKey = (event: KeyboardEvent) => {
+      const key = threadKey(event, mac);
+      if (!key || event.defaultPrevented || document.querySelector('dialog[open]:not(.olf-activity-cover), [aria-modal="true"]')) return;
+      event.preventDefault(); // the browser has these keys too
+      if (!event.repeat) shortcut.current(key);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [activityOn]);
   const opens = useCallback(() => opening.current || linking.current > 0, []);
   const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : creating ? "new" : "list", opens);
-  /** Open a thread where it was written, or on its own page (`activityRoute`); Back returns to this page. */
+  const others = hosted ? [] : recent.filter((path) => !shows.some((row) => row.path === path)); // shows in other folders
+  const drafting = directOn() && shows.some((row) => row.start); // the talk of a draft leads, not "Start a show"
+  const empty = directOn() && !(listed === "yes" && shows.length + others.length); // no show, or not known yet
+  const home = () => (setNotice(""), setError(""), setCreating("")); // from the New show page to the list
+  leave.current = () => (show || switching ? closeShow() : creating && home());
+  /** Go to a place of this show, or of another one (`first`: just before its page); Back returns to this page. */
+  const goTo = (path: string, title: string, next: Route, first?: () => void) => {
+    if (path === show?.path) return navigate(knownRoute(show, next, routeEp) || next);
+    setNotice("");
+    setUrlPart("shows", `${showSlug(path, title)}/${routePart(next)}`); // a Back step of its own, which a place fixed up replaces
+    void open(path, false, next, false, first);
+  };
+  /** Open a thread where it was written, or on its own page (`activityRoute`). */
   const openThread = (row: ActivityRow) => {
     const next = activityRoute(row);
     console.info("[activity] open", { show: row.show, place: routePart(next) });
-    if (row.show === show?.path) return navigate(knownRoute(show, next, routeEp) || next);
-    setNotice("");
-    setUrlPart("shows", `${showSlug(row.show, row.show_title)}/${routePart(next)}`); // a Back step of its own, which a place fixed up replaces
-    void open(row.show, false, next);
+    goTo(row.show, row.show_title, next);
   };
+  // New thread (COREPRODUC-1021): an empty thread about a whole show, or the start page of a new one.
+  const threadPage = show ? route.view === "direct" && route.thread === NEW_THREAD : creating === "talk" || (empty && listed === "yes"); // the start page is on screen
+  /** Open the start page for a show ("": a new one). The words on a start page go along. */
+  const startIn = (path: string, title = folderName(path)) => {
+    if (starting.current) return; // a message is on its way: its thread opens next
+    if (activity.shown && !activity.docked) activity.toggle(); // it lies over the page
+    console.info("[shows] new thread", { in: path || "a new show" });
+    if (threadPage && path === (show?.path || "")) return document.querySelector<HTMLElement>('.olf-start [data-testid="composer-text"]')?.focus();
+    const [from, to] = [draftOf(show), draftOf(path ? { path } : null)];
+    const along = () => threadPage && moveDraft(from, to, NEW_THREAD);
+    // The words go when the show is there. Bugs fixed before release (found in two reviews): with a show whose folder was
+    // gone they were lost, and while a show loaded slowly they were doubled, or the last ones stayed behind.
+    if (path) return goTo(path, title, threadRoute(NEW_THREAD), along);
+    along();
+    if (show) leaveShow();
+    setError("");
+    setCreating("talk");
+  };
+  /**
+   * New thread. It asks in which show, but not when there is one answer: Activity lists one show, or this computer has one.
+   *
+   * Args:
+   *   here: In the open show, else in the one that was open last.
+   *   ask: Show the picker also for one show: the person wants another one.
+   */
+  const newThread = async (here = false, ask = false) => {
+    const one = ask ? "" : here ? show?.path || recent[0] : activity.scope.show;
+    if (one) return startIn(one, one === show?.path ? show.title : activity.scope.show === one ? activity.scope.label : undefined);
+    if (asking.current) return;
+    asking.current = true;
+    const listed = await olf<{ shows: OlfShowRow[] }>(withProject("/shows")).then((body) => body.shows || []).catch((err) => (console.warn("[shows] list failed for a new thread", message(err)), shows));
+    asking.current = false;
+    if (!mounted.current) return;
+    const now = showRef.current;
+    const rows = pickRows(listed, now && { path: now.path, title: now.title, seasons: now.seasons?.length, episodes: now.episodes.length, shots: Object.keys(now.shots).length, scenes: movieScenes(now).length, template: now.template, levels: now.levels, start: now.start }, recent);
+    if (!rows.length || (rows.length === 1 && !ask)) return startIn(rows[0]?.path || "", rows[0]?.title);
+    setPicking(rows);
+  };
+  shortcut.current = (key) => (key === "start" ? startIn("") : void newThread(key === "here"));
   const top = (node: ReactNode) => (
     <OlfRoutes.Provider value={has}>
       {topSlot
@@ -1267,17 +1548,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             <ShowTop
               show={switchingShow ? null : show}
               route={route}
+              place={"thread" in route && placed.thread === route.thread ? placed.episode : ""}
               onRoute={navigate}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
               onAdd={show && !show.read_only ? setAdding : undefined}
-              onGuide={show && !show.read_only ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
+              onGuide={show && !show.read_only && !show.start ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
+              film={show && route.view === "direct" ? { off: cut ? "" : "The film is not here yet", run: () => setFilming(true) } : undefined}
               exporting={packing}
               onCopy={show?.read_only ? () => void copySample() : undefined}
               copying={copying}
               switcher={switchingShow ? null : switcher}
               activity={activityOn ? <ActivityButton activity={activity} /> : undefined}
+              onHome={!show && creating && directOn() ? home : undefined}
             />,
             topSlot,
           )
@@ -1285,12 +1569,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       {activityOn ? (
         <div className="olf-activity-wrap">
           {node}
-          <ActivityPanel activity={activity} show={switchingShow ? null : show} onOpen={openThread} />
+          <ActivityPanel activity={activity} show={switchingShow ? null : show} onOpen={openThread} onNew={(here) => void newThread(here)} />
+          {picking ? <ShowPicker rows={picking} onPick={(row) => startIn(row.path, row.title)} onClose={() => setPicking(null)} /> : null}
         </div>
       ) : (
         node
       )}
-      {available ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={creating} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
+      {available ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={Boolean(creating) || empty || drafting} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1305,53 +1590,116 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       </div>,
     );
   }
-  if (!show && creating) {
+  if (switchingShow && (show || (switching && !error))) {
+    return top(
+      <div className="shows-page shows-solo" role="status" data-testid="shows-switching">
+        <p className="muted olf-late">Opening…</p>
+      </div>,
+    );
+  }
+  if (!show && creating === "form") {
     return top(
       <NewShow
-        onCancel={() => setCreating(false)}
+        onCancel={() => setCreating(directOn() ? "talk" : "")}
         onOpen={async (path, text) => {
-          setCreating(false);
+          setCreating("");
           await open(path);
           setNotice(text);
         }}
       />,
     );
   }
+  const start = (links?: ReactNode) => <StartPage sending={starting} opening={switchingShow} error={error} onOpen={(path, thread) => void open(path, false, threadRoute(thread))} onByHand={() => setCreating("form")}>{links}</StartPage>;
+  if (!show && creating) return top(<div className="shows-page shows-solo olf-start-page">{start()}</div>);
   if (!show) {
     return top(
       <OpenShow
         busy={loading}
-        status={loading ? progress : ""} // COREPRODUC-710
+        status={loading ? progress || (listed ? "Opening…" : "") : ""} // COREPRODUC-710
         ready={available !== null}
         error={error}
-        recent={hosted ? [] : recent.filter((path) => !shows.some((row) => row.path === path))}
+        listed={directOn() ? listed : "yes"}
+        onList={() => (setError(""), setListed(""), setListKey((n) => n + 1))}
+        start={directOn() ? start : undefined}
+        recent={others}
         shows={shows}
         folders={!hosted}
         onOpen={(path) => void open(path)}
         onSample={() => void openSample()}
         onImport={(file) => void importShow(file)}
-        onNew={() => setCreating(true)}
+        onNew={() => (setError(""), setCreating(directOn() ? "talk" : "form"))}
         onDelete={hosted && routes?.has("/olf/shows/{show_id}") ? deleteShow : undefined}
       />,
     );
   }
-  if (switchingShow) {
+  if (threadPage) {
     return top(
-      <div className="shows-page shows-solo" role="status" data-testid="shows-switching">
-        <p className="muted">Opening the show…</p>
+      <div className="shows-page shows-solo olf-start-page">
+        <StartPage key={show.path} show={show} sending={starting} opening={switchingShow} onOpen={(_path, thread) => (setNotice(""), navigate(threadRoute(thread), true))} onPick={() => void newThread(false, true)} onCopy={() => void copySample()} copying={copying}>
+          {notice ? <p className="muted" role="status">{notice}</p> : null}
+        </StartPage>
       </div>,
     );
   }
-  const { errors } = issueCounts(show.issues);
+  const locked = issueCounts(show.issues).errors > 0;
+  const loose = directOn() ? looseErrors(show).length : 0; // no page of World shows them
+  const faceless = show.start && !errors ? undrawn(show) : []; // a draft: nothing renders before its plan drew them
   const episodeId = routeEpisode(show, route);
-  const episode = show.episodes.find((ep) => ep.id === episodeId);
+  // A new show has its page of the talk before its first episode.
+  const episode = show.episodes.find((ep) => ep.id === episodeId) || (route.view === "direct" && (route.at === "thread" || route.at === "world") ? NO_EPISODE : undefined);
   // A new episode joins the season on screen; the first one of a show, its last season.
   const newSeason = (show.episodes.length ? (route.view === "season" ? route.season : groupOf(show, { episode: episodeId })?.season?.id) : show.seasons?.at(-1)?.id) || null;
-  const openShot = (id: string) => navigate({ view: "shot", shot: id });
-  const openEntry = (id: string) => navigate({ view: "bible", entry: id });
+  const openShot = (id: string) => navigate(shotRoute(id));
+  const openEntry = (id: string) => navigate(directOn() ? worldRoute(id) : { view: "bible", entry: id });
   // The open shot's episode and next shot: its Video step offers Next shot and Open Cut after an approved video.
   const shotEpisode = shotId ? episodeOf(show, shotId) : undefined;
   const shotNext = shotId ? neighbors(shotEpisode, shotId).next : undefined;
+  // What the page of the shot on screen makes and changes: the director's page and the shot editor of a website.
+  const tools: ShotTools | null = shotId && show.shots[shotId] ? {
+    detail: detail?.shot === shotId ? detail.body : null,
+    busy: busy[shotId],
+    locked,
+    onRender: (kind, yes, count, model, total) => void render(shotId, kind, yes, count, model, total),
+    refused: refused?.key === `${show.path}\n${shotId}` && takesOf(show, shotId, refused.kind).length === refused.takes ? refused : undefined,
+    onRefused: () => setRefused(null),
+    onApprove: approve,
+    onReject: (take) => void patch([["/take", { take: take.id, status: take.status === "rejected" ? "draft" : "rejected" }]]),
+    onOpenEntry: openEntry,
+    library,
+    onEdit: (fields) => author("PATCH", "/shot", { shot: shotId, fields }),
+    onCamerawork: (template) => author("POST", "/camerawork", { shot: shotId, template }),
+    onExplain: (take) => olf<OlfStaleCause>(`/stale?path=${encodeURIComponent(show.path)}&take=${encodeURIComponent(take)}`),
+    // The director's page says it in place: its line about the stale take goes away.
+    onKeep: (take) => void author("POST", "/keep", { take }, route.view === "direct" ? undefined : () => `Kept ${takeName(take)}: it is fresh until an input changes again`),
+    onCopy: show.read_only ? () => void copySample() : undefined,
+    // Both throw the engine's words: the shot page shows them under the field it refused.
+    onDirection: async (fields) => {
+      await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, ...fields }));
+      await reloadShot(show.path, shotId);
+    },
+    onSceneCast: async (characters) => {
+      await olf("/scene", send("PATCH", { path: show.path, scene: shotId.slice(0, shotId.lastIndexOf("/")), characters }));
+      await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, characters: null })); // the shot takes the scene's again
+      await reloadShot(show.path, shotId);
+    },
+    onStoryboard: (draw, n, pin) =>
+      draw().then(
+        (drawn) => {
+          const [data, clip] = typeof drawn === "string" ? [drawn, null] : [drawn.frame, drawn];
+          if (n === undefined) {
+            return author("POST", "/storyboard", { shot: shotId, data }, () => "Saved the 3D pill frame: the next keyframe of this shot gets it as its layout");
+          }
+          const video = clip ? { video: clip.video, video_raw: clip.raw } : {}; // a reference render's pin video
+          return author("POST", "/scene/use", { shot: shotId, n, frame: data, pin, ...video }, () =>
+            clip ? `Used try ${n}: its frame, pins and pin video are this shot's layout and reference` : `Used try ${n}: its frame and pins are this shot's keyframe layout`,
+          );
+        },
+        (err) => {
+          console.error("[shows] pill frame not drawn", err); // e.g. no WebGL, or three.js did not load
+          setNotice(`Could not draw the 3D pill frame: ${message(err)}. Try again.`);
+        },
+      ),
+  } : null;
   const { view } = route;
   const full = view === "shot" || view === "cut" || view === "direct" || grid; // the design gives these pages the full width
   return top(
@@ -1383,13 +1731,24 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             ) : null}
           </div>
         </div>
-        {errors && view !== "issues" ? (
+        {/* The grid of a film has the step itself in its head (`usePlanStep`). */}
+        {faceless.length && view !== "issues" && !(route.view === "direct" && (route.at || !route.scene)) ? (
+          <div className="shows-banner" role="status" data-testid="shows-undrawn">
+            <span>
+              {andList(faceless.map((row) => entryName(row)))} {faceless.length === 1 ? "has" : "have"} no picture yet. The plan draws them first.
+            </span>
+            <button type="button" className="ghost" onClick={() => navigate(threadRoute(show.start || ""))}>
+              Open the plan
+            </button>
+          </div>
+        ) : null}
+        {(directOn() ? loose && !(route.view === "direct" && route.at === "world") : errors && view !== "issues") ? (
           <div className="shows-banner" role="alert" data-testid="shows-banner">
             <span>
-              This show has {errors} {errors === 1 ? "error" : "errors"}. Render stays off until you fix the files.
+              This show has {loose || errors} {(loose || errors) === 1 ? "error" : "errors"}. Render stays off until you fix the files.
             </span>
-            <button type="button" className="ghost" onClick={() => navigate({ view: "issues" })}>
-              Show issues
+            <button type="button" className="ghost" onClick={() => navigate(directOn() ? worldRoute() : { view: "issues" })}>
+              {directOn() ? "Show them" : "Show issues"}
             </button>
           </div>
         ) : null}
@@ -1408,7 +1767,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             copying={copying}
             onCopy={show.read_only ? () => void copySample() : undefined}
             onExport={(aspects, subtitles, c2pa, otio, sound) => void exportEpisode(aspects, subtitles, c2pa, otio, sound)}
-            previs={previs.key === `${show.path}\n${episode.id}` ? previs : { result: null, busy: "" }}
+            previs={previews}
             onPrevis={(kind) => void makePrevis(kind)}
             onCueAdded={(text) => {
               setNotice(text);
@@ -1433,6 +1792,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             key={`${show.path}\n${route.at === "thread" ? route.thread : episode.id}`} // another show, episode or thread page starts with its own focus and takes
             show={show}
             episode={episode}
+            tools={tools}
             at={route.at}
             going={route}
             from={from.current.path === show.path ? from.current.route : undefined}
@@ -1445,18 +1805,44 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onReload={slip.reload ? () => void reloadAfterApprove() : undefined}
             copying={copying}
             onRoute={navigate}
+            onPlace={(thread, at) => setPlaced({ thread, episode: at })}
             onLost={setNotice}
             onApprove={(take) => void approveTake(take)}
             onWithdraw={(take) => void approveTake(take, true)}
+            joining={cutBusy === "approved"}
+            onUse={(takes) => void putInFilm(takes)}
+            exporting={cutView && !cutView.result ? cutView : null}
+            onExport={() => setFilming(true)}
             onRetryCut={retryCut}
             onGrade={(clip, grade) => editCut("grade", { clip, fields: { grade } })}
             onTake={(clip, take) => editCut("grade", { clip, fields: { take } })}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)} // an approval loads the show itself
             onCopy={show.read_only ? () => void copySample() : undefined}
             batches={batches}
-            locked={errors > 0}
+            locked={locked}
             onBatch={runBatch}
             onAdd={show.read_only ? undefined : setAdding}
+            work={works[show.path]}
+            onDraw={(work, total) => void drawPlan(work, total)}
+            onHome={closeShow}
+            trail={trail.current.places}
+          />
+        ) : null}
+        {route.view === "direct" && episode ? (
+          <ExportDialog
+            key={`export ${cutKey}`}
+            open={filming}
+            show={show}
+            episode={episode}
+            cut={cut?.episode === episode.id ? cut : null}
+            job={cutView && !cutView.result ? cutView : null}
+            files={cutView?.result?.files}
+            error={exportError.key === cutKey ? exportError.text : ""}
+            onExport={exportEpisode}
+            onShot={openShot}
+            previs={previews}
+            onPrevis={(kind) => void makePrevis(kind)}
+            onClose={() => setFilming(false)}
           />
         ) : null}
         {(grid || boardEpisode) && directOn() && !show.read_only ? (
@@ -1466,24 +1852,25 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             show={show}
             episode={boardEpisode ? episode : undefined}
             season={newSeason}
+            scene={route.view !== "direct" || !movieScenes(show).length ? undefined : route.scene || NEW_SCENE}
             onClose={() => setAdding("")}
             onScene={async (heading) => (await ofDialog("shot", () => write<{ scene: string }>("POST", "/scene", { episode: boardEpisode, heading }))).scene}
             onCast={(scene, characters) => ofDialog("shot", () => write("PATCH", "/scene", { scene, characters }))}
             onShot={(scene, fields) =>
               add<{ shot: string }>("shot", "/shot", { scene, ...fields }, (o, waits) => {
                 if (waits) {
-                  openShot(o.shot); // straight on to the editor of the new shot
+                  openShot(o.shot); // straight on to the page of the new shot
                   window.setTimeout(() => focusHeading(mainRef.current), 0); // the dialog that had the focus is gone
                 }
                 return `Added ${takeName(o.shot)} to ${scene}`;
               })
             }
-            onScript={(script) => add<ScriptAdded>("script", "/script", { episode: boardEpisode, script }, (o) => scriptAdded(o, boardEpisode || ""))}
+            onScript={(script) => add<ScriptAdded>("script", "/script", { episode: boardEpisode, script }, (o) => scriptAdded(o, inWords(show, boardEpisode || "")))}
             onEpisode={(title, season) => add<{ episode: string }>("episode", "/episode", { title, season }, (o, waits) => episodeAdded(title, o, waits))}
           />
         ) : null}
         {(view === "storyboard" || view === "shots" || view === "cut" || view === "direct") && !episode ? (
-          <p className="muted">This show has no episodes yet. Add episodes/e01/episode.yaml, then reload.</p>
+          <p className="muted">This show has no {small(level(show, "episode").many)} yet. Add episodes/e01/episode.yaml, then reload.</p>
         ) : null}
         {view === "storyboard" && episode ? (
           <StoryboardView
@@ -1491,7 +1878,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             episode={episode}
             busy={busy}
             batches={batches}
-            locked={errors > 0}
+            locked={locked}
             onBatch={runBatch}
             onOpenShot={openShot}
             onAddShot={(scene, fields) =>
@@ -1508,60 +1895,18 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onCast={(scene, characters) =>
               author<{ characters: string[] }>("PATCH", "/scene", { scene, characters }, (o) => `${scene} cast: ${o.characters.length ? andList(o.characters.map((id) => entryName(findEntry(show, id), id))) : "no one"}`)
             }
-            onImportScript={async (script) => !!(await author<ScriptAdded>("POST", "/script", { episode: episode.id, script }, (o) => scriptAdded(o, episode.id)))}
+            onImportScript={async (script) => !!(await author<ScriptAdded>("POST", "/script", { episode: episode.id, script }, (o) => scriptAdded(o, inWords(show, episode.id))))}
           />
         ) : null}
         {view === "shots" && episode ? <ShotsTable show={show} episode={episode} onOpenShot={openShot} /> : null}
-        {view === "shot" && shotId && show.shots[shotId] ? (
+        {view === "shot" && shotId && tools ? (
           <ShotView
             key={shotId}
             show={show}
             id={shotId}
-            detail={detail?.shot === shotId ? detail.body : null}
-            busy={busy[shotId]}
-            locked={errors > 0}
-            onRender={(kind, yes, count, model, total) => void render(shotId, kind, yes, count, model, total)}
-            onApprove={approve}
-            onReject={(take) =>
-              void patch([["/take", { take: take.id, status: take.status === "rejected" ? "draft" : "rejected" }]])
-            }
-            onOpenEntry={openEntry}
-            library={library}
-            onEdit={(fields) => author("PATCH", "/shot", { shot: shotId, fields })}
-            onCamerawork={(template) => author("POST", "/camerawork", { shot: shotId, template })}
-            onExplain={(take) => olf<OlfStaleCause>(`/stale?path=${encodeURIComponent(show.path)}&take=${encodeURIComponent(take)}`)}
-            onKeep={(take) => void author("POST", "/keep", { take }, () => `Kept ${takeName(take)}: it is fresh until an input changes again`)}
-            onCopy={show.read_only ? () => void copySample() : undefined}
+            {...tools}
             onNextShot={shotNext ? () => openShot(shotNext) : undefined}
             onOpenCut={shotEpisode ? () => navigate({ view: "cut", episode: shotEpisode.id }) : undefined}
-            // Both throw the engine's words: the shot page shows them under the field it refused.
-            onDirection={async (fields) => {
-              await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, ...fields }));
-              await reloadShot(show.path, shotId);
-            }}
-            onSceneCast={async (characters) => {
-              await olf("/scene", send("PATCH", { path: show.path, scene: shotId.slice(0, shotId.lastIndexOf("/")), characters }));
-              await olf("/shot/direction", send("PATCH", { path: show.path, shot: shotId, characters: null })); // the shot takes the scene's again
-              await reloadShot(show.path, shotId);
-            }}
-            onStoryboard={(draw, n, pin) =>
-              draw().then(
-                (drawn) => {
-                  const [data, clip] = typeof drawn === "string" ? [drawn, null] : [drawn.frame, drawn];
-                  if (n === undefined) {
-                    return author("POST", "/storyboard", { shot: shotId, data }, () => "Saved the 3D pill frame: the next keyframe of this shot gets it as its layout");
-                  }
-                  const video = clip ? { video: clip.video, video_raw: clip.raw } : {}; // a reference render's pin video
-                  return author("POST", "/scene/use", { shot: shotId, n, frame: data, pin, ...video }, () =>
-                    clip ? `Used try ${n}: its frame, pins and pin video are this shot's layout and reference` : `Used try ${n}: its frame and pins are this shot's keyframe layout`,
-                  );
-                },
-                (err) => {
-                  console.error("[shows] pill frame not drawn", err); // e.g. no WebGL, or three.js did not load
-                  setNotice(`Could not draw the 3D pill frame: ${message(err)}. Try again.`);
-                },
-              )
-            }
           />
         ) : null}
         {route.view === "bible" ? (
@@ -1601,6 +1946,9 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
 function OpenShow({
   busy,
   ready,
+  listed,
+  onList,
+  start,
   error,
   status,
   recent,
@@ -1614,6 +1962,12 @@ function OpenShow({
 }: {
   busy: boolean;
   ready: boolean;
+  /** The list of shows was read ("yes"), did not load ("no"), or is not known yet. */
+  listed: "" | "yes" | "no";
+  /** Read the list again. */
+  onList: () => void;
+  /** The start page, for a computer with no shows; unset on a website, which has an offer of its own. */
+  start?: (links: ReactNode) => ReactNode;
   error: string;
   /** What a long step is doing (an upload's percent), shown while `busy`. */
   status: string;
@@ -1662,45 +2016,73 @@ function OpenShow({
   }
   // One grid: recent folders outside the shows folder first (local only), then `GET /olf/shows`, last changed first.
   // A show card is the card of every level: the still of its first episode, its facts, a step for each episode.
-  const facts = (row: OlfShowRow) => {
-    const { seasons = 0, episodes = 0, shots = 0 } = row;
-    const n = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`;
-    const size = row.episodes === undefined ? "" : seasons > 1 ? `${n(seasons, "season")} · ${n(episodes, "episode")}` : episodes > 1 ? n(episodes, "episode") : n(shots, "shot");
-    return [size, updatedText(row.updated_at)].filter(Boolean).join(" · ");
-  };
   const cards = [
     ...recent.map((row) => ({ path: row, title: folderName(row), note: row, still: "", steps: [] as Step[] })),
-    ...shows.map((row) => ({ path: row.path, title: row.title, note: facts(row), still: row.still || "", steps: (row.steps || []).map((state, i) => ({ id: String(i), tone: reviewTone(state), weight: 1 })) })),
+    ...shows.map((row) => ({ path: row.path, title: row.title, note: showFacts(row), still: row.still || "", steps: (row.steps || []).map((state, i) => ({ id: String(i), tone: reviewTone(state), weight: 1 })) })),
   ];
   const shown = matchShows(cards, query);
+  const listing = Boolean(start) && listed !== "yes" && !shows.length; // the list is not read yet, or did not load
+  const first = start && listed === "yes" && !cards.length; // this computer has no show: the page is the start page
+  const [folder, setFolder] = useState(false); // its Open folder was pressed: the field is there
+  const quiet = (words: string, testId: string, run: () => void) => (
+    <button type="button" className="olf-link" disabled={busy || !ready} onClick={run} data-testid={testId}>
+      {words}
+    </button>
+  );
+  /** New show, and all other ways in one ⋯ menu: the header over the cards. */
   const buttons = (
     <>
-      {/* The two ways to start: the guide's first step rings both, so its card covers neither (COREPRODUC-970). */}
-      <span className="shows-start" data-guide="shows-start">
-        <button className="run" type="button" disabled={busy || !ready} onClick={onNew} data-testid="shows-new">
-          New show
-        </button>
-        <button className="ghost" type="button" disabled={busy || !ready} onClick={onSample} data-testid="shows-open-sample">
-          {busy ? "Opening…" : "Open the sample show"}
-        </button>
-      </span>
-      <OlfOnly path="/olf/import">
-        <button className="ghost" type="button" disabled={busy || !ready} onClick={() => picker.current?.click()} data-testid="shows-import">
-          Import show
-        </button>
-      </OlfOnly>
-      {/* Opens the Shows guide again from step 1, also after Skip guide or Finish. */}
-      <button className="ghost" type="button" onClick={() => window.dispatchEvent(new Event(GUIDE_EVENT))} title="Show the step-by-step Shows guide again" data-testid="shows-guide-open">
-        Guide
+      {/* The guide's first step rings it. */}
+      <button className="run" type="button" disabled={busy || !ready} onClick={onNew} data-guide="shows-start" data-testid="shows-new">
+        New show
       </button>
+      {cards.length ? null : ( // a website with no shows: the sample is the way to look around
+        <button className="ghost" type="button" disabled={busy || !ready} onClick={onSample} data-testid="shows-open-sample">
+          Open the sample show
+        </button>
+      )}
+      <More label="More" menu="Shows menu" testId="shows-more" pop="shows-more">
+        {(close) => {
+          const row = (words: string, testId: string, run: () => void, more: { title?: string } = {}) => (
+            <button type="button" role="menuitem" aria-disabled={busy || !ready} onClick={() => busy || !ready || (close(), run())} data-testid={testId} {...more}>
+              {words}
+            </button>
+          );
+          return (
+            <>
+              {cards.length ? row("Open the sample show", "shows-open-sample", onSample) : null}
+              <OlfOnly path="/olf/import">{row("Import show", "shows-import", () => picker.current?.click(), { title: "Open a .volf file as a new show" })}</OlfOnly>
+              {folders ? row("Open folder", "shows-open-folder", () => setFolder(true)) : null}
+              {/* Opens the Shows guide again from step 1, also after Skip guide or Finish. */}
+              {directOn() && shows.some((one) => one.start) ? null : row("Guide", "shows-guide-open", () => window.dispatchEvent(new Event(GUIDE_EVENT)), { title: "Show the step-by-step Shows guide again" })}
+            </>
+          );
+        }}
+      </More>
+    </>
+  );
+  /** What happens now, and what failed. Over the cards: below them nobody sees it. */
+  const said = (
+    <>
+      {status || deleted ? (
+        <p className="olf-small-text" role="status" data-testid="shows-status">
+          {status || deleted}
+        </p>
+      ) : null}
+      {error && !first ? (
+        <p className="shows-error" role="alert" data-testid="shows-error">
+          {error}
+        </p>
+      ) : null}
     </>
   );
   const folderForm = folders ? (
-    <form className="shows-path" onSubmit={submit}>
+    <form className="shows-path" onSubmit={submit} onKeyDown={(ev) => ev.key === "Escape" && setFolder(false)}>
       <input
+        autoFocus // it comes when the person chose Open folder
         value={path}
         onChange={(ev) => setPath(ev.target.value)}
-        placeholder="/path/to/my-show"
+        placeholder="Path of the show’s folder"
         aria-label="Show folder"
         data-testid="shows-path"
       />
@@ -1710,7 +2092,7 @@ function OpenShow({
     </form>
   ) : null;
   return (
-    <div className={`shows-page shows-solo${cards.length ? " shows-home" : ""}`} data-testid="shows-open">
+    <div className={`shows-page shows-solo${first ? " olf-start-page" : cards.length && listed && !listing ? " shows-home" : ""}`} data-testid="shows-open">
       {/* Outside the two pages below. Bug fixed (2026-12-26, COREPRODUC-972): a list of shows that arrived while the
           file dialog was open replaced this field, and the picked file was lost with no message. */}
       <input
@@ -1725,7 +2107,31 @@ function OpenShow({
           if (file) onImport(file);
         }}
       />
-      {cards.length ? (
+      {listing ? (
+        // Bug fixed (first occurrence, 2026-12-27, found in a recording, COREPRODUC-1013): before the list was read, a
+        // person with shows saw the page of a computer with none.
+        <div className="olf-start-none" data-testid="shows-listing">
+          {/* Bug fixed before release (COREPRODUC-1021): with a recent show, a list that did not load hid what failed. */}
+          {said}
+          {error ? null : <p className="muted" role="status">{listed ? "Your shows did not load: Vinci does not answer." : "Loading your shows…"}</p>}
+          {listed && error !== NO_ANSWER ? (
+            <button type="button" className="run" onClick={onList}>
+              Try again
+            </button>
+          ) : null}
+        </div>
+      ) : first ? (
+        <>
+          {start(
+            <>
+              {quiet(busy ? "Opening…" : "Open the sample show", "shows-open-sample", onSample)}
+              <OlfOnly path="/olf/import">{quiet("Import show", "shows-import", () => picker.current?.click())}</OlfOnly>
+              {quiet("Open folder", "shows-open-folder", () => setFolder(!folder))}
+            </>,
+          )}
+          {folder ? folderForm : null}
+        </>
+      ) : cards.length ? (
         // A person with shows sees them first; 100 shows fit as a grid, with a search past 8.
         <>
           <header className="olf-head">
@@ -1735,7 +2141,7 @@ function OpenShow({
             </div>
             <div className="olf-head-actions">{buttons}</div>
           </header>
-          {cards.length > 8 || folders ? (
+          {cards.length > 8 || folder ? (
             <div className="shows-home-tools">
               {cards.length > 8 ? (
                 <input
@@ -1747,9 +2153,10 @@ function OpenShow({
                   data-testid="shows-search"
                 />
               ) : null}
-              {folderForm}
+              {folder ? folderForm : null}
             </div>
           ) : null}
+          {said}
           <div className="shows-grid" data-testid="shows-grid">
             {shown.map((row) => (
               <div key={row.path} className="show-card-wrap">
@@ -1793,31 +2200,22 @@ function OpenShow({
         <EmptyState
           eyebrow="Shows"
           title="Build the world once. Render every episode."
-          copy="Write the show bible once: characters, places, props and style. Vinci renders every shot from it on any model, and shows you which takes are out of date when the bible changes."
+          copy="Write your characters, places, things and style once. Vinci renders every shot from them on any model, and shows you which takes are out of date when one changes."
           actions={
             <div className="shows-open-actions">
               {buttons}
-              {folderForm}
+              {folder ? folderForm : null}
             </div>
           }
           hint={
             folders
               ? "A show is a folder in the Open Lore Format, with project.yaml at the top. The sample is a short anime show called Tidewatch."
               : // A host keeps the shows in its storage, not in folders on this computer.
-                "A show keeps its bible, episodes and shots together. The sample is Lamp Oil: two finished scenes with voices and subtitles, and one scene to animate. It opens read-only; Make a copy to change it."
+                "A show keeps its characters, places, episodes and shots together. The sample is Lamp Oil: two finished scenes with voices and subtitles, and one scene to animate. It opens read-only; Make a copy to change it."
           }
         />
       )}
-      {status || deleted ? (
-        <p className="olf-small-text" role="status" data-testid="shows-status">
-          {status || deleted}
-        </p>
-      ) : null}
-      {error ? (
-        <p className="shows-error" role="alert" data-testid="shows-error">
-          {error}
-        </p>
-      ) : null}
+      {cards.length || listing ? null : said}
     </div>
   );
 }

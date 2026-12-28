@@ -21,13 +21,15 @@ import mimetypes
 import re
 import shutil
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from vinci_olf.edit import _put, _save, set_cut, shot_block
 from vinci_olf.explain import upgrade_video_hashes
+from vinci_olf.names import first_name, free_id, id_part, id_words, same, slug
 from vinci_olf.project import (
+    EXTS,
     FRAMES,
     LIBRARY,
     OlfError,
@@ -41,6 +43,8 @@ from vinci_olf.project import (
     write,
 )
 from vinci_olf.resolve import MOTION, resolve
+from vinci_olf.templates import extensions
+from vinci_olf.threads import named_episodes
 from vinci_olf.validate import SCHEMA, _strings, schema_errors, validate
 
 log = logging.getLogger(__name__)
@@ -55,16 +59,20 @@ NOT_TEXT = re.compile(r"[\d.]+|true|false|null|yes|no|on|off|~", re.IGNORECASE)
 ASPECTS = {"16:9": "1920x1080", "9:16": "1080x1920", "1:1": "1080x1080"}  # aspect -> resolution
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
-
-
-def new_show(root: Path, title: str, *, medium: str = "2D anime", aspect: str = "16:9") -> Project:
+def new_show(
+    root: Path,
+    title: str,
+    *,
+    medium: str = "2D anime",
+    aspect: str = "16:9",
+    template: str = "",
+) -> Project:
     """Create a show folder (design: New show, step 1): ``project.yaml`` with the license the
     engine copies to every asset, ``bible/show.yaml``, ``bible/style.yaml`` and ``episodes/``.
+    ``template``: its structure and its words (``vinci_olf.templates``), "" for the usual ones.
 
     Raises:
-        OlfError: The folder is not empty, or the title or aspect is not allowed.
+        OlfError: The folder is not empty, or the title, aspect or template is not allowed.
     """
     from ruamel.yaml.scalarstring import DoubleQuotedScalarString as Quoted
 
@@ -81,14 +89,17 @@ def new_show(root: Path, title: str, *, medium: str = "2D anime", aspect: str = 
             "project.yaml",
             {
                 "spec": "olf/0.1",
-                "show": _slug(title) or "show",
+                "show": slug(title) or "show",
                 "title": title,
                 "defaults": {"aspect": ratio, "fps": 24, "resolution": ASPECTS[aspect]},
                 "exports": [ratio],
                 "license": {"owner": "@me", "terms": "all-rights-reserved"},
             },
         ),
-        "show": ("bible/show.yaml", {"title": title}),
+        "show": (
+            "bible/show.yaml",
+            {"title": title} | ({"extensions": extensions(template)} if template else {}),
+        ),
         "style": (
             "bible/style.yaml",
             {
@@ -108,6 +119,12 @@ def new_show(root: Path, title: str, *, medium: str = "2D anime", aspect: str = 
     return load(root)
 
 
+def _free(folder: Path) -> bool:
+    """True when a new entry can have this folder of the bible: nothing is there, or only the
+    pictures of an entry that went. Words that did not load are never written over."""
+    return not any(file.suffix in EXTS for file in folder.rglob("*"))
+
+
 def add_character(
     p: Project,
     name: str,
@@ -122,43 +139,44 @@ def add_character(
     gets the license from ``project.yaml``.
 
     Returns:
-        The new character ID: the first name as a slug (``Mira Sol`` -> ``char/mira``).
+        The new character ID, from the first name (``Mira Sol`` -> ``char/mira``, ``names.py``).
 
     Raises:
         OlfError: The name is empty or taken, or the sheet is not an image.
     """
     name = " ".join(str(name or "").split())
-    if not name or not _slug(name):
+    if not (whole := id_part(name)):
         raise OlfError("a character needs a name with a letter or a digit")
-    slug = next(
+    part = next(
         s
-        for s in (_slug(name.split()[0]), _slug(name))
-        + tuple(f"{_slug(name)}-{n}" for n in range(2, 99))
-        if f"char/{s}" not in p.docs and not (p.root / "bible" / "characters" / s).exists()
+        for s in (id_part(first_name(name)), whole, *(f"{whole}-{n}" for n in range(2, 99)))
+        if f"char/{s}" not in p.docs and _free(p.root / "bible" / "characters" / s)
     )
-    folder = p.inside(p.root / "bible" / "characters" / slug)
-    data: dict[str, Any] = {"id": f"char/{slug}", "name": name}
+    folder = p.inside(p.root / "bible" / "characters" / part)
+    data: dict[str, Any] = {"id": f"char/{part}", "name": name}
     data["description"] = " ".join(str(description or "").split()) or f"{name}."
     image = decode_image(sheet) if sheet else None
-    data |= {"sheet": "sheet.png"} if image is not None else {}
+    names = ("sheet.png", *(f"sheet-{n}.png" for n in range(2, 99)))
+    target = next(folder / one for one in names if not (folder / one).exists())
+    data |= {"sheet": target.name} if image is not None else {}
     if problems := schema_errors("character", data):
-        raise OlfError(f"char/{slug}: {problems[0]}")
+        raise OlfError(f"char/{part}: {problems[0]}")
     if image is not None:
-        _save_image(image, folder / "sheet.png")
-    write(data, folder / f"{slug}.yaml", compact=True)
+        _save_image(image, target)
+    write(data, folder / f"{part}.yaml", compact=True)
     license_ = p.manifest.get("license")
     if image is not None and isinstance(license_, dict):
         from vinci_olf.render import _lock_entry
 
-        digest = p.sha256(folder / "sheet.png")
-        rel = p.rel(folder / "sheet.png")
+        digest = p.sha256(target)
+        rel = p.rel(target)
         p.add_to_lock(
             {f"asset/{digest}": _lock_entry(rel, digest, "image/png", "uploaded", license_)}
         )
-    log.info("added character char/%s (%s), sheet: %s", slug, name, image is not None)
+    log.info("added character char/%s (%s), sheet: %s", part, name, image is not None)
     if voice_id:
-        set_voice(load(p.root, hashes=p.known), f"char/{slug}", voice_id, voice_name)
-    return f"char/{slug}"
+        set_voice(load(p.root, hashes=p.known), f"char/{part}", voice_id, voice_name)
+    return f"char/{part}"
 
 
 def _voice_entry(p: Project, char_id: str) -> tuple[str, Path]:
@@ -614,14 +632,14 @@ def add_scene(p: Project, episode_id: str, heading: str, *, location: str | None
     return scene_id
 
 
-def _outside_cast(p: Project, shot_id: str) -> list[str]:
-    """Who speaks or has blocking in a shot but is not in its cast (an error for ``validate``)."""
+def _outside_cast(p: Project, shot_id: str, *, lines: bool = True) -> list[str]:
+    """Who has blocking in a shot but is not in its cast (an error for ``validate``). ``lines``:
+    also who speaks there from outside the picture."""
     try:
         view = resolve(p, shot_id)
         cast = {c["id"] for c in view.get("characters") or []}
-        named = {str(r.get("speaker")) for r in view.get("dialogue") or []} | set(
-            view.get("blocking") or {}
-        )
+        named = set(view.get("blocking") or {})
+        named |= {str(r.get("speaker")) for r in view.get("dialogue") or []} if lines else set()
     except (OlfError, AttributeError, KeyError, TypeError):
         return []  # a broken file, for example a line that is no object: the issues page names it
     return sorted(named - cast)
@@ -672,8 +690,27 @@ def set_scene_cast(p: Project, scene_id: str, characters: list[str]) -> list[str
     return cast
 
 
-def add_episode(p: Project, title: str, *, season: str | None = None) -> str:
+def next_episode(p: Project, notes: Path | None = None) -> str:
+    """The ID of the next new episode: the number after the last one. The number of a removed one
+    stays free while a note names it.
+
+    Bug fixed before release (first occurrence, found in a review, 0 reports, COREPRODUC-1042): the
+    next film got it, and with it the notes of the film that was gone. So an agent answered about a
+    shot that the note did not mean.
+
+    Args:
+        p: The show.
+        notes: The show whose notes count, when ``p`` is a copy without them.
+    """
+    every = {*p.of_kind("episode"), *named_episodes(notes or p.root)}
+    return f"e{max((int(e[1:]) for e in every), default=0) + 1:02d}"
+
+
+def add_episode(
+    p: Project, title: str, *, season: str | None = None, notes: Path | None = None
+) -> str:
     """Add an episode folder with ``episode.yaml``, listed in ``season`` when one is given.
+    ``notes``: see ``next_episode``.
 
     Raises:
         OlfError: The title is empty or the season is missing.
@@ -684,8 +721,7 @@ def add_episode(p: Project, title: str, *, season: str | None = None) -> str:
     doc = p.docs.get(season) if season else None
     if season and (doc is None or p.kind(season) != "season"):
         raise OlfError(f"{season}: no such season")
-    number = max((int(e[1:]) for e in p.of_kind("episode")), default=0) + 1
-    episode_id = f"e{number:02d}"
+    episode_id = next_episode(p, notes)
     path = p.inside(p.root / "episodes" / episode_id / "episode.yaml")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -845,7 +881,8 @@ def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any
     Each field goes on the shot in the spec's style: ``characters: [char/mira]`` and dialogue
     lines as ``- { speaker: char/mira, line: "..." }``. ``None`` removes the field, so the shot
     takes the scene's again; ``[]`` states none (a BG-only shot: ``characters: []``). Fields
-    the edit does not name stay as they are. The takes that used them go stale.
+    the edit does not name stay as they are, but "Mira speaks." gets the words of its new picture
+    when ``characters`` changes (``script.follow_cast``). The takes that used them go stale.
 
     Args:
         p: The loaded project.
@@ -854,12 +891,13 @@ def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any
             delivery}`` rows, each speaker a character of the bible).
 
     Returns:
-        The fields as written (``None`` for a removed one).
+        The fields as written (``None`` for a removed one), with ``description`` when it changed.
 
     Raises:
         OlfError: The shot is missing, a field is unknown or not a list, an ID is not in the
-            bible, a dialogue line is off the schema, or a speaker (or a person in
-            ``blocking``) is not in the shot's resolved cast; then nothing is saved.
+            bible, a dialogue line is off the schema, or a person in ``blocking`` is not in the
+            shot's resolved cast; then nothing is saved. A speaker who is not in it is a voice from
+            outside the picture (COREPRODUC-1047).
     """
     doc = p.docs.get(shot_id)
     if doc is None or p.kind(shot_id) != "shot":
@@ -894,6 +932,9 @@ def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any
         if bad := [x for x in ids if p.kind(x) != kind or x not in p.docs]:
             raise OlfError(f"{bad[0]}: no such {kind} in the bible")
         want[key] = rows
+    from vinci_olf.script import follow_cast, usual_words  # it imports this module
+
+    was = usual_words(p, shot_id) if "characters" in want else []
     lines = _lines(doc.path)
     for key, value in want.items():
         first, end, indent = shot_block(lines, shot_id)  # find it again: lines move
@@ -914,15 +955,43 @@ def set_shot_direction(p: Project, shot_id: str, **fields: Any) -> dict[str, Any
     old, before = doc.path.read_text(encoding="utf-8"), doc.data
     _save(doc.path, lines, lambda d: all(_node(d, shot_id).get(k) == v for k, v in want.items()))
     doc.data = _node(read(doc.path), shot_id)
-    if outside := _outside_cast(p, shot_id):
+    if outside := _outside_cast(p, shot_id, lines=False):
         doc.path.write_text(old, encoding="utf-8")
         doc.data = before
         raise OlfError(
-            f"{outside[0]} speaks or has blocking in {shot_id} but is not in its cast: "
+            f"{outside[0]} has blocking in {shot_id} but is not in its cast: "
             "add them to characters; nothing was saved"
         )
+    if words := follow_cast(p, shot_id, was):
+        want["description"] = words
+        set_shot(p, shot_id, description=words)
     log.info("shot %s: direction %s (%s)", shot_id, want, p.rel(doc.path))
     return want
+
+
+def set_shot_lists(p: Project, rows: Mapping[str, Mapping[str, list[str] | None]]) -> None:
+    """Write ``characters`` and ``props`` of many shots (or of whole scenes), as
+    ``set_shot_direction`` does for one. Each file is written once: a scene can have hundreds.
+
+    Args:
+        p: The loaded project. Load it again after this.
+        rows: The fields by shot. The caller checked the IDs.
+    """
+    homes: dict[Path, list[str]] = {}
+    for key in rows:
+        homes.setdefault(p.docs[key].path, []).append(key)
+    for path, keys in homes.items():
+        lines = _lines(path)
+        for key in keys:
+            for field, ids in rows[key].items():
+                first, end, indent = shot_block(lines, key)  # find it again: lines move
+                text = None if ids is None else f"[{', '.join(ids)}]"
+                _put(lines, first, end, indent, field, text)
+
+        def says(data: Any, keys: list[str] = keys) -> bool:
+            return all(_node(data, k).get(f) == v for k in keys for f, v in rows[k].items())
+
+        _save(path, lines, says)
 
 
 def decode_image(data: str) -> Any:
@@ -1158,39 +1227,34 @@ def add_entry(
     """Add a location or a prop to the bible on its own (COREPRODUC-831).
 
     Before, a location came only from a scene heading of an imported script, and a prop only
-    from a hand-written file. The entry is ``bible/<locations|props>/<slug>/<slug>.yaml`` with
-    the name as its slug (``Lamp Room`` -> ``loc/lamp-room``); ``image`` adds its first
-    reference picture (``add_reference``, named by ``label``).
+    from a hand-written file. The entry is ``bible/<locations|props>/<part>/<part>.yaml`` with
+    an ID from its name (``Lamp Room`` -> ``loc/lamp-room``, ``names.py``); ``image`` adds its
+    first reference picture (``add_reference``, named by ``label``).
 
     Returns:
         The new entry ID.
 
     Raises:
         OlfError: The kind is not location or prop, the name or description is empty, the
-            bible has an entry with that ID or name, or the image is not a picture.
+            bible has an entry with that name, or the image is not a picture.
     """
     if kind not in ENTRY_HOMES:
         raise OlfError(f"add a location or a prop here, not {kind!r}")
     prefix, folder = ENTRY_HOMES[kind]
     name, text = (" ".join(str(x or "").split()) for x in (name, description))
-    if not _slug(name):
+    if not id_part(name):
         raise OlfError(f"a {kind} needs a name with a letter or a digit")
     if not text:
         raise OlfError(f"a {kind} needs a description")
-    slug = _slug(name)
-    entry_id = f"{prefix}/{slug}"
-    same = next(
-        (
-            k
-            for k, d in p.of_kind(kind).items()
-            if k == entry_id or str(d.data.get("name") or "").casefold() == name.casefold()
-        ),
-        None,
-    )
-    if same:
-        raise OlfError(f"the bible has {same} for {name!r} already: edit it, or pick another name")
-    path = p.inside(p.root / "bible" / folder / slug / f"{slug}.yaml")
-    if path.parent.exists():  # a file that did not load (see the issues): do not write over it
+    for key, doc in p.of_kind(kind).items():
+        if same(name, str(doc.data.get("name") or id_words(key))):
+            raise OlfError(
+                f"the bible has {key} for {name!r} already: edit it, or pick another name"
+            )
+    entry_id = free_id(prefix, name, p.docs)
+    part = entry_id.partition("/")[2]
+    path = p.inside(p.root / "bible" / folder / part / f"{part}.yaml")
+    if not _free(path.parent):  # a file that did not load (see the issues): do not write over it
         raise OlfError(f"{p.rel(path.parent)} is in the way: fix or remove it first")
     if image:
         decode_image(image)  # a bad picture stops here, before any file is written
@@ -1239,7 +1303,7 @@ def add_reference(p: Project, entry_id: str, data: str, *, label: str | None = N
     doc = _entry(p, entry_id, REFERENCE_KINDS)
     refs = _references(doc)
     image = decode_image(data)
-    base, folder = _slug(label or "") or "ref", doc.path.parent
+    base, folder = slug(label or "") or "ref", doc.path.parent
     names = set(refs) | set(refs.values()) if isinstance(refs, dict) else set(refs)
     stem = next(
         s

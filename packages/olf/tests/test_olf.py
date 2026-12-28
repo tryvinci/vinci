@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import struct
@@ -10,7 +11,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from vinci_olf import OlfError, canonical, inputs_hash, load, merge, resolve, stale, validate
+from vinci_olf import (
+    OlfError,
+    canonical,
+    inputs_hash,
+    load,
+    merge,
+    resolve,
+    stale,
+    threads,
+    validate,
+)
 from vinci_olf.project import read
 from vinci_olf.resolve import from_keyframe
 
@@ -498,6 +509,18 @@ def test_untrusted_files_cannot_crash_or_escape(show: Path, tmp_path: Path) -> N
         load(show)
 
 
+def test_a_show_that_is_gone_says_so(tmp_path: Path) -> None:
+    """Somebody deleted the folder of an open show: the page has this text (COREPRODUC-1037).
+
+    First occurrence, found in a review: it said "no project.yaml, so this is not an OLF project".
+    """
+    for ask in (load, threads.folder):
+        with pytest.raises(OlfError, match="^This show is not on this computer: there is no "):
+            ask(tmp_path / "low-tide")
+        with pytest.raises(OlfError, match="this is not an OLF project"):
+            ask(tmp_path)
+
+
 def _take(show: Path, take_id: str, kind: str, status: str = "approved") -> None:
     """Write a minimal take file (no asset): enough for the cut, which only names takes."""
     path = show / "takes" / f"{take_id}.yaml"
@@ -851,6 +874,81 @@ def test_export_with_separate_dialogue(show: Path, tmp_path: Path, monkeypatch: 
     wide = show / result["files"][0]
     # The dialogue plays from the start of the clip, then the clip's 4 s end in silence.
     assert _loudness(wide, 0.1, 0.8) > -40 > _loudness(wide, 2.0, 1.5)
+    # A lost file stops the export with its name (it was "Internal Server Error"). A film with no
+    # sound needs no voice.
+    (show / speech["file"]).unlink()
+    with pytest.raises(OlfError, match="the film needs takes/e02/s03/sh014/a1.wav, which is not"):
+        export(load(show), "e02", aspects=("16:9",))
+    assert export(load(show), "e02", aspects=("16:9",), subtitles=False, sound=False)["files"]
+    (show / f"takes/{shot}/v1.mp4").unlink()
+    with pytest.raises(OlfError, match="the film needs takes/e02/s03/sh014/v1.mp4, which is not"):
+        export(load(show), "e02", aspects=("16:9",), sound=False)
+
+
+def test_an_export_is_old_when_an_export_of_now_gives_another_film(
+    show: Path, tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Bug fixed (COREPRODUC-1022, first occurrence, before release, found by a reviewer): only the
+    time of the episode file counted, so a film with the voice of before was "just now"."""
+    if not shutil.which("ffmpeg"):
+        pytest.skip("export runs ffmpeg")
+    import vinci_media
+    from vinci_olf.cut import cut_view, use_approved
+    from vinci_olf.edit import set_clip, set_select, set_take
+    from vinci_olf.export import export, exported
+    from vinci_olf.project import stamp
+    from vinci_olf.render import render
+
+    engine, shot = _demo_engine(tmp_path, monkeypatch), "e02/s03/sh014"
+    render(load(show), shot, engine=engine)
+    for _ in range(2):
+        render(load(show), shot, kind="audio", engine=engine)
+    set_take(load(show), f"{shot}/v1", status="approved")
+    use_approved(load(show), "e02")
+    set_clip(load(show), "e02", 0, audio="separate")
+    set_select(load(show), shot, audio="a1")
+
+    def old() -> dict[str, bool]:
+        p = load(show)
+        return {Path(row["file"]).name: row["old"] for row in exported(p, cut_view(p, "e02"))}
+
+    before = stamp(show)
+    export(load(show), "e02", aspects=("16:9",))
+    export(load(show), "e02", aspects=("9:16",), sound=False, subtitles=False)
+    fresh = {"e02-16x9.mp4": False, "e02-9x16.mp4": False, "e02.srt": False}
+    assert old() == fresh and stamp(show) == before  # an export is no change of the show
+    set_select(load(show), shot, audio="a2")
+    assert old() == {"e02-16x9.mp4": True, "e02-9x16.mp4": False, "e02.srt": True}  # no sound
+    set_select(load(show), shot, audio="a1")
+    assert old() == fresh  # the first voice again: this film is the film of now
+    # Other directions change the file of the shot, and not the film. Other words do.
+    edit(show / SCENE, "move: push_in", "move: static")
+    edit(show / SCENE, "delivery: whisper", "delivery: loud")
+    assert old() == fresh
+    edit(show / SCENE, 'line: "You kept the key?"', 'line: "You kept it?"')
+    assert old() == {"e02-16x9.mp4": True, "e02-9x16.mp4": False, "e02.srt": True}
+    edit(show / SCENE, 'line: "You kept it?"', 'line: "You kept the key?"')
+    # The cut changes while an export runs: the film is the one of its start.
+    burn = vinci_media.burn_cues
+
+    def changed(*args: Any, **more: Any) -> Any:
+        set_clip(load(show), "e02", 0, out=2)
+        return burn(*args, **more)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(vinci_media, "burn_cues", changed)
+        export(load(show), "e02", aspects=("16:9",))
+    assert set(old().values()) == {True}
+    set_clip(load(show), "e02", 0, out=None)
+    assert old() == fresh
+    (show / f"takes/{shot}/a1.wav").unlink()  # a lost file is no other film
+    assert old() == fresh
+    # A file of Vinci 0.5.2 has no record: it is old when the episode file is newer.
+    (show / "exports/e02/made.json").unlink()
+    os.utime(show / "episodes/e02/episode.yaml", (0, 0))
+    assert old() == fresh
+    set_clip(load(show), "e02", 0, out=2)
+    assert set(old().values()) == {True}
 
 
 def test_fit_duration() -> None:
@@ -1198,13 +1296,34 @@ def test_script_preview_without_ai() -> None:
     ]
     assert (lamp["location"], lamp["variant"]) == ("loc/lighthouse", "night")
     # The line stays in dialogue: a quoted line in a description is drawn as a caption.
-    assert lamp["shots"][1]["description"] == "Mira whispers."
-    assert lamp["shots"][1]["dialogue"] == [
-        {"speaker": "char/mira", "line": "You kept the key?", "delivery": "whisper"}
+    assert lamp["shots"][1]["description"] == "Mira speaks (whisper)."
+    # What she does meanwhile is in the picture. A pause is no picture.
+    for how, words in {
+        "tired": "Mira speaks (tired).",
+        "looks at the Oil can": "Mira speaks (looks at the Oil can).",
+        "धीरे से": "Mira speaks (धीरे से).",
+        "Beat.": "Mira speaks.",
+    }.items():
+        said = preview(
+            f"MIRA\n({how})\nCome in.",
+            characters={"char/mira": "Mira Sol"},
+            things={"prop/oil-can": "Oil can"},
+        )["scenes"][0]["shots"][0]
+        assert (said["description"], said["dialogue"][0]["delivery"]) == (words, how)
+        assert said.get("props") == (["prop/oil-can"] if "Oil" in how else None)
+    # A script from a writing app: FADE IN is no shot, and a name of two words stays whole.
+    pete = preview(
+        "Title: Tide\n\nFADE IN:\n\nEXT. BEACH - DAY\n\nOLD PETE (CONT'D)\nCome in.\n\nFADE OUT."
+    )
+    assert [s["heading"] for s in pete["scenes"]] == ["EXT. BEACH - DAY"]
+    assert [s["description"] for s in pete["scenes"][0]["shots"]] == ["Old Pete speaks."]
+    assert lamp["shots"][1]["dialogue"] == [  # the guard is off screen: she speaks, then listens
+        {"speaker": "char/mira", "line": "You kept the key?", "delivery": "whisper"},
+        {"speaker": "char/guard", "line": "Who's there?"},
     ]
-    assert lamp["shots"][2]["dialogue"] == [{"speaker": "char/guard", "line": "Who's there?"}]
+    assert lamp["characters"] == ["char/mira"]
     assert [c["id"] for c in view["characters"] if c["new"]] == ["char/guard"]
-    assert view["shots"] == 5 and view["runtime"] == 12.5
+    assert view["shots"] == 4 and view["runtime"] == 12.5
     # A model's shot tags set framing, lens and length; the rules' own list round-trips.
     tags = preview("[ECU 85mm 1.5s] Her eyes open.", lenses=["85mm"])["scenes"][0]["shots"]
     assert tags == [
@@ -1213,6 +1332,51 @@ def test_script_preview_without_ai() -> None:
             "duration": "1.5s",
             "camera": {"framing": "extreme_close_up", "lens": "85mm"},
         }
+    ]
+    # The tag of a line: above the name, beside it, before the words, or between them. Nobody says
+    # it.
+    for block in (
+        "[ECU 85mm 3s]\n\nMIRA\nYou?",
+        "[ECU 85mm 3s]\nMIRA\nYou?",
+        "MIRA [ECU 85mm 3s]\nYou?",
+        "MIRA (tired) [ECU 85mm 3s]\nYou?",
+        "MIRA\n[ECU 85mm 3s] You?",
+        "MIRA\n[ECU 85mm 3s]\n(quietly)\nYou?",
+    ):
+        script = f"INT. LAMP ROOM - NIGHT\n\nThe lamp turns.\n\n{block}\n\nShe waits."
+        for text in (script, tagged(script)):  # the list of the rules has it too
+            scene = preview(text)["scenes"][0]
+            said = [line["line"] for shot in scene["shots"] for line in shot.get("dialogue", [])]
+            assert said == ["You?"] and "[" not in scene["script"]
+            assert [shot["duration"] for shot in scene["shots"]] == ["2s", "3s", "2s"]
+            assert scene["shots"][1]["camera"]["framing"] == "extreme_close_up"
+    # Alone above an action it is the one of that shot, and a sign in brackets can be only text.
+    (one,) = preview("[WS 24mm 4s]\n\nThe lamp turns. The sea is calm.")["scenes"][0]["shots"]
+    assert (one["description"], one["duration"]) == ("The lamp turns. The sea is calm.", "4s")
+    for text in (
+        "[TV] The news begins now.",
+        "Mira writes [MS] Sol on the door.",
+        "The form says [INS] in red letters.",
+    ):
+        (one,) = preview(text)["scenes"][0]["shots"]
+        assert one["description"] == text
+    # Of two tags with nothing between them the second one counts: no shot without words.
+    for text in ("[WS 4s]\n\n[CU 3s] Her eye opens.", "[WS 4s] [CU 3s] Her eye opens."):
+        (one,) = preview(text)["scenes"][0]["shots"]
+        assert (one["description"], one["duration"]) == ("Her eye opens.", "3s")
+    two = preview("Mira stops at the old door. [CU] Her eye opens.")["scenes"][0]["shots"]
+    assert [shot["camera"]["framing"] for shot in two] == ["wide", "close_up"]
+    # A tag in the middle starts the next shot, in a speech (one person, two shots) and an action.
+    speech = "MIRA\n[CU 3s] You are late.\n[MS 2s] Again. [TV off]"
+    for text in (speech, f"[CU 3s]\n\n{speech.replace('[CU 3s] ', '')}", tagged(speech)):
+        (scene,) = preview(text)["scenes"]
+        said = [(one["dialogue"][0]["line"], one["duration"]) for one in scene["shots"]]
+        assert said == [("You are late.", "3s"), ("Again. [TV off]", "2s")]
+    (scene,) = preview("The lamp turns. A dog barks. [CU 3s] Mira looks. She smiles.")["scenes"]
+    assert [(one["description"], one["duration"]) for one in scene["shots"]] == [
+        ("The lamp turns.", "2s"),
+        ("A dog barks.", "2s"),
+        ("Mira looks. She smiles.", "3s"),
     ]
     shots = [scene["shots"] for scene in preview(FOUNTAIN)["scenes"]]
     assert [scene["shots"] for scene in preview(tagged(FOUNTAIN))["scenes"]] == shots
@@ -1243,13 +1407,18 @@ def test_new_show_character_and_script(tmp_path: Path, monkeypatch: Any) -> None
     # Keyframes first: each imported scene animates from the chosen keyframe (live test, 558).
     assert "control: {first_frame: keyframe}\n" in scene
     assert p.docs["e01"].data["scenes"] == ["e01/s01", "e01/s02"]
-    # A speaker the bible did not know needs a sheet, as any character does.
-    assert [i.message for i in validate(p) if i.level == "error"] == [
-        "a character needs a sheet or another reference image"
-    ]
+    # A speaker the bible did not know needs a sheet, as any character does, but not one who is only
+    # heard (COREPRODUC-1047).
+    assert not [str(i) for i in validate(p) if "char/guard" in i.where]
     # A second script adds scenes after the first ones, with the places it now knows.
     again = import_script(load(p.root), episode, FOUNTAIN.replace("GUARD", "ROSA"))
     assert again == {"scenes": ["e01/s03", "e01/s04"], "locations": [], "characters": ["char/rosa"]}
+    seen = FOUNTAIN.replace("GUARD (O.S.)", "TOM")
+    second = add_episode(load(p.root), "Episode 2")
+    import_script(load(p.root), second, seen)
+    assert [i.message for i in validate(load(p.root)) if i.level == "error"] == [
+        "a character needs a sheet or another reference image"
+    ]
     with pytest.raises(OlfError, match="no action or dialogue"):
         import_script(load(p.root), episode, "Title: Empty\n")
     with pytest.raises(OlfError, match="is not empty"):
@@ -1265,9 +1434,9 @@ def test_new_show_character_and_script(tmp_path: Path, monkeypatch: Any) -> None
     assert split["text"].startswith("EXT. CLIFF PATH - DUSK\n\n[WS 24mm 2.5s] Mira climbs")
     # Create show and draw keyframes: two options for each shot without a keyframe.
     batch = render_batch(load(p.root), episode, mode="keyframes", dry_run=True, engine=engine)
-    assert len(batch["jobs"]) == 10 and batch["jobs"][0]["count"] == 2 and batch["total"] == 0
+    assert len(batch["jobs"]) == 8 and batch["jobs"][0]["count"] == 2 and batch["total"] == 0
     done = render_batch(load(p.root), episode, mode="keyframes", engine=engine)
-    assert len(done["takes"]) == 20 and done["takes"][:2] == [
+    assert len(done["takes"]) == 16 and done["takes"][:2] == [
         "e01/s01/sh010/kf1",
         "e01/s01/sh010/kf2",
     ]
@@ -1338,7 +1507,7 @@ def test_export_otio_stems_and_c2pa(show: Path, tmp_path: Path, monkeypatch: Any
 
     from vinci_olf import provenance
     from vinci_olf.cues import add_cue, place_cue, render_cue
-    from vinci_olf.cut import use_approved
+    from vinci_olf.cut import cut_view, use_approved
     from vinci_olf.edit import set_clip, set_take
     from vinci_olf.export import export
     from vinci_olf.render import render
@@ -1387,6 +1556,11 @@ def test_export_otio_stems_and_c2pa(show: Path, tmp_path: Path, monkeypatch: Any
         ids = [t["id"] for t in labels["org.tryvinci.olf"]["takes"]]
         assert ids == ["e02/s03/sh014/kf1", "e02/s03/sh015/kf1", take["takes"][0]]
         assert (home / "c2pa/signer.key").stat().st_mode & 0o777 == 0o600
+    # The music as the voice above: without its file the export stops, and one with no sound runs.
+    (show / cut_view(load(show), "e02")["audio"][0]["file"]).unlink()
+    with pytest.raises(OlfError, match=r"the film needs takes/e02/cue/\S+, which is not"):
+        export(load(show), "e02", aspects=("16:9",))
+    assert export(load(show), "e02", aspects=("16:9",), subtitles=False, sound=False)["files"]
 
 
 def test_voice_for_a_new_character_and_no_voice_stops_elevenlabs(
@@ -2206,7 +2380,7 @@ def test_scene_lab_prompts_answers_and_use(show: Path) -> None:
     assert 'id="vinci-scene"' in copied["prompt"] and "e02-s03-sh014.html" in copied["prompt"]
     assert "nothing else" not in copied["prompt"] and "The scene has no set yet" in copied["prompt"]
     html = (
-        '<!doctype html><script>const a = {b: 1};</script>'
+        "<!doctype html><script>const a = {b: 1};</script>"
         '<script type="application/json" id="vinci-scene">{"set": []}</script>'
     )
     assert parse(html) == {"set": []} and parse(f"```html\n{html}\n```") == {"set": []}
@@ -2532,7 +2706,7 @@ def test_storyboard_sends_the_pills_to_the_keyframe(show: Path) -> None:
         load(show).docs["prop/brass-key"].data
     )  # a prop with a reference image: named, not described
     keyed = prompt(view | {"props": [key | {"references": ["asset/" + "0" * 64]}]}, "keyframe")
-    assert "shows the brass key: use it only for its shape and material; its state" in keyed
+    assert "shows the brass key: use it for its shape, material and colours, and for each" in keyed
     assert "3D layout render" not in prompt(resolve(p, two), "keyframe")  # only where named
     assert add_storyboard(load(show), over, data) == asset  # the same frame again: one entry
     assert [k for k, v in load(show).lock.items() if "storyboards/" in v["uri"]] == [asset]
@@ -2934,6 +3108,7 @@ def test_a_stopped_write_keeps_the_old_file(
         write({"id": "kf1", "status": "new"}, take)
     assert read(take) == {"id": "kf1", "status": "ok"}
     assert [f.name for f in take.parent.iterdir()] == ["kf1.yaml"]
+
 
 def test_a_change_of_one_clip_keeps_the_comments_of_the_cut(
     show: Path,

@@ -20,6 +20,7 @@ import {
   spendText,
   takeName,
 } from "../lib/shows";
+import { thing } from "../lib/shows-words";
 import { gradeText } from "../lib/shows-grade";
 import { message, olf, send } from "./shows-api";
 import { GradeLine, GradePanel, useGrading } from "./shows-grade";
@@ -29,10 +30,11 @@ import { useCutSounds } from "./shows-sounds";
 
 type ClipFields = Record<string, string | number | null>;
 export type PrevisKind = "sheet" | "animatic" | "mock";
-type Previs = { result: OlfPrevis | null; busy: string };
+/** The last preview files, the kind that is made now, and why the last one stopped. */
+export type Previs = { result: OlfPrevis | null; busy: string; error: string };
 
 /**
- * Cut and export (Claude Design, screen 4): the 16:9 preview and its 9:16 crop, the timeline,
+ * Cut and export of a website (Claude Design, screen 4); on a computer an agent changes the film (COREPRODUC-1023): the 16:9 preview and its 9:16 crop, the timeline,
  * the selected clip and the export. The picture and timeline are the one viewer of Shows
  * (`shows-player.tsx`), so nothing renders until Export. Full width: the top bar holds the tabs.
  * "Add music cue" renders a music or SFX cue (price first) and places it at the playhead; the cues
@@ -50,6 +52,18 @@ const EXPORT_STEPS: Record<string, string> = {
 export function exportLabel(job: { stage: string; since: number }, now: number): string {
   const secs = Math.max(0, Math.floor((now - job.since) / 1000));
   return `${EXPORT_STEPS[job.stage] || "Exporting"}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+}
+
+/** The words of an export that runs, new each second (`exportLabel`), or "" while none runs. */
+export function useExportLabel(job: { stage: string; since: number } | null | undefined): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!job) return;
+    setNow(Date.now());
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [job]);
+  return job ? exportLabel(job, now) : "";
 }
 
 export function CutView({
@@ -100,12 +114,7 @@ export function CutView({
   const [signed, setSigned] = useState(true); // C2PA provenance, when the daemon can sign
   const [otio, setOtio] = useState(false); // also OpenTimelineIO and stems
   const [sound, setSound] = useState(true); // off: no audio stream, the lines are only subtitles
-  const [now, setNow] = useState(() => Date.now()); // the export timer's clock
-  useEffect(() => {
-    if (!job) return;
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(tick);
-  }, [job]);
+  const running = useExportLabel(job);
   const duration = cut?.duration || 0;
   const clock = useClock(duration);
   const { captions } = useCutSounds(show, cut); // the subtitles at the times that the export gives them
@@ -347,7 +356,7 @@ export function CutView({
             onClick={() => onExport(aspects, subtitles, !!cut.c2pa && signed, otio, sound)}
             data-testid="cut-export-button"
           >
-            {busy === "export" ? (job ? exportLabel(job, now) : "Exporting…") : "Export episode"}
+            {busy === "export" ? running || "Exporting…" : `Export ${thing(show)}`}
           </button>
           {busy === "export" ? (
             <p className="muted olf-export-hint" role="status" data-testid="cut-export-hint">
@@ -378,8 +387,8 @@ export function CutView({
 
 const PREVIS: { kind: PrevisKind; label: string; busy: string; title: string }[] = [
   { kind: "sheet", label: "E-conte sheet", busy: "Drawing…", title: "A PDF with 5 cuts a page: picture, action, dialogue and time." },
-  { kind: "animatic", label: "Animatic", busy: "Making…", title: "One MP4 of the episode from the best picture of each shot: video, keyframe, else a drawing of who stands where." },
-  { kind: "mock", label: "Mock render", busy: "Rendering…", title: "One MP4 of the episode with one look: a drawing of who stands where in each shot, no sound, the lines as subtitles." },
+  { kind: "animatic", label: "Animatic", busy: "Making…", title: "One MP4 from the best picture of each shot: video, keyframe, else a drawing of who stands where." },
+  { kind: "mock", label: "Mock render", busy: "Rendering…", title: "One MP4 with one look: a drawing of who stands where in each shot, no sound, the lines as subtitles." },
 ];
 
 /**
@@ -394,10 +403,10 @@ function PrevisFiles({ show, episode, previs, onPrevis }: { show: OlfShow; episo
         <header>
           <h3>Preview files</h3>
         </header>
-        <p className="muted olf-small-text">To see the episode before you render it. No model runs: $0.</p>
+        <p className="muted olf-small-text">To see the {thing(show)} before you render it. No model runs: $0.</p>
         <div className="olf-previs-kinds">
           {PREVIS.map((one) => (
-            <button key={one.kind} type="button" className="ghost olf-small" disabled={Boolean(previs.busy) || !shots} title={shots ? one.title : "This episode has no shots yet."} onClick={() => onPrevis(one.kind)} data-testid={`previs-${one.kind}`}>
+            <button key={one.kind} type="button" className="ghost olf-small" disabled={Boolean(previs.busy) || !shots} title={shots ? one.title : `This ${thing(show)} has no shots yet.`} onClick={() => onPrevis(one.kind)} data-testid={`previs-${one.kind}`}>
               {previs.busy === one.kind ? one.busy : one.label}
             </button>
           ))}

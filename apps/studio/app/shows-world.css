@@ -1,0 +1,213 @@
+/* World (shows-world.tsx, COREPRODUC-1024): the grid of cards, the page of one entry, and the doors to them. */
+.w-stage { container: w-stage / inline-size; }
+.w-stage > header { flex-wrap: nowrap; }
+.w-stage h2:focus, .olf-head h1:focus { outline: 0; }
+.w-next, .w-door { flex: none; white-space: nowrap; }
+
+:root:not([data-theme="graphite"]) .olf-review:has(.w-stage) > .olf-review-glow { opacity: 0.05; } /* small grey text stays at 4.5:1 */
+:root:not([data-theme="graphite"]) .w-stage :is(.olf-gcard-facts, .w-h span) { color: var(--dim); }
+
+/* The grid: equal cards. Its small button (or a right-click, or a hold) puts a card in the note. */
+.olf-ggrid.w-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); gap: 24px 20px; padding-bottom: 12px; }
+.olf-ggrid.w-grid.is-many { grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); gap: 20px 18px; padding: 0; }
+.w-card { position: relative; min-width: 0; -webkit-touch-callout: none; user-select: none; }
+.w-mention { position: absolute; top: 8px; left: 8px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; background: var(--on-media-scrim); opacity: 0; transition: opacity 0.12s; }
+.w-card:hover .w-mention, .w-mention:focus-visible { opacity: 1; }
+.w-mention:hover { color: #9af7f4; background: var(--on-media-scrim); }
+@media (hover: none) { .w-mention { display: none; } }
+.w-grid .olf-gcard-ph { padding: 14px 18px; color: var(--dim); font-size: 13px; line-height: 1.45; }
+.w-grid .olf-gcard-ph > span { display: -webkit-box; padding-block: 0.3em 0.2em; margin-block: -0.3em -0.2em; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; text-wrap: balance; }
+.olf-gcard-dot.is-wrong { color: #ffcf80; }
+.olf-gcard-dot.is-ready { color: #ffcf80; }
+.olf-gcard-dot.is-work::after, .is-work .olf-turn-dot { animation: w-pulse 1.4s ease-in-out infinite; }
+.olf-gcard-dot.is-work { animation: w-pulse 1.4s ease-in-out infinite; }
+@keyframes w-pulse { 50% { opacity: 0.45; } }
+.w-wrong { color: var(--stale); }
+.w-live { color: var(--teal-text); }
+.w-palette { position: absolute; inset: auto 0 0; display: flex; height: 10px; }
+.w-palette i { flex: 1; }
+.w-h { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.w-h span { font-weight: 400; color: var(--mute); }
+.w-all { margin-left: auto; font-size: 12.5px; font-weight: 500; color: var(--teal-text); background: none; border: 0; padding: 2px 0 2px 8px; cursor: pointer; text-decoration: none; }
+.w-all:hover { text-decoration: underline; }
+.w-group { display: grid; gap: 12px; margin-bottom: 26px; }
+.w-none { color: var(--dim); }
+.w-find { display: grid; place-items: center; width: 34px; height: 34px; }
+.w-finder { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 4px 0 12px; border: 1px solid var(--line-2); border-radius: var(--pill); background: var(--field); color: var(--dim); }
+.w-finder:focus-within { border-color: var(--teal); }
+.w-finder input { width: 150px; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: 13.5px; }
+.w-finder input::placeholder { color: var(--dim); }
+
+/* One of them: its pictures, its words, its voice, its shots. */
+.w-frame { position: relative; flex: none; width: min(100%, (100svh - 380px) * 16 / 9); min-width: min(100%, 400px); aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-lg); background: var(--media); box-shadow: inset 0 0 0 1px var(--line); }
+.w-frame > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.w-frame.is-tall > img { position: relative; object-fit: contain; }
+.w-fill { position: absolute; inset: -30px; background-size: cover; background-position: center; filter: blur(24px) brightness(0.55); }
+.w-price { color: var(--dim); font-weight: 400; }
+.w-busy { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.w-or { padding: 4px 8px; border: 0; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+.w-or:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.w-stage > header > .w-looks { flex: none; margin: 0 4px -2px 0; }
+@container w-stage (max-width: 720px) { .w-stage > header:has(> .w-looks) { flex-wrap: wrap; } .w-stage > header > .w-looks { order: 3; flex: 1 0 100%; margin: 4px 0 0; } } /* the name stays whole */
+.w-side { position: absolute; inset: 0 auto 0 0; display: grid; place-items: end center; padding: 0 0 14px; border: 0; background: none; cursor: pointer; }
+.w-side > span { display: inline-flex; align-items: center; gap: 6px; padding: 4px 11px 4px 8px; border-radius: var(--pill); background: var(--on-media-scrim); color: #fff; font-size: 12px; font-weight: 500; white-space: nowrap; opacity: 0; transform: translateY(4px); transition: opacity 0.14s, transform 0.14s; }
+.w-side:hover > span, .w-side:focus-visible > span { opacity: 1; transform: none; }
+.w-side:focus-visible { outline: 2px solid var(--teal); outline-offset: -4px; border-radius: var(--radius-lg); }
+[data-theme="graphite"] .w-side:hover { background: linear-gradient(rgb(10 12 14 / 0) 60%, rgb(10 12 14 / 0.16)); }
+.w-frame:is(.is-gone, .is-empty) { display: grid; place-items: center; padding: 20px; text-align: center; background: radial-gradient(90% 90% at 50% 0%, color-mix(in srgb, var(--teal) 7%, transparent), transparent 70%), var(--media); }
+.w-frame.is-gone { box-shadow: inset 0 0 0 1px var(--stale-line); background: radial-gradient(90% 90% at 50% 0%, var(--stale-soft), transparent 70%), var(--media); }
+.w-frame:is(.is-gone, .is-empty) > div { display: grid; justify-items: center; gap: 8px; max-width: 42ch; }
+.w-frame b { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.w-frame p { margin: 0 0 8px; color: var(--dim); font-size: 14px; line-height: 1.5; text-wrap: balance; }
+.w-frame p > span { display: inline-block; } /* a line begins with a sentence */
+.w-frame .w-idea { color: var(--ink); font-size: 16px; }
+.w-looks { display: flex; gap: 8px; margin-top: 12px; }
+.w-entry .olf-eyebrow > span { overflow: visible; } /* the name below can be shorter than the place to go back to */
+.w-look { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--dim); font: inherit; font-size: 13px; cursor: pointer; }
+.w-look:hover { background: var(--hover); }
+.w-look.on { border-color: var(--teal); background: var(--teal-soft); }
+.w-look-pic { width: 48px; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; }
+.w-look-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.w-look b { font-weight: 500; color: var(--ink); }
+.w-about { display: grid; gap: 4px; margin: 14px 0 16px; }
+.w-words { margin: 0; font-size: 14px; line-height: 1.6; color: var(--ink); max-width: 88ch; }
+.olf-direct button.w-name, .olf-direct button.w-or { min-width: 0; min-height: 0; }
+.w-word { display: inline; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { .w-word:hover { color: var(--teal-text); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
+.w-word.is-new { color: var(--teal-text); }
+.w-voice { margin: 4px 0 0 -8px; font-size: 14px; }
+.w-voice .olf-play, .olf-proposal .olf-play { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer; }
+.w-voice .olf-play:hover, .olf-proposal .olf-play:hover { background: var(--hover); }
+.w-voice .w-word { flex: none; color: var(--dim); }
+.w-bar { flex: 0 1 180px; height: 2px; border-radius: 1px; background: linear-gradient(var(--teal), var(--teal)) 0 / calc(var(--p, 0) * 100%) 100% no-repeat, var(--line-2); }
+.w-entry > .w-h { margin-bottom: 8px; }
+.w-shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 10px; padding-bottom: 6px; }
+.w-shot { position: relative; padding: 0; border: 0; border-radius: 8px; aspect-ratio: 16 / 9; overflow: hidden; background: var(--media); cursor: pointer; }
+.w-shot img { display: block; width: 100%; height: 100%; object-fit: cover; transition: filter 0.15s; }
+.w-shot:hover img { filter: brightness(1.12); }
+.w-shot > span:last-child { position: absolute; left: 0; bottom: 0; padding: 1px 6px; border-top-right-radius: 6px; background: rgb(0 0 0 / 0.62); color: #fff; font-size: 11px; line-height: 15px; font-variant-numeric: tabular-nums; }
+.w-shot .olf-gcard-dot { top: 4px; right: 4px; width: 16px; height: 16px; background: radial-gradient(circle, currentColor 0 3px, rgb(10 12 14 / 0.66) 3.6px); }
+.w-shot:focus-visible, .w-look:focus-visible, .w-word:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* The doors: from the show, and from a shot. */
+.w-faces { display: inline-flex; margin: -4px 2px -4px -8px; }
+.w-face { width: 26px; height: 26px; overflow: hidden; border-radius: 50%; background: var(--raised); box-shadow: 0 0 0 1.5px var(--bg); }
+.w-face + .w-face { margin-left: -8px; }
+.w-face img { width: 100%; height: 100%; object-fit: cover; }
+.w-face.is-gone { box-shadow: inset 0 0 0 1.5px var(--stale), 0 0 0 1.5px var(--bg); }
+.w-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--stale); vertical-align: 1px; }
+.w-name { padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.olf-eyebrow > span:has(.w-name) { overflow: visible; white-space: normal; } /* each name is a way to its page: a second line, not an ellipsis */
+.w-name { white-space: nowrap; }
+.w-name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.olf-eyebrow i { font-style: normal; }
+
+/* The talk. The picture of a new look is in the card only where the page of its entry does not show it. */
+.w-page[data-entry]:not([data-view]) .olf-proposal > .w-new.is-look { display: none; }
+.w-chip { padding: 0 9px; border: 1px solid var(--line-2); border-radius: var(--pill); }
+.w-chip svg { width: 13px; height: 13px; }
+.olf-composer .olf-cite-row { margin-bottom: 2px; }
+.olf-notes .olf-cite-row li.w-attached { align-items: center; padding: 3px 0 3px 3px; border-radius: 10px; }
+.w-attached img, .w-file { height: 44px; border-radius: 7px; object-fit: cover; }
+.w-file { height: 72px; }
+.olf-message > .olf-cite-list { margin-top: 6px; }
+.w-new { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin: 8px 0; border-radius: 8px; background: var(--media); }
+.w-card-words { margin: 4px 0 6px; }
+.olf-take-changes s { color: var(--mute); }
+.olf-take-changes li { list-style: none; }
+.w-stage[data-dragged] .w-frame { box-shadow: 0 0 0 2px var(--teal); }
+
+/* A narrow page: the pictures are the page, and the talk is one bar at the foot. */
+.w-foot { flex: none; }
+.olf-review[data-view="page"] > .olf-marked { flex-direction: column; justify-content: flex-start; gap: 10px; }
+.olf-review[data-view="page"] .w-stage { position: static; flex: 1 1 0; margin: -4px; padding: 4px; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; max-height: none; }
+.olf-review[data-view="page"] .w-stage h2 { font-size: 22px; }
+.w-say { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 7px 6px 18px; border: 1px solid; border-color: var(--glass-rim); border-radius: 26px; background: var(--glass-sheen) var(--glass-fallback); box-shadow: var(--glass-inset), var(--glass-drop); color: var(--dim); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.w-say > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-say > i { display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--btn-off); }
+.w-say:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (max-width: 760px) {
+  .olf-ggrid.w-grid, .olf-ggrid.w-grid.is-many { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  .w-grid .olf-gcard { display: flex; gap: 7px; }
+  .w-grid .olf-gcard-still { border-radius: 10px; }
+  .w-grid .olf-gcard-name { font-size: 14px; }
+  .w-grid .olf-gcard-facts { font-size: 12px; }
+  .w-grid .olf-gcard-ph { padding: 8px 10px; font-size: 12px; }
+  .w-frame { width: 100%; min-width: 0; border-radius: 14px; }
+  .w-frame:is(.is-gone, .is-empty) { aspect-ratio: auto; min-height: 220px; }
+  .w-shots { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .w-shot:focus-visible { outline-offset: 1px; }
+  .w-side > span { display: none; }
+  .w-words { font-size: 15px; }
+  .w-voice .w-bar { display: none; }
+  .w-look { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; flex: 1; text-align: left; line-height: 1.3; }
+  .w-look-pic { grid-row: 1 / 3; }
+  .w-look span { font-size: 12px; }
+  .w-finder { order: 3; flex: 1 0 100%; }
+  .w-finder input { flex: 1; min-width: 0; font-size: 16px; }
+  .w-stage > header:has(.w-finder) { flex-wrap: wrap; }
+  .w-next { min-height: 44px; }
+  .w-stage > header { align-items: center; }
+  .olf-direct > .olf-head:has(.w-door) .muted:not(p) { display: none; }
+}
+@media (max-width: 480px) { .w-faces { display: none; } }
+@media (max-width: 359px) {
+  .olf-direct > .olf-head:has(.w-door) { flex-wrap: wrap; }
+  .olf-direct > .olf-head:has(.w-door) > :first-child { flex: 1 0 100%; }
+  .w-stage > header:has(.w-find) { flex-wrap: wrap; }
+  .w-stage > header:has(.w-find) > div { flex: 1 0 60%; }
+  .olf-agent-btn > svg:last-child { display: none; }
+}
+
+/* The card grows into the page; the talk stays where it is. */
+::view-transition-group(*) { animation-duration: 0.24s; animation-timing-function: cubic-bezier(0.3, 0.7, 0.2, 1); }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 0.16s; }
+::view-transition-group(w-pic) { overflow: hidden; border-radius: 14px; }
+::view-transition-old(w-pic), ::view-transition-new(w-pic) { height: 100%; width: 100%; object-fit: cover; }
+@media (prefers-reduced-motion: reduce) { .olf-gcard-dot.is-work, .is-work .olf-turn-dot { animation: none; } .w-side > span, .w-mention { transition: none; } }
+@media (forced-colors: active) { .w-frame, .w-shot, .w-look { border: 1px solid CanvasText; } }
+@media (max-width: 359px) { .olf-crumbs:has(> :nth-child(5)) > :is(:first-child, :nth-child(2)) { display: none; } }
+@container w-stage (max-width: 470px) { .olf-ggrid.w-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; } }
+@container w-stage (min-width: 860px) { .w-shots { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); } }
+.olf-direct button.w-shot { min-width: 0; min-height: 0; } /* the 44 px of a touch screen makes them wider than their column */
+/* The old picture stays below the new one that fades in: no dark moment and no bright one.
+   The browser adds the two pictures together by default ("plus-lighter"), so the new one has its own keyframes. */
+@keyframes w-pic-in { from { opacity: 0; } }
+::view-transition-image-pair(w-pic) { isolation: auto; }
+::view-transition-old(w-pic) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(w-pic) { animation: 0.2s ease both w-pic-in; mix-blend-mode: normal; }
+
+/* A drawn sheet has four views side by side: a small picture shows the face of the first one. */
+.w-four { overflow: hidden; }
+.olf-gcard.w-four .olf-gcard-still img, .olf-stage-thumb.w-four img, .olf-activity-pic.w-four img, .w-look-pic.w-four img { transform: scale(3.2); transform-origin: 0% 4.4%; }
+.w-face { position: relative; }
+.w-face.w-four img { position: absolute; top: -8%; left: -49%; width: auto; max-width: none; height: 380%; }
+.w-grid .olf-gsteps { display: none; }
+.w-palette { z-index: 1; }
+.w-voice .w-word { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; }
+.w-shots, .w-looks { min-width: 0; }
+.w-looks { flex-wrap: wrap; }
+.w-foot { margin-top: auto; }
+
+/* What waits, and what is wrong. */
+.w-draw-why { color: var(--stale); font-size: 13px; line-height: 1.45; }
+.w-stage > header > .w-draw-why { margin-left: auto; text-align: right; }
+.w-aged { color: var(--dim); font-size: 13px; line-height: 1.4; text-wrap: balance; }
+.w-stage > header > .w-aged { flex: 0 1 46ch; margin-left: auto; text-align: right; }
+.w-stage > header > .w-aged + .w-next { margin-left: 0; }
+.olf-agent-setup-actions > .w-aged { flex: 1 0 100%; }
+@container w-stage (max-width: 720px) { .w-stage > header:has(> .w-aged) { flex-wrap: wrap; } .w-stage > header > .w-aged { order: 3; flex: 1 0 100%; text-align: left; } }
+.w-back { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.w-back p { margin: 0; color: var(--dim); }
+.olf-agent-setup-actions > .w-back { flex: 1 0 100%; margin-top: 4px; }
+.w-busy { min-height: 36px; }
+.w-fault, .w-again { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; font-size: 14px; }
+.w-fault > span { color: var(--stale); }
+.w-frame .olf-error { margin: 4px 0 0; }
+.olf-notes .olf-take-changes b { font-weight: 400; color: var(--ink); }
+.w-loose { display: grid; gap: 4px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--stale-line); border-radius: 12px; background: var(--stale-soft); font-size: 13px; }
+.w-loose > p { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0; }
+.w-loose b { font-weight: 500; }
+.w-loose ul { margin: 6px 0 0; padding-left: 18px; color: var(--dim); overflow-wrap: anywhere; }
+.w-voice-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.w-voice-pick .olf-input { width: auto; max-width: 100%; }

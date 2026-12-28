@@ -4,6 +4,11 @@ A message keeps an ID, a name, a type and a size for each file. The bytes are in
 ``threads/files/<sha256>.<ext>`` of the show, so they move with the show and go into a ``.volf``, as
 its takes do. ``load`` and the lock file do not know them: a file never changes a take, a hash or a
 price. The type comes from the first bytes, never from the name, so HTML and SVG cannot get in.
+
+A text file (a script, COREPRODUC-1013) has no first bytes that tell it. It has one of the endings
+in ``ENDINGS`` and holds plain text (``words``), and it is served as ``text/plain``. An app older
+than it skips a whole thread for a type that it does not know, so the thread file has the text files
+of a message in a field of their own (``threads._stored``).
 """
 
 from __future__ import annotations
@@ -29,8 +34,12 @@ TYPES = {
     "audio/mpeg": ".mp3",
     "audio/wav": ".wav",
     "audio/mp4": ".m4a",
+    "text/plain": ".txt",
 }
-TAKES = "use PNG, JPEG, WebP, GIF, MP4, MOV, WebM, MP3, WAV or M4A"
+TEXT = "text/plain"
+ENDINGS = (".txt", ".md", ".fountain")  # of a text file's name
+MAX_WORDS = 200_000  # characters of a text file: as long as a script can be (``script.MAX_SCRIPT``)
+TAKES = "use PNG, JPEG, WebP, GIF, MP4, MOV, WebM, MP3, WAV, M4A, TXT, MD or Fountain"
 MAX_FILES, MAX_NAME = 6, 200  # per message, characters
 HEAD = 4096  # bytes that tell the type
 ID = re.compile(r"asset/[0-9a-f]{64}")
@@ -67,6 +76,25 @@ def sniff(head: bytes) -> str:
     return "video/quicktime" if brand == b"qt  " else "video/mp4"
 
 
+def words(blob: bytes) -> str:
+    """The text of a text file: UTF-8, with no control characters but tabs and line breaks.
+
+    Raises:
+        OlfError: It is no plain text, it is empty, or it is too long.
+    """
+    try:
+        text = blob.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise OlfError("it is not plain text in UTF-8") from exc
+    if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", text):
+        raise OlfError("it is not plain text")
+    if not text.strip():
+        raise OlfError("it is empty")
+    if len(text) > MAX_WORDS:
+        raise OlfError(f"it has {len(text):,} characters: at most {MAX_WORDS:,}")
+    return text
+
+
 def check(given: list[Any], kept: dict[str, dict[str, Any]], find: Find) -> list[Checked]:
     """Check the files that the Studio sends with a note. Writes nothing.
 
@@ -95,8 +123,17 @@ def check(given: list[Any], kept: dict[str, dict[str, Any]], find: Find) -> list
             raise OlfError(f"{name} is not on this computer any more: remove it, then add it again")
         with source:
             kind, size = sniff(source.read(HEAD)), source.seek(0, 2)
+            if not kind and name.lower().endswith(ENDINGS):
+                source.seek(0)
+                try:
+                    words(source.read(4 * MAX_WORDS + 4))  # at most 4 bytes for a character
+                except OlfError as exc:
+                    raise OlfError(f"cannot read {name}: {exc}") from exc
+                kind = TEXT
+        if not kind and name.lower().endswith((*TYPES.values(), ".jpeg")):
+            raise OlfError(f"cannot read {name}: what is in it does not fit its name")
         if not kind:
-            raise OlfError(f"{name} is not a picture, video or sound that a note takes: {TAKES}")
+            raise OlfError(f"{name} is not a file that a note takes: {TAKES}")
         done[key] = ({"id": key, "name": name, "type": kind, "size": size}, find)
     return list(done.values())
 

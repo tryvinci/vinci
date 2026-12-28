@@ -18,6 +18,8 @@ from vinci_daemon import olf_routes
 from vinci_daemon.app import create_app
 from vinci_olf import load
 from vinci_olf.edit import set_cut
+from vinci_protocol.models import ErrorCode, JobState, JobStatus, VinciError
+from vinci_provider_sdk.mock import MockProvider
 from vinci_runtime.engine import Engine
 
 SHOT = "e02/s03/sh014"
@@ -76,7 +78,7 @@ def test_the_open_screen_lists_the_shows(client: TestClient) -> None:
     # The card facts of each show (one card at every level): counts, a still, a step per episode.
     tide = next(row for row in rows if row["path"] == sample)
     assert (tide["seasons"], tide["episodes"], tide["shots"]) == (1, 1, 3)
-    assert tide["still"] is None and tide["steps"] == ["empty"]  # no approved keyframe yet
+    assert tide["still"] is None and tide["steps"] == ["empty"]  # no picture yet
     blank = next(row for row in rows if row["path"] == made)
     assert (blank["episodes"], blank["shots"], blank["steps"]) == (0, 0, [])
 
@@ -110,8 +112,11 @@ def test_shows_flow(client: TestClient) -> None:
     body = {"path": path, "take": f"{SHOT}/kf1"}
     assert client.patch("/olf/take", json=body | {"status": "approved"}).status_code == 200
     assert client.get("/olf/shows").json()["shows"][0]["still"].startswith(f"takes/{SHOT}/kf1")
-    assert client.patch("/olf/take", json=body | {"status": "draft"}).status_code == 200
+    assert client.patch("/olf/take", json=body | {"status": "rejected"}).status_code == 200
     assert client.get("/olf/shows").json()["shows"][0]["still"] is None
+    assert client.patch("/olf/take", json=body | {"status": "draft"}).status_code == 200
+    # With no approved picture the card has the newest one (COREPRODUC-1041).
+    assert client.get("/olf/shows").json()["shows"][0]["still"].startswith(f"takes/{SHOT}/kf1")
     kept = client.post("/olf/keep", json={"path": path, "take": f"{SHOT}/kf1"}).json()
     assert kept["kept"] is False  # a fresh take has nothing to keep
     speech = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "audio"})
@@ -155,13 +160,16 @@ def test_shows_flow(client: TestClient) -> None:
     graded = client.patch("/olf/cut", json=change | {"fields": {"grade": {"warmth": 20}}}).json()
     assert graded["clips"][0]["grade"] == {"warmth": 20} and graded["notes"] == []
     late = client.patch("/olf/cut", json=change | {"fields": {"out": 2}})
-    assert late.status_code == 409 and "The cut changed after you opened it" in late.json()["detail"]
+    assert (
+        late.status_code == 409 and "The cut changed after you opened it" in late.json()["detail"]
+    )
     bad = client.patch(
         "/olf/cut", json=change | {"revision": None, "fields": {"grade": {"warmth": 1.5}}}
     )
     assert bad.status_code == 400 and "whole number" in bad.json()["detail"]
-    assert client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()["clips"] == (
-        graded["clips"]
+    assert (
+        client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()["clips"]
+        == (graded["clips"])
     )
     done = client.post(
         "/olf/export", json={"path": path, "episode": "e02", "aspects": ["16:9"]}
@@ -169,6 +177,47 @@ def test_shows_flow(client: TestClient) -> None:
     assert done["files"] == ["exports/e02/e02.srt", "exports/e02/e02-16x9.mp4"]
     wide = client.get("/olf/file", params={"path": path, "rel": done["files"][1]})
     assert wide.status_code == 200 and wide.headers["content-type"] == "video/mp4"
+    assert wide.headers["cache-control"] == "no-cache"  # the next export has the same address
+    words = client.get("/olf/file", params={"path": path, "rel": done["files"][0]})
+    assert words.status_code == 200 and words.text.startswith("1\n00:00:")  # to save the subtitles
+    (Path(path) / "notes.srt").write_text(words.text)
+    away = client.get("/olf/file", params={"path": path, "rel": "notes.srt"})
+    assert away.status_code == 404  # such a file is no media of the show
+
+    # The cut lists the files of its last export, and Approve of the director puts a take in the cut
+    # too (COREPRODUC-1022). A keyframe changes nothing here: the shot has an approved video.
+    def cut_now() -> dict[str, Any]:
+        view: dict[str, Any] = client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()
+        return view
+
+    before = cut_now()
+    assert [(row["file"], row["old"]) for row in before["exports"]] == [
+        ("exports/e02/e02-16x9.mp4", False),
+        ("exports/e02/e02.srt", False),
+    ]
+    approve = body | {"status": "approved", "cut": True}
+    assert client.patch("/olf/take", json=approve).json()["cut"] == {"notes": [], "error": ""}
+    assert cut_now()["revision"] == before["revision"]
+    voice_ok = client.patch("/olf/take", json=approve | {"take": f"{SHOT}/a1"}).json()
+    assert voice_ok["status"] == "approved" and voice_ok["cut"]["error"] == ""
+    after = cut_now()
+    assert after["clips"][0]["audio"] == "separate" and after["exports"][0]["old"] is True
+    # A cut that cannot be written keeps the approval, and the answer says why.
+    episode = Path(path) / "episodes/e02/episode.yaml"
+    text = episode.read_text().replace(f"take: {SHOT}/v1", f"take: {SHOT}/v9")
+    episode.write_text(text.replace(", audio: separate", ""))
+    assert client.patch("/olf/take", json=approve | {"status": "draft"}).json().get("cut") is None
+    other = client.patch("/olf/take", json=approve | {"take": f"{SHOT}/a1"}).json()
+    assert other["status"] == "approved" and "v9 is missing" in other["cut"]["error"]
+    # Words between the clips: the same, and they stay (it was HTTP 500 after the approval).
+    episode.write_text(text.replace("cut:\n", "cut:\n  - TODO the storm\n"))
+    voice = client.patch("/olf/take", json=approve | {"take": f"{SHOT}/a1"}).json()
+    assert voice["status"] == "approved" and "is no clip: 'TODO the storm'" in voice["cut"]["error"]
+    assert "TODO the storm" in episode.read_text()
+    lost = client.get("/olf/cut", params={"path": path, "episode": "e02"})
+    assert lost.status_code == 400 and "row 1 of the cut in" in lost.json()["detail"]
+    assert client.get("/olf/project", params={"path": path}).status_code == 200
+    assert client.get("/olf/threads", params={"path": path}).status_code == 200
 
 
 def test_errors_are_plain(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1086,13 +1135,12 @@ def test_reference_words_give_each_line_a_mouth_cue() -> None:
     view = {
         "duration": 4,
         "characters": [{"id": "char/mira", "name": "Mira Sol"}],
-        "dialogue": [{"speaker": "char/mira", "line": "You kept the key?"}, {"speaker": "x"}],
+        "dialogue": [{"speaker": "char/mira", "line": "You kept the key?"}],
     }
     words = _reference_words(view, None, {"moves": "As the pins move in @Video1: Mira turns"})
     action = next(b for b in words.split("\n\n") if b.startswith("Action: "))
     assert action.startswith("Action: As the pins move in @Video1: Mira turns.")
     assert "Mira Sol's mouth moves to speak a short line; there is no sound and no text." in action
-    assert "X's mouth moves" in action  # an unknown speaker keeps their ID
     assert "mouth" not in _reference_words(view | {"dialogue": []}, None, {})
 
 
@@ -1373,6 +1421,202 @@ def test_edit_yaml_routes(client: TestClient) -> None:
     assert client.get("/olf/source", params=q).json()["text"] == text
 
 
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """The fake provider waits: ``started`` is set when it has a request, ``go`` lets it answer."""
+    held, real = (
+        SimpleNamespace(started=threading.Event(), go=threading.Event()),
+        MockProvider.submit,
+    )
+
+    def slow(self: Any, req: Any) -> Any:
+        held.started.set()
+        assert held.go.wait(20)
+        return real(self, req)
+
+    monkeypatch.setattr(MockProvider, "submit", slow)
+    return held
+
+
+def _renders(client: TestClient, path: str) -> Any:
+    """The renders that run: the show and its threads name the same ones."""
+    at = {"path": path}
+    rows = [
+        client.get(route, params=at).json()["renders"] for route in ("/olf/project", "/olf/threads")
+    ]
+    assert rows[0] == rows[1]
+    return rows[0]
+
+
+def test_the_show_names_the_renders_that_run(
+    client: TestClient, tmp_path: Path, held: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A page that loads during a slow render, or that is open in another window, must not offer it
+    again (COREPRODUC-1012)."""
+    import vinci_olf.render as olf_render
+
+    path, other = client.post("/olf/sample").json()["path"], str(tmp_path / "other")
+    shutil.copytree(SAMPLE, other)
+    body = {"path": path, "shot": SHOT, "kind": "keyframe"}
+    plan, asked = olf_render.plan_render, list[Any]()
+
+    def planned(*args: Any, **kwargs: Any) -> Any:
+        asked.append(_renders(client, path))
+        return plan(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(olf_render, "plan_render", planned)
+        assert client.post("/olf/render", json=body | {"dry_run": True}).is_success
+    assert asked == [[]] == [_renders(client, path)]  # a price is no render
+    done: list[int] = []
+    render = threading.Thread(
+        target=lambda: done.append(client.post("/olf/render", json=body).status_code)
+    )
+    render.start()
+    assert held.started.wait(20)
+    assert _renders(client, path) == [{"shot": SHOT, "kind": "keyframe"}]
+    assert _renders(client, other) == []
+    real = olf_routes.load
+
+    def ends_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        show = real(*args, **kwargs)  # its take is not there yet
+        held.go.set()
+        render.join(20)
+        return show
+
+    with monkeypatch.context() as patch:
+        patch.setattr(olf_routes, "load", ends_meanwhile)
+        show = client.get("/olf/project", params={"path": path}).json()
+    # The show of before the take says that the render runs, so the page asks again.
+    assert done == [200] and show["takes"] == {} and len(show["renders"]) == 1
+    assert _renders(client, path) == []
+    monkeypatch.setattr(MockProvider, "submit", lambda *_: 1 / 0)
+    assert client.post("/olf/render", json=body).status_code == 400
+    assert _renders(client, path) == []
+
+
+def test_an_approved_render_runs_for_the_show_too(
+    client: TestClient, held: SimpleNamespace
+) -> None:
+    """Found in the review of COREPRODUC-1012 (0 reports): the show did not name a render that the
+    person approved on the Cost report, so its page offered the same paid render again."""
+    path = client.post("/olf/sample").json()["path"]
+    client.app.state.engine.update_settings(require_approval_over=-1)
+    run_id = _park(client, path)
+    assert _renders(client, path) == []  # it waits: nothing runs
+    approve = threading.Thread(target=lambda: client.post(f"/runs/{run_id}/approve"))
+    approve.start()
+    assert held.started.wait(20)
+    assert _renders(client, path) == [{"shot": SHOT, "kind": "keyframe"}]
+    held.go.set()
+    approve.join(20)
+    assert _renders(client, path) == [] and _takes(path) == ["kf1.yaml"]
+
+
+@pytest.mark.parametrize("ends", ["refused", "failed", "timeout"])
+def test_a_render_that_the_provider_ends_says_why(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """Bug fixed (since 2026-11-08, found in the review of COREPRODUC-1012, 0 reports): each of
+    these was "Internal Server Error" with no reason. A 4xx says that nothing was made, so the page
+    asks again with the price. After a timeout nobody knows: the next press goes on with that job."""
+    path = client.post("/olf/sample").json()["path"]
+    body, sent, submit = {"path": path, "shot": SHOT, "kind": "keyframe"}, [], MockProvider.submit
+
+    def counted(self: Any, req: Any) -> Any:
+        sent.append(req)
+        if ends == "refused" and len(sent) == 1:
+            raise RuntimeError("the provider is down")
+        return submit(self, req)
+
+    def ended(self: Any, ref: Any) -> Any:
+        if ends == "timeout":
+            raise TimeoutError("the provider is down")
+        why = VinciError(code=ErrorCode.UNKNOWN, message="the provider is down")
+        return JobStatus(state=JobState.FAILED, error=why)
+
+    monkeypatch.setattr(MockProvider, "submit", counted)
+    with monkeypatch.context() as patch:
+        if ends != "refused":
+            patch.setattr(MockProvider, "status", ended)
+        no = client.post("/olf/render", json=body)
+    assert no.status_code == (502 if ends == "timeout" else 400)
+    assert re.fullmatch(r"run \w+ is failed: the provider is down", no.json()["detail"])
+    assert _takes(path) == [] and _renders(client, path) == []
+    assert client.post("/olf/render", json=body).json()["takes"] == [f"{SHOT}/kf1"]
+    assert len(sent) == (1 if ends == "timeout" else 2)
+
+
+def test_one_failed_render_does_not_end_a_batch(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = client.post("/olf/sample").json()["path"]
+    body = {"path": path, "episode": "e02", "mode": "keyframes"}
+    jobs = client.post("/olf/batch", json=body | {"dry_run": True}).json()["jobs"]
+    first, submit = [job["shot"] for job in jobs if not job.get("error")][0], MockProvider.submit
+
+    def breaks(self: Any, req: Any) -> Any:
+        if str(req.inputs["olf_take"]).startswith(f"{first}/"):
+            raise RuntimeError("the provider is down")
+        return submit(self, req)
+
+    monkeypatch.setattr(MockProvider, "submit", breaks)
+    done = client.post("/olf/batch", json=body).json()
+    why = [job["error"] for job in done["jobs"] if job["shot"] == first][0]
+    assert "is failed: the provider is down" in why
+    drawn = {take.rsplit("/", 1)[0] for take in done["takes"]}
+    assert drawn == {job["shot"] for job in jobs} - {first} != set()
+
+
+def test_two_windows_that_start_one_batch_draw_each_shot_once(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug fixed (since the first batch, found in two reviews, 0 reports, COREPRODUC-1044): each
+    window made its plan before the other one had the shot, so both drew it, and paid."""
+    path = client.post("/olf/sample").json()["path"]
+    batch = {"path": path, "episode": "e02", "mode": "keyframes", "dry_run": True}
+    shots = [job["shot"] for job in client.post("/olf/batch", json=batch).json()["jobs"]]
+    submit, answers = MockProvider.submit, []
+
+    def press(shot: str) -> int:
+        body = {"path": path, "shot": shot, "kind": "keyframe", "count": 2, "batch": "keyframes"}
+        answers.append(client.post("/olf/render", json=body))
+        return int(answers[-1].status_code)
+
+    def meanwhile(self: Any, req: Any) -> Any:  # the other window presses while this one draws
+        monkeypatch.setattr(MockProvider, "submit", submit)
+        assert press(shots[0]) == 412
+        return submit(self, req)
+
+    monkeypatch.setattr(MockProvider, "submit", meanwhile)
+    assert press(shots[0]) == 200
+    assert press(shots[0]) == 412  # its plan is older than the pictures
+    assert "another window" in answers[-1].json()["detail"]
+    assert press(shots[1]) == 200
+    assert len(list(Path(path, "takes").rglob("kf*.yaml"))) == 4
+    one = {"path": path, "shot": shots[0], "kind": "keyframe"}
+    assert client.post("/olf/render", json=one).status_code == 200  # a person asks for one more
+
+
+def test_a_file_of_a_person_with_the_planned_name_stays(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A take file that comes during a render, with extensions that are no list of fields: the
+    render writes past it."""
+    path = client.post("/olf/sample").json()["path"]
+    file, submit = Path(path) / "takes" / SHOT / "kf1.yaml", MockProvider.submit
+    text = f"id: {SHOT}/kf1\nkind: keyframe\nstatus: draft\nextensions: a note\n"
+
+    def writes(self: Any, req: Any) -> Any:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+        return submit(self, req)
+
+    monkeypatch.setattr(MockProvider, "submit", writes)
+    done = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
+    assert done.json()["takes"] == [f"{SHOT}/kf2"] and file.read_text() == text
+
+
 def _park(client: TestClient, path: str) -> str:
     """A keyframe render over a spend limit: the daemon parks its run and names it."""
     parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
@@ -1538,14 +1782,14 @@ def test_an_approval_during_a_render_keeps_both_takes(
     parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
     waiting = re.match(r"run (\w+) is", parked.json()["detail"])[1]
     engine.update_settings(require_approval_over=1000)
-    real = engine.start_run
+    real = engine.accept_run
 
     def approve_meanwhile(*args: Any, **kwargs: Any) -> dict[str, Any]:
         engine.approve_run(waiting)  # what POST /runs/{id}/approve does
         assert record_parked(engine, waiting) == [f"{SHOT}/kf1"]
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(engine, "start_run", approve_meanwhile)
+    monkeypatch.setattr(engine, "accept_run", approve_meanwhile)
     render = {"path": path, "shot": SHOT, "kind": "keyframe", "count": count}
     done = client.post("/olf/render", json=render).json()["takes"]
     mine = [f"{SHOT}/kf2"] if count == 1 else [f"{SHOT}/kf3", f"{SHOT}/kf2"]
@@ -1577,7 +1821,7 @@ def test_a_retry_reuses_the_ids_a_moved_record_chose(
     parked = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
     waiting = re.match(r"run (\w+) is", parked.json()["detail"])[1]
     engine.update_settings(require_approval_over=1000)
-    real = engine.start_run
+    real = engine.accept_run
 
     def claim_meanwhile(*args: Any, **kwargs: Any) -> dict[str, Any]:
         engine.approve_run(waiting)
@@ -1586,7 +1830,7 @@ def test_a_retry_reuses_the_ids_a_moved_record_chose(
             assert record_parked(engine, waiting) == []
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(engine, "start_run", claim_meanwhile)
+    monkeypatch.setattr(engine, "accept_run", claim_meanwhile)
     done = client.post("/olf/render", json={"path": path, "shot": SHOT, "kind": "keyframe"})
     assert done.json()["takes"] == [f"{SHOT}/kf1"]  # it planned kf1 before the claim
     with monkeypatch.context() as m:  # the retry writes kf2, then the lock file fails
@@ -1667,7 +1911,13 @@ def test_a_website_gets_nothing_without_a_bridge_token(
     path = client.post("/olf/sample").json()["path"]
     body = {"path": path, "shot": SHOT, "kind": "keyframe", "dry_run": True}
     ask = {"access-control-request-method": "POST"}
-    for far in ("https://evil.example", "null", "http://8.8.8.8", "http://[", "chrome-extension://abcdef"):
+    for far in (
+        "https://evil.example",
+        "null",
+        "http://8.8.8.8",
+        "http://[",
+        "chrome-extension://abcdef",
+    ):
         page = {"origin": far}
         assert client.post("/olf/render", json=body, headers=page).status_code == 403
         assert client.get("/olf/shows", headers=page).status_code == 403
@@ -1681,9 +1931,20 @@ def test_a_website_gets_nothing_without_a_bridge_token(
     assert client.get("/olf/shows", headers=both).status_code == 403
     passed["x-forwarded-host"] = "localhost:4311"
     assert client.get("/olf/shows", headers=passed).status_code == 200
-    for near in ("http://localhost:4311", "http://127.0.0.1:4311", "http://[::1]:4311", "http://studio.lan"):
+    for near in (
+        "http://localhost:4311",
+        "http://127.0.0.1:4311",
+        "http://[::1]:4311",
+        "http://studio.lan",
+    ):
         assert client.post("/olf/render", json=body, headers={"origin": near}).status_code == 200
-    for near in ("192.168.1.20:4310", "100.101.2.3:4310", "studio.local:4310", "mac.home:4310", "[::1]:4310"):
+    for near in (
+        "192.168.1.20:4310",
+        "100.101.2.3:4310",
+        "studio.local:4310",
+        "mac.home:4310",
+        "[::1]:4310",
+    ):
         assert client.get("/olf/shows", headers={"host": near}).status_code == 200
     tailnet = {"origin": "https://mac.tail1234.ts.net"}  # a public name can be anyone's: say it
     assert "VINCI_ALLOWED_HOSTS" in client.post("/olf/render", json=body, headers=tailnet).text

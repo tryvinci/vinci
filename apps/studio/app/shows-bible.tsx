@@ -9,10 +9,12 @@ import {
   entryName,
   findEntry,
   mediaUrl,
+  onlyHeard,
   sheetsOf,
   showStripe,
   words,
 } from "../lib/shows";
+import { counted, isMovie } from "../lib/shows-words";
 import { olf, useOlfRoute } from "./shows-api";
 import { MovePreview } from "./shows-camera-preview";
 import { Chips, Field, OlfOnly, Panel, RefThumb, StripeSwatch, Swatches, VoicePick, fileData } from "./shows-parts";
@@ -103,7 +105,8 @@ export function BibleView({
   const look = (data.look || {}) as OlfData;
   const sheets = kind === "character" ? sheetsOf(entry) : [];
   const current = sheets.find((sheet) => sheet.image === active) || sheets[0];
-  const episodes = new Set(entry.used_in.map((shot) => shot.split("/")[0])).size;
+  const shots = (onlyHeard(entry) && entry.heard_in) || entry.used_in;
+  const episodes = new Set(shots.map((shot) => shot.split("/")[0])).size;
   const grid = (items: { ref: string; label: string }[]) => <RefGrid show={show} entry={entry} items={items} />;
   const voice = typeof data.voice === "string" ? findEntry(show, data.voice) : undefined;
   const stripe = kind === "character" ? showStripe(show, entry.id) : undefined; // the pin's show-wide stripes
@@ -142,7 +145,7 @@ export function BibleView({
         )}
         <span className="olf-head-actions">
           <span className="olf-usage" data-testid="entry-usage">
-            Used in {plural(entry.used_in.length, "shot")} · {plural(episodes, "episode")}
+            {onlyHeard(entry) ? "Only heard in" : "Used in"} {plural(shots.length, "shot")}{isMovie(show) ? "" : ` · ${counted(show, "episode", episodes)}`}
           </span>
           {TEXT_KINDS.includes(kind) && !editing && !yaml ? (
             <OlfOnly path="/olf/entry">

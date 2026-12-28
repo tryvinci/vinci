@@ -57,9 +57,15 @@
 .olf-activity-row[data-swipe="right"][data-armed] { background: var(--teal-soft); } /* past a third: Settle */
 .olf-activity-row[data-swipe="left"][data-armed] { background: var(--stale-soft); } /* past a third: Snooze */
 .olf-activity-row:is(:hover, :focus-within) { background: var(--hover); }
-.olf-activity-open { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 1px 10px; width: 100%; min-height: 52px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 12px; line-height: 17px; text-align: left; align-content: center; cursor: pointer; }
-.olf-activity-open > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.olf-activity-pic { grid-row: 1 / 3; align-self: center; width: 48px; height: 32px; border-radius: 5px; background: linear-gradient(135deg, var(--line), var(--hover)); }
+.olf-activity-open { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 1px 10px; width: 100%; min-height: 52px; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font: inherit; font-size: 12px; line-height: 17px; text-align: left; align-content: center; cursor: pointer; }
+.olf-activity-open :is(b, .olf-activity-place, .olf-activity-said) { padding-block: 0.3em; margin-block: -0.3em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The two lines of a row share no column: a long state (`Needs you`) takes no room from the title. */
+.olf-activity-line { display: flex; gap: 10px; min-width: 0; }
+.olf-activity-line > :first-child { flex: 1; }
+.olf-activity-line > :last-child:not(:first-child) { flex: none; }
+.olf-activity-row:has(> [aria-current]) { background: var(--hover); box-shadow: inset 2px 0 0 var(--teal); }
+.olf-activity-pic { grid-row: 1 / 3; align-self: center; width: 48px; height: 32px; border-radius: 5px; overflow: hidden; background: linear-gradient(135deg, var(--line), var(--hover)); }
+.olf-activity-pic[data-none] { display: grid; place-items: center; }
 .olf-activity-pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
 /* The name of the show has one of four colours, so the notes of two shows are easy to tell apart. */
 .olf-activity-show { --tone: var(--teal-text); color: var(--tone); font-weight: 500; }
@@ -72,12 +78,11 @@
 .olf-activity-open b { color: var(--ink); font-size: 14px; font-weight: 500; line-height: 19px; }
 [data-state="settled"] .olf-activity-open b { color: var(--dim); }
 .olf-activity-open time { color: var(--mute); text-align: right; }
-.olf-activity-place { grid-column: 2; }
 .olf-activity-state { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .olf-activity-state[data-state="needs_you"] { color: var(--stale); font-weight: 500; }
 .olf-activity-state[data-state="done"] { color: var(--teal); font-weight: 500; }
 .olf-activity-state[data-why="failed"] { color: var(--danger); }
-.olf-activity-said { grid-column: 2 / -1; color: var(--mute); }
+.olf-activity-said { grid-column: 2; color: var(--mute); }
 /* Snooze, Settle and ⋯ take the place of the age on hover or focus, as the row tools of T3 Code. */
 .olf-activity-acts { position: absolute; top: 5px; right: 4px; display: flex; gap: 2px; opacity: 0; }
 .olf-activity-acts .olf-x { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; min-height: 26px; }
@@ -89,36 +94,24 @@
 .olf-activity-undo > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-activity-in > header .olf-x[aria-disabled="true"] { opacity: 0.4; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .olf-activity-row, .olf-activity-head .olf-helper-turn { transition: none; } }
-.olf-activity-btn { display: inline-flex; align-items: center; gap: 6px; }
+/* In the bar Activity is an icon like its neighbors. The number lies on its corner, so it takes no room (product owner, 2026-12-27). */
+.olf-activity-btn { position: relative; display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; }
+.olf-activity-btn > svg { width: 20px; height: 20px; }
+.olf-activity-btn[aria-expanded="true"] { color: var(--ink); }
+.olf-activity-btn > .olf-activity-amber { position: absolute; top: calc(50% - 16px); left: calc(50% + 3px); min-width: 14px; padding: 0 3px; box-shadow: 0 0 0 1.5px var(--bg); font-size: 10px; line-height: 14px; }
 .olf-activity-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--teal-soft); color: var(--teal); font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; }
 @media (max-width: 960px) { .olf-activity:not(.olf-activity-cover) { width: 300px; } }
-/* The button takes room from the show's name in the top bar: the file name and the word go first, then the
-   show gets its own row, as shows.css does from 960 px. */
+/* The show's name has the room in the top bar: the file name goes first, then the show gets its own row, as shows.css does from 960 px. */
 @media (max-width: 1620px) { .top-actions:has(> .olf-activity-btn) .top-file { display: none; } }
-@media (max-width: 1340px) { .top:not(:has(.olf-crumbs)) .olf-activity-word { display: none; } } /* the pages of the editor have more in the bar */
-@media (max-width: 380px) { .olf-activity-word { display: none; } }
 @media (min-width: 961px) and (max-width: 1240px) {
   .top:has(.top-crumb:not(.olf-crumbs)):has(.olf-activity-btn) { height: auto; min-height: 52px; flex-wrap: wrap; gap: 6px 8px; padding: 6px 16px 8px; }
   .top:has(.top-shows > .top-crumb:not(.olf-crumbs)):has(.olf-activity-btn) .top-lead { display: contents; }
   .top:has(.top-shows > .top-crumb:not(.olf-crumbs)):has(.olf-activity-btn) .top-meta { margin-left: auto; }
   .top:has(.olf-activity-btn) .top-shows:has(> .top-crumb:not(.olf-crumbs)) { order: 2; flex: 1 0 100%; max-width: 100%; padding: 6px 0 0; border-top: 1px solid var(--line); }
 }
-/* No show is open: a phone gives "My work" and the button a row, as it does for an open show. */
-@media (max-width: 600px) {
-  .top:has(.top-open + .top-actions) .top-lead { display: contents; }
-  .top:has(.top-open + .top-actions) .top-meta { margin-left: auto; }
-  .top .top-shows:has(.top-open + .top-actions) { order: 2; flex: 1 0 100%; max-width: 100%; padding: 6px 0 0; border-top: 1px solid var(--line); }
-}
 @media (min-width: 761px) and (max-width: 1340px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 8px; } }
 @media (min-width: 761px) and (max-width: 800px) { .top:has(.olf-activity-btn) .top-tabs button { padding-inline: 5px; } }
 @media (min-width: 761px) and (max-width: 1060px) { .top-actions:has(> .olf-activity-btn) .shows-health.ok { display: none; } }
-/* A phone: Activity is the one strong button of the bar, as in the prototype. */
-@media (max-width: 760px) {
-  .top-shows .top-actions .olf-activity-btn { --tint: var(--btn); padding-inline: 12px; color: var(--btn-ink); }
-  .olf-activity-btn .olf-activity-count { background: rgb(0 0 0 / 0.72); color: #ffcf80; }
-}
-/* The word or the icon, never neither: only the director pages have the word at this width. */
-@media (min-width: 381px) and (max-width: 760px) { .top:has(.olf-crumbs) .olf-activity-btn > svg { display: none; } }
 .olf-activity-cover { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); border: 0; background: var(--bg); color: var(--ink); outline: none; }
 .olf-activity-cover::backdrop { background: var(--bg); }
 @media (pointer: coarse) {

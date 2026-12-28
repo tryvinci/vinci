@@ -2,8 +2,14 @@
 bible entry, and the director confirms the new takes of the shots that use it (COREPRODUC-912).
 
 ``try_entry`` is the agent's half (``vinci.olf_recast``): it writes one message and spends
-nothing. ``confirm`` (``POST /olf/recast``) and ``use`` (``POST /olf/recast/use``) are the
-director's half: no tool calls them.
+nothing. ``confirm`` (``POST /olf/recast``), ``use`` (``POST /olf/recast/use``) and
+``put_back`` (``POST /olf/recast/back``) are the director's half: no tool calls them.
+
+A look that no take shows yet has no ``shots`` (COREPRODUC-1040): the director draws its new
+picture and looks at it, and ``use`` gives the entry the new words and the new picture, for $0. Bug
+fixed (in each version with ``vinci.olf_recast``, found in a real test on 2026-12-28, 0 reports):
+the tool refused such a proposal. So before the first pictures, an agent could not propose another
+look of a person whose picture the director had given.
 
 When the entry's file changes. Its shots render from memory, one after another. The file gets the
 new words, and the new reference pictures, with the record of the **first** new take
@@ -34,7 +40,7 @@ from vinci_olf.api import file_of
 from vinci_olf.cut import play_order, revision_of, takes
 from vinci_olf.edit import _save, set_takes, take_problem
 from vinci_olf.marks import MAX_NAME, MAX_TEXT, _words
-from vinci_olf.project import ASSET_REF, Doc, OlfError, Project, load
+from vinci_olf.project import ASSET_REF, Doc, OlfError, Project, _plain, first_picture, load
 from vinci_olf.proposal import (
     CONFIRMING,
     ENTRY_FIELDS,
@@ -50,6 +56,7 @@ from vinci_olf.render import (
     EXT,
     _lock_entry,
     _stage,
+    at_work,
     plan_render,
     references,
     render,
@@ -85,7 +92,7 @@ def try_entry(
         p: The show.
         engine: The runtime, for the prices. Nothing runs.
         entry: A character, location or prop by its ID, or ``style``.
-        changes: The new words by field (``proposal.ENTRY_FIELDS``); a field that the entry has.
+        changes: The new words by field (``_checked``).
         keep_pictures: Do not draw the entry's reference pictures again.
         propose: Post the change in ``thread``, for the director to confirm.
         text: What the proposal says to the director.
@@ -117,25 +124,42 @@ def try_entry(
     if changes is None:
         if propose is True:
             raise OlfError("a proposal needs changes: the new words of the entry")
-        users = [shot for shot, view in views.items() if _has(view, entry)]
+        order = [one for episode in sorted(p.of_kind("episode")) for one in play_order(p, episode)]
+        away = _unresolved(p, entry, views)
+        users = [
+            one for one in order if one in away or (one in views and _in_picture(views[one], entry))
+        ]
         out |= {"fields": fields, "pictures": _shown(p, entry, _pictures(doc.data))}
         out["used_by"] = [{"shot": shot, "clips": len(_plays(p, shot))} for shot in users]
         log.info("entry proposal: looked at %s, %d shots", entry, len(users))
         return out
     after = _checked(entry, fields, changes)
     before = entry_says(doc.data, after)
+    asked = after
     after = {key: value for key, value in after.items() if value != before[key]}
+    # The words of now still change a picture that a person gave, or that shows other words.
+    same = not after and keep_pictures is not True and not _shows_words(p, entry)
+    after = asked if same else after
     before = {key: before[key] for key in after}
     if not after:
         raise OlfError(f"these changes change nothing: {entry} has these words now")
+    if lost := _lost(p, _unresolved(p, entry, views)):
+        raise OlfError(
+            f"the picture of {' and '.join(lost)} is lost, and shots with {entry} need it: first "
+            "get it back with vinci.olf_world (do find), or ask the director for a picture"
+        )
     new = _with(p, entry, after)
-    known = {(i.where, i.message) for i in validate(p) if i.level == "error"}
-    for issue in validate(new):  # the bible page shows these after an edit; here, before one
-        if issue.level == "error" and (issue.where, issue.message) not in known:
-            raise OlfError(f"{issue.where}: {issue.message}")
-    entry_text(doc.path.read_text(encoding="utf-8"), after)  # the file can take it: not a surprise
+    _no_new_error(p, new)
+    write_words(doc, after, dry_run=True)  # the file can take it: no surprise after the payment
     affected = _affected(views, _views(new))
-    pictures = [] if keep_pictures is True else _old_look(p, entry, views, affected)
+    if same:
+        affected = {shot: view for shot, view in views.items() if _in_picture(view, entry)}
+    pictures = [] if keep_pictures is True else _old_look(p, entry, views, affected, after)
+    if same and not pictures:
+        raise OlfError(
+            f"these changes change nothing: {entry} has these words, and no picture of its own to "
+            "draw again. The director draws the first one on the page"
+        )
     offer: dict[str, Any] = {"kind": "entry", "entry": entry, "changes": after, "before": before}
     offer |= {"pictures": pictures} if pictures else {}
     plan, _ = _price(p, offer | {"id": "", "renders": []}, engine, {})
@@ -148,8 +172,6 @@ def try_entry(
         words, thread = str(text or "").strip(), _words(thread, MAX_TEXT, "thread")
         if not words or not thread:
             raise OlfError("a proposal needs thread, and text that says what changes and why")
-        if not offer["shots"]:
-            raise OlfError(f"no take shows {entry} yet: the director can change it on its page")
         done = post(
             p,
             by={"role": "agent", "name": _words(agent, MAX_NAME, "agent") or "Agent"},
@@ -175,10 +197,15 @@ def confirm(
     attempt: int | None = None,
     model: str | None = None,
     keyframe_model: str | None = None,
+    pictures: bool = False,
     max_total: float | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     """The director's word on a proposed entry: each shot and its price, or the renders.
+
+    There are two steps (COREPRODUC-1024): ``pictures`` draws only the entry's reference pictures,
+    and the show stays as it is. The next confirm renders the shots with those pictures: the
+    runtime gives them again for $0.
 
     New takes are drafts. No cut changes and nothing is approved: ``use`` puts them in the film.
 
@@ -192,6 +219,7 @@ def confirm(
             any more, this answers with the state only.
         model: The director's model for the videos. Default: the one of each shot's take now.
         keyframe_model: The same, for the first pictures and the reference pictures.
+        pictures: Draw the reference pictures, and stop there.
         max_total: The price that the director saw (``total`` of the dry run).
         dry_run: Only the price. Nothing runs or is written.
 
@@ -218,7 +246,7 @@ def confirm(
         elif offer["state"] == "stale" or offer["entry"] not in p.docs:
             why = f"{offer['entry']} changed after this proposal: ask for a new one"
         elif not dry_run and root in _JOBS:
-            why = "Another change of the bible renders now: confirm this one when it is done"
+            why = "Another new look renders now: confirm this one when it is done"
         if why:
             raise _conflict(why)
         if not dry_run:
@@ -227,11 +255,17 @@ def confirm(
     try:
         job = offer | {"id": message}
         plan, limits = _price(p, job, engine, runs, shots, model, keyframe_model)
+        if pictures:  # the first step: no shot, and the price of the pictures only
+            rows = plan["pictures"]
+            plan |= {"chosen": [], "total": sum(row["amount"] for row in rows)}
+            plan["unpriced"] = sorted({row["model"] for row in rows if row["unpriced"]})
         if dry_run:
             return {"proposal": offer} | plan | {"attempt": n}
         if max_total is None or attempt is None:
             raise OlfError("send max_total and attempt: the price that you saw in the dry run")
-        if not plan["chosen"]:
+        if pictures and not plan["pictures"]:
+            raise OlfError("this look has no picture to draw: render the shots")
+        if not pictures and not plan["chosen"]:
             raise OlfError("choose at least one shot to render")
         if plan["unpriced"]:
             raise OlfError(
@@ -252,7 +286,8 @@ def confirm(
             plan["total"],
         )
         steps = [row["path"] for row in plan["pictures"]] + plan["chosen"]
-        _run(p, job, engine, n, steps, limits)
+        with at_work(p.root, [(one, limits[one]["options"]["kind"]) for one in plan["chosen"]]):
+            _run(p, job, engine, n, steps, limits)
     finally:
         if not dry_run:
             with _LOCK:
@@ -275,6 +310,9 @@ def use(
 
     Only the take of a clip changes, in one write for each episode: its place, trim, transition,
     sound and grade stay. A shot whose new take does not fit one of its clips keeps its take.
+    The entry keeps the new look after ``undo`` (``put_back``). When it has the old one again, the
+    first new take in the film brings the new one back: the take would show as stale without it.
+    With no clip to change, ``put_back`` brings it back too.
 
     Args:
         p: The show.
@@ -283,7 +321,8 @@ def use(
         engine: The runtime: the run of a shot keeps which takes the clips had (``was``).
         revisions: The revision of the cut of each episode, as the caller saw it.
         shots: Only these shots. None: each shot that can change.
-        undo: Give the clips the takes back that they had before.
+        undo: Give the clips the takes back that they had before. A look with no shots: ``_give``,
+            and ``undo`` is ``put_back``.
 
     Returns:
         ``proposal`` with its state now, ``changed`` (the shots) and ``left``: ``{"shot", "why"}``
@@ -296,6 +335,13 @@ def use(
     with _LOCK:
         offer = offer_of(p, thread, message, engine, "entry")
         runs = tried(p.root, message, engine)[1]
+        if not offer["shots"]:
+            if undo:
+                _put_back(p, offer)
+            else:
+                _give(p, offer, runs, engine)
+            now = offer_of(p, thread, message, engine, "entry")
+            return {"proposal": now, "changed": [], "left": []}
         state = "in_film" if undo else "ready"
         rows = [row for row in offer["renders"] if row["state"] == state and row["clips"]]
         rows = [row for row in rows if shots is None or row["shot"] in shots]
@@ -329,12 +375,104 @@ def use(
                 olf["was"] = [str(cuts[episode][place]["take"]) for place in places]
                 run = runs[row["shot"]] or {}
                 engine.store.put_run(str(run["id"]), run, run["state"])
+        if changed and not undo and offer["worn"] == "old":
+            _wear(p, offer, "new")
         for episode, clips in picks.items():
             if clips:
                 set_takes(p, episode, clips)
     log.info("entry proposal %s: undo=%s %s, left %s", message, undo, changed, left)
     now = offer_of(p, thread, message, engine, "entry")
     return {"proposal": now, "changed": changed, "left": left}
+
+
+def put_back(
+    p: Project, thread: str, message: str, *, engine: Any, look: str = "old"
+) -> dict[str, Any]:
+    """Give an entry the words and pictures back that it had before a proposed look, for $0
+    (COREPRODUC-1040), or with ``look="new"`` the proposed ones again after that. The takes made
+    with that look are fresh again, and the ones with the other look show as stale. The film does
+    not change, and no file goes.
+
+    Bugs fixed before release (first occurrence each, found in two reviews, 0 reports): after
+    **Undo all** the entry kept the new look with no word about it, and the way back was a new
+    picture and new takes. Then only ``use`` brought the new look again. It needs a clip that can
+    play a new take, so with first pictures only, the paid takes stayed stale for good.
+
+    Returns:
+        ``proposal`` with its state now. An entry that has this look stays as it is.
+
+    Raises:
+        OlfError: The entry changed since, a picture of this look is gone, no take shows the new
+            look yet, or a look renders now (409). Nothing is written then.
+    """
+    with _LOCK:
+        _put_back(p, offer_of(p, thread, message, engine, "entry"), look)
+    return {"proposal": offer_of(p, thread, message, engine, "entry")}
+
+
+def _put_back(p: Project, offer: dict[str, Any], look: str = "old") -> None:
+    """The write of ``put_back``. The caller has ``_LOCK``."""
+    if offer["worn"] == look:
+        return  # a second press, or another window
+    if offer["state"] == "rendering" or str(p.root) in _JOBS:
+        raise _conflict("A new look renders now: try again when it is done")
+    if not offer["worn"]:
+        raise _conflict(f"{offer['entry']} changed after this look. Look at it again")
+    if look == "new" and not any(row["new_take"] for row in offer["renders"]):
+        raise _conflict("No take shows this look yet: draw it, and use it")
+    _wear(p, offer, look)
+
+
+def _give(p: Project, offer: dict[str, Any], runs: dict[str, Any], engine: Any) -> None:
+    """Give an entry the look of a proposal that no take showed: its words, and the picture that the
+    director drew and looked at. A second press changes nothing.
+
+    A take can come between the proposal and this press. It stays, and it shows as stale: it has the
+    old look.
+
+    Raises:
+        OlfError: It renders, its picture is not drawn, or the entry or the proposal is another one
+            now (409). Nothing is written then.
+    """
+    entry, state = offer["entry"], offer["state"]
+    if state == "used":
+        return
+    if state == "stale":
+        raise _conflict(f"{entry} changed after this proposal: ask for a new one")
+    if not offer["current"]:
+        raise _conflict("A newer change of this entry is proposed in this thread: use that one")
+    if state in ("rendering", "failed") or (state == "open" and offer.get("pictures")):
+        raise _conflict("Draw the new picture first, and look at it")
+    ours: dict[str, Any] = {key: offer[key] for key in ("entry", "changes", "before")}
+    ours["pictures"], blobs = {}, {}
+    for one in offer["drawn"]:
+        new = one["asset"]
+        old = f"asset/{entry_job(runs[one['path']])['old']}"
+        ours["pictures"][one["path"]] = {"old": old, "new": new}
+        blobs[new] = engine.cas.get(new)
+    with _RECORDING:
+        now = load(p.root, hashes=p.known)
+        if not _fits(now, ours):
+            raise _conflict(f"{entry} changed now: look at it again")
+        write_entry(now, ours, blobs)
+
+
+def _wear(p: Project, offer: dict[str, Any], look: str) -> None:
+    """Write the ``old`` or the ``new`` look of a proposal in its entry: the words and the pictures.
+
+    Raises:
+        OlfError: A picture of that look is gone (409).
+    """
+    entry, old = offer["entry"], look == "old"
+    with _RECORDING:
+        doc = load(p.root, hashes=p.known).docs[entry]
+        values = dict(offer["before"] if old else offer["changes"])
+        for one in offer["drawn"]:
+            if not (file := one["old" if old else "file"]):
+                raise _conflict(f"A picture of the {look} look is gone, so {entry} stays as it is")
+            values[one["path"]] = Path(os.path.relpath(p.root / file, doc.path.parent)).as_posix()
+        write_words(doc, values)
+    log.info("entry proposal: %s has its %s look: %s", entry, look, sorted(values))
 
 
 def write_entry(p: Project, ours: dict[str, Any], blobs: dict[str, bytes]) -> None:
@@ -349,7 +487,9 @@ def write_entry(p: Project, ours: dict[str, Any], blobs: dict[str, bytes]) -> No
         log.warning("entry proposal: %s changed during the render, its words stay", entry)
         return
     doc = p.docs[entry]
-    if entry_says(doc.data, changes) == changes:
+    rows = ours["pictures"].items()
+    has = all(_asset(p, entry, path) == f"asset/{row['new']}" for path, row in rows)
+    if entry_says(doc.data, changes) == changes and has:
         return
     values, lock = dict(changes), {}
     for path, row in ours["pictures"].items():
@@ -361,27 +501,47 @@ def write_entry(p: Project, ours: dict[str, Any], blobs: dict[str, bytes]) -> No
         lock[f"asset/{row['new']}"] = _lock_entry(
             uri, row["new"], mime, "generated", take_license(p)
         )
-    want = _set(doc.data, values)
-    text = entry_text(doc.path.read_text(encoding="utf-8"), values)
-    _save(doc.path, text.splitlines(keepends=True), lambda data: data == want)
+    write_words(doc, values)
     p.add_to_lock(lock)
     log.info("entry proposal: %s has its new look: %s", entry, sorted(values))
 
 
-def entry_text(text: str, values: dict[str, Any]) -> str:
-    """The text of an entry's file with other values for fields that it has. Each other byte stays,
-    also the comments.
+def write_words(doc: Doc, values: dict[str, Any], dry_run: bool = False) -> dict[str, Any]:
+    """Write other values in an entry's file.
+
+    Args:
+        doc: The entry.
+        values: The values by field.
+        dry_run: Only check that the file can take them.
+
+    Returns:
+        What the file says with them.
 
     Raises:
-        OlfError: The file has no such field.
+        OlfError: The file cannot take them. Nothing is written.
+    """
+    want = _set(doc.data, values)
+    text = entry_text(doc.path.read_text(encoding="utf-8"), values)
+    lines = text.splitlines(keepends=True)
+    _save(doc.path, lines, lambda data: _plain(data) == want, dry_run)  # a date is text in ``want``
+    return want
+
+
+def entry_text(text: str, values: dict[str, Any]) -> str:
+    """The text of an entry's file with other values. Each other byte stays, also the comments. A
+    field that it does not have comes after the last one of its group, and None takes one out.
+
+    Raises:
+        OlfError: The file has no place for a field.
     """
     from ruamel.yaml import YAML
 
     top = YAML(typ="rt", pure=True).compose(text)
     spans = []
     for key, value in values.items():
-        node, start, space = top, 0, ""
+        node, start, space, group, at = top, 0, "", None, None
         for step in key.split("."):
+            group = node
             if node is not None and node.id == "sequence" and step.isdigit():
                 node = node.value[int(step)] if int(step) < len(node.value) else None
                 start, space = (node.start_mark.index if node else 0), ""
@@ -389,13 +549,44 @@ def entry_text(text: str, values: dict[str, Any]) -> str:
             pairs = node.value if node is not None and node.id == "mapping" else []
             at, node = next((pair for pair in pairs if pair[0].value == step), (None, None))
             start, space = (text.index(":", at.end_mark.index) + 1 if at else 0), " "
-        if node is None:
-            raise OlfError(f"the entry has no {key} to change")
-        end = start + len(text[start : node.end_mark.index].rstrip())
-        spans.append((start, end, space + json.dumps(value, ensure_ascii=False)))
+        if value is None:
+            if at is not None and node is not None and group is not None:
+                spans.append((*_without(text, group, at, node), ""))
+            continue
+        words = json.dumps(value, ensure_ascii=False)
+        if node is not None:
+            end = start + len(text[start : node.end_mark.index].rstrip())
+            spans.append((start, end, space + words))
+            continue
+        if group is None or group.id != "mapping" or not group.value:
+            raise OlfError(f"the entry has no place for {key}")
+        name, (before, last) = key.rpartition(".")[2], group.value[-1]
+        while not group.flow_style and last.id != "scalar" and not last.flow_style and last.value:
+            before, last = last.value[-1] if last.id == "mapping" else (last, last.value[-1])
+        if last.start_mark.index == last.end_mark.index:  # no value: its place is the next field
+            last = before
+        start = last.start_mark.index
+        end = start + len(text[start : last.end_mark.index].rstrip())
+        if group.flow_style:
+            spans.append((end, end, f", {json.dumps(name)}: {words}"))
+            continue
+        end = text.find("\n", end) if "\n" in text[end:] else len(text)  # after a comment there
+        spans.append((end, end, f"\n{' ' * group.value[0][0].start_mark.column}{name}: {words}"))
     for start, end, new in sorted(spans, reverse=True):
         text = text[:start] + new + text[end:]
     return text
+
+
+def _without(text: str, group: Any, key: Any, value: Any) -> tuple[int, int]:
+    """The place of one field in the text of an entry, with its line, or with its comma."""
+    start = key.start_mark.index
+    end = start + len(text[start : value.end_mark.index].rstrip())
+    if not group.flow_style:
+        after = text.find("\n", end)
+        return text.rfind("\n", 0, start) + 1, len(text) if after < 0 else after + 1
+    if comma := re.match(r"\s*,\s*", text[end:]):
+        return start, end + comma.end()
+    return len(text[:start].rstrip().removesuffix(",")), end
 
 
 def _run(
@@ -442,6 +633,9 @@ def _run(
                     opts = {"yes": True, "max_total": limit["total"], "retake": mine}
                     render(new, step, **opts, **limit["options"])
                 else:
+                    was = _asset(p, offer["entry"], step)
+                    # The file too: the lock file does not know each picture of a place or a thing.
+                    mine |= {"old": was.removeprefix("asset/"), "old_file": file_of(p, was)}
                     olf = {"path": str(p.root), "recorded": True, "retake": mine}
                     done = _draw(p, offer, step, engine, limits[step], (operation, olf))
                     digest = hashlib.sha256(done["output"]).hexdigest()
@@ -477,24 +671,32 @@ def _price(
     model: str | None = None,
     keyframe_model: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """What a proposed entry renders and costs, and for each step how to start it (``limits``)."""
+    """What a proposed entry renders and costs, and for each step how to start it (``limits``).
+
+    A look with no shots (``offer["shots"]`` is empty) renders none, also when one has a take since:
+    it only draws the pictures."""
     entry, changes = offer["entry"], offer["changes"]
     old, new = _with(p, entry, offer["before"]), _with(p, entry, changes)
     limits: dict[str, dict[str, Any]] = {}
     made = {row["shot"]: row["new_take"] for row in offer["renders"] if row["new_take"]}
     picks = (model, keyframe_model)
+    views, hit = _views(new), set[str]()
+    if offer.get("shots") != []:
+        hit = set(_affected(_views(old), views)) | _showing(p, entry, offer, views)
     rows = [
         _row(p, new, shot, view, made.get(shot), engine, limits, shot in runs, picks)
-        for shot, view in _affected(_views(old), _views(new)).items()
+        for shot, view in views.items()
+        if shot in hit
     ]
     can = [row["shot"] for row in rows if row["shot"] in limits]
     if shots is not None and (wrong := sorted(set(shots) - set(can))):
         raise _conflict(f"{wrong[0][:40]} has nothing to render now. Check the price again")
     chosen = can if shots is None else [shot for shot in can if shot in shots]
-    # The entry has its new pictures when it has its new words: one write put both there.
-    written = entry_says(p.docs[entry].data, changes) == changes
+    # The words do not say it: an agent can have written them in the plan before.
+    written = offer.get("worn") == "new"
+    unused = not chosen and any(row["kind"] for row in rows)  # the director chose no shot
     pictures = []
-    for path in () if written or not chosen else offer.get("pictures", ()):
+    for path in () if written or unused else offer.get("pictures", ()):
         if not _asset(p, entry, path):
             continue
         limits[path] = _picture(p, offer, path, engine, keyframe_model)
@@ -559,7 +761,8 @@ def _row(
     try:
         if not base:
             raise OlfError(f"{shot} has no first picture: draw one on its page")
-        plan, options = _plan(p, new, base, engine, *picks)
+        made = str(p.docs[base].data.get("kind"))
+        plan, options = _plan(p, new, (shot, made, base), engine, *picks)
     except OlfError as exc:
         row["error"] = str(exc)
         return row
@@ -667,15 +870,21 @@ def _shape(p: Project, asset: str, engine: Any, model: str) -> str | None:
     """The aspect ratio of a picture, as the nearest one that the model draws."""
     from PIL import Image
 
+    try:
+        with Image.open(p.local_file(asset)) as image:
+            size = image.size
+    except (OSError, OlfError):
+        return None
+    return nearest_shape(size, engine, model)
+
+
+def nearest_shape(size: tuple[int, int], engine: Any, model: str) -> str | None:
+    """The aspect ratio that a model draws and that is nearest to ``size``, or None."""
     spec = next((m for m in engine.catalog().models if m.id == model), None)
     ratios = list(getattr(getattr(spec, "constraints", None), "aspect_ratios", None) or [])
     pairs = [(r, r.split(":")) for r in ratios if re.fullmatch(r"[1-9]\d*:[1-9]\d*", r)]
-    try:
-        with Image.open(p.local_file(asset)) as image:
-            size = math.log(image.width / image.height)
-    except (OSError, OlfError):
-        return None
-    near = [(abs(math.log(int(w) / int(h)) - size), ratio) for ratio, (w, h) in pairs]
+    want = math.log(size[0] / size[1])
+    near = [(abs(math.log(int(w) / int(h)) - want), ratio) for ratio, (w, h) in pairs]
     return min(near)[1] if near else None
 
 
@@ -683,8 +892,11 @@ def _fits(p: Project, ours: dict[str, Any]) -> bool:
     """True while the entry is as the confirm saw it, or as its first new take left it."""
     entry = ours["entry"]
     now = entry_says(p.docs[entry].data, ours["changes"]) if entry in p.docs else None
-    same = all(_asset(p, entry, path) == row["old"] for path, row in ours["pictures"].items())
-    return now == ours["changes"] or (now == ours["before"] and same)
+    rows = [(_asset(p, entry, path), row) for path, row in ours["pictures"].items()]
+    if now == ours["before"] and all(asset == row["old"] for asset, row in rows):
+        return True
+    looks = all(asset in (row["old"], f"asset/{row['new']}") for asset, row in rows)
+    return now == ours["changes"] and looks
 
 
 def _beside(p: Project, old: Path, blob: bytes) -> tuple[Path, str]:
@@ -714,18 +926,24 @@ def _fields(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _checked(entry: str, fields: dict[str, Any], changes: Any) -> dict[str, Any]:
-    """``changes`` of a call, with values of the right type.
+    """``changes`` of a call, with values of the right type. A field can also be new in the entry:
+    its description, and for the style its negative words and each field of the look.
 
     Raises:
-        OlfError: No change, a field the entry does not have, or a value of another type.
+        OlfError: No change, another field that the entry does not have, or a value of another type.
     """
     if not isinstance(changes, dict) or not changes:
         raise OlfError("changes must name at least one field of the entry and its new words")
-    if wrong := sorted(set(map(str, changes)) - set(fields)):
-        raise OlfError(f"{wrong[0][:60]} cannot change in {entry}. These can: {', '.join(fields)}")
+    look = entry == "style"
+    new = re.compile(r"negative|look\.[a-z0-9_-]+" if look else "description")
+    asked = set(map(str, changes)) - set(fields)
+    if wrong := sorted(key for key in asked if not new.fullmatch(key)):
+        can = dict.fromkeys([*fields, *(["negative", "look.<name>"] if look else ["description"])])
+        raise OlfError(f"{wrong[0][:60]} cannot change in {entry}. These can: {', '.join(can)}")
     out: dict[str, Any] = {}
     for key, value in changes.items():
-        many = isinstance(fields[key], list)
+        old = fields.get(key, [] if key in ("negative", "look.palette") else "")
+        many = isinstance(old, list)
         rows = value if many and isinstance(value, list) else [value]
         if not rows or not all(isinstance(one, str) and one.strip() for one in rows):
             raise OlfError(f"{key} must be {'a list of words' if many else 'text'}, not empty")
@@ -734,20 +952,40 @@ def _checked(entry: str, fields: dict[str, Any], changes: Any) -> dict[str, Any]
             raise OlfError(f"{key} must be {what} of at most {MAX_TEXT} characters")
         clean = [one.strip() for one in rows]
         # A folded text ends with a line end: the same words are not a change.
-        same = not many and clean[0] == str(fields[key]).strip()
-        out[key] = clean if many else fields[key] if same else clean[0]
+        same = not many and clean[0] == str(old).strip()
+        out[key] = clean if many else old if same else clean[0]
     return out
 
 
+def _no_new_error(p: Project, new: Project) -> None:
+    """Look at a change before it is in a file: the page shows such an error after an edit.
+
+    Raises:
+        OlfError: ``new`` has an error that ``p`` does not have.
+    """
+    known = {(i.where, i.message) for i in validate(p) if i.level == "error"}
+    for issue in validate(new):
+        if issue.level == "error" and (issue.where, issue.message) not in known:
+            raise OlfError(f"{issue.where}: {issue.message}")
+
+
 def _set(data: Any, values: dict[str, Any]) -> dict[str, Any]:
-    """A copy of an entry's data with other values for fields that it has."""
+    """A copy of an entry's data with other values. None takes a field out: the entry did not have
+    it before (``before`` of a proposal)."""
     out: dict[str, Any] = copy.deepcopy(data)
     for key, value in values.items():
-        *above, last = [int(step) if step.isdigit() else step for step in key.split(".")]
+        *above, last = key.split(".")
         node: Any = out
         for step in above:
-            node = node[step]
-        node[last] = value
+            node = node[int(step)] if isinstance(node, list) else node.get(step)
+        if isinstance(node, list):
+            node[int(last)] = value
+        elif not isinstance(node, dict):
+            raise OlfError(f"the entry has no place for {key}")
+        elif value is None:
+            node.pop(last, None)
+        else:
+            node[last] = value
     return out
 
 
@@ -772,6 +1010,23 @@ def _views(p: Project) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _unresolved(p: Project, entry: str, views: dict[str, Any]) -> set[str]:
+    """The shots with this entry that do not resolve now: one whose character lost its picture
+    still has the character."""
+    from vinci_olf.world import uses  # it needs this file
+
+    away = (shot for shot in p.of_kind("shot") if shot not in views)
+    return {shot for shot in away if entry == "style" or entry in uses(p, shot)}
+
+
+def _lost(p: Project, shots: set[str]) -> list[str]:
+    """The entries of these shots whose picture is gone."""
+    from vinci_olf.world import media_of, uses
+
+    named = sorted({one for shot in shots for one in uses(p, shot) if one in p.docs})
+    return [one for one in named if any(row["lost"] for row in media_of(p, one))]
+
+
 def _affected(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
     """The shots whose picture or video is another one with the new look, in play order."""
     both = {shot: view for shot, view in new.items() if shot in old}
@@ -783,17 +1038,49 @@ def _pictures(data: Any, at: str = "") -> list[str]:
     """The places of an entry's media files, as ``sheet`` or ``references.0``."""
     if isinstance(data, str):
         return [at] if ASSET_REF.match(data) else []
-    rows = data.items() if isinstance(data, dict) else enumerate(data or ())
     if not isinstance(data, dict | list):
         return []
+    rows = data.items() if isinstance(data, dict) else enumerate(data)
     return [one for key, value in rows for one in _pictures(value, f"{at}.{key}".lstrip("."))]
 
 
+def _shows_words(p: Project, entry: str) -> bool:
+    """True when Vinci drew the picture of an entry from the words that it has now."""
+    from vinci_olf.cast import _drawn, words_hash  # it needs this file
+
+    return _drawn(p, entry) == words_hash(p, entry)
+
+
+def _showing(
+    p: Project, entry: str, offer: dict[str, Any], views: dict[str, dict[str, Any]]
+) -> set[str]:
+    """The shots that hold a picture of a proposal, which draws it again with the words of now."""
+    if offer["before"] != offer["changes"]:
+        return set()
+    assets = [_asset(p, entry, path) for path in offer.get("pictures", ())]
+    return {shot for shot, view in views.items() if any(a and _has(view, a) for a in assets)}
+
+
 def _old_look(
-    p: Project, entry: str, views: dict[str, dict[str, Any]], affected: dict[str, Any]
+    p: Project,
+    entry: str,
+    views: dict[str, dict[str, Any]],
+    affected: dict[str, Any],
+    changes: dict[str, Any],
 ) -> list[str]:
     """The pictures of an entry to draw again: a model gets them with an affected shot, so they
-    would show it the old look. A picture that another shot uses too stays, as that shot does."""
+    would show it the old look. A picture that another shot uses too stays, as that shot does.
+
+    When no shot has the entry yet, it is the picture that a render would take first; for the words
+    of a form or an outfit, the first one of that form or outfit."""
+    if not any(_has(view, entry) for view in views.values()):
+        inside = [key.removesuffix("description") for key in changes if key.count(".") == 2]
+        first = first_picture(entry, p.docs[entry].data)
+        for path in _pictures(p.docs[entry].data):
+            mine = any(map(path.startswith, inside)) if inside else _ref(p, entry, path) == first
+            if mine and _asset(p, entry, path):
+                return [path]
+        return []
     out = []
     for path in _pictures(p.docs[entry].data):
         asset = _asset(p, entry, path)
@@ -811,12 +1098,20 @@ def _shown(p: Project, entry: str, paths: list[str]) -> list[dict[str, Any]]:
 
 def _asset(p: Project, entry: str, path: str) -> str:
     """The asset ID of a picture of an entry as it is now, or ""."""
-    doc = p.docs[entry]
-    value = entry_says(doc.data, [path])[path]
     try:
-        return str(p.asset_id(str(value or ""), doc.path.parent) or "")
+        return str(p.asset_id(_ref(p, entry, path), p.docs[entry].path.parent) or "")
     except OlfError:  # its file is gone
         return ""
+
+
+def _ref(p: Project, entry: str, path: str) -> str:
+    """A picture of an entry as its file names it, or ""."""
+    return str(entry_says(p.docs[entry].data, [path])[path] or "")
+
+
+def _in_picture(view: dict[str, Any], entry: str) -> bool:
+    """True when the picture of a resolved shot has the entry. A voice alone shows nobody."""
+    return _has({k: v for k, v in view.items() if k not in ("dialogue", "heard")}, entry)
 
 
 def _has(value: Any, wanted: str) -> bool:

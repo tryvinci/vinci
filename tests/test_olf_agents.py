@@ -14,8 +14,10 @@ from typing import Any
 import httpx
 import pytest
 import uvicorn
-from vinci_daemon import olf_agents
+from vinci_daemon import olf_agents, olf_routes
 from vinci_daemon.app import create_app
+from vinci_mcp import server
+from vinci_olf import activity as olf_activity
 from vinci_olf import load
 from vinci_olf.edit import set_cut
 from vinci_runtime.engine import Engine
@@ -95,6 +97,35 @@ def prompts(home: Path, thread: str) -> dict[str, list[str]]:
     return kept
 
 
+@pytest.mark.parametrize("page", ["/olf/threads", "/olf/activity"])
+def test_an_agent_that_ends_during_a_read_still_works_in_it(
+    show: Show, note: Callable[..., str], monkeypatch: pytest.MonkeyPatch, page: str
+) -> None:
+    """A read is about one moment. It never says that nobody works and has no answer either."""
+    client, path, _home = show
+    client.get("/olf/threads", params={"path": path})  # the engine of the shows is loaded
+    module, name = (
+        (olf_routes, "read_threads") if page == "/olf/threads" else (olf_activity, "summaries")
+    )
+    read = getattr(module, name)
+    thread = ""
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        """The notes from before the answer, given after the agent ended."""
+        rows = read(*args, **kwargs)
+        while thread in olf_agents.turns(path):
+            time.sleep(0.02)
+        return rows
+
+    thread = note("Check the light")
+    monkeypatch.setattr(module, name, slow)
+    body = client.get(page, params={"path": path}).json()
+    if page == "/olf/threads":
+        assert thread in body["turns"]
+    else:
+        assert next(row for row in body["threads"] if row["id"] == thread)["state"] == "working"
+
+
 def test_the_agent_answers_in_the_thread(show: Show, note: Callable[..., str]) -> None:
     client, path, home = show
     take, doc = next((k, v) for k, v in load(path).of_kind("take").items() if k.startswith(SHOT))
@@ -127,9 +158,28 @@ def test_the_agent_answers_in_the_thread(show: Show, note: Callable[..., str]) -
     assert "session" not in (Path(path) / "threads" / f"{thread}.yaml").read_text()
 
 
+def test_an_older_talk_gets_the_tools_of_an_update(
+    show: Show, note: Callable[..., str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bug fixed (found in a real test, COREPRODUC-1042): Claude Code keeps the tool texts of the
+    first request of a session, so an older talk did not know what Vinci had learned since."""
+    _client, _path, home = show
+    thread = note("Is it too cold?")
+    wait(show, thread)
+    monkeypatch.setitem(server._TOOL_DESCRIPTIONS, "vinci.olf_frame", "It can do more now.")
+    for text in ("And now?", "Thanks"):
+        note(text, thread)
+        wait(show, thread)
+    kept = prompts(home, thread)
+    assert [len(got) for got in kept.values()] == [1, 2]  # a new session, and then the same one
+    (again, thanks) = kept["s2"]
+    assert all(one in again for one in ("You help a film director", "Is it too cold?", "And now?"))
+    assert thanks == "Director: Thanks"
+
+
 def test_the_agent_cannot_leave_its_thread(show: Show, note: Callable[..., str]) -> None:
     client, _path, _home = show
-    messages, turn = wait(show, note("Please refuse this"))
+    messages, turn = wait(show, note("Please refuse this", shot=SHOT))
     assert turn is None
     names, paid_refused, seen, asks = json.loads(messages[1]["text"])
     assert set(names) == olf_agents.SHOW_TOOLS and "vinci.olf_render" not in names
@@ -414,3 +464,37 @@ def test_codex_starts_with_its_tools_and_other_servers_off(
     fake.write_text("#!/bin/sh\nexit 1\n")
     with pytest.raises(olf_agents.AcpError, match="did not list its MCP servers"):
         olf_agents._environment(agent, "codex", str(fake), tmp_path)
+
+
+def test_the_agent_knows_the_shot_of_a_note_with_no_picture(
+    show: Show, note: Callable[..., str]
+) -> None:
+    """COREPRODUC-1012: no citation says the shot, so the head of the prompt does."""
+    _, _, home = show
+    thread = note("Start on her hands", shot=SHOT)
+    assert wait(show, thread)[1] is None
+    (first,) = prompts(home, thread)["s1"]
+    assert f'This thread is about shot "{SHOT}"' in first and "vinci.olf_resolve" in first
+    other = note("No shot here")
+    assert wait(show, other)[1] is None
+    assert "This thread is about shot" not in prompts(home, other)["s1"][0]
+
+
+def test_a_thread_about_the_whole_show(show: Show, note: Callable[..., str]) -> None:
+    """COREPRODUC-1021: no shot, no citation and no episode in the first note. Its agent knows it,
+    and it can write the plan. Every other thread keeps the tools it had."""
+    client, path, home = show
+    wheres: tuple[dict[str, str], ...] = ({}, {"shot": SHOT}, {"episode": "e02"})
+    for where in wheres:
+        thread = note("Please refuse this", **where)
+        names = json.loads(wait(show, thread)[0][1]["text"])[0]
+        assert set(names) == (olf_agents.SHOW_TOOLS if where else olf_agents.PLAN_TOOLS)
+        assert (olf_agents.ABOUT_SHOW in prompts(home, thread)["s1"][0]) is not bool(where)
+    thread = note("One more episode, please")
+    rows, turn = wait(show, thread)
+    assert turn is None and "Low Tide" in rows[-1]["text"]
+    episodes = client.get("/olf/project", params={"path": path}).json()["episodes"]
+    assert episodes[-1]["title"] == "Low Tide"
+    listed = client.get("/olf/activity", params={"path": path}).json()["threads"]
+    row = next(one for one in listed if one["id"] == thread)
+    assert (row["shots"], row["episode"], row["shot"]) == (0, "", "")

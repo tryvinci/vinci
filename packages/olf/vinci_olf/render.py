@@ -8,6 +8,7 @@ writes take files with provenance.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import logging
 import math
@@ -17,15 +18,16 @@ import re
 import subprocess
 import tempfile
 import threading
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vinci_olf.explain import save_inputs
 from vinci_olf.layout import shot_plan, slot_place
-from vinci_olf.project import OlfError, Project, read, sheets_of, write
+from vinci_olf.project import OlfError, Project, own_fields, read, sheets_of, write
 from vinci_olf.qa import palette_check, palettes
-from vinci_olf.resolve import from_keyframe, hash_view, inputs_hash, resolve
+from vinci_olf.resolve import from_keyframe, hash_view, inputs_hash, people, resolve
 
 log = logging.getLogger(__name__)
 REF_LIMIT = 8  # same cap as Studio Library refs
@@ -125,11 +127,14 @@ def prompt(
     parts += [*_cast_lines(view), *_place_lines(view), _style_words(view)]
     parts.append(f"Mood: {view['mood']}" if view.get("mood") else None)
     names = {c["id"]: c.get("name", c["id"]) for c in view.get("characters") or []}
-    for line in view.get("dialogue") or []:
+    lines = view.get("dialogue") or []
+    if lines and all(line["speaker"] not in names for line in lines):
+        parts.append("Nobody in the picture speaks")
+    for line in lines:
+        # No name for a voice from outside the picture: a name draws the person.
+        who = names.get(line["speaker"], "A voice from outside the picture")
         delivery = f" ({line['delivery']})" if line.get("delivery") else ""
-        parts.append(
-            f'{names.get(line["speaker"], line["speaker"])}{delivery} says: "{line["line"]}"'
-        )
+        parts.append(f'{who}{delivery} says: "{line["line"]}"')
     return " ".join(_sentence(str(x)) for x in parts if x)
 
 
@@ -325,11 +330,7 @@ def _reference_words(
         "The stripe colors only say who is who: no clothing, skin, prop or surface takes those "
         "colors or stripes, and no striped pin appears at any moment"
     )
-    talk = [  # the pin has no mouth: each line's speaker moves theirs, as in ``_video_words``
-        f"{names.get(line['speaker'], line['speaker'])}'s mouth moves to speak a short line; "
-        "there is no sound and no text"
-        for line in view.get("dialogue") or []
-    ]
+    talk = _mouths(view)  # the pin has no mouth: each line's speaker moves theirs
     blocks: list[tuple[str, list[Any]]] = [
         (
             "Goal",
@@ -377,6 +378,28 @@ def _reference_words(
     )
 
 
+def _mouths(view: dict[str, Any]) -> list[str]:
+    """Whose mouth moves in a video, line by line. During a voice from outside the picture
+    (SPEC.md, Dialogue) nobody's does.
+
+    Bug fixed (since the first script import, found in a real test on 2026-12-28, 0 reports,
+    COREPRODUC-1047): the person of an ``(O.S.)`` line spoke in the picture.
+    """
+    names = {c["id"]: c.get("name", c["id"]) for c in view.get("characters") or []}
+    speakers = [names.get(line["speaker"]) for line in view.get("dialogue") or []]
+    if speakers and not any(speakers):
+        return ["Nobody in the picture speaks: every mouth stays closed; there is no text"]
+    out = []
+    for n, (who, before) in enumerate(zip(speakers, [None, *speakers], strict=False)):
+        if who:
+            out.append(f"{who}'s mouth moves to speak a short line; there is no sound and no text")
+        elif before or not n:  # one sentence for all lines from outside that follow each other
+            out.append(
+                f"{'Then' if n else 'First'} everybody in the picture listens with a closed mouth"
+            )
+    return out
+
+
 def _video_words(view: dict[str, Any]) -> str:
     """The prompt of a video that starts from its keyframe, in blocks: Goal, First frame,
     Camera, Action, Motion, Keep. The 2D anime defaults: limited animation that holds on drawings.
@@ -404,10 +427,7 @@ def _video_words(view: dict[str, Any]) -> str:
         else f"One camera move only, at a steady speed: {move}"
     )
     names = {c["id"]: c.get("name", c["id"]) for c in view.get("characters") or []}
-    action: list[Any] = [view.get("description"), _template_words(view, "prompt")]
-    for line in view.get("dialogue") or []:
-        who = names.get(line["speaker"], line["speaker"])
-        action.append(f"{who}'s mouth moves to speak a short line; there is no sound and no text")
+    action: list[Any] = [view.get("description"), _template_words(view, "prompt"), *_mouths(view)]
     blocks: list[tuple[str, list[Any]]] = [
         (
             "Goal",
@@ -508,8 +528,12 @@ def _reference_roles(view: dict[str, Any], names: dict[str, str], pin: str = "pi
             )
         elif ref in props:
             words.append(
-                f"Image {n} shows the {props[ref]}: use it only for its shape and material; its "
-                "state in this shot (lit or dark, open or shut) comes from these words"
+                # Bug fixed (since COREPRODUC-674, found in a first real test, 0 reports,
+                # COREPRODUC-1039): "only for its shape and material" lost the label of a product.
+                f"Image {n} shows the {props[ref]}: use it for its shape, material and colours, "
+                "and for each label, logo and lettering on it, exactly as in the picture; its "
+                "state in this shot (lit or dark, open or shut) comes from these words, and its "
+                "background is not copied"
             )
         elif ref in place:
             words.append(f"Image {n} shows the place: use it for the set and its light only")
@@ -621,8 +645,6 @@ def render(
     Raises:
         OlfError: The project, the price, or the run stops the render.
     """
-    from vinci_protocol.models import WorkflowSpec
-
     if engine is None:
         from vinci_runtime.engine import Engine
 
@@ -654,6 +676,21 @@ def render(
             f"this render costs ${result['total']:.2f}{more} ({text}). "
             "Run again with --yes to spend it"
         )
+    with at_work(p.root, [(shot_id, kind)]):
+        return _run(p, job, result, engine, retake)
+
+
+def _run(
+    p: Project,
+    job: dict[str, Any],
+    result: dict[str, Any],
+    engine: Any,
+    retake: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Run the ``job`` of a render, and write its takes: ``render``'s answer."""
+    from vinci_protocol.models import WorkflowSpec
+
+    shot_id = job["shot"]
     job["license"] = take_license(p)
     staged: dict[str, str] = {}
     nodes: list[dict[str, Any]] = []
@@ -678,7 +715,7 @@ def render(
     }
     try:
         if retake is None:
-            run = engine.start_run(None, {}, **asked)
+            run = _start(engine, **asked)
         else:  # the run has the job before it starts, so a restart after it still records the take
             job["retake"] = retake
             olf = {"path": str(p.root.resolve()), "job": job}
@@ -704,12 +741,82 @@ def render(
     return result
 
 
-def _start(engine: Any, operation: str, olf: dict[str, Any], **asked: Any) -> dict[str, Any]:
-    """Run a workflow once for an operation ID. The run holds ``olf`` before a model is asked."""
+def _start(
+    engine: Any, operation: str | None = None, olf: dict[str, Any] | None = None, **asked: Any
+) -> dict[str, Any]:
+    """Run a workflow: once for an operation ID, else each time. The run holds ``olf`` before a
+    model is asked.
+
+    Bug fixed (first occurrence, since 2026-11-08, found in the review of COREPRODUC-1012, 0
+    reports): the error of a provider was not an ``OlfError``, so the Studio got "Internal Server
+    Error" without the reason, and one failed render ended a whole batch.
+
+    Raises:
+        OlfError: The provider refused the job, or it failed there, with the reason. ``status`` is
+            502 when nobody knows (a timeout, a lost answer): the provider can still make the job,
+            and charge for it.
+    """
     run = engine.accept_run(None, {}, operation_id=operation, **asked)
-    engine.store.put_run(str(run["id"]), run | {"olf": olf}, run["state"])
-    started: dict[str, Any] = engine.dispatch_run(str(run["id"]))
+    if olf is not None:
+        engine.store.put_run(str(run["id"]), run | {"olf": olf}, run["state"])
+    try:
+        started: dict[str, Any] = engine.dispatch_run(str(run["id"]))
+    except Exception as exc:
+        log.warning("run %s failed", run["id"], exc_info=True)
+        error = OlfError(f"run {run['id']} is failed: {exc}")
+        error.status = 502 if engine.still_open(str(run["id"])) else 400
+        raise error from exc
     return started
+
+
+_AT_WORK: list[tuple[Path, str, str]] = []  # (show, shot, kind) of each render of this process
+_CLAIMING = threading.Lock()
+
+
+@contextlib.contextmanager
+def at_work(
+    root: Path, rows: list[tuple[str, str]], *, alone: bool = False
+) -> Iterator[list[tuple[str, str]]]:
+    """``running`` names these renders (a shot and a kind) until the block ends.
+
+    ``alone``: only the ones that nobody renders now. The block gets the rows that it has.
+    """
+    with _CLAIMING:  # a look and a claim in one step: of two windows, one gets it
+        busy = renders_now(root) if alone else set()
+        got = [row for row in rows if row not in busy]
+        mine = [(root.resolve(), shot, kind) for shot, kind in got]
+        _AT_WORK.extend(mine)
+    try:
+        yield got
+    finally:
+        for one in mine:
+            _AT_WORK.remove(one)
+
+
+def renders_now(root: Path) -> set[tuple[str, str]]:
+    """The shot and kind of each render of the show that runs in this process, or waits in a batch.
+    With one, no plan changes the show."""
+    top = root.resolve()
+    return {(shot, kind) for show, shot, kind in list(_AT_WORK) if show == top}
+
+
+def running(engine: Any, root: Path | str) -> list[dict[str, str]]:
+    """The ``shot`` and ``kind`` of each render of a show that runs now, or waits in a change of the
+    bible that renders: a page must not offer the same paid render again.
+
+    From this process only, however it started: by a page, by a proposal, or by an approval on the
+    Cost report. The command line and an agent's own Vinci render in processes of their own.
+    """
+    try:
+        top = Path(root).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):  # as `project.stamp`: the caller says why
+        return []
+    rows = renders_now(top)
+    for run_id in list(engine.executing):  # an approved run holds its job
+        olf = (engine.store.get_run(run_id) or {}).get("olf") or {}
+        if olf.get("path") == str(top) and "job" in olf:
+            rows.add((olf["job"]["shot"], olf["job"]["kind"]))
+    return [{"shot": shot, "kind": kind} for shot, kind in sorted(rows)]
 
 
 def _collect(
@@ -1022,7 +1129,7 @@ def plan_render(
     voices: dict[str, Any] = {}  # dialogue node -> the speaker's voice entry, for extensions
     speakers: dict[str, str] = {}  # dialogue node -> its speaker, to name one with no voice
     if kind == "audio":
-        cast = {c["id"]: c for c in view.get("characters") or []}
+        cast = {c["id"]: c for c in people(view)}
         lines = [x for x in view.get("dialogue") or [] if isinstance(x, dict) and x.get("line")]
         if not lines:
             raise OlfError(f"{shot_id} has no dialogue to speak")
@@ -1234,7 +1341,7 @@ def run_one(
     node["model_id"] = spec.id  # run the model that was priced
     asked: dict[str, Any] = {"workflow": WorkflowSpec.model_validate(shape | {"nodes": [node]})}
     asked["preference"] = shape["preference"]
-    run = _start(engine, *own, **asked) if own else engine.start_run(None, {}, **asked)
+    run = _start(engine, *(own or ()), **asked)
     if run.get("state") != "completed":
         reason = run.get("awaiting_reason") or run.get("error") or "unknown"
         raise OlfError(f"run {run.get('id')} is {run.get('state')}: {reason}")
@@ -1461,10 +1568,7 @@ def _own_ids(p: Project, job: dict[str, Any]) -> dict[str, Any]:
     taken = set(planned)
     for take in planned:
         path = p.root / "takes" / f"{take}.yaml"
-        if (
-            path.is_file()
-            and ((read(path).get("extensions") or {}).get("x-vinci") or {}).get("run") != run
-        ):
+        if path.is_file() and own_fields(read(path)).get("run") != run:
             shot, name = take.rsplit("/", 1)
             moved[take] = _next_take(p, shot, re.sub(r"\d+$", "", name), taken)
             taken.add(moved[take])
@@ -1580,7 +1684,7 @@ def _record_takes(
         if "entry" in ours:
             recast.write_entry(p, ours, outputs)
         else:
-            retake.write_changes(p, job["shot"], ours["changes"], ours["before"])
+            retake.write_changes(p, job["shot"], ours["changes"], ours["before"], written)
     return written
 
 

@@ -308,7 +308,7 @@ def test_keyboard_escape_focus_and_names() -> None:
     assert 'aria-label="Image prompt"' in bar and "Images per run: ${batch}" in bar
     assert "useMenuEscape(rootRef, closeMenu)" in (app / "video-panel.tsx").read_text(encoding="utf-8")
     assert "useDialogFocus(rootRef)" in (app / "video-preset-overlay.tsx").read_text(encoding="utf-8")
-    assert "toolsBtnRef.current?.focus()" in (app / "studio-client.tsx").read_text(encoding="utf-8")
+    assert "searchFrom.current?.focus()" in (app / "studio-client.tsx").read_text(encoding="utf-8")
 
 
 def test_cards_show_the_length_range() -> None:

@@ -40,7 +40,8 @@ eq(say({ description: "A yellow coat.\\n", "outfits.default.description": "boots
   "look.palette Palette: blue > red, gold",
   "negative Not in the picture:  > rain",
 ], "fields");
-eq([entryTitle(show, "char/mira"), entryTitle(show, "style")], ["Mira · character", "The style of the show"], "titles");
+eq(say({ "look.contrast": "high" }, { "look.contrast": null }), ["look.contrast Contrast:  > high"], "a field that the entry did not have");
+eq([entryTitle(show, "char/mira"), entryTitle(show, "style"), entryTitle(show, "prop/oil-can")], ["Mira · character", "The style of the show", "Oil can · prop"], "titles, also of an entry that is gone");
 """
     )
 
@@ -58,6 +59,29 @@ const [, first] = recastRows(show, proposal, price);
 eq(first.rows.map((one) => [one.shot, one.price, one.can, one.clips]), [["e01/s01/sh010", 0.34, true, 1]], "a shot with no take is not in the list");
 const [seen] = recastRows(show, { ...proposal, renders: [] }, { chosen: [], shots: [row("e02/s01/sh020", { take: "e02/s01/sh020/v1" })] });
 eq(seen.rows[1].still, "kf1.png", "the picture of the take");
+"""
+    )
+
+
+def test_a_new_picture_is_in_the_film_as_the_video_that_starts_from_it() -> None:
+    """The bug that a review found (COREPRODUC-1044): beside that film the card said "not in the film yet"."""
+    _run(
+        """
+const shot = "e01/s01/sh010";
+const said = (video, renders = [{ shot, state: "in_film", new_take: `${shot}/kf2`, clips: 0, clip: null, old: null, why: "" }], status = "draft") => {
+  const takes = [{ id: `${shot}/kf2`, kind: "keyframe", file: "kf2.png", status }, { id: `${shot}/v1`, kind: "video", file: "v1.mp4", status: "approved", inputs: { first_frame: `${shot}/kf2` }, ...video }];
+  const own = { ...show, shots: { [shot]: { takes: takes.map((take) => take.id), select: {} } }, takes: Object.fromEntries(takes.map((take) => [take.id, take])) };
+  const [{ rows: [one] }] = recastRows(own, { shots: [shot], clips: {}, renders });
+  return [one.filmed, one.half];
+};
+eq(said({}), [true, ""], "its video is approved");
+eq(said({ status: "draft" }), [false, "picture"], "the picture waits first");
+eq(said({ inputs: { first_frame: `${shot}/kf1` } }), [false, "picture"], "the video of the old picture");
+eq(said({ inputs: { first_frame: `${shot}/kf1` } }, undefined, "approved"), [false, "render"], "the picture is approved");
+eq(said({ status: "draft" }, undefined, "approved"), [false, "approve"], "its video waits");
+eq(said({ status: "rejected" }, undefined, "approved"), [false, "render"], "nobody wants that video");
+eq(said({ status: "draft", stale: true }, undefined, "approved"), [false, "render"], "the shot has other words now");
+eq(said({ inputs: {} }, []), [false, ""], "nobody rendered this shot");
 """
     )
 
@@ -83,8 +107,11 @@ def test_the_cut_that_a_proposal_saw() -> None:
         """
 eq(toldCut({ kind: "entry", revisions: { e01: "r1" } }, "e01"), "r1", "entry");
 eq(toldCut({ kind: "entry", revisions: { e01: "r1" } }, "e02"), undefined, "another episode");
-eq(toldCut({ kind: "take", episode: "e01", at: { revision: "r2" } }, "e01"), "r2", "take");
-eq(toldCut({ episode: "e01", at: null }, "e01"), "", "its clip is gone");
-eq(toldCut({ episode: "e02", at: { revision: "r" } }, "e01"), undefined, "a color of another episode");
+eq(toldCut({ kind: "film", episode: "e01", at: { revision: "r9" } }, "e01"), undefined, "a film names its clips and its sounds, not the cut");
+const clip = {};
+eq(toldCut({ kind: "take", episode: "e01", clip, at: { revision: "r2" } }, "e01"), "r2", "take");
+eq(toldCut({ kind: "take", episode: "e01", shot: "e01/s01/sh010" }, "e01"), undefined, "the next take of a shot");
+eq(toldCut({ episode: "e01", clip, at: null }, "e01"), "", "its clip is gone");
+eq(toldCut({ episode: "e02", clip, at: { revision: "r" } }, "e01"), undefined, "a color of another episode");
 """
     )

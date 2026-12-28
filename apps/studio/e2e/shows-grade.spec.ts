@@ -181,8 +181,10 @@ test("a save that fails keeps the values: a changed cut (409), then a full disk"
   await openPanel(page);
   await page.getByTestId("grade-warmth").fill("30");
   await change(page, dir, 1, { out: 3 }); // another tab
+  const fresh = page.waitForResponse((res) => /\/olf\/cut\?/.test(res.url()));
   await page.getByTestId("grade-use").click();
   await expect(page.getByTestId("grade-error")).toContainText("The cut changed after you opened it");
+  await fresh; // a save before the page has the new cut is refused again (it was on a busy computer)
   await expect(page.getByTestId("grade-warmth")).toHaveValue("30");
   expect((await clips(page, dir))[0].grade).toBeNull();
   await page.route("**/olf/cut", (route) => route.fulfill({ status: 500, json: { detail: "disk full" } }), { times: 1 });
@@ -256,7 +258,7 @@ test("where the color cannot change: a shot not in the cut, another take, no fil
   await expect(page.getByTestId("cut-play")).toBeVisible();
   await chroma(page);
   await page.getByTestId("viewer-more").click();
-  await expect(page.getByTestId("direct-editor")).toBeVisible();
+  await expect(page.getByTestId("direct-stage")).toBeVisible();
   await expect(page.getByTestId("grade-open")).toHaveCount(0);
   await page.keyboard.press("Escape");
   expect(await filters(page)).toEqual([""]);
@@ -265,7 +267,7 @@ test("where the color cannot change: a shot not in the cut, another take, no fil
   expect(errors.filter((line) => !/status of 404/.test(line))).toEqual([]);
 });
 
-test("the full cut and the Cut editor: each clip has its own color, also in a fade", async ({ page }) => {
+test("the full cut: each clip has its own color, also in a fade", async ({ page }) => {
   test.setTimeout(180_000);
   const { dir, slug, errors } = await lampOil(page);
   await change(page, dir, 0, { grade: { warmth: 60 } });
@@ -295,18 +297,6 @@ test("the full cut and the Cut editor: each clip has its own color, also in a fa
   await expect(page.getByTestId("grade-said")).toContainText("now has warmth -50.");
   expect((await clips(page, dir)).map((clip) => Boolean(clip.grade))).toEqual([true, true, false, false, true, false, false, false, false, false]);
 
-  // The Cut editor: the color is with the other settings of the selected clip.
-  await page.goto(`/#shows/${slug}/cut/e01`);
-  await page.getByTestId("cut-clip").nth(2).click();
-  await expect(page.getByTestId("cut-grade")).toHaveText("None");
-  await page.getByTestId("cut-grade").click();
-  await page.getByTestId("grade-look").filter({ hasText: "Cold dusk" }).click();
-  await expect.poll(async () => (await filters(page, ".olf-cut")).filter(Boolean).length).toBeGreaterThan(0);
-  await page.getByTestId("grade-use").click();
-  await expect(page.getByTestId("cut-grade")).toContainText("warmth -45");
-  await page.getByTestId("grade-undo").click();
-  await expect(page.getByTestId("cut-grade")).toHaveText("None");
-  expect((await clips(page, dir))[2].grade).toBeNull();
   expect(errors).toEqual([]);
 });
 
