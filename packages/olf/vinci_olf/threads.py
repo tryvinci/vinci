@@ -19,6 +19,8 @@ A citation can point at a sound: ``sound`` says which one (``vinci_olf.sounds.ci
 An agent's message can ask the director short ``questions`` with options (``ask``); its text says
 the same, so old readers show it as words. A thread can be ``snoozed`` in the Studio's Activity
 panel until a time or a new message (``snooze``). Both are optional; neither changes a take.
+A message with ``answers`` ends the step that an earlier message of its thread offers
+(``vinci_olf.steps``): the director's answer, or how its work ended. Old readers show its words.
 
 The daemon routes and the MCP tools run in one process, so one lock covers every writer. A file that
 is hand-edited into a wrong shape is skipped with a warning: it never stops the list.
@@ -164,6 +166,7 @@ def post(
     proposal: dict[str, Any] | None = None,
     files: list[attachments.Checked] | tuple[()] = (),
     questions: list[dict[str, Any]] | None = None,
+    answers: Any = "",
 ) -> dict[str, Any]:
     """Add a message: to ``thread``, else in a new thread. A settled thread opens again, and a
     snoozed one wakes (``snooze``).
@@ -202,6 +205,7 @@ def post(
             can accept. Optional in the file, as ``interim``.
         files: Checked files (``check_files``): they are copied into the show with the message.
         questions: Checked questions of an agent (``check_questions``); only ``ask`` gives them.
+        answers: The message of this thread whose offered step (``proposal.STEPS``) this one ends.
 
     Returns:
         ``{"thread": ..., "message": ...}``; the message has its numbered citations.
@@ -231,7 +235,7 @@ def post(
     if entry and not thread and entry != WORLD and not has_entry(p, entry):
         raise OlfError(f"no entry {entry} in this show: load the show again")
     about = check_about(p, about)
-    replaces = _words(replaces, MAX_ID, "replaces")
+    replaces, answers = _words(replaces, MAX_ID, "replaces"), _words(answers, MAX_ID, "answers")
     if key and not MESSAGE.fullmatch(key):
         raise OlfError("id must be m- and 12 hex characters")
     with _LOCK:
@@ -268,6 +272,9 @@ def post(
             raise OlfError(
                 f"no {role} message {replaces} in {thread} to correct: leave out replaces"
             )
+        step = (_find(data, answers) or {}).get("proposal") or {}
+        if answers and step.get("kind") not in proposals.STEPS:
+            raise OlfError(f"{thread} has no step {answers}: load the show again")
         if len(data["messages"]) >= MAX_MESSAGES:
             raise OlfError(f"{thread} has {MAX_MESSAGES} messages: start a new thread")
         first = _top(data) + 1
@@ -281,6 +288,7 @@ def post(
         rows = sorted((row for row, _ in files), key=lambda row: row["type"] == attachments.TEXT)
         message |= {"files": rows} if rows else {}  # texts last, as ``_loaded`` gives them
         message |= {"questions": questions} if questions else {}
+        message |= {"answers": answers} if answers else {}
         message |= {"about": about} if about else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
         data["messages"].append(message)
@@ -753,6 +761,7 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and isinstance(row["created"], str)
         and isinstance(row["hidden"], bool)
         and isinstance(row.get("replaced_by", ""), str)
+        and isinstance(row.get("answers", ""), str)
         and _parts(row["parts"], [cite["n"] for cite in cites]) == row["parts"]
         and isinstance(cites, list)
         and len(cites) <= MAX_CITES

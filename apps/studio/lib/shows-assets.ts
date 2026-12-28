@@ -19,7 +19,7 @@ import {
   reviewTakes,
   takeName,
 } from "./shows";
-import { proposalShots } from "./shows-take";
+import { madeShots, proposalShots } from "./shows-take";
 import { coded, counted, homeOf, isMovie, placed } from "./shows-words";
 import { pointWords } from "./shows-world";
 
@@ -108,8 +108,8 @@ export function threadShots(tree: ThreadTree, thread: OlfThread): Set<string> {
 export type ThreadAsset = { shot: string; episode: string; /** `Shot 03`. */ name: string; take: OlfTake; state: ReviewState; words: string };
 
 /**
- * The unapproved videos of a thread, for the panel of its page: one row for each shot that it touched
- * whose take waits for approval now, in the order of the story. An approved shot has no row, nor has one
+ * The unapproved videos of a thread, for the panel of its page: one row for each shot that it touched, or that its steps
+ * made, whose take waits for approval now, in the order of the story. An approved shot has no row, nor has one
  * whose take or file is gone. The state is the one of the shot's card (`shotDecision`).
  *
  * Args:
@@ -119,7 +119,7 @@ export type ThreadAsset = { shot: string; episode: string; /** `Shot 03`. */ nam
  *   rows: The videos. why: with no row, the reason in one sentence.
  */
 export function threadAssets(show: OlfShow, tree: ThreadTree, thread: OlfThread, busy: Record<string, string> = {}): { rows: ThreadAsset[]; why: string } {
-  const touched = threadShots(tree, thread);
+  const touched = new Set([...threadShots(tree, thread), ...madeShots(tree, thread)]);
   const all = show.episodes.flatMap((episode) => {
     const ids = episodeShots(episode);
     return ids.filter((id) => touched.has(id)).map((id) => ({ shot: id, episode: episode.id, name: shotNumber(ids, id), now: shotDecision(show, id, null, false) }));

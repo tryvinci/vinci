@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { type OlfThread, offeredAgent } from "../lib/shows";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type OlfThread, offeredAgent, threadFamily } from "../lib/shows";
 import { answerText, openQuestion } from "../lib/shows-activity";
 import { message } from "./shows-api";
-import { type Threads, useKeptFocus } from "./shows-threads";
+import { type Threads, byTouch, useKeptFocus } from "./shows-threads";
 import "./shows-activity.css";
 
 /** A new message ID: the same answer sent twice (a retry) writes one message. */
@@ -21,17 +21,54 @@ const newId = () => `m-${[...crypto.getRandomValues(new Uint8Array(6))].map((byt
  *   ids: the open threads of this page; their helpers' questions count too. A folded one says "Needs you" on its row.
  */
 export function QuestionCard({ threads, ids }: { threads: Threads; ids: readonly string[] }) {
-  const mine = new Set<string>();
-  const add = (id: string) => void (mine.has(id) || (mine.add(id), threads.tree.kids.get(id)?.forEach((kid) => add(kid.id))));
-  ids.forEach(add);
-  const open = openQuestion(threads.threads.filter((thread) => mine.has(thread.id)));
+  const open = openQuestion(threadFamily(threads.threads, threads.tree, ids));
+  return <Popup>{open ? <Card key={open.row.id} threads={threads} thread={open.thread} row={open.row} /> : null}</Popup>;
+}
+
+/** The place of a popup above the composer. It goes with its answer: the focus goes to the composer, but a touch does not open the keyboard. */
+export function Popup({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  // The card goes with its answer: the focus goes to the composer, but a touch does not open the keyboard.
-  useKeptFocus(root, () => (window.matchMedia("(pointer: coarse)").matches ? null : document.querySelector<HTMLElement>('[data-testid="composer-text"]')));
+  useKeptFocus(root, () => (byTouch() ? null : document.querySelector<HTMLElement>('[data-testid="composer-text"]')));
   return (
     <div style={{ display: "contents" }} ref={root}>
-      {open ? <Card key={open.row.id} threads={threads} thread={open.thread} row={open.row} /> : null}
+      {children}
     </div>
+  );
+}
+
+/**
+ * The frame of a popup: what it asks, who asks, and ⌄, which folds it to a pill with the same words, so the person can read
+ * the talk. What was chosen in it stays.
+ *
+ * Args:
+ *   label: Its name for a screen reader. kind: `question` or `step`, for the tests and the styles.
+ *   foot: Its buttons.
+ */
+export function PopupFrame({ root, title, from, label, kind, foot, children }: { root?: RefObject<HTMLElement | null>; title: string; from: ReactNode; label: string; kind: "question" | "step"; foot: ReactNode; children: ReactNode }) {
+  const [folded, setFolded] = useState(false);
+  const turn = useRef<HTMLButtonElement>(null); // Fold, or the pill: one takes the place and the focus of the other
+  const fold = (next: boolean) => {
+    setFolded(next);
+    window.requestAnimationFrame(() => turn.current?.focus());
+  };
+  if (folded)
+    return (
+      <button type="button" className="olf-question-pill" ref={turn} aria-expanded={false} onClick={() => fold(false)} data-testid={`${kind}-pill`}>
+        {title}
+      </button>
+    );
+  return (
+    <section ref={root} className="olf-question" data-kind={kind} aria-label={label} data-testid={`${kind}-card`}>
+      <header>
+        <b>{title}</b>
+        <span className="muted">{from}</span>
+        <button type="button" className="olf-x" aria-label={`Fold the ${kind}`} ref={turn} aria-expanded onClick={() => fold(true)} data-testid={`${kind}-fold`}>
+          <span aria-hidden>⌄</span>
+        </button>
+      </header>
+      {children}
+      <footer>{foot}</footer>
+    </section>
   );
 }
 
@@ -57,12 +94,6 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
       // no storage: the answers live while the card does
     }
   }, [row.id, picked, typed]);
-  const [folded, setFolded] = useState(false);
-  const turn = useRef<HTMLButtonElement>(null); // Fold, or the pill: one takes the place and the focus of the other
-  const fold = (next: boolean) => {
-    setFolded(next);
-    window.requestAnimationFrame(() => turn.current?.focus());
-  };
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const [id] = useState(newId);
@@ -90,21 +121,21 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
       setBusy(false);
     }
   };
-  if (folded)
-    return (
-      <button type="button" className="olf-question-pill" ref={turn} aria-expanded={false} onClick={() => fold(false)} data-testid="question-pill">
-        {count}
-      </button>
-    );
   return (
-    <section className="olf-question" aria-label={`${row.by.name} asks`} data-testid="question-card">
-      <header>
-        <b>{count}</b>
-        <span className="muted">{row.by.name}</span>
-        <button type="button" className="olf-x" aria-label="Fold the question" ref={turn} aria-expanded onClick={() => fold(true)} data-testid="question-fold">
-          <span aria-hidden>⌄</span>
-        </button>
-      </header>
+    <PopupFrame
+      kind="question"
+      title={count}
+      from={row.by.name}
+      label={`${row.by.name} asks`}
+      foot={
+        <>
+          <span className="muted olf-small-text">It approves nothing and spends nothing.</span>
+          <button type="button" className="run olf-small" disabled={!text} aria-disabled={busy} onClick={() => void submit()} data-testid="question-submit">
+            {busy ? "Sending…" : "Submit answers"}
+          </button>
+        </>
+      }
+    >
       {questions.map((one, n) => (
         <fieldset key={n}>
           <legend>{one.question}</legend>
@@ -145,12 +176,6 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
           {failed}
         </p>
       ) : null}
-      <footer>
-        <span className="muted olf-small-text">It approves nothing and spends nothing.</span>
-        <button type="button" className="run olf-small" disabled={!text} aria-disabled={busy} onClick={() => void submit()} data-testid="question-submit">
-          {busy ? "Sending…" : "Submit answers"}
-        </button>
-      </footer>
-    </section>
+    </PopupFrame>
   );
 }

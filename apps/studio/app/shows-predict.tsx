@@ -64,8 +64,8 @@ export function useNextNote(
   return { text: offer?.text || "", onKey, hint };
 }
 
-/** Put a prediction away for its answer: also when a button did what it says (`usePlanStep`). */
-export function dismissNote(next: NextNote) {
+/** Put a prediction away for its answer. */
+function dismissNote(next: NextNote) {
   try {
     window.sessionStorage.setItem(dismissKey(next), "1");
   } catch {

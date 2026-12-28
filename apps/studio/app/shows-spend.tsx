@@ -87,7 +87,7 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
       const own = await menus().then((plans) => plans[kind], () => undefined);
       const rows = own?.pick ? fixed(own.choices) : [];
       if (rows.length) Object.assign(seen, { hint: `Pick a ${kind} model to see the price.`, menus: { [kind]: rows } });
-      else if (/connected model|routed model/i.test(text)) Object.assign(seen, { error: own?.pick && own.error ? own.error : "No connected model can make this take. Add a key or sign in on Connect.", connect: true });
+      else if (/connected model|routed model/i.test(text)) Object.assign(seen, { error: own?.pick && own.error ? own.error : "No connected model can make this. Add a key or sign in on Connect.", connect: true });
       else seen.error = plainError(err);
       console.warn("[shows] no price for a proposal", { message: id, error: text });
     }

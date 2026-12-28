@@ -96,11 +96,11 @@ export function useNextStep({ show, id, step, tools, onIssues, onStage, onPlan }
   }, [open, cost]);
   if (!step) return { button: null, box: null, open: false, close };
   const words = kind === "keyframe" ? "Draw keyframe" : kind === "audio" ? "Render voice" : step.again ? "Render again" : "Render video";
-  const faceless = show.start && !openErrors(show) ? undrawn(show) : []; // a draft: its plan draws them first
+  const faceless = openErrors(show) ? [] : undrawn(show); // they are drawn before the shots
   const follows = /needs a reference video/.test(offer?.error || ""); // the recording of its camera move, which only the stage makes
   const why = busy ? "" : faceless.length ? `${andList(faceless.map((row) => entryName(row)))} ${faceless.length === 1 ? "has" : "have"} no picture yet.` : tools.locked ? "This show has errors." : picks || !offer?.error ? "" : follows ? "Record the camera move of this shot first." : offer.error;
-  const way = faceless.length
-    ? { words: "Open the plan", run: onPlan }
+  const way = faceless.length && show.start
+    ? { words: "Open the talk", run: onPlan }
     : tools.locked
     ? { words: "Open World", run: onIssues }
     : offer?.connect

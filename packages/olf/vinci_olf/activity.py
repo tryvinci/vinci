@@ -77,14 +77,17 @@ def proposal(root: Path | str, row: dict[str, Any], engine: Any = None) -> str:
     """How the proposals of a thread stand now (``proposal.add_state``, which uses ``engine``).
 
     Returns:
-        ``waits``: one waits for the director: a grade or a price to accept, a new take to use, a
-        render that failed or that something holds. ``renders``: a new take is in work. Else "".
+        ``step``: the agent offers the next step of the show. ``waits``: another one waits for the
+        director: a grade or a price to accept, a new take to use, a render that failed or that
+        something holds. ``renders``: a step or a new take is in work. Else "".
     """
     if not row["proposals"]:
         return ""
     messages = [message | {"proposal": dict(message["proposal"])} for message in row["proposals"]]
     proposals.add_state(folder(root).parent, messages, engine)
-    now = [m["proposal"] for m in messages if m["proposal"]["current"]]
+    now = [m["proposal"] for m in messages if m["proposal"] and m["proposal"]["current"]]
+    if any(p["state"] == "open" and p.get("kind") in proposals.STEPS for p in now):
+        return "step"
     if any(p["state"] in ("open", "drawn", "ready", "failed") or p.get("why") for p in now):
         return "waits"
     return "renders" if any(p["state"] == "rendering" for p in now) else ""
@@ -111,11 +114,15 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
     head, last = _head(data), messages[-1]
     # Its own talk: not a task or a result that came from another thread.
     own = next((m for m in reversed(messages) if "thread" not in m["by"]), None)
-    agent = next((m for m in reversed(messages) if m["by"]["role"] == "agent"), None)
+    agents = (m for m in reversed(messages) if m["by"]["role"] == "agent")
+    agent = next((m for m in agents if not m.get("answers")), None)  # not Vinci, after a step
     notes = [m["created"] for m in messages if m["by"]["role"] == "director"]
     # An open question: an agent asked after the director's last message (``threads.ask``).
     asked = [n for n, m in enumerate(messages) if m.get("questions") and not m.get("replaced_by")]
     said = [n for n, m in enumerate(messages) if m["by"]["role"] == "director"]
+    # An offered step that no later message ends: a thread has one at a time.
+    steps = [m for m in messages if m.get("proposal", {}).get("kind") in proposals.STEPS]
+    ended = {m.get("answers") for m in messages}
     cite = next((cite for m in messages for cite in m["cites"]), None)
     cut = cite.get("cut") if cite else None
     shot = cite["shot"] if cite else data.get("shot", "")
@@ -133,6 +140,8 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
         "asks": (
             messages[asked[-1]]["created"] if asked and asked[-1] > max(said, default=-1) else ""
         ),
+        # When it offered that step, or "". Its files say if it waits or is at work (``proposal``).
+        "offers": steps[-1]["created"] if steps and steps[-1]["id"] not in ended else "",
         "snoozed": data.get("snoozed"),
         # The first citation, for the row's picture: its take and kind.
         "take": cite["take"] if cite else "",
@@ -162,9 +171,11 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
                 for shot in proposals.shots_of(plan)
             }
         ),
+        # With the messages that end a step, which have no proposal of their own.
         "proposals": [
-            {key: m.get(key, "") for key in ("id", "proposal", "replaced_by")}
+            {key: m.get(key) or "" for key in ("id", "replaced_by", "answers")}
+            | {"proposal": m.get("proposal") or {}}
             for m in messages
-            if m.get("proposal")
+            if m.get("proposal") or m.get("answers")
         ],
     }

@@ -1,4 +1,4 @@
-import { isWorldProposal, type OlfCite, type OlfClip, type OlfCut, type OlfEntryProposal, type OlfFilmProposal, type OlfProposal, type OlfShow, type OlfTake, type OlfTakeProposal, type OlfThread, type ThreadTree, type OlfGradeProposal, andList, durationSeconds, entryName, findEntry, isSettled, mediaMissing, shownIn, spokenLines, threadsAbove, words } from "./shows";
+import { isStep, isWorldProposal, type OlfCite, type OlfClip, type OlfCut, type OlfEntryProposal, type OlfFilmProposal, type OlfProposal, type OlfShow, type OlfTake, type OlfTakeProposal, type OlfThread, type ThreadTree, type OlfGradeProposal, andList, durationSeconds, entryName, findEntry, isSettled, mediaMissing, shownIn, spokenLines, threadsAbove, words } from "./shows";
 
 /** A new take that an agent proposes (COREPRODUC-911): its words, its clip, and the two takes in one place. */
 
@@ -11,8 +11,14 @@ export function proposalShot(proposal: OlfGradeProposal | OlfTakeProposal): stri
   return ("shot" in proposal && proposal.shot) || "";
 }
 
-/** The shots that a proposal is about: none for a film, or for an entry of the world that makes no take. */
-export const proposalShots = (one: OlfProposal | undefined): readonly string[] => (!one || one.kind === "film" || isWorldProposal(one) ? [] : one.kind === "entry" ? one.shots : [proposalShot(one)]);
+/** The shots that a proposal is about: none for a film, for the next step of the show, or for an entry of the world that makes no take. */
+export const proposalShots = (one: OlfProposal | undefined): readonly string[] => (!one || one.kind === "film" || isStep(one) || isWorldProposal(one) ? [] : one.kind === "entry" ? one.shots : [proposalShot(one)]);
+
+/** The shots that got a take in a step of the show, or whose take it asks to approve. */
+const stepShots = (one: OlfProposal | undefined): readonly string[] => (!isStep(one) ? [] : one.kind === "approve" ? one.takes.map((take) => take.slice(0, take.lastIndexOf("/"))) : one.makes === "picture" ? [] : Object.keys(one.made));
+
+/** The shots whose takes the steps of a thread, and of the threads below it, made. Its place does not name them: a thread that draws a whole film is about the film. */
+export const madeShots = (tree: ThreadTree, thread: OlfThread): string[] => [...thread.messages.flatMap(({ proposal }) => stepShots(proposal)), ...(tree.kids.get(thread.id) || []).flatMap((kid) => madeShots(tree, kid))];
 
 /** The new take of a shot that an agent offers in a message, while it waits for the director or renders. */
 function offered({ hidden, proposal: one }: OlfThread["messages"][number], shot: string): OlfTakeProposal | undefined {
@@ -21,12 +27,12 @@ function offered({ hidden, proposal: one }: OlfThread["messages"][number], shot:
 
 /**
  * The open thread that wants something else than `take`, the one of its shot that waits for a decision: somebody wrote
- * about the shot after the take was made, or an agent offers another take there. One press for a whole film leaves that
- * shot out (`usePlanStep`). Words from before the take do not count: the take is the answer to them.
+ * about the shot after the take was made, or an agent offers another take there. The popup that asks to approve the take
+ * with others says so. Words from before the take do not count: the take is the answer to them.
  *
- * Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): each open note kept its shot out until a person
- * settled it. After the agent made the change, and also for the video of the shot, the button did not come back. And after
- * the director settled a talk, the notes of the threads that its agent had started still held the shots (`isSettled`).
+ * Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): each open note held its shot until a person
+ * settled it, also after the agent made the change, and for the video of the shot. And after the director settled a talk,
+ * the notes of the threads that its agent had started still held the shots (`isSettled`).
  */
 export function heldBy(threads: readonly OlfThread[], tree: ThreadTree, take: OlfTake): OlfThread | undefined {
   const shot = take.id.slice(0, take.id.lastIndexOf("/"));
@@ -137,7 +143,7 @@ export function inPlace(show: OlfShow, cut: OlfCut | null, pair: TakePair | null
  * The clip plays that take after **Use in film**, so a thread that cites only the old one must not leave the page.
  */
 export function pageThreads(threads: readonly OlfThread[], tree: ThreadTree, cites: (cite: OlfCite) => boolean, takes: (proposal: OlfTakeProposal | OlfEntryProposal | OlfFilmProposal) => boolean, shot = ""): OlfThread[] {
-  const about = threads.filter((thread) => thread.messages.some(({ proposal }) => proposal?.kind && !isWorldProposal(proposal) && takes(proposal)));
+  const about = threads.filter((thread) => thread.messages.some(({ proposal }) => proposal?.kind && !isStep(proposal) && !isWorldProposal(proposal) && takes(proposal)));
   const ids = new Set(about.flatMap((thread) => [thread.id, ...threadsAbove(tree, thread.id).map((up) => up.id)]));
   return threads.filter((thread) => ids.has(thread.id) || (shot && thread.shot === shot) || thread.messages.some((row) => row.cites.some(cites)));
 }

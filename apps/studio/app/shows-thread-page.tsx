@@ -1,18 +1,16 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
-import { type OlfCut, canPlan, type OlfNote, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, cutTake, episodeOf, episodeShots, openNotes, reviewTakes, shotLabel, shotTitle, takeCut, takeName, threadShot, turnLive } from "../lib/shows";
+import { type OlfCut, canPlan, type OlfNote, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, cutTake, episodeOf, episodeShots, openNotes, reviewTakes, shotLabel, shotTitle, takeCut, takeName, threadFamily, threadShot } from "../lib/shows";
 import { homeOf, isMovie, movieScenes, placed, sceneCall } from "../lib/shows-words";
 import { type ThreadAsset, shotNumber, stillOf, threadAssets, threadPlace } from "../lib/shows-assets";
-import { openQuestion } from "../lib/shows-activity";
 import { isCue, soundSpan } from "../lib/shows-sounds";
 import { Marked, StateText, arrowFocus, useTake } from "./shows-direct";
-import { NO_PLAN, PlanPane, type PlanState, type PlanWork, planLine, usePlanStep } from "./shows-plan";
+import { PlanPane, planLine } from "./shows-plan";
 import { Player } from "./shows-player";
-import { dismissNote } from "./shows-predict";
 import { BackButton, PanelHead, ReviewPage, StageBar, StagePane, playNext, useStage } from "./shows-review";
 import type { Heard } from "./shows-sounds";
-import { ThreadMenu, ThreadTitle, type Threads, threadStand, useKeptFocus } from "./shows-threads";
+import { ThreadMenu, ThreadTitle, type Threads, byTouch, threadStand, useKeptFocus } from "./shows-threads";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 
 /**
@@ -22,7 +20,7 @@ import { DOCK_ICON, DockIcon } from "./ui/icons";
  * drawer at the top, closed at the start.
  *
  * The page of the thread that started the show has the plan of the show in the place of the videos
- * (COREPRODUC-1013, `shows-plan.tsx`), with the one next step that makes something.
+ * (COREPRODUC-1013, `shows-plan.tsx`).
  */
 
 const OPEN_KEY = "vinci-shows-takes-open-v1"; // "0" once the person closed the viewer beside the words
@@ -46,9 +44,8 @@ function backWords(show: OlfShow, id: string, from?: ShowRoute): string {
  *   episode, cut: The open episode and its saved cut. The page opens the episode of the video on screen.
  *   busy: The renders that run now, by shot.
  *   from: The page that Back goes to; unset: the grid.
- *   work, onDraw, onIssues: Of the plan (`usePlanStep`).
  */
-export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, copying, onCopy, onRoute, onPlace, onBack, work, onDraw, onIssues }: { agent: Threads; film: Heard; show: OlfShow; id: string; episode: string; cut: OlfCut | null; busy: Record<string, string>; from?: ShowRoute; copying: boolean; onCopy?: () => void; onRoute: (route: ShowRoute, replace?: boolean) => void; onPlace: (thread: string, episode: string) => void; onBack: () => void; work?: PlanState; onDraw: (work: PlanWork, total: number) => void; onIssues: () => void }) {
+export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, copying, onCopy, onRoute, onPlace, onBack }: { agent: Threads; film: Heard; show: OlfShow; id: string; episode: string; cut: OlfCut | null; busy: Record<string, string>; from?: ShowRoute; copying: boolean; onCopy?: () => void; onRoute: (route: ShowRoute, replace?: boolean) => void; onPlace: (thread: string, episode: string) => void; onBack: () => void }) {
   const thread = agent.threads.find((row) => row.id === id);
   const planned = Boolean(thread?.start);
   const { rows, why } = thread && !planned ? threadAssets(show, agent.tree, thread, busy) : { rows: [], why: "" };
@@ -76,18 +73,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
   };
   const stage = useStage(OPEN_KEY);
   const shown = planned ? !stage.narrow || stage.open : Boolean(take) && stage.open;
-  // A thread about the whole show can plan one more film: its step is the first film with shots to draw.
-  // On a phone the pictures come into the drawer of the plan: a press in the talk opens it, or the person sees only a count.
-  const draw: typeof onDraw = (one, total) => {
-    if (planned && stage.narrow) stage.set(true);
-    if (thread?.next) dismissNote(thread.next); // the agent thought of it before this step: "draw the pictures"
-    onDraw(one, total);
-  };
-  const play = planned ? (film: string) => (playNext(), onRoute({ view: "direct", episode: film, at: "cut" })) : undefined;
-  const look = shown ? undefined : () => stage.set(true);
   const ctx = { busy, notes: (shot: string) => openNotes(agent, shot) };
-  const step = usePlanStep({ show: planned || whole ? show : NO_PLAN, film: planned ? undefined : null, talking: turnLive(agent.turns[id]), work, onDraw: draw, onLook: look, onPlay: play, onIssues, busy, threads: agent.threads, tree: agent.tree, onNote: (shot, thread) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || episode, at: shot, thread }) });
-  const asked = Boolean(thread && openQuestion([thread])); // on a narrow page the question has the place of the step
   const [renaming, setRenaming] = useState(false);
   const find = (selector: string) => stage.root.current?.querySelector<HTMLElement>(selector);
   /** The page's heading, ready for the focus: "Loading the note…" had it. */
@@ -96,8 +82,9 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
     if (head) head.tabIndex = -1;
     return head;
   };
-  // A poll can take away what has the focus: a video that was approved, a message, the whole thread.
-  useKeptFocus(stage.root, (was) => (was.matches("h1") && heading()) || (was.closest(".olf-next, .olf-next-box") && (find('[data-testid="plan-step"] button') || (stage.narrow && stage.open && find('[data-testid="takes-close"]')))) || (was.closest('.olf-stage, [data-testid="takes-row"]') && (find("[data-viewer]") || find('[data-testid="takes-toggle"]'))) || find('[data-testid="composer-text"]') || find('[data-testid="direct-back"]'));
+  // A poll can take away what has the focus: a video that was approved, a message, the whole thread. Bug fixed (since this page,
+  // each answer to a question on a phone, found in a review, 0 reports, COREPRODUC-1059): the field got the focus, and the keyboard came up.
+  useKeptFocus(stage.root, (was) => (was.matches("h1") && heading()) || (was.closest('.olf-stage, [data-testid="takes-row"]') && (find("[data-viewer]") || find('[data-testid="takes-toggle"]'))) || (byTouch() ? heading() : find('[data-testid="composer-text"]')) || find('[data-testid="direct-back"]'));
   const episodes = show.episodes.length > 1 || isMovie(show);
   /** `Shot 03`, with its episode when the show has more than one; in a movie with its scene. */
   const place = (shot: string) => {
@@ -105,9 +92,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
     return own ? placed(episodes ? homeOf(show, own.id, shot) : "", shotNumber(episodeShots(own), shot)) : shotLabel(shot);
   };
   const openShot = (shot: string) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || episode, at: shot, thread: id });
-  const family = new Set<string>();
-  const add = (one: OlfThread) => void (family.add(one.id), agent.tree.kids.get(one.id)?.forEach(add));
-  if (thread) add(thread);
+  const family = new Set(threadFamily(agent.threads, agent.tree, thread ? [id] : []).map((one) => one.id));
   const count = `${rows.length} unapproved ${rows.length === 1 ? "take" : "takes"}`;
   const said = !thread || planned || whole ? "" : rows.length ? count : `No unapproved takes. ${why}`;
   const list = (
@@ -173,7 +158,6 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
           heading={place}
           head={
             thread && stand ? (
-              <>
               <PanelHead
                 back={shown || (stage.narrow && !whole) ? null : back}
                 title={<ThreadTitle thread={thread} threads={agent} renaming={renaming} onDone={() => setRenaming(false)} />}
@@ -190,14 +174,6 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
                 )}
                 <ThreadMenu thread={thread} threads={agent} readOnly={Boolean(show.read_only)} onRename={() => setRenaming(true)} />
               </PanelHead>
-              {/* With no plan beside the talk (a narrow page with its drawer closed too) the next step is here, or nobody sees it. A question comes first. */}
-              {(whole || (stage.narrow && !stage.open)) && !asked && (step.button || step.box) ? (
-                <div className="olf-next-bar">
-                  {step.button}
-                  {step.box}
-                </div>
-              ) : null}
-              </>
             ) : null
           }
           foot={
@@ -221,7 +197,7 @@ export function ThreadPage({ agent, film, show, id, episode, cut, busy, from, co
         >
           {({ player, write }) =>
             planned ? (
-              <PlanPane show={show} stage={stage} back={back} step={step} ctx={ctx} onShot={(shot) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || episode, at: shot })} />
+              <PlanPane show={show} stage={stage} back={back} ctx={ctx} onShot={(shot) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || episode, at: shot })} onPlay={(film) => (playNext(), onRoute({ view: "direct", episode: film, at: "cut" }))} />
             ) : shown && row && take ? (
               <StagePane
                 stage={stage}

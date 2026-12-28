@@ -674,32 +674,17 @@ export function issueCounts(issues: readonly OlfIssue[]): { errors: number; warn
 /** The show only hears this person: no shot has them in its picture, so they need none of their own (COREPRODUC-1047). */
 export const onlyHeard = (entry: OlfEntry): boolean => !entry.used_in.length && Boolean(entry.heard_in?.length);
 
-/** The characters that need a picture and have none: the engine counts an error for each one in a shot. */
+/** The characters with no picture that the shots wait for: the ones in a shot, and each one that the plan of a draft names. */
 export function undrawn(show: OlfShow): OlfEntry[] {
-  return show.bible.character.filter((row) => row.draw === "new" && !onlyHeard(row));
-}
-
-/**
- * The characters and things that the next step of a plan draws, by the rule of `next_ones` in cast.py: each character with
- * no picture, each thing that a shot shows and that has none, and a character whose words, or the look of the show, changed
- * since the picture was drawn. That one only while no take has the words of now: another picture makes each of these out of date.
- * A person who is only heard is never one of them.
- *
- * Bug fixed before release (first occurrence, a test with a real agent, 0 reports, COREPRODUC-1044): after a new look of the
- * whole show the plan offered the characters once more, before its finished shots, so these had to be paid twice.
- */
-export function entriesToDraw(show: OlfShow): OlfEntry[] {
-  const fits = (shot: string) => takesOf(show, shot).some((take) => take.kind !== "audio" && !take.stale && take.status !== "rejected");
-  const people = undrawn(show).concat(show.bible.character.filter((row) => row.draw === "again" && !onlyHeard(row) && !row.used_in.some(fits)));
-  return [...people, ...(show.bible.prop || []).filter((row) => row.draw === "new" && row.used_in.length)];
+  return show.bible.character.filter((row) => row.draw === "new" && (row.used_in.length || (show.start && !onlyHeard(row))));
 }
 
 /** The engine's words for a character of a shot with no picture (`validate.NO_PICTURE`). */
 const NO_PICTURE = "a character needs a sheet or another reference image";
 
-/** The errors to tell the person. In a draft a character with no picture is no fault: its plan offers to draw it (COREPRODUC-1013). */
+/** The errors to tell the person. A character with no picture (`undrawn`) is no fault where it is drawn: in World of the local Studio, and by the agent of a draft (COREPRODUC-1013). */
 export function openErrors(show: OlfShow): number {
-  return show.issues.filter((issue) => issue.level === "error" && !(show.start && issue.message === NO_PICTURE)).length;
+  return show.issues.filter((issue) => issue.level === "error" && !((show.start || directOn()) && issue.message === NO_PICTURE)).length;
 }
 
 /**
@@ -1372,7 +1357,7 @@ export function nextRender(show: OlfShow, shotId: string): { kind: RenderKind; a
 
 /**
  * The take of a shot that waits for a decision with no choice in it: it is fresh, its file is there, and no other fresh
- * take of its kind is approved or chosen. One press approves these for a whole film (`usePlanStep`), so the card of the shot
+ * take of its kind is approved or chosen. A press approves it with others (a new look of an entry), so the card of the shot
  * shows this take. With another good take (a newer draft, or a withdrawn approval) the page of the shot asks which one.
  *
  * Bugs fixed before release (found in two reviews, 0 reports, COREPRODUC-1044): after a new look or new words the old
@@ -1384,20 +1369,6 @@ export function undecidedTake(show: OlfShow, shotId: string): OlfTake | undefine
   if (state !== "unapproved" || !take || take.stale) return undefined;
   const good = (one: OlfTake) => one.status === "approved" || (one.status !== "rejected" && takeName(one.id) === show.shots[shotId]?.select?.[one.kind]);
   return takesOf(show, shotId, take.kind).some((one) => one !== take && !one.stale && good(one)) ? undefined : take;
-}
-
-/**
- * The shots that a batch gives a video now, from their approved picture: `animate` in vinci_olf/batch.py
- * (tests/test_shows_next_step.py compares the two).
- */
-export function unanimatedShots(show: OlfShow, shots: string[]): string[] {
-  return shots.filter((id) => {
-    const [shot, keyframe] = [show.shots[id], chosenKeyframe(show, id)];
-    if (!shot || shot.error || !fromKeyframe(shot) || keyframe?.status !== "approved" || keyframe.stale) return false;
-    const videos = takesOf(show, id, "video").filter((take) => !take.stale);
-    // With another good video, a rejected one counts too: the person keeps the good one.
-    return !videos.some((take) => take.status !== "rejected") || !videos.some((take) => take.inputs?.first_frame === keyframe.id);
-  });
 }
 
 /**
@@ -1576,8 +1547,9 @@ export type OlfThread = {
  * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
  * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
  * `interim`: other agents still worked for its writer, so it is not the last answer (COREPRODUC-902).
+ * `answers`: Vinci tells how the step of that message ended (`OlfStep`).
  */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
 
 /**
  * A color grade that an agent proposes for one clip of a cut (`vinci_olf.proposal`, COREPRODUC-906).
@@ -1689,10 +1661,23 @@ export type OlfFilmProposal = {
   run?: string;
 };
 
-export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal | OlfFilmProposal | OlfWorldProposal;
+/**
+ * The next step of the show, as an agent offers it in its thread (`vinci_olf.steps`): make pictures, videos or voices, or
+ * approve takes. `of`: the entries (`makes` is `picture`) or the shots, each with what it had then. `made`: what each one
+ * got since; of an approval, the approved takes. `left`: what a press would still make or approve. `work`: how far it is.
+ * `over`: it is answered, and something is left. `current`: no newer step is in the thread.
+ */
+export type OlfStep = { state: "open" | "rendering" | "done" | "over" | "stale"; current: boolean; left: string[]; work?: { n: number; of: number; now: string; stop?: boolean } } & (
+  | { kind: "make"; makes: "picture" | RenderKind; of: Record<string, string>; made: Record<string, string> }
+  | { kind: "approve"; takes: string[]; made: string[] }
+);
+
+export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal | OlfFilmProposal | OlfWorldProposal | OlfStep;
 
 /** True for a proposal that makes no take. */
 export const isWorldProposal = (one: OlfProposal | undefined): one is OlfWorldProposal => one?.kind === "picture" || one?.kind === "new";
+/** True for the next step of the show. */
+export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve";
 
 /**
  * A file of a message (`vinci_olf.attachments`, COREPRODUC-865): `id` is `asset/<sha256>`. `file` is its
@@ -1768,6 +1753,14 @@ export function threadsAbove(tree: ThreadTree, id: string): OlfThread[] {
   return rows;
 }
 
+/** These threads and all that agents started below them, in the order of the list. */
+export function threadFamily(threads: readonly OlfThread[], tree: ThreadTree, ids: readonly string[]): OlfThread[] {
+  const own = new Set<string>();
+  const add = (id: string) => void (own.has(id) || (own.add(id), tree.kids.get(id)?.forEach((kid) => add(kid.id))));
+  ids.forEach(add);
+  return threads.filter((thread) => own.has(thread.id));
+}
+
 /**
  * True when a thread is settled, or one above it: the list folds a thread that an agent started below the one that started
  * it. The director's words from after that open it again, as they open a settled thread ("No, this one is too dark").
@@ -1820,7 +1813,7 @@ export type WorkFold = { id: string; hidden: ReadonlySet<string>; label: string 
  * The work to fold in a thread (COREPRODUC-902), as T3 Code does ("Worked for 14s"): for each note, what
  * its agent said while others worked for it, and their good ends, once it says something newer. A long
  * message stays when the newest words are only a short sign-off (T3 Code's sizes): it is the answer.
- * A proposed color stays too: its card is what the director decides on.
+ * A proposed color stays too: its card is what the director decides on. So does the end of a step, which says what was paid.
  *
  * Args:
  *   rows: The messages in order, each correction in the place of its first version.
@@ -1835,7 +1828,7 @@ export function workFolds(rows: readonly OlfMessage[]): WorkFold[] {
     const end = part.map(ownWords).lastIndexOf(true);
     const last = part[end]?.text.length;
     const stays = (row: OlfMessage) => last <= 260 && row.text.length >= Math.max(180, 1.5 * last);
-    const hidden = part.slice(0, Math.max(end, 0)).filter((row) => (row.interim ? !row.proposal && !stays(row) : row.event === "done"));
+    const hidden = part.slice(0, Math.max(end, 0)).filter((row) => (row.interim ? !row.proposal && !stays(row) : row.event === "done" && !row.answers));
     if (!hidden.some((row) => row.interim)) return [];
     // The time at work, without the wait from an agent's words to the result that wakes it.
     const time = (row: OlfMessage) => Date.parse(row.created) / 1000;

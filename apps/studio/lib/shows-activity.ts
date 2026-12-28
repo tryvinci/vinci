@@ -65,8 +65,8 @@ export type ActivityRow = {
   views?: boolean;
   /** The thread that started the show: it has a page of its own, with the plan. */
   start?: boolean;
-  /** Why it needs the director, else "". `question`: an agent asks (`vinci.olf_ask`). */
-  why: "" | "question" | "failed" | "stopped" | "proposal" | "no_answer";
+  /** Why it needs the director, else "". `question`: an agent asks (`vinci.olf_ask`). `approval`: it offers the next step of the show. */
+  why: "" | "question" | "approval" | "failed" | "stopped" | "proposal" | "no_answer";
   turn: OlfTurn | null;
   /** `[ended, total]` while an agent works with helpers. */
   agents: [number, number] | null;
@@ -79,7 +79,7 @@ export type ActivityRow = {
 /** What the panel lists: every show (`show` ""), one show (`episodes` empty), or some episodes of one. */
 export type ActivityScope = { show: string; episodes: string[]; label: string };
 
-const WHY = { "": "", question: "Question", failed: "Failed", stopped: "Stopped", proposal: "Proposal", no_answer: "No answer" };
+const WHY = { "": "", question: "Question", approval: "Approval", failed: "Failed", stopped: "Stopped", proposal: "Proposal", no_answer: "No answer" };
 
 /** The group of a row: Settle wins, then a snooze, then the daemon's state. */
 export function activityGroup(row: Pick<ActivityRow, "state" | "snoozed">): ActivityGroup {

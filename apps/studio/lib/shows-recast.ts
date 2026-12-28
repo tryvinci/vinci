@@ -1,4 +1,4 @@
-import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, isWorldProposal, mediaMissing, shotLabel, shownKeyframe, takesOf, words } from "./shows";
+import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, isStep, isWorldProposal, mediaMissing, shotLabel, shownKeyframe, takesOf, words } from "./shows";
 import type { TakeChange } from "./shows-take";
 import { type Named, counted, homeOf } from "./shows-words";
 
@@ -105,7 +105,7 @@ export function tally(price: RecastPrice, chosen: (shot: string) => boolean, pla
 export function toldCut(proposal: OlfProposal, episode: string): string | undefined {
   if (proposal.kind === "film") return undefined; // it has seen the sounds too: `OlfCut.film`
   if (proposal.kind === "entry") return proposal.revisions[episode];
-  if (isWorldProposal(proposal) || !proposal.clip) return undefined; // the next take of a shot: no cut has to play it
+  if (isStep(proposal) || isWorldProposal(proposal) || !proposal.clip) return undefined; // the next take of a shot: no cut has to play it
   return proposal.episode === episode ? proposal.at?.revision || "" : undefined;
 }
 

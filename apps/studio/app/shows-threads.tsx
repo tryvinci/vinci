@@ -2,11 +2,12 @@
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, nextCite, noteLive, offeredAgent, packageParts, takeName, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
+import { AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, nextCite, noteLive, offeredAgent, packageParts, takeName, threadFamily, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
 import { openQuestion } from "../lib/shows-activity";
 import { stillOf, threadPlace } from "../lib/shows-assets";
 import { soundName, soundPlace } from "../lib/shows-sounds";
 import { colorWaits } from "../lib/shows-grade";
+import { openSteps, stepWorks } from "../lib/shows-step";
 import { takeWaits } from "../lib/shows-take";
 import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
 import { uploadFile } from "../lib/upload";
@@ -17,6 +18,7 @@ import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
 import { QuestionCard } from "./shows-question";
+import { BudgetPill, StepPopup } from "./shows-step";
 import type { Voice } from "./shows-voice";
 import { type WorldPoint, pointWords, threadFace } from "../lib/shows-world";
 import { focusLate, useMenuEscape } from "./ui/focus";
@@ -36,6 +38,9 @@ const [MAX_CITES, MAX_TEXT] = [20, 4000]; // as in vinci_olf.threads
 const AGENT_KEY = "vinci-shows-agent"; // the agent this computer chose last ("" is No agent)
 /** On the window after a note of the open show changed (sent, deleted, settled): Activity reads its list at once (COREPRODUC-999). `detail`: it is a new note. */
 export const NOTE_EVENT = "vinci-shows-note";
+
+/** In dollars. */
+type Budget = { limit: number; used: number };
 
 /** The threads of the open show, and what the page does with them. */
 export type Threads = {
@@ -61,6 +66,8 @@ export type Threads = {
   agents: OlfAgent[];
   /** The agent's turn of each thread that has one: it works, or it ended badly. */
   turns: Record<string, OlfTurn>;
+  /** What the agents of this show may spend with no question, and what they used of it (`shows-step.tsx`); null: they ask each time. */
+  budget: Budget | null;
   /** A start that the daemon refused (another agent works there, 8 work now), by thread: a failed line of its own. */
   refused: Record<string, OlfTurn>;
   /** The last start or end of a turn, for a screen reader (never a step). */
@@ -92,7 +99,7 @@ export type Threads = {
   goTo: (thread: string, at?: string) => void;
   /** Read the threads now, not at the next poll. */
   reload: () => Promise<void>;
-  /** What the page shows below a message's words: the card of a proposed color, take or look (`shows-proposal.tsx`, `shows-take-proposal.tsx`, `shows-recast-proposal.tsx`). */
+  /** What the page shows below a message's words: the card of a proposed color, take or look (`shows-proposal.tsx`, `shows-take-proposal.tsx`, `shows-recast-proposal.tsx`), or of a step (`shows-step.tsx`). */
   below?: (row: OlfMessage, thread: string) => ReactNode;
 };
 
@@ -233,6 +240,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
   const agentsOn = useOlfRoute("/olf/agents") && on && !show.read_only;
   const [rows, setRows] = useState<OlfThread[]>([]);
   const [served, setServed] = useState<Record<string, OlfTurn>>({}); // the daemon's turns
+  const [budget, setBudget] = useState<Budget | null>(null);
   const [refused, setRefused] = useState(turnedDown); // starts the daemon refused: they show as a failed turn
   useEffect(() => void (turnedDown = {}), []);
   const [news, setNews] = useState("");
@@ -252,10 +260,11 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
   const load = useCallback(async (): Promise<OlfThread[]> => {
     const mine = ++run.current;
     try {
-      const { threads, turns = {}, stamp, renders } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn> } & Pick<OlfShow, "stamp" | "renders">>(`/threads?path=${encodeURIComponent(path)}`);
+      const { threads, turns = {}, budget = null, stamp, renders } = await olf<{ threads: OlfThread[]; turns?: Record<string, OlfTurn>; budget?: Budget | null } & Pick<OlfShow, "stamp" | "renders">>(`/threads?path=${encodeURIComponent(path)}`);
       if (mine !== run.current) return threads; // a newer read owns the list
       setRows((old) => (JSON.stringify(old) === JSON.stringify(threads) ? old : threads));
       setServed((old) => (JSON.stringify(old) === JSON.stringify(turns) ? old : turns));
+      setBudget((old) => (JSON.stringify(old) === JSON.stringify(budget) ? old : budget));
       setRead(true);
       setMisses(0);
       if (Date.now() - failed.current > 10_000) setError(""); // the connection is back, and the person had time to read it
@@ -409,6 +418,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
     listed,
     turns: on ? served : {},
     refused: on ? refused : {},
+    budget: on ? budget : null,
     news,
     remembered,
     remember,
@@ -1030,7 +1040,7 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
         {/* Above the controls: the composer grows upward, so they stay under the finger. */}
         {voice.line((cite) => citeWords(show, cite, chip(cite)))}
         {voice.button}
-        <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" onClick={() => window.matchMedia("(pointer: coarse)").matches || box.current?.focus()} aria-busy={busy} aria-disabled={busy || empty || waits || composer.uploads.length > 0} data-testid="composer-send">
+        <button type="submit" className="run olf-send" aria-label={busy ? "Sending…" : "Send"} title="Send (⌘ Enter)" onClick={() => byTouch() || box.current?.focus()} aria-busy={busy} aria-disabled={busy || empty || waits || composer.uploads.length > 0} data-testid="composer-send">
           {busy ? <span className="spinner" aria-hidden /> : <DockIcon d={DOCK_ICON.up} />}
         </button>
       </div>
@@ -1244,6 +1254,9 @@ function AgentSetup({ threads, composer }: { threads: AgentList; composer: Compo
   );
 }
 
+/** A finger and no mouse: the focus in a field brings the keyboard up. */
+export const byTouch = (): boolean => window.matchMedia("(pointer: coarse)").matches;
+
 /**
  * Keep the focus when an update takes away the control that has it: `find` gives the one that takes it
  * (from the control that went), so the focus never falls to the page.
@@ -1340,7 +1353,7 @@ function AgentsPill({ threads, placeOf }: { threads: Threads; placeOf: (thread: 
   const ended = rows.length - live.length;
   const tops = live.filter((row) => !live.some((other) => other.turn?.helpers?.includes(row.id))); // Stop on these stops all
   return (
-    <div ref={root} className="olf-agents">
+    <div ref={root}>
       <More
         label={`Agents: ${ended} of ${rows.length} ended`}
         menu="Agents at work"
@@ -1407,6 +1420,13 @@ function Handoff({ row, task, threads, words }: { row: OlfMessage; task: boolean
     </details>
   );
 }
+
+/** How a step of the show ended (`olf_steps.py`), in one quiet line: `3 pictures are ready, for $0.12.` */
+const StepEnd = ({ row }: { row: OlfMessage }) => (
+  <p className="olf-offer-end olf-small-text" data-message={row.id} data-event={row.event} data-testid="step-end">
+    <span>{row.text}</span> {updatedText(row.created)}
+  </p>
+);
 
 /**
  * The agent's line in a thread (COREPRODUC-861), as T3 Code shows work in progress: a quiet row with its
@@ -1658,16 +1678,20 @@ function StartedBy({ thread, up, onUp }: { thread: OlfThread; up?: OlfThread; on
   );
 }
 
-/** True when an agent of the thread, or of a thread below it, asks the director a question that waits. */
-const asks = (thread: OlfThread, tree: Threads["tree"]): boolean => Boolean(openQuestion([thread])) || (tree.kids.get(thread.id) || []).some((kid) => asks(kid, tree));
+/** True when an agent of the thread, or of a thread below it, waits for the director: a question, or the next step of the show. */
+function asks(thread: OlfThread, { threads, tree, turns }: Threads): boolean {
+  const mine = threadFamily(threads, tree, [thread.id]);
+  return Boolean(openQuestion(mine)) || openSteps(mine, tree, turns).length > 0;
+}
 
 /** How a thread stands, in one word: what it waits for the director with, else what its agent does. */
 export function threadStand(thread: OlfThread, threads: Threads): { words: string; tone: "" | "wait" | "live" | "bad" | "off" } {
   if (thread.settled_at) return { words: "Settled", tone: "" };
-  if (asks(thread, threads.tree)) return { words: "Needs you", tone: "wait" }; // also while its helpers work, as in Activity
+  if (asks(thread, threads)) return { words: "Needs you", tone: "wait" }; // also while its helpers work, as in Activity
   const turn = threads.turns[thread.id];
   const state = agentState(thread, turn, threads.tree.above.get(thread.id));
   if (turnLive(turn)) return { words: AGENT_LABELS[state], tone: "live" };
+  if (stepWorks(thread)) return { words: AGENT_LABELS.working, tone: "live" };
   if (colorWaits(thread) || takeWaits(thread)) return { words: "Needs you", tone: "wait" };
   return { words: AGENT_LABELS[state], tone: state === "failed" ? "bad" : state === "none" ? "off" : "wait" };
 }
@@ -1844,6 +1868,7 @@ export function ThreadPanel({
     if (fresh.length) setUnfolded((old) => new Set([...old, ...fresh]));
   }, [openIds, threads.read, home]); // eslint-disable-line react-hooks/exhaustive-deps -- only a change of the list
   const readOnly = !onReply;
+  const asked = home ? list.map((thread) => thread.id) : [...unfolded]; // the open threads: what they ask is above the composer
   /** One citation: its number, and where it goes (or why it cannot go there). */
   const chip = (row: OlfMessage, cite: OlfCite) => {
     const note = notes.find((one) => one.message === row.id && one.take === cite.take && one.time === cite.time && one.end === cite.end && one.n === (cite.sound && cite.n));
@@ -1977,7 +2002,7 @@ export function ThreadPanel({
                   </span>
                 </button>
               ) : null}
-              {!open ? null : one.by.thread === undefined ? message(thread, one) : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={words} />}
+              {!open ? null : one.by.thread === undefined ? message(thread, one) : one.answers ? <StepEnd row={one} /> : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={words} />}
               {helpers(kids.filter((kid) => after(kid) === i))}
             </Fragment>
           );
@@ -2078,8 +2103,16 @@ export function ThreadPanel({
           {threads.error || threads.lost}
         </p>
       ) : null}
-      {readOnly ? null : <AgentsPill threads={threads} placeOf={placeOf} />}
-      {readOnly ? null : <QuestionCard threads={threads} ids={home ? list.map((thread) => thread.id) : [...unfolded]} />}
+      {readOnly ? null : (
+        <>
+          <div className="olf-agents">
+            <AgentsPill threads={threads} placeOf={placeOf} />
+            <BudgetPill show={show} threads={threads} />
+          </div>
+          <QuestionCard threads={threads} ids={asked} />
+          <StepPopup show={show} threads={threads} ids={asked} placeOf={placeOf} />
+        </>
+      )}
       {composer}
     </section>
   );

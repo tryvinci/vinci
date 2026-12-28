@@ -62,8 +62,13 @@ TOOL_NAMES = (
     "vinci.presets_list",
     "vinci.adapts_run",
     "vinci.batch_status",
-    # The OLF movie engine, when vinci-olf is installed. TEAM and PLAN are for agents in threads.
-    *(name for name in olf_tools.NAMES if name not in (*olf_tools.TEAM, olf_tools.PLAN)),
+    # The OLF movie engine, when vinci-olf is installed. TEAM, STEP and PLAN are for agents in
+    # threads.
+    *(
+        name
+        for name in olf_tools.NAMES
+        if name not in (*olf_tools.TEAM, *olf_tools.STEP, olf_tools.PLAN)
+    ),
 )
 
 _TOOL_DESCRIPTIONS = {
@@ -370,7 +375,7 @@ def handle_rpc(
             "result": {
                 "protocolVersion": asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": {"name": "vinci", "version": "0.6.0"},
+                "serverInfo": {"name": "vinci", "version": "0.6.1"},
                 "instructions": INSTRUCTIONS,
             },
         }

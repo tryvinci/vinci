@@ -65,6 +65,7 @@ from vinci_olf.script import (
     shot_text,
     usual_words,
 )
+from vinci_olf.steps import following
 from vinci_olf.threads import can_plan, folder, threads
 from vinci_olf.validate import NO_PICTURE, validate
 from vinci_olf.world import cast_of, heard, only_heard, uses
@@ -753,22 +754,11 @@ def _view(p: Project, *, scripts: bool) -> dict[str, Any]:
         for row in lost
         if not row["shots"]
     ]
-    draw = [_name(p, key) for key in draws]
     issues = [i for i in validate(p) if i.level == "error" and i.message != NO_PICTURE]
     missing += [f"{i.where}: {i.message}" for i in issues[:10]]
-    waits = any(not e["made"] and e["shots"] for e in episodes)
     ended = bool(episodes) and all(e["made"] for e in episodes)
-    if draw:
-        step = f"the director's button draws the pictures of {', '.join(draw)}"
-    elif waits:
-        step = "the director's button draws the first pictures of the shots"
-    elif ended:  # `usePlanStep` in shows-plan.tsx does these for a whole film, one after the other
-        step = (
-            "nothing: every episode has pictures. The director's button does the rest: it approves "
-            "them, renders all the videos for one price, approves these, and plays the film"
-        )
-    else:
-        step = ""
+    watch = "nothing: the director can watch the film (vinci.olf_view: episode, time 0, play)"
+    step = following(p) or (watch if ended else "")
     if missing and not ended:
         step = "write what is missing" + (f", then {step}" if step else "")
     return {

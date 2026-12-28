@@ -12,7 +12,8 @@ some seconds first; "Markdown" answers in Markdown. "evening" proposes a warm gr
 "Draw it", "Animate it" and "Say it" the next take of the shot; "Start two seconds later",
 "Put Shot 05 before Shot 02" and "Slow piano" another film. "yellow coat", "add a grumpy cat", "take him out", "get it back"
 and "Repair it" change the world of the show (`world`). In the thread that starts a new show it writes
-the plan (`plan`): an ad campaign or a movie when the card or the words say so, and "make it a movie" changes the template. A file `wide-mode` in its folder makes it refuse its limited mode.
+the plan (`plan`): an ad campaign or a movie when the card or the words say so, and "make it a movie" changes the template.
+"Draw it" and "go on" there, and in a thread about the whole show, offer the next step, and so does the end of a step (`offer`). A file `wide-mode` in its folder makes it refuse its limited mode.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
@@ -281,6 +282,37 @@ def drama(session: str, note: str) -> bool:
     return True
 
 
+def offer(session: str, note: str) -> str:
+    """What the show needs next (`vinci_olf.steps.following`): offered to the director, who answers with a press. After
+    the result of a step it offers the next one, until the film is ready: not when the director's last note says "only"
+    ("draw only the characters"), or was a step to do ("!{...}")."""
+    if "The director ended it" in note or "Not made" in note:
+        say(session, "What should I change first?" if "The director ended it" in note else "Not all of it came. Say when I shall try again.")
+        return "end_turn"
+    woken = "Result of your step from Vinci"
+    asked = next(text for text in reversed(sessions[session]) if woken not in text).rpartition("Director:")[2]
+    if woken in note and re.search(r"\bonly\b|!\{", asked):
+        say(session, "It is here. Is it right?")
+        return "end_turn"
+    coming = json.loads(tool("plan")["result"]["content"][0]["text"])["next"]
+    takes, world = re.findall(r"e\d+/s\d+/sh\d+/\w+", coming), re.findall(r"(?:char|loc|prop)/[\w-]+", coming)
+    films = re.findall(r"\be\d+\b(?!/)", coming)
+    if takes:
+        words = "The videos are here. Do they work?" if "/v" in takes[0] else "The pictures are here. Are they right?"
+        done = tool("approve", takes=takes, text=words)["result"]
+    elif world:
+        done = tool("make", kind="pictures", of=world, text="First I draw them, so each shot can use their faces.")["result"]
+    elif films:
+        kind = "videos" if "videos" in coming else "pictures"
+        done = tool("make", kind=kind, of=films, text="Now the shots move." if kind == "videos" else "Now I draw the first picture of each shot.")["result"]
+    else:
+        say(session, "The film is ready. Play it, and tell me what to change.")
+        return "end_turn"
+    if done.get("isError"):
+        say(session, f"I cannot offer it: {done['content'][0]['text']}")
+    return "end_turn"
+
+
 def plan(session: str, note: str) -> str:
     """The talk of a start thread: it writes the plan in parts, asks two questions, and changes the plan
     after the answer. A script on the note goes in word for word, and a picture is Mira's."""
@@ -289,6 +321,8 @@ def plan(session: str, note: str) -> str:
     now = json.loads(tool("plan")["result"]["content"][0]["text"])
     if turned(session, note) or (not now["episodes"] and not files and "INT." not in note and drama(session, note)):
         return "end_turn"
+    if now["episodes"] and re.search(r"\b(?:draw|render|go on)\b", note, re.I):
+        return offer(session, note)
     if picture and "in a can" in note:
         coffee(session, picture[0])
     elif called := re.search(r'call it "?([^".\n]+)', note):
@@ -387,10 +421,14 @@ def turn(session: str, text: str) -> str:
         sys.exit("fake agent: the plan has no credits left")
     if todo := re.findall(r"^(?:> |Director: )?!(\{.*\})$", text, re.M):
         return steps(session, todo)
+    if "Result of your step from Vinci" in text:
+        return offer(session, text)
     if "This thread starts a new show" in sessions[session][0]:
         return plan(session, re.split(r"^Director:", text, flags=re.M)[-1])  # not one in a file
     if "This thread is about the whole show" in sessions[session][0] and turned(session, note):
         return "end_turn"
+    if "This thread is about the whole show" in sessions[session][0] and re.search(r"\b(?:draw|go on)\b", note, re.I):
+        return offer(session, note)
     if "This thread is about the whole show" in sessions[session][0] and "episode" in note:
         have = json.loads(tool("plan")["result"]["content"][0]["text"])["episodes"]
         script = "EXT. BEACH - DAY\n\n[WS 24mm 4s] Tom runs over the wet sand.\n"

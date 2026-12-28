@@ -5,9 +5,10 @@ import { pageMenu, showAction } from "./cite";
 import { pageErrors } from "./page-errors";
 
 /**
- * New show is a talk with an agent (COREPRODUC-1013): the start page, the plan beside the talk, its next step, the
- * list and the guide. Each test has a project of its own, with no show. The agent is the fake one of e2e/fake-cli and
- * every picture is a $0 mock: no real agent and no paid model runs.
+ * New show is a talk with an agent (COREPRODUC-1013): the start page, the plan beside the talk, the steps that the agent
+ * offers, the list and the guide. The popup of a step has its own file (shows-step.spec.ts). Each test has a project of its
+ * own, with no show. The agent is the fake one of e2e/fake-cli and every picture is a $0 mock: no real agent and no paid
+ * model runs.
  */
 
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -37,8 +38,12 @@ const listed = async (page: Page, project: string): Promise<{ path: string; titl
   (await (await page.request.get(`/vinci-api/olf/shows?project=${project}`)).json()).shows;
 
 const field = (page: Page) => page.getByTestId("composer-text");
-/** Press a button that just came: in its first 400 ms a step takes no press, so a double click is one press (`ARM_MS`). */
-const pressNew = async (button: Locator) => (await button.page().waitForTimeout(450), await button.click());
+/** Press a button that just came: in its first 400 ms it takes no press, so a double click is one press (`ARM_MS`). */
+async function pressNew(button: Locator): Promise<void> {
+  await expect(button).toBeVisible({ timeout: 30_000 });
+  await button.page().waitForTimeout(450);
+  await button.click();
+}
 const line = (page: Page) => page.getByTestId("stage-line");
 const cards = (page: Page) => page.getByTestId("direct-card");
 const people = (page: Page) => page.getByTestId("plan-character");
@@ -64,6 +69,17 @@ async function say(page: Page, words: string, answer: string): Promise<void> {
   await page.getByTestId("composer-send").click();
   await expect(page.getByTestId("thread-message").last()).toContainText(answer, { timeout: 30_000 });
 }
+
+const approve = (page: Page) => page.getByTestId("step-approve");
+/** "Draw it": the agent makes the characters, then the first picture of each shot ($0, so it asks nothing), and asks for their approval. */
+async function draw(page: Page, shots: string): Promise<void> {
+  await field(page).fill("Good. Draw it.");
+  await page.getByTestId("composer-send").click();
+  await expect(page.getByTestId("thread-message").last()).toContainText("The pictures are here.", { timeout: 60_000 }); // not the popup of before
+  await expect(page.getByTestId("step-card")).toContainText(`Approve ${shots}`);
+}
+/** Only the characters and things of the shots, with no picture of a shot. */
+const drawPeople = (page: Page) => say(page, "Draw only the characters", "It is here. Is it right?");
 
 /** The question of the fake agent, answered: the boat comes home, for a phone. */
 async function answer(page: Page): Promise<void> {
@@ -98,10 +114,9 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await page.keyboard.press("Escape");
 
     await start(page, `${IDEA} slowly`);
-    // Empty dimmed cards until the agent wrote the first shot; no price while it works.
+    // Empty dimmed cards until the agent wrote the first shot.
     await expect(line(page)).toHaveText("Plan · nothing is made yet");
     await expect(page.getByTestId("plan-blank").first()).toBeVisible();
-    await expect(page.getByTestId("next-price")).toHaveCount(0);
     // The plan comes in parts, with no reload.
     await expect(page.locator(".olf-stage h2")).toHaveText("The Last Light");
     await expect(people(page)).toHaveCount(2);
@@ -142,23 +157,24 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     expect(sheet.width / sheet.height).toBeCloseTo(16 / 9, 1);
     await expect(cards(page).last()).toContainText("The boat lies safe below the lamp.");
 
-    // One next step with its price. What costs nothing starts at once.
-    await expect(page.getByTestId("next-price")).toHaveText("$0");
-    await page.getByTestId("draw-cast").click();
-    await expect(people(page).locator("img")).toHaveCount(2, { timeout: 30_000 });
+    // No button on the page makes something: the person says it, and the agent offers it. What costs nothing starts at once.
+    await expect(page.getByTestId("takes").getByRole("button", { name: /Draw|Render|Approve/ })).toHaveCount(0);
+    await drawPeople(page);
+    await expect(people(page).locator("img")).toHaveCount(2);
+    await expect(page.getByTestId("step")).toContainText("Draw 2 pictures · Mira and Tom");
+    await expect(page.getByTestId("step-end")).toContainText("2 pictures are ready.");
     await people(page).first().click(); // a press opens the picture
     await expect(page.getByRole("dialog").locator("img")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(people(page).first()).toBeFocused();
 
-    await page.getByTestId("draw-pictures").click();
-    await expect(cards(page).locator("img")).toHaveCount(8, { timeout: 60_000 });
+    await draw(page, "8 pictures");
+    await expect(cards(page).locator("img")).toHaveCount(8);
     await expect(line(page)).toHaveText("8 shots · 8 to decide · 2D anime · 9:16");
-    await expect(page.getByTestId("draw-approve")).toHaveText("Approve 8 pictures"); // the next step of the film
-    await expect(page.getByTestId("next-price")).toHaveCount(0);
+    await expect(page.getByTestId("step-picture").locator("img")).toHaveCount(2 + 8 + 8); // what each step made, and the popup
     const [show] = await listed(page, project);
     expect([show.title, show.start]).toEqual(["The Last Light", ""]);
-    expect(readdirSync(path.join(show.path, "takes/e01/s01/sh010")).filter((name) => name.endsWith(".yaml"))).toHaveLength(2);
+    expect(readdirSync(path.join(show.path, "takes/e01/s01/sh010")).filter((name) => name.endsWith(".yaml"))).toHaveLength(1);
     expect(errors).toEqual([]);
   });
 
@@ -234,12 +250,11 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(people(page)).toContainText("Meera"); // the agent wrote MEERA
     await expect(things.filter({ hasText: "Monsoon Brew can" }).locator("img")).toHaveCSS("object-fit", "contain"); // all of a tall can
     await expect(things.filter({ hasText: "Red umbrella" })).toContainText("No picture yet");
-    await expect(page.getByTestId("draw-cast")).toHaveText("Draw the characters and things");
-    await page.getByTestId("draw-cast").click();
-    await expect(things.locator("img")).toHaveCount(2, { timeout: 30_000 });
+    await drawPeople(page);
+    await expect(page.getByTestId("step")).toContainText("Draw 2 pictures · Meera and Red umbrella");
+    await expect(things.locator("img")).toHaveCount(2);
     await expect(line(page)).toHaveText("Plan · no shot is drawn yet · Live-action · 16:9");
-    await page.getByTestId("draw-pictures").click();
-    await expect(page.getByTestId("draw-approve")).toHaveText("Approve 5 pictures", { timeout: 60_000 });
+    await draw(page, "5 pictures");
     const [show] = await listed(page, project);
     const words = (shot: string) => readFileSync(path.join(show.path, `takes/e01/s01/${shot}/kf1.yaml`), "utf8");
     for (const shot of ["sh030", "sh040", "sh050"]) expect(words(shot)).toMatch(/shows the Monsoon Brew can: use it for its shape, material and colours/);
@@ -249,84 +264,49 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the button of the plan goes on: it approves the pictures, renders the videos and approves them", async ({ page }) => {
-    // It ended with the pictures (found in a real test, 0 reports, COREPRODUC-1044): each shot had to be opened, approved and rendered.
+  test("from the script to the film: the agent offers each step, and one press approves what the popup shows", async ({ page }) => {
+    // Found in a real test (0 reports, COREPRODUC-1044): each shot had to be opened, approved and rendered.
     const { errors, project } = await boot(page);
     const script = "INT. HARBOR OFFICE - DAY\n\nThe clerk counts nine keys.\n\nTen hooks hang on the wall.\n\nRain runs down the window.\n";
     await page.getByTestId("composer").locator("input[type=file]").setInputFiles({ name: "keys.fountain", mimeType: "application/octet-stream", buffer: Buffer.from(script) });
     await start(page, "This is my script");
     await expect(cards(page)).toHaveCount(3, { timeout: 30_000 });
-    const [step, approve, play] = [page.getByTestId("plan-step"), page.getByTestId("draw-approve"), page.getByTestId("draw-play")];
-    await expect(step.getByRole("button")).not.toHaveAttribute("aria-disabled", "true", { timeout: 30_000 });
-    await expect(page.getByTestId("next-use")).toBeVisible(); // the agent suggests a note
-    if (await page.getByTestId("draw-cast").count()) await page.getByTestId("draw-cast").click();
-    await page.getByTestId("draw-pictures").dblclick({ timeout: 30_000 }); // the second click approves nothing: nobody saw the pictures
-    await expect(approve).toHaveText("Approve 3 pictures", { timeout: 60_000 });
-    await expect(page.getByTestId("next-use")).toHaveCount(0); // it was a thought from before the pictures ("draw them")
+    await expect(page.getByTestId("thread-message").last()).toContainText("word for word", { timeout: 30_000 });
+    await draw(page, "3 pictures");
     const [show] = await listed(page, project);
-    const takes = async () => Object.entries<{ status: string }>((await (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(show.path)}`)).json()).takes).filter(([, take]) => take.status === "approved").map(([id]) => id.split("/").slice(2).join("/")).sort();
+    const url = "/vinci-api/olf";
+    const takes = async () => Object.entries<{ status: string }>((await (await page.request.get(`${url}/project?path=${encodeURIComponent(show.path)}`)).json()).takes).filter(([, take]) => take.status === "approved").map(([id]) => id.split("/").slice(2).join("/")).sort();
     expect(await takes()).toEqual([]);
-    // The person takes the other picture of the first shot: the step has the rest.
-    const [shot, url] = ["e01/s01/sh010", "/vinci-api/olf"];
-    expect((await page.request.patch(`${url}/select`, { data: { path: show.path, shot, choices: { keyframe: "kf1" } } })).ok()).toBe(true);
-    expect((await page.request.patch(`${url}/take`, { data: { path: show.path, take: `${shot}/kf1`, status: "approved", cut: true } })).ok()).toBe(true);
-    await expect(approve).toHaveText("Approve 2 pictures");
-    // A shot with an open note waits for its change, and the others go on without it.
-    const note = async (data: Record<string, unknown>) => String((await (await page.request.post(`${url}/threads`, { data: { path: show.path, text: "Darker hooks", ...data } })).json()).thread);
-    const settle = async (thread: string) => expect((await page.request.patch(`${url}/threads`, { data: { path: show.path, thread, settled: true } })).ok()).toBe(true);
-    const cited = await note({ cites: [{ take: "e01/s01/sh020/kf2", time: 0 }] });
-    await expect(approve).toHaveText("Approve the other picture");
-    // A full disk: it says so, and offers what is left.
-    await page.route("**/vinci-api/olf/take", (route) => (route.request().postData()?.includes("sh030") ? route.fulfill({ status: 500, json: { detail: "disk full" } }) : route.continue()));
-    await pressNew(approve);
-    await expect(page.getByTestId("plan-failed")).toContainText("disk full");
-    await expect(approve).toHaveText("Approve the other picture");
-    await page.unroute("**/vinci-api/olf/take");
-    // Bug fixed before release (found in two reviews, 0 reports, COREPRODUC-1044): the press approved all of them.
-    await pressNew(approve);
-    const videos = page.getByTestId("draw-videos");
-    await expect(videos).toHaveText("Render 2 videos");
-    expect(await takes()).toEqual(["sh010/kf1", "sh030/kf2"]);
-    await settle(cited);
-    await expect(approve).toHaveText("Approve 1 picture");
-    const plain = await note({ shot: "e01/s01/sh020" }); // a note on the page of the shot that cites nothing
-    await expect(videos).toHaveText("Render 2 videos");
-    await settle(plain);
-    await expect(approve).toHaveText("Approve 1 picture");
-    // A held key is one press: it does not go on to the videos.
+    const card = page.getByTestId("step-card");
+    await expect(card).toContainText("Shots 01–03");
+    // Somebody waits for a change of a shot: the popup says so, and the person decides.
+    const { thread } = await (await page.request.post(`${url}/threads`, { data: { path: show.path, text: "Darker hooks", cites: [{ take: "e01/s01/sh020/kf1", time: 0 }] } })).json();
+    await expect(card.getByTestId("step-note")).toHaveText("Shot 02 has an open note.");
+    expect((await page.request.patch(`${url}/threads`, { data: { path: show.path, thread, settled: true } })).ok()).toBe(true);
+    await expect(card.getByTestId("step-note")).toHaveCount(0);
+    // A held key is one press: it does not go on to the videos, which wait for their own approval.
     await page.waitForTimeout(450);
-    await approve.focus();
+    await approve(page).focus();
     for (let n = 0; n < 20; n++) await page.keyboard.down("Enter").then(() => page.waitForTimeout(60));
     await page.keyboard.up("Enter");
-    await expect(videos).toHaveText("Render 3 videos");
-    expect(await takes()).toEqual(["sh010/kf1", "sh020/kf2", "sh030/kf2"]);
-    await expect(page.getByTestId("next-price")).toHaveText("$0");
-    await pressNew(page.getByTestId("draw-videos"));
-    await expect(page.getByTestId("draw-videos")).toContainText("Rendering");
-    await expect(approve).toHaveText("Approve 3 videos", { timeout: 60_000 });
+    await expect(card).toContainText("Approve 3 videos", { timeout: 60_000 });
+    expect(await takes()).toEqual(["sh010/kf1", "sh020/kf1", "sh030/kf1"]);
+    await expect(page.getByTestId("step-end")).toHaveText([/3 pictures are ready\./, /Approved 3 pictures\./, /3 videos are ready\./]);
     await page.waitForTimeout(450);
-    await approve.dblclick(); // the second click plays nothing
-    await expect(play).toHaveText("Play the episode");
-    await expect(step.getByTestId("next-price")).toHaveCount(0);
+    await approve(page).dblclick();
+    await expect(page.getByTestId("thread-message").last()).toContainText("The film is ready", { timeout: 30_000 });
     await expect(line(page)).toHaveText(/^3 shots · All approved/);
     await expect(page).toHaveURL(talkUrl);
     const cut = await (await page.request.get(`${url}/cut?path=${encodeURIComponent(show.path)}&episode=e01`)).json();
     expect(cut.clips.map((clip: { take: string }) => clip.take.split("/").slice(2).join("/"))).toEqual(["sh010/v1", "sh020/v1", "sh030/v1"]);
-    await pressNew(play);
+    await page.getByTestId("plan-play").click();
     await expect(page).toHaveURL(/\/direct\/e01\/cut$/);
     await expect(page.locator("[data-viewer]")).toBeVisible();
     await expect(page.getByTestId("cut-play")).toHaveAttribute("aria-label", "Pause"); // it plays: no second press
     await expect(page.getByTestId("cut-time")).not.toHaveText("00:00:00", { timeout: 10_000 });
     await page.goBack();
-    await expect(play).toBeVisible(); // the talk is one step back
-    // The other steps wait while the agent works: they use its plan. The film can be watched.
-    await field(page).fill(`!${JSON.stringify({ hold: true })}`);
-    await page.getByTestId("composer-send").click();
-    await expect(page.getByTestId("agent-stop")).toBeVisible();
-    await expect(play).not.toHaveAttribute("aria-disabled", "true");
-    await page.getByTestId("agent-stop").click();
-    await expect(page.getByTestId("agent-stop")).toHaveCount(0);
-    expect(errors.filter((words) => !/500/.test(words))).toEqual([]);
+    await expect(page.getByTestId("plan-play")).toBeVisible(); // the talk is one step back
+    expect(errors).toEqual([]);
   });
 
   test("a script file goes in word for word, and a long paste becomes a file", async ({ page }) => {
@@ -381,11 +361,10 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(people(page)).toHaveCount(3);
     for (const [name, words] of [["Ira", "Only heard"], ["Captain", "Only heard"], ["Thomas", "No picture yet"]]) await expect(people(page).filter({ hasText: name })).toContainText(words);
     // One picture: a voice needs none, and the pictures of the shots do not wait for it.
-    await expect(page.getByTestId("plan-step").getByRole("button")).not.toHaveAttribute("aria-disabled", "true", { timeout: 30_000 });
-    await pressNew(page.getByTestId("draw-cast"));
-    await expect(people(page).locator("img")).toHaveCount(1, { timeout: 30_000 });
-    await pressNew(page.getByTestId("draw-pictures"));
-    await expect(page.getByTestId("draw-approve")).toHaveText("Approve 2 pictures", { timeout: 60_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("word for word", { timeout: 30_000 });
+    await draw(page, "2 pictures");
+    await expect(page.getByTestId("step").first()).toContainText("Draw Thomas");
+    await expect(people(page).locator("img")).toHaveCount(1);
     const [show] = await listed(page, project);
     const drawn = readFileSync(path.join(show.path, "takes/e01/s01/sh010/kf1.yaml"), "utf8");
     expect(drawn).toContain("Thomas");
@@ -418,11 +397,13 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(page.getByTestId("composer-clip")).toHaveCount(1);
     await start(page, "This is Mira, no questions");
     await expect(people(page).first().locator("img")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("draw-cast")).toHaveText("Draw Tom"); // only he has none
-    await page.getByTestId("draw-cast").click();
-    await expect(page.getByTestId("draw-pictures")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    await drawPeople(page);
+    const steps = page.getByTestId("step");
+    await expect(steps).toContainText(["Draw Tom"]); // only he has none
     await say(page, "Her coat must be red", "Mira's coat is red now");
-    await expect(page.getByTestId("draw-pictures")).toBeVisible(); // the person's own picture stays
+    await draw(page, "8 pictures");
+    await expect(steps).toContainText(["Draw Tom", "Draw 8 pictures"]); // the person's own picture stays
     expect(errors).toEqual([]);
   });
 
@@ -472,9 +453,8 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(card).toHaveAttribute("data-state", "used");
     const now = await her(page);
     await expect(card.getByTestId("look-back")).toContainText("New shots get the new picture now.");
-    await expect(page.getByTestId("draw-cast")).toHaveText("Draw Tom"); // nobody draws over her
-    await page.getByTestId("draw-cast").click();
-    await page.getByTestId("draw-pictures").click({ timeout: 30_000 });
+    await draw(page, "8 pictures");
+    await expect(page.getByTestId("step").first()).toContainText("Draw Tom"); // nobody draws over her
     await expect(cards(page).locator("img")).toHaveCount(8, { timeout: 60_000 });
     const [show] = await listed(page, project);
     const file = (name: string) => readFileSync(path.join(show.path, "bible/characters/mira", name));
@@ -499,19 +479,16 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     // It had no way back (found in a review, 0 reports): no clip plays these takes, so Use in film was not there, and each paid one stayed out of date.
     const { errors, project } = await boot(page);
     await start(page, `${IDEA} no questions`);
-    await page.getByTestId("draw-cast").click({ timeout: 30_000 });
-    await page.getByTestId("draw-pictures").click({ timeout: 30_000 });
-    await expect(cards(page).locator("img")).toHaveCount(8, { timeout: 60_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    await draw(page, "8 pictures");
+    await expect(cards(page).locator("img")).toHaveCount(8);
     const shown = () => cards(page).locator("img").evaluateAll((all) => all.map((img) => img.getAttribute("src")));
     const first = await shown();
     await field(page).fill(`!${JSON.stringify({ tool: "recast", entry: "char/mira", changes: { description: "A lighthouse keeper of 60 in a long green coat." }, propose: true, text: "In green." })}`);
     await page.getByTestId("composer-send").click();
     const card = page.getByTestId("proposal");
     await expect(card).toHaveAttribute("data-state", "open", { timeout: 30_000 });
-    const draw = card.getByRole("button", { name: "Draw the new picture for $0" });
-    await expect(draw).toBeVisible({ timeout: 30_000 }); // it can come after the card itself, and takes no press in its first moment
-    await page.waitForTimeout(450);
-    await draw.click();
+    await pressNew(card.getByRole("button", { name: "Draw the new picture for $0" }));
     const render = card.getByRole("button", { name: /^Render \d shots for \$0$/ });
     await expect(render).toBeVisible({ timeout: 30_000 });
     const many = Number((await render.textContent())!.match(/\d/)![0]);
@@ -526,10 +503,7 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     const stale = page.getByText(/· Stale/);
     await expect(stale).toHaveCount(0);
     await expect(back).toHaveText("New shots get the new look now.Put the old look back");
-    const press = async (name: string) => {
-      await page.waitForTimeout(450);
-      await back.getByRole("button", { name }).click();
-    };
+    const press = (name: string) => pressNew(back.getByRole("button", { name }));
     await press("Put the old look back");
     await expect(back).toHaveText("New shots get the old look now.Put the new look back", { timeout: 30_000 });
     await expect(card.getByTestId("take-approval")).toHaveCount(0); // nobody approves the takes of the look that went
@@ -550,19 +524,19 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await press("Put the new look back");
     await expect(back).toHaveText("New shots get the new look now.Put the old look back", { timeout: 30_000 });
     const drafts = card.getByTestId("take-approval");
-    await expect(drafts).toHaveText("The new takes are drafts: the page of the episode has the button to approve them.");
+    await expect(drafts).toHaveText("The new takes are drafts: ask here to approve them all, or approve each one on its shot page.");
     await expect.poll(shown, { timeout: 30_000 }).toEqual(second);
     await expect(stale).toHaveCount(0);
     expect(readFileSync(path.join(show.path, "bible/characters/mira/mira.yaml"), "utf8")).toContain("long green coat");
     // Approved, the new pictures are in the film, and later the videos that start from them. Bugs fixed before release (found
     // in a review, 0 reports, COREPRODUC-1044): the card still said that they are drafts, and that they are not in the film.
-    await pressNew(page.getByTestId("draw-approve"));
+    await draw(page, "8 pictures");
+    await pressNew(approve(page));
     await expect(drafts).toHaveCount(0, { timeout: 30_000 });
     await expect(state).toHaveText("✓ In the film");
-    await pressNew(page.getByTestId("draw-videos"));
-    await expect(page.getByTestId("draw-approve")).toHaveText("Approve 8 videos", { timeout: 90_000 });
-    await pressNew(page.getByTestId("draw-approve"));
-    await expect(page.getByTestId("draw-play")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("step-card")).toContainText("Approve 8 videos", { timeout: 90_000 });
+    await pressNew(approve(page));
+    await expect(page.getByTestId("plan-play")).toBeVisible({ timeout: 30_000 });
     await expect(state).toHaveText("✓ In the film");
     await expect(drafts).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -571,13 +545,9 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
   test("the first pictures come while the card of a new look waits: they stay, and the card says what is true (COREPRODUC-1040)", async ({ page }) => {
     const { errors } = await boot(page);
     const card = await proposed(page);
-    await page.getByTestId("draw-cast").click();
-    await page.getByTestId("draw-pictures").click({ timeout: 30_000 });
-    await expect(cards(page).locator("img")).toHaveCount(8, { timeout: 60_000 });
-    const draw = card.getByRole("button", { name: "Draw the new picture for $0" });
-    await expect(draw).toBeVisible({ timeout: 30_000 }); // it can come after the card itself, and takes no press in its first moment
-    await page.waitForTimeout(450);
-    await draw.click();
+    await draw(page, "8 pictures");
+    await expect(cards(page).locator("img")).toHaveCount(8);
+    await pressNew(card.getByRole("button", { name: "Draw the new picture for $0" }));
     await expect(card.getByTestId("proposal-state")).toHaveText(/^\d shots show it\. Your film stays as it is, and these shots are marked as out of date\.$/, { timeout: 30_000 });
     await page.waitForTimeout(450);
     await card.getByRole("button", { name: "Use it as Mira" }).click();
@@ -621,49 +591,16 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
   test("new words of a drawn character offer to draw her again", async ({ page }) => {
     const { errors } = await boot(page);
     await start(page, `${IDEA} no questions`);
-    await page.getByTestId("draw-cast").click({ timeout: 30_000 });
-    await expect(page.getByTestId("draw-pictures")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    await drawPeople(page);
     const before = await people(page).first().locator("img").getAttribute("src");
     await say(page, "Her coat must be red", "Mira's coat is red now");
-    await expect(page.getByTestId("draw-cast")).toHaveText("Draw Mira again");
     expect(await people(page).first().locator("img").getAttribute("src")).toBe(before); // the old one stays until then
-    await page.getByTestId("draw-cast").click();
-    await expect(page.getByTestId("draw-pictures")).toBeVisible({ timeout: 30_000 });
+    await drawPeople(page);
+    await expect(page.getByTestId("step").last()).toContainText("Draw Mira");
     expect(await people(page).first().locator("img").getAttribute("src")).not.toBe(before);
     await say(page, "one more episode", "I added episode 2");
     await expect(page.getByTestId("plan-episode").locator("h3")).toHaveText(["E01 · The Boy in the Fog", "E02 · Low Tide"]);
-    expect(errors).toEqual([]);
-  });
-
-  test("the button names the episode that it draws, and a long name leaves the price its place", async ({ page }) => {
-    const { errors, project } = await boot(page);
-    await start(page, `${IDEA} no questions`);
-    await page.getByTestId("draw-cast").click({ timeout: 30_000 });
-    const button = page.getByTestId("draw-pictures");
-    await expect(button).toHaveText("Draw the first pictures", { timeout: 30_000 });
-    await say(page, "one more episode", "I added episode 2");
-    await expect(button).toHaveText("Draw the pictures of The Boy in the Fog");
-    const [{ path: dir }] = await listed(page, project);
-    const file = path.join(dir, "episodes/e02/episode.yaml");
-    await button.click();
-    await expect(button).toHaveText("Draw the pictures of Low Tide", { timeout: 60_000 });
-    const long = "The night when all the lamps along the whole coast went out";
-    writeFileSync(file, readFileSync(file, "utf8").replace(/^title: .*$/m, `title: ${long}`));
-    await expect(button).toHaveText(`Draw the pictures of ${long}`);
-    const price = page.getByTestId("next-price");
-    for (const [width, height] of [[1440, 900], [390, 844], [320, 568]]) {
-      await page.setViewportSize({ width, height });
-      await expect(price).toHaveText("$0");
-      await expect(button).toBeInViewport({ ratio: 1 });
-      const [cost, box] = [(await price.boundingBox())!, (await button.boundingBox())!];
-      expect(cost.x >= 0 && cost.x + cost.width <= box.x && box.x + box.width <= width, `${width} px: the price is beside the button`).toBe(true);
-      expect(cost.y >= box.y && cost.y + cost.height <= box.y + box.height, `${width} px: in one row`).toBe(true);
-      expect(box.height).toBeLessThan(70); // two lines
-      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
-      await page.screenshot({ path: path.join(process.env.PLAYWRIGHT_ARTIFACTS || "test-results", `plan-long-name-${width}.png`) });
-    }
-    writeFileSync(file, readFileSync(file, "utf8").replace(/^title: .*\n/m, ""));
-    await expect(button).toHaveText("Draw the pictures of Episode 2");
     expect(errors).toEqual([]);
   });
 
@@ -674,7 +611,7 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     const name = (await page.getByTestId("agent-chosen").textContent())!;
     await start(page, `${IDEA} no questions`);
     await expect(cards(page)).toHaveCount(8, { timeout: 30_000 });
-    await expect(page.getByTestId("draw-cast")).not.toHaveAttribute("aria-disabled", "true", { timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
     await cards(page).first().click();
     await expect(page.getByTestId("agent-chosen")).toHaveText(name);
     await field(page).fill("Is it too dark here?");
@@ -704,7 +641,7 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await cards(page).nth(1).click();
     await expect(page).toHaveURL(/direct\/e01\/s01\/sh020$/);
     await expect(page.getByText("Mira and Tom have no picture yet.")).toBeVisible();
-    await page.getByRole("button", { name: "Open the plan" }).click();
+    await page.getByRole("button", { name: "Open the talk" }).click();
     await expect(page).toHaveURL(talkUrl);
     await cards(page).nth(1).click();
     await page.keyboard.press("Escape");
@@ -716,10 +653,14 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(card).toContainText("Plan");
     await card.click();
     await expect(page).toHaveURL(talkUrl);
+    // The grid of the film has no picture and no button: it says what comes first, and where the talk is.
+    await page.evaluate(() => (location.hash = location.hash.replace(/direct\/thread.*/, "direct/e01")));
+    await expect(page.getByTestId("shows-undrawn")).toContainText("Mira and Tom have no picture yet. The characters are drawn before the shots.");
+    await page.getByRole("button", { name: "Open the talk" }).click();
+    await expect(page).toHaveURL(talkUrl);
     await page.reload();
-    await page.getByTestId("draw-cast").click();
-    await page.getByTestId("draw-pictures").click({ timeout: 30_000 });
-    await expect(line(page)).toContainText("8 to decide", { timeout: 60_000 });
+    await draw(page, "8 pictures");
+    await expect(line(page)).toContainText("8 to decide");
     // Something is made: the list opens it as any show.
     await toList(page);
     await page.getByTestId("show-card").filter({ hasText: "The Last Light" }).click();
@@ -842,62 +783,34 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(field(page)).toBeVisible();
     await expect(card).toHaveCount(0);
     await start(page, `${IDEA} no questions`);
-    await page.getByTestId("draw-cast").click({ timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    await drawPeople(page);
     await expect(card).toHaveCount(0);
     await toList(page); // a draft in the list: its talk leads
     await expect(page.getByTestId("show-card")).toHaveCount(1);
     await expect(card).toHaveCount(0);
     await page.getByTestId("show-card").click();
-    await page.getByTestId("draw-pictures").click({ timeout: 30_000 });
-    await expect(line(page)).toContainText("8 to decide", { timeout: 60_000 });
+    await draw(page, "8 pictures");
     await expect(card).toHaveCount(0); // it does not cover the first pictures
     await toList(page);
     await page.getByTestId("show-card").click();
     await expect(card).toContainText("2 of 9"); // from here it leads
   });
 
-  test("a show with an error says why the step cannot run, and shows the way out", async ({ page }) => {
+  test("a show with an error says so on the page of the talk, and shows the way out", async ({ page }) => {
     const { project } = await boot(page);
     await start(page, `${IDEA} no questions`);
-    await page.getByTestId("draw-cast").click({ timeout: 30_000 });
-    await expect(page.getByTestId("draw-pictures")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    await drawPeople(page);
     const [show] = await listed(page, project);
     const file = path.join(show.path, "bible/characters/mira/mira.yaml");
     expect(existsSync(file)).toBe(true);
     writeFileSync(file, `${readFileSync(file, "utf8")}\nsheets: 5\n`);
-    await expect(page.getByTestId("plan-error")).toHaveText("This show has errors.", { timeout: 15_000 });
-    await page.getByTestId("next-way").click();
+    const banner = page.getByTestId("shows-banner");
+    await expect(banner).toContainText("This show has 1 error. Render stays off until you fix the files.", { timeout: 15_000 });
+    await banner.getByRole("button", { name: "Show them" }).click();
     await expect(page).toHaveURL(/world$/);
     await expect(page.locator('.w-card[data-id="char/mira"]')).toContainText("Vinci cannot read it");
-  });
-
-  test("a paid step asks once more in its place, and what fails says why", async ({ page }) => {
-    await page.route("**/vinci-api/olf/cast", async (route) => {
-      const body = route.request().postDataJSON() as { dry_run?: boolean };
-      if (!body.dry_run) return route.fulfill({ json: { characters: [{ character: "char/mira", name: "Mira", again: false, model: "paint", amount: 0.12, made: false, unpriced: false, error: "The provider was busy" }], total: 0, unpriced: [], running: false } });
-      return route.fulfill({ json: { characters: ["Mira", "Tom"].map((name) => ({ character: `char/${name.toLowerCase()}`, name, again: false, model: "paint", amount: 0.12, made: false, unpriced: false, error: "" })), total: 0.24, unpriced: [], running: false } });
-    });
-    await boot(page);
-    let spent = 0;
-    page.on("request", (req) => (spent += Number(req.url().endsWith("/olf/cast") && !req.postDataJSON().dry_run)));
-    /** A new price, and a question that just opened, take no press for a moment. */
-    const settle = () => page.waitForTimeout(450);
-    await start(page, `${IDEA} no questions`);
-    await expect(page.getByTestId("next-price")).toHaveText("$0.24", { timeout: 30_000 });
-    await settle();
-    await page.getByTestId("draw-cast").dblclick(); // the second click lands on the button that pays
-    await expect(page.getByTestId("next-box")).toContainText("$0.12");
-    await expect(page.getByTestId("plan-step")).toContainText("$0.24");
-    await settle();
-    expect(spent).toBe(0);
-    await page.getByTestId("next-cancel").click();
-    await expect(page.getByTestId("draw-cast")).toBeVisible();
-    await page.getByTestId("draw-cast").click();
-    await settle();
-    const paid = page.waitForRequest((req) => req.url().endsWith("/olf/cast") && !req.postDataJSON().dry_run);
-    await page.getByTestId("plan-step").getByRole("button", { name: /Draw|Render/ }).click();
-    expect((await paid).postDataJSON()).toMatchObject({ yes: true, max_total: 0.24 });
-    await expect(page.getByTestId("plan-failed")).toHaveText("No picture of Mira: The provider was busy");
   });
 
   test("with the keyboard only", async ({ page, browserName }) => {
@@ -919,10 +832,23 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await to(question(page).getByRole("button", { name: "Submit answers" }));
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("thread-message").last()).toContainText("I changed the plan", { timeout: 30_000 });
-    await to(page.getByTestId("draw-cast"), "Shift+Tab");
+    // The answer gave the focus to the field: the next word is there to type.
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type("Draw it");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(approve(page)).toBeVisible({ timeout: 60_000 });
+    await expect(field(page)).toBeFocused(); // a popup takes no focus from the person who writes
+    await page.waitForTimeout(450);
+    await to(page.getByTestId("step-picture").last(), "Shift+Tab");
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("draw-pictures")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId("draw-pictures")).toBeFocused(); // the next step has the place and the focus
+    await expect(page.getByRole("dialog", { name: "Shot 08" })).toBeVisible();
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("dialog", { name: "Shot 07" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("step-picture").last()).toBeFocused();
+    await to(approve(page));
+    await page.keyboard.press("Enter");
+    await expect(field(page)).toBeFocused({ timeout: 30_000 }); // the popup went with its answer
   });
 
   test("the website keeps the form", async ({ page }) => {
@@ -956,25 +882,14 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
           await expect(cards(page)).toHaveCount(8);
           await page.getByTestId("takes-close").tap();
         }
-        await page.getByTestId("draw-cast").tap();
-        await expect(page.getByTestId("takes")).toBeInViewport(); // the drawer opens: the pictures come into it (COREPRODUC-1042)
-        await page.getByTestId("draw-pictures").tap({ timeout: 30_000 });
-        const approve = page.getByTestId("draw-approve");
-        await expect(approve).toHaveText("Approve 8 pictures", { timeout: 60_000 });
-        await expect(cards(page).locator("img").first()).toBeVisible();
-        if (!wide) {
-          // Nobody approves pictures that are not on the screen: with the plan closed, the press opens it.
-          await page.getByTestId("takes-close").tap();
-          await expect(approve).toHaveText("Look at 8 pictures");
-          await inside();
-          await page.waitForTimeout(450);
-          await approve.tap();
-          await approve.tap(); // a double tap: the second one is on Approve
-          await expect(page.getByTestId("takes")).toBeInViewport();
-          await page.waitForTimeout(600);
-          await expect(approve).toHaveText("Approve 8 pictures");
-          await expect(line(page)).toContainText("8 to decide");
-        }
+        await draw(page, "8 pictures");
+        await inside();
+        // The buttons of the popup are in the window, and its pictures scroll above them.
+        await expect(approve(page)).toBeInViewport({ ratio: 1 });
+        await expect(page.getByTestId("step-no")).toBeInViewport({ ratio: 1 });
+        await page.getByTestId("step-card").getByTestId("step-picture").last().scrollIntoViewIfNeeded();
+        await expect(page.getByTestId("step-card").getByTestId("step-picture").last()).toBeInViewport();
+        await expect(approve(page)).toBeInViewport({ ratio: 1 });
         await page.screenshot({ path: path.join(process.env.PLAYWRIGHT_ARTIFACTS || "test-results", `start_drawn_${viewport.width}.png`) });
         // The start page of one more show: the way back is a whole word in the bar.
         await visit(page, project, "/new");

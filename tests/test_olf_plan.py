@@ -164,7 +164,7 @@ def test_one_call_writes_the_whole_plan(root: Path, change: Change) -> None:
     cliff, can = done["missing"]
     assert cliff == "the words of loc/cliff: it has only its name from the script"
     assert can.startswith("the shots of prop/oil-can: it is in no shot")
-    assert done["unused"] == ["prop/oil-can"] and "Mira" in done["next"]
+    assert done["unused"] == ["prop/oil-can"] and "pictures of char/mira (" in done["next"]
 
     p = load(root)
     assert (
@@ -886,7 +886,7 @@ def test_a_new_look_of_the_show_comes_before_new_pictures_of_the_people(
     p = load(root)
     assert cast.wants(p, mira) == "again" and cast.next_ones(p) == {}  # World still offers it
     assert cast.draw(p, engine=engine, dry_run=True)["characters"] == []
-    assert change()["next"].startswith("nothing")
+    assert change()["next"].startswith("when they are good, ask for the approval of e01/s01/sh010/")
     for take in p.of_kind("take"):
         if not stale(p, take):
             set_take(load(root), take, status="rejected")
@@ -917,5 +917,6 @@ def test_from_the_plan_to_the_first_pictures(
     done = render_batch(load(root), "e01", mode="keyframes", yes=True, engine=engine)
     assert not any(job.get("error") for job in done["jobs"]) and len(done["takes"]) == 8
     seen = change()
-    assert seen["episodes"][0]["made"] and seen["next"].startswith("nothing")
+    assert seen["episodes"][0]["made"]
+    assert seen["next"].startswith("when they are good, ask for the approval of e01/s01/sh010/")
     assert "the show has takes" in seen["allowed"]["fixed"]

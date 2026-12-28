@@ -1,6 +1,5 @@
 """The one next render on the page of a shot (``nextRender`` in apps/studio/lib/shows.ts) is a render that the
-engine's own batches would do (``vinci_olf.batch.jobs``): COREPRODUC-1012. And the videos that the next step of a whole
-film counts (``unanimatedShots``) are the ones that the batch makes: COREPRODUC-1044."""
+engine's own batches would do (``vinci_olf.batch.jobs``): COREPRODUC-1012."""
 
 from __future__ import annotations
 
@@ -40,7 +39,6 @@ def test_the_next_step_is_one_that_the_engine_does(
     monkeypatch.setattr(batch, "take_inputs", lambda take: first)
     cases: list[dict[str, Any]] = []
     engine: list[set[str]] = []
-    videos: list[bool] = []
     # Without the other shots of the scene: each state then takes a third of the time.
     others = [k for k in show_now.docs if k.startswith("e02/s03/sh") and not k.startswith(SHOT)]
     docs = {k: v for k, v in show_now.docs.items() if k not in others}
@@ -76,7 +74,6 @@ def test_the_next_step_is_one_that_the_engine_does(
         p.docs[SHOT].data["dialogue"] = shot["dialogue"] = lines
         jobs = [job for mode in batch.MODES for job in batch.jobs(p, "e02", mode)]
         engine.append({job["kind"] for job in jobs if job["shot"] == SHOT})
-        videos.append(any(job["shot"] == SHOT for job in batch.jobs(p, "e02", "animate")))
         cases.append(
             {
                 "shots": {SHOT: shot},
@@ -89,15 +86,13 @@ def test_the_next_step_is_one_that_the_engine_does(
     code = f"""
 import {{ readFileSync }} from "node:fs";
 const cases = JSON.parse(readFileSync({json.dumps(str(file))}, "utf8"));
-const step = (show) => [nextRender(show, "{SHOT}")?.kind || "", unanimatedShots(show, ["{SHOT}"]).length > 0];
-console.log(JSON.stringify(cases.map(step)));
+console.log(JSON.stringify(cases.map((show) => nextRender(show, "{SHOT}")?.kind || "")));
 """
-    proc = run_ts("apps/studio/lib/shows.ts", ["nextRender", "unanimatedShots"], code)
+    proc = run_ts("apps/studio/lib/shows.ts", ["nextRender"], code)
     assert proc.returncode == 0, proc.stderr
     steps = json.loads(proc.stdout)
-    for case, (step, counted), does, video in zip(cases, steps, engine, videos, strict=True):
+    for case, step, does in zip(cases, steps, engine, strict=True):
         states = case["states"]
-        assert counted == video, states
         assert step != "audio" or states[5], states  # a voice with no line has nothing to speak
         if step:
             # A shot whose only picture is rejected has its plan again, and the way on is another one.
@@ -112,7 +107,7 @@ console.log(JSON.stringify(cases.map(step)));
             }  # the first picture of a new show: beside a good video nobody sees it
         assert does <= {"audio"}, (states, does)
         assert not does or states[4][0] == "rejected" or not good(states[3]), states
-    assert {"keyframe", "video", "audio", ""} == {step for step, _ in steps}
+    assert {"keyframe", "video", "audio", ""} == set(steps)
 
 
 def good(state: tuple[str, bool]) -> bool:
@@ -121,8 +116,8 @@ def good(state: tuple[str, bool]) -> bool:
 
 def test_one_press_approves_the_take_on_the_card_and_never_a_choice() -> None:
     """``undecidedTake``, and the picture of its card. Bugs fixed before release (found in two
-    reviews, 0 reports, COREPRODUC-1044): after a new look the button did not come back, and after a
-    withdrawn approval it approved another picture than the one on the card."""
+    reviews, 0 reports, COREPRODUC-1044): after a new look the take did not count, and after a
+    withdrawn approval the press approved another picture than the one on the card."""
     code = """
 const id = "e01/s01/sh010", kinds = { k: "keyframe", v: "video" };
 const waits = (text) => { // the takes of a shot, oldest first in each kind; "chosen" is `select`
@@ -149,32 +144,4 @@ for (const [text, want] of [
 ]) if (waits(text) !== want) throw new Error(`${text}: ${waits(text)} is not ${want}`);
 """
     proc = run_ts("apps/studio/lib/shows.ts", ["undecidedTake", "filmKeyframe"], code)
-    assert proc.returncode == 0, proc.stderr
-
-
-def test_the_next_step_draws_nobody_again_beside_a_take_that_fits() -> None:
-    """``entriesToDraw`` is the rule of ``next_ones`` in cast.py, which
-    ``test_a_new_look_of_the_show_comes_before_new_pictures_of_the_people`` tests."""
-    code = """
-const shot = "e01/s01/sh010", entry = (id, draw, used_in = [shot]) => ({ id, draw, used_in });
-const bible = {
-  character: [entry("char/ines", ""), entry("char/mira", "again"), entry("char/tom", "new", []),
-    ...["again", "new"].map((draw) => ({ ...entry("char/ira", draw, []), heard_in: [shot] }))], // only heard (COREPRODUC-1047)
-  prop: [entry("prop/can", "new"), entry("prop/key", "again"), entry("prop/map", "new", [])],
-};
-const drawn = (...rows) => {
-  const takes = Object.fromEntries(rows.map((row, n) => [`${shot}/${n}`, { id: `${shot}/${n}`, kind: row.split(" ")[0], stale: /stale/.test(row), status: /rejected/.test(row) ? "rejected" : "draft" }]));
-  return entriesToDraw({ bible, takes, shots: { [shot]: { id: shot, takes: Object.keys(takes) } } }).map((row) => row.id).join(" ");
-};
-const [without, all] = ["char/tom prop/can", "char/tom char/mira prop/can"];
-for (const [rows, want] of [
-  [[], all],
-  [["keyframe"], without], // after a new look of the whole show: the shot has it already
-  [["keyframe stale"], all], // new words, and only old takes
-  [["keyframe stale", "video"], without],
-  [["keyframe rejected"], all],
-  [["audio"], all], // a voice shows nobody
-]) if (drawn(...rows) !== want) throw new Error(`${rows}: ${drawn(...rows)} is not ${want}`);
-"""
-    proc = run_ts("apps/studio/lib/shows.ts", ["entriesToDraw"], code)
     assert proc.returncode == 0, proc.stderr

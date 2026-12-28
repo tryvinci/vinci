@@ -38,6 +38,7 @@ import {
   filmTake,
   framingShort,
   gridBatches,
+  isStep,
   isWorldProposal,
   mediaMissing,
   neighbors,
@@ -84,16 +85,17 @@ import { type ShotTools, ShotView, StaleNote } from "./shows-shot";
 import { ProposalCard } from "./shows-proposal";
 import { FilmCard, type FilmPreview, PreviewLine, useFilmTrial } from "./shows-film-proposal";
 import { RecastCard } from "./shows-recast-proposal";
+import { StepCard } from "./shows-step";
 import { CompareLine, TakeCard } from "./shows-take-proposal";
 import { type Clock, type PictureMenu, Player, ownKeys, pictureOf, stopOnLeave, useClock } from "./shows-player";
 import { BackButton, PanelHead, ReviewPage, type Stage, StageBar, StagePane, playNext, useStage } from "./shows-review";
-import { NO_PLAN, type PlanState, type PlanWork, usePlanStep } from "./shows-plan";
 import { ThreadPage } from "./shows-thread-page";
 import { type Heard, SoundMenu, type SoundNumber, useCutSounds, useOneSound, useSoundTrack, useSounds } from "./shows-sounds";
 import { ComposerBox, More, ThreadPanel, type Threads, useDraft, useThreads } from "./shows-threads";
 import { useVoice } from "./shows-voice";
 import { ShotNames, WorldDoor, WorldPage } from "./shows-world";
 import { WorldProposal } from "./shows-world-cards";
+import type { Drawing } from "./shows-world-draw";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import { type Place, ViewDesk, justMoved, pressedAt, useAgentView, useOnScreen } from "./shows-view";
 
@@ -246,9 +248,9 @@ export function DirectView({
   onBatch: RunBatch;
   /** Ask for a new shot, or for a script's shot list; unset on a read-only show. */
   onAdd?: (what: Adding) => void;
-  /** What the page draws now for the plan of this show, and how to start it (`usePlanStep`). */
-  work?: PlanState;
-  onDraw: (work: PlanWork, total: number) => void;
+  /** The pictures that the page draws now for World, and how to start one (`useDraw`). */
+  work: Drawing["work"];
+  onDraw: Drawing["onDraw"];
   /** Back to the list of shows. */
   onHome: () => void;
 }) {
@@ -474,7 +476,7 @@ export function DirectView({
     ...threads,
     read: threads.read && !early,
     below: ({ id, proposal }, thread) =>
-      proposal?.kind === "take" ? takeCard(proposal, id, thread) : proposal?.kind === "entry" ? recastCard(proposal, id, thread) : proposal?.kind === "film" ? filmCard(proposal, id, thread) : isWorldProposal(proposal) ? <WorldProposal proposal={proposal} thread={thread} id={id} show={show} work={work} onDraw={onDraw} onReload={threads.reload} /> : proposal ? <ProposalCard proposal={proposal} place={placeOf(proposal)} away={proposal.episode !== episode.id} show={show} cut={cut} grading={grading} copying={copying} onCopy={onCopy} onPreview={() => preview(proposal)} /> : null,
+      proposal?.kind === "take" ? takeCard(proposal, id, thread) : proposal?.kind === "entry" ? recastCard(proposal, id, thread) : proposal?.kind === "film" ? filmCard(proposal, id, thread) : isStep(proposal) ? <StepCard show={show} threads={agent} step={proposal} thread={thread} id={id} /> : isWorldProposal(proposal) ? <WorldProposal proposal={proposal} thread={thread} id={id} show={show} work={work} onDraw={onDraw} onReload={threads.reload} /> : proposal ? <ProposalCard proposal={proposal} place={placeOf(proposal)} away={proposal.episode !== episode.id} show={show} cut={cut} grading={grading} copying={copying} onCopy={onCopy} onPreview={() => preview(proposal)} /> : null,
   };
   // An unsaved color ends with its page, unless the next one plays that clip too: the full cut, or the clip's shot
   // (which plays the first clip of a take).
@@ -515,19 +517,12 @@ export function DirectView({
   const ctx = { busy, notes: noted };
   const steps = shotSteps(show, scene?.shots || ids, ctx);
   const waiting = steps.filter((step) => step.tone === "decide").length; // as the card of the episode counts them (`tally`)
-  const offers = batches && gridBatches(show, batches);
+  const offers = batches && !locked ? gridBatches(show, batches) : null; // locked: nothing renders, and the banner of the page says why
   const jobs = [offers?.stale, offers?.animate].some((batch) => readyJobs(batch).length > 0);
-  // The grid of a film whose shots have no pictures yet offers them, as its plan did (COREPRODUC-1041).
-  const planning = threads.threads.some((row) => turnLive(threads.turns[row.id]) && canPlan(show, threads.tree, row));
-  // The first page of a movie shows one picture of each scene, so the page of a scene approves its takes.
-  const toScene = scenes.length ? (take: OlfTake) => go("", take.id.split("/").slice(0, 2).join("/")) : undefined;
-  const step = usePlanStep({ show: at ? NO_PLAN : show, film: episode, short: true, scene, talking: planning, work, onDraw, onLook: toScene, onIssues: () => onRoute(worldRoute()), busy, threads: agent.threads, tree: agent.tree, onNote: (to, thread) => onRoute({ view: "direct", episode: episode.id, at: to, thread }) });
-  // The button of the step, or of the videos, can go with its press (the last approval, the last render). The focus was
-  // then nowhere, and Escape did nothing.
-  const offered = Boolean(step.button);
+  // The button of the videos can go with its press (the last render). The focus was then nowhere, and Escape did nothing.
   useEffect(() => {
-    if (!(offered && jobs) && document.activeElement === document.body) focusHeading(root.current);
-  }, [offered, jobs]);
+    if (!jobs && document.activeElement === document.body) focusHeading(root.current);
+  }, [jobs]);
   return (
     <ViewDesk.Provider value={desk}>
     <section
@@ -548,7 +543,7 @@ export function DirectView({
     >
       {line}
       {at === "thread" ? (
-        <ThreadPage agent={agent} film={film} show={show} id={going.thread || ""} episode={episode.id} cut={cut} busy={busy} from={from} copying={copying} onCopy={onCopy} onRoute={onRoute} onPlace={onPlace} onBack={back} work={work} onDraw={onDraw} onIssues={() => onRoute(worldRoute())} />
+        <ThreadPage agent={agent} film={film} show={show} id={going.thread || ""} episode={episode.id} cut={cut} busy={busy} from={from} copying={copying} onCopy={onCopy} onRoute={onRoute} onPlace={onPlace} onBack={back} />
       ) : at === "world" ? (
         <WorldPage key={entry || WORLD} show={show} agent={agent} entry={entry} talk={Boolean(going.talk || going.thread)} trail={trail} last={entries.current.was} busy={busy} work={work} onDraw={onDraw} copying={copying} onCopy={onCopy} onRoute={onRoute} onUp={() => onRoute(trailBack(trail, "grid") || directTop(show))} />
       ) : at === "cut" ? (
@@ -616,14 +611,12 @@ export function DirectView({
               </p>
             </div>
             <div className="olf-head-actions">
-              {ids.length && jobs && onAdd && !(scene && offered) ? (
-                // Only while there is something to render: approved keyframes with no video, or stale takes. On the page of a
-                // scene that comes when nothing has to be decided: the way through a movie ended on its last scene.
+              {ids.length && jobs && onAdd && !scene ? (
+                // Only while there is something to render: approved keyframes with no video, or stale takes.
                 <div className="olf-direct-todo" data-testid="batch-actions">
-                  <BatchButtons batches={offers} off={locked || Object.keys(busy).length > 0} quiet second={Boolean(step.button)} onBatch={onBatch} />
+                  <BatchButtons batches={offers} off={locked || Object.keys(busy).length > 0} quiet onBatch={onBatch} />
                 </div>
               ) : null}
-              {step.button ? <div className="olf-direct-todo">{step.button}</div> : null}
               <WorldDoor show={show} onOpen={() => onRoute(worldRoute())} />
               {ids.length ? (
                 // A fixed width, so the button does not grow when the cut's length arrives.
@@ -635,7 +628,6 @@ export function DirectView({
               ) : null}
             </div>
           </header>
-          {step.box}
           {!ids.length && onAdd ? (
             <div className="olf-direct-todo" data-testid="direct-no-shots">
               <p className="muted">Paste a script to make its shots, or add one by hand.</p>

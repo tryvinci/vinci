@@ -107,9 +107,9 @@ eq(found([thread("a", offer(), { settled_at: "2" }), thread("b", offer())]), { t
     )
 
 
-def test_a_note_that_the_take_does_not_answer_keeps_its_shot_out_of_one_press() -> None:
+def test_a_note_that_the_take_does_not_answer_holds_its_shot() -> None:
     """``heldBy``. Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): a note
-    counted until a person settled it, so the button did not come back after the change was made."""
+    counted until a person settled it, also after the change was made."""
     _run(
         """
 const take = { id: "e01/s01/sh010/kf2", provenance: { created: "2026-12-28T10:00:30Z" } };

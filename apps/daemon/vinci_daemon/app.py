@@ -404,7 +404,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         if persistence is not None:
             persistence.stop()
 
-    app = FastAPI(title="vinci-daemon", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="vinci-daemon", version="0.6.1", lifespan=lifespan)
     app.state.engine = eng
     app.state.olf_recover = None
     app.state.sheets_client = sheets_client

@@ -67,9 +67,8 @@ function jobList(batch: OlfBatch | undefined): string {
  *   batches: The dry runs of both, or null while they load.
  *   off: Nothing can render now (the show has errors, or a render runs).
  *   quiet: Only the buttons that have something to do, with their number (the director's grid, with `gridBatches`).
- *   second: Another button of the page is the main one (`usePlanStep`).
  */
-export function BatchButtons({ batches, off, quiet = false, second = false, onBatch, children }: { batches: Batches | null; off: boolean; quiet?: boolean; second?: boolean; onBatch: RunBatch; children?: ReactNode }) {
+export function BatchButtons({ batches, off, quiet = false, onBatch, children }: { batches: Batches | null; off: boolean; quiet?: boolean; onBatch: RunBatch; children?: ReactNode }) {
   // The batch as it was at the press. Bug fixed (first occurrence, since 2026-11-09, found in the review of
   // COREPRODUC-971, 0 reports): the question read the newest plan, so its price grew under the pointer when
   // another keyframe was approved, and Confirm paid for both.
@@ -110,7 +109,7 @@ export function BatchButtons({ batches, off, quiet = false, second = false, onBa
         </button>
       ) : null}
       {animate || !quiet ? (
-        <button ref={(node) => void (buttons.current.animate = node)} type="button" className={second ? "ghost olf-batch" : "run"} disabled={!animate} aria-disabled={off || waits} title={jobList(batches?.animate) || "Approve a keyframe first: the batch animates approved keyframes."} onClick={() => batches && run(batches.animate)} data-testid="batch-animate">
+        <button ref={(node) => void (buttons.current.animate = node)} type="button" className={quiet ? "ghost olf-batch" : "run"} disabled={!animate} aria-disabled={off || waits} title={jobList(batches?.animate) || "Approve a keyframe first: the batch animates approved keyframes."} onClick={() => batches && run(batches.animate)} data-testid="batch-animate">
           {waits ? "Checking…" : `${quiet ? `Render ${animate} ${animate === 1 ? "video" : "videos"} ·` : "Animate approved · est."} ${costText(batches?.animate.total, batches?.animate.own)}`}
         </button>
       ) : null}

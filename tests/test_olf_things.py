@@ -286,7 +286,11 @@ def test_the_whole_name_of_a_thing(text: str, names: list[str], found: list[str]
     [
         # The script writes the name with its capital, so the small word is another one.
         ("Can", "Nadia can hear the crowd. She opens a Can. CAN on the grass.", [1, 2]),
-        ("Wave", "Surfers wave at the shore. Now they hold a “Wave” up. Wave stands alone.", [1, 2]),
+        (
+            "Wave",
+            "Surfers wave at the shore. Now they hold a “Wave” up. Wave stands alone.",
+            [1, 2],
+        ),
         ("Go", "They go home. A blue Go stands on the bar.", [1]),
         # A capital at the start of a sentence, or of a first mention, does not say it.
         ("Lantern", "Lantern in the fog. She lifts the lantern.", [0, 1]),
@@ -327,7 +331,7 @@ def test_the_next_step_draws_the_things_of_the_shots(
 ) -> None:
     key = {"kind": "prop", "name": "Brass key", "description": "Old."}  # in no shot
     done = change(entries=[MEERA, CAN, key], episode={"script": AD})
-    assert done["next"].endswith("Meera, Monsoon Brew can")
+    assert "the pictures of char/meera, prop/monsoon-brew-can (vinci.olf_make)" in done["next"]
     assert [row.get("draw") for row in done["props"]] == [None, "new"]
     quote = cast.draw(load(root), engine=engine, dry_run=True)
     assert [row["character"] for row in quote["characters"]] == [

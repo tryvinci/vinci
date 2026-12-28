@@ -254,7 +254,7 @@ eq(matchShows(rows, "show").map((r) => r.title), [], "a host path is not searche
 
 def test_a_draft_opens_on_its_talk() -> None:
     """A show that an agent plans (COREPRODUC-1013): its page is the start thread, and a character with
-    no picture is no fault yet: the next step draws it."""
+    no picture is no fault yet: its agent offers to draw it."""
     _run("""
 eq(routePart(threadRoute("th-000000000001")), "direct/thread/th-000000000001", "the page of the talk");
 const missing = { level: "error", where: "char/mira", message: "a character needs a sheet or another reference image" };
@@ -262,9 +262,14 @@ const mira = { id: "char/mira", data: {}, files: {}, draw: "new", used_in: [] };
 const ira = { ...mira, id: "char/ira", heard_in: ["e01/s01/sh010"] };
 const draft = { start: "th-000000000001", issues: [missing], bible: { character: [mira, ira, { id: "char/tom", data: {}, files: {}, used_in: [] }] } };
 eq(undrawn(draft).map((row) => row.id), ["char/mira"], "who has no picture");
+const inShot = { ...mira, id: "char/tom", used_in: ["e01/s01/sh010"] };
+eq(undrawn({ start: "", bible: { character: [mira, inShot] } }).map((row) => row.id), ["char/tom"], "no draft: no shot waits for a character that no shot has");
 eq([ira, { ...ira, used_in: ["e01/s01/sh020"] }, mira].map(onlyHeard), [true, false, false], "a voice needs no picture (COREPRODUC-1047)");
 eq(openErrors(draft), 0, "no fault in a draft");
-eq(openErrors({ ...draft, start: "" }), 1, "a fault when the show is no draft");
+eq(openErrors({ ...draft, start: "" }), 1, "a website: a fault when the show is no draft");
+globalThis.window = { localStorage: { getItem: () => null } };
+eq(openErrors({ ...draft, start: "" }), 0, "the local Studio: World draws them");
+delete globalThis.window;
 eq(spokenLines(draft, [{ speaker: "char/ira", line: "Go." }, { speaker: "char/mira", line: "Now?" }], ["char/mira"]), ["Ira, off screen: “Go.”", "Mira: “Now?”"], "who is outside the picture");
 eq(spokenLines(draft, null, []), [], "a shot with no line");
 """)

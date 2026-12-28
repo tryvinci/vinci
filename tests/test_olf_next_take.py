@@ -522,7 +522,7 @@ def test_an_agent_proposes_the_first_picture_by_itself(
     offer = messages[1]["proposal"]
     assert (offer["shot"], offer["makes"], offer["state"]) == (EMPTY, "keyframe", "open")
     (first,) = prompts(home, thread)["s1"]
-    assert "propose it by yourself with vinci.olf_retake" in first
+    assert "For its first picture, use vinci.olf_make with this shot." in first
     body = {"path": root, "thread": thread, "message": messages[1]["id"], "max_total": 9}
     assert http.post("/olf/retake", json=body).json()["proposal"]["state"] == "ready"
     (home / "agents/work/cursor_agent" / thread / "fake-sessions.json").unlink()

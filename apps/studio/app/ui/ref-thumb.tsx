@@ -89,8 +89,9 @@ function TextView({ src, label }: { src: string; label: string }) {
  * The picture (or a video, a text, or a sound with its controls) large, over the page (a portal: the prompt bar's backdrop-filter would hold a fixed
  * overlay inside it). Focus goes in, Tab stays in, and focus goes back to the thumbnail on close.
  * Keys stop here: Escape closes only this view, and Delete cannot reach the canvas behind it.
+ * `onStep`: it is one of several: ← and →, and a button at each side, go to the one before and after, and its name shows.
  */
-export function RefView({ src, kind, label = "Reference", onClose }: { src: string; kind: string; label?: string; onClose: () => void }) {
+export function RefView({ src, kind, label = "Reference", onStep, onClose }: { src: string; kind: string; label?: string; onStep?: (by: 1 | -1) => void; onClose: () => void }) {
   const root = useRef<HTMLDivElement>(null);
   useDialogFocus(root);
   useEffect(() => {
@@ -98,10 +99,13 @@ export function RefView({ src, kind, label = "Reference", onClose }: { src: stri
       if (ev.key === "Tab") return; // useDialogFocus keeps it inside
       ev.stopImmediatePropagation();
       if (ev.key === "Escape") onClose();
+      if (!onStep || (ev.key !== "ArrowLeft" && ev.key !== "ArrowRight")) return;
+      ev.preventDefault(); // else a video seeks too
+      onStep(ev.key === "ArrowLeft" ? -1 : 1);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  }, [onStep, onClose]);
   return createPortal(
     // Only a press on the backdrop closes it, not one on the picture or the video controls.
     <div ref={root} className="ref-view" role="dialog" aria-modal="true" aria-label={label} onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
@@ -109,6 +113,17 @@ export function RefView({ src, kind, label = "Reference", onClose }: { src: stri
       <button type="button" className="ref-view-close" aria-label="Close" onClick={onClose}>
         ×
       </button>
+      {onStep ? (
+        <>
+          <button type="button" className="ref-view-close is-back" aria-label="The one before" onClick={() => onStep(-1)}>
+            ‹
+          </button>
+          <button type="button" className="ref-view-close is-next" aria-label="The next one" onClick={() => onStep(1)}>
+            ›
+          </button>
+          <p className="ref-view-name">{label}</p>
+        </>
+      ) : null}
     </div>,
     document.body,
   );

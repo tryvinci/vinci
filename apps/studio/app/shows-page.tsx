@@ -10,7 +10,6 @@ import {
   NEW_THREAD,
   OLF_API,
   RECENT_KEY,
-  type OlfBatch,
   type OlfBatchJob,
   type OlfEpisode,
   type OlfCut,
@@ -35,7 +34,6 @@ import {
   findEntry,
   folderName,
   issueCounts,
-  looseErrors,
   matchShows,
   neighbors,
   openErrors,
@@ -61,7 +59,6 @@ import {
   updatedText,
 } from "../lib/shows";
 import { coded, inWords, level, movieScenes, small, thing } from "../lib/shows-words";
-import type { OlfCast, PlanState, PlanWork } from "./shows-plan";
 import { StartPage, draftOf } from "./shows-start";
 import { ShowPicker } from "./shows-pick";
 import { type PickRow, type ThreadKey, onMac, pickRows, threadKey } from "../lib/shows-new-thread";
@@ -81,6 +78,7 @@ import { DirectView } from "./shows-direct";
 import { ExportDialog } from "./shows-export";
 import { GridCard, ShowGrids } from "./shows-grids";
 import { stepTrail, worldEntry, worldRoute } from "../lib/shows-world";
+import type { DrawState, OlfCast } from "./shows-world-draw";
 import { type Step, directTop, groupOf, reviewTone } from "../lib/shows-grids";
 import { type BibleScope, type Route, ShowNav, ShowTop, routeEpisode } from "./shows-nav";
 import { GUIDE_EVENT, ShowsGuide } from "./shows-guide";
@@ -1105,15 +1103,13 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
    * Run a batch for the episode on screen: one request per job, each bounded by its planned
    * price (their sum is the confirmed total), and the grid reloads after each job.
    *
-   * Args:
-   *   episode: Unset: the one on screen. tell: Gets each step in place of the notices.
-   *
    * Bug fixed (first occurrence, since 2026-11-09, found in the review of COREPRODUC-971, 0 reports): the plan
    * can be older than the show. A shot that the editor, an agent or another window rendered since then was
    * rendered, and paid, again. Now the engine plans again before each job. A job that is not in the plan any
    * more, or whose shot this page renders at that moment, is left out, and the notice at the end counts it.
    */
-  const runBatch = async (batch: OlfBatch, yes: boolean, episode = boardEpisode, tell?: (done: number, of: number) => void): Promise<{ failed: { shot: string; error: string }[] } | undefined> => {
+  const runBatch: RunBatch = async (batch, yes) => {
+    const episode = boardEpisode;
     if (!show || !episode) return;
     const { path } = show;
     const jobs = readyJobs(batch);
@@ -1131,12 +1127,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       if (!job) return;
       const now = taken ? [] : readyJobs(await planBatch(path, episode, batch.mode));
       if (!now.some((row) => row.shot === job.shot && row.kind === job.kind)) return false;
-      if (tell) return tell(done + 1, jobs.length);
       setNotice(`Rendering ${done + 1} of ${jobs.length}: ${shotTitle(show, job.shot)} · ${job.kind || "keyframe"}…`);
     });
     const { takes: { length: made }, left } = result;
     console.info("[shows] batch", { episode, mode: batch.mode, asked: jobs.length, takes: result.takes, total: result.total, failed: result.failed, left });
-    if (tell) return result;
     setNotice(
       made || result.failed.length
         ? `Rendered ${made} ${made === 1 ? "take" : "takes"} for ${inWords(show, episode)} · ${price(result.total)}` +
@@ -1144,38 +1138,25 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             (left ? ` · ${left} left out: ${left === 1 ? "it" : "they"} changed in the meantime` : "")
         : `Nothing rendered: ${inWords(show, episode)} changed in the meantime.`,
     );
-    return result;
   };
 
-  // What this page draws for the plan of a show, by its path: a visit to another page of Shows keeps it.
-  const [works, setWorks] = useState<Record<string, PlanState>>({});
-  /** Do what the next step of a plan offers (`usePlanStep`), at the total that the person saw. The page shows each take as it comes. */
-  async function drawPlan(work: PlanWork, total: number) {
+  // The pictures that this page draws for World, by the path of the show: a visit to another page of Shows keeps it.
+  const [works, setWorks] = useState<Record<string, DrawState>>({});
+  /** Draw characters and things (`useDraw`), at the total that the person saw. The page shows each picture as it comes. */
+  async function drawEntries(entries: string[], total: number) {
     if (!show || works[show.path]?.words) return;
     const { path } = show;
-    const entries = work.kind === "cast" ? work.entries || work.cast.characters.map((row) => row.character) : [];
     const say = (words: string, error = "") => setWorks((old) => ({ ...old, [path]: { words, error, entries } }));
-    const doing = { cast: "Drawing", pictures: "Drawing", videos: "Rendering", approve: "Approving" }[work.kind];
-    say(`${doing}…`);
+    say("Drawing…");
     let error = "";
     try {
-      if (work.kind === "approve") {
-        const film: string[] = []; // what the cut says about the new clips
-        const refused = await patch(work.takes.flatMap(filmCalls), true, (answer) => film.push(...answer.notes, ...(answer.error ? [answer.error] : [])));
-        error = plainShots(episodeShots(show.episodes.find((ep) => ep.id === work.takes[0]?.id.split("/")[0])), [refused, ...new Set(film)].filter(Boolean).join(" "));
-        console.info("[shows] approved the takes of a film", { takes: work.takes.length, refused, film });
-      } else if (work.kind !== "cast") {
-        const failed = (await runBatch(work.batch, true, work.episode, (done, of) => say(`${doing} ${done} of ${of}…`)))?.failed || [];
-        if (failed.length) error = `${failed.length} ${failed.length === 1 ? "shot has" : "shots have"} no ${work.kind === "videos" ? "video" : "picture"}: ${failed[0].error}`;
-      } else {
-        const { characters } = await olf<OlfCast>("/cast", send("POST", { path, entries: work.entries, yes: true, max_total: total }));
-        console.info("[shows] drew the characters", characters.map(({ character, amount, error: why }) => ({ character, amount, why })));
-        const names = (words: string) => characters.filter((row) => row.error === words).map((row) => row.name).join(" and ");
-        error = [...new Set(characters.map((row) => row.error).filter(Boolean))].map((words) => `No picture of ${names(words)}: ${words}`).join(" · ");
-      }
+      const { characters } = await olf<OlfCast>("/cast", send("POST", { path, entries, yes: true, max_total: total }));
+      console.info("[shows] drew the characters", characters.map(({ character, amount, error: why }) => ({ character, amount, why })));
+      const names = (words: string) => characters.filter((row) => row.error === words).map((row) => row.name).join(" and ");
+      error = [...new Set(characters.map((row) => row.error).filter(Boolean))].map((words) => `No picture of ${names(words)}: ${words}`).join(" · ");
     } catch (err) {
       error = message(err);
-      console.warn("[shows] the plan was not drawn", { kind: work.kind, error });
+      console.warn("[shows] the characters were not drawn", { error });
     }
     await reload(path, true);
     say("", error);
@@ -1642,8 +1623,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     );
   }
   const locked = issueCounts(show.issues).errors > 0;
-  const loose = directOn() ? looseErrors(show).length : 0; // no page of World shows them
-  const faceless = show.start && !errors ? undrawn(show) : []; // a draft: nothing renders before its plan drew them
+  const faceless = errors ? [] : undrawn(show);
   const episodeId = routeEpisode(show, route);
   // A new show has its page of the talk before its first episode.
   const episode = show.episodes.find((ep) => ep.id === episodeId) || (route.view === "direct" && (route.at === "thread" || route.at === "world") ? NO_EPISODE : undefined);
@@ -1731,21 +1711,20 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             ) : null}
           </div>
         </div>
-        {/* The grid of a film has the step itself in its head (`usePlanStep`). */}
-        {faceless.length && view !== "issues" && !(route.view === "direct" && (route.at || !route.scene)) ? (
+        {faceless.length && view !== "issues" && !(route.view === "direct" && route.at) ? (
           <div className="shows-banner" role="status" data-testid="shows-undrawn">
             <span>
-              {andList(faceless.map((row) => entryName(row)))} {faceless.length === 1 ? "has" : "have"} no picture yet. The plan draws them first.
+              {andList(faceless.map((row) => entryName(row)))} {faceless.length === 1 ? "has" : "have"} no picture yet. The characters are drawn before the shots.
             </span>
-            <button type="button" className="ghost" onClick={() => navigate(threadRoute(show.start || ""))}>
-              Open the plan
+            <button type="button" className="ghost" onClick={() => navigate(show.start ? threadRoute(show.start) : worldRoute())}>
+              {show.start ? "Open the talk" : "Open World"}
             </button>
           </div>
         ) : null}
-        {(directOn() ? loose && !(route.view === "direct" && route.at === "world") : errors && view !== "issues") ? (
+        {errors && view !== "issues" && !(route.view === "direct" && route.at === "world") ? (
           <div className="shows-banner" role="alert" data-testid="shows-banner">
             <span>
-              This show has {loose || errors} {(loose || errors) === 1 ? "error" : "errors"}. Render stays off until you fix the files.
+              This show has {errors} {errors === 1 ? "error" : "errors"}. Render stays off until you fix the files.
             </span>
             <button type="button" className="ghost" onClick={() => navigate(directOn() ? worldRoute() : { view: "issues" })}>
               {directOn() ? "Show them" : "Show issues"}
@@ -1823,7 +1802,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onBatch={runBatch}
             onAdd={show.read_only ? undefined : setAdding}
             work={works[show.path]}
-            onDraw={(work, total) => void drawPlan(work, total)}
+            onDraw={(entries, total) => void drawEntries(entries, total)}
             onHome={closeShow}
             trail={trail.current.places}
           />

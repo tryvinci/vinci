@@ -124,7 +124,7 @@
 /* The two live regions stay in the box (status, alert); only the one with words takes room. */
 .shows-notice-text:not(:empty) { flex: 1; }
 .shows-notice > .olf-x { margin-left: 12px; }
-.shows-banner .ghost { padding: 4px 12px; font-size: 12px; }
+.shows-banner .ghost { flex: none; padding: 4px 12px; font-size: 12px; }
 .olf-x {
   border: 0;
   border-radius: 8px;
