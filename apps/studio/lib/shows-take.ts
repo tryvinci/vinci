@@ -86,7 +86,11 @@ export function takeChanges(show: OlfShow, proposal: OlfTakeProposal): TakeChang
     if (value === null || value === undefined || value === "") return "Not set";
     if (field === "characters" || field === "props") return andList((value as string[]).map((id) => entryName(findEntry(show, id), id))) || "None";
     if (field === "duration") return `${+durationSeconds(value as string).toFixed(2)} s`;
-    if (field === "dialogue") return spokenLines(show, value as { speaker: string; line: string }[], cast(fields)).join(" ") || "None";
+    if (field === "dialogue") {
+      const rows = value as { speaker: string; line: string; delivery?: string }[];
+      // A new voice often changes only how a line is said (COREPRODUC-1052).
+      return spokenLines(show, rows, cast(fields)).map((line, at) => (rows[at].delivery ? `${line} (${rows[at].delivery})` : line)).join(" ") || "None";
+    }
     if (Array.isArray(value)) return value.join(", ");
     return typeof value === "string" && field !== "description" ? words(value) : String(value);
   };

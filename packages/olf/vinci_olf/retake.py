@@ -11,6 +11,7 @@ So a render that is refused, fails or is cancelled leaves every file of the show
 new take is fresh at once. The old take keeps its approval and its clip: only ``PATCH /olf/cut``
 puts the new one in the film. It shows as stale from then on, because the shot has other directions
 now, and the dry run says so first (``stale``). It keeps its length and its words (``edit.keep``).
+A new voice leaves the videos of its shot as they are (``_plays_on``).
 """
 
 from __future__ import annotations
@@ -25,10 +26,11 @@ from typing import Any
 from vinci_olf.author import CAMERA, SHOT_LISTS, _node, set_shot, set_shot_direction
 from vinci_olf.cut import dialogue_take, takes
 from vinci_olf.edit import KEPT, _save, keep
+from vinci_olf.explain import keep_take
 from vinci_olf.marks import MAX_NAME, MAX_TEXT, _clip, _words
 from vinci_olf.project import Doc, OlfError, Project, load, read
 from vinci_olf.proposal import CONFIRMING, FIELDS, attempts, make, stated, target
-from vinci_olf.render import render
+from vinci_olf.render import prompt, render
 from vinci_olf.resolve import MOTION, from_keyframe, heard_words, inputs_hash, resolve, stale
 from vinci_olf.threads import post, threads
 from vinci_olf.validate import validate
@@ -267,7 +269,8 @@ def confirm(
         plan, options = _plan(p, new, (shot, makes, old_take), engine, model, keyframe_model)
         if dry_run:
             kinds = ("keyframe", "video", "audio")
-            mine = [take for kind in kinds for take in takes(p, shot, kind)]
+            same = _plays_on(p, new, shot) if makes == "audio" else []
+            mine = [take for kind in kinds for take in takes(p, shot, kind) if take not in same]
             turned = [take for take in mine if stale(new, take) and not stale(p, take)]
             return {"proposal": offer} | plan | {"stale": turned}
         if plan["unpriced"]:
@@ -291,11 +294,36 @@ def confirm(
     return {"proposal": offer_of(p, thread, message, engine)}
 
 
+def _plays_on(p: Project, new: Project, shot: str) -> list[str]:
+    """The videos of a shot that a new voice leaves as they are: the ones that are fresh now, when
+    a video model gets the same words for the shot of ``new``.
+
+    A video that starts from a picture gets only whose mouth moves, not what that person says, or
+    how. A video made from words alone has the lines in its prompt.
+
+    Bug fixed before a release (since the first proposed voice, 2026-12-27, found in a real test on
+    2026-12-28, COREPRODUC-1052): "slow, close to a whisper" made the finished video stale, and the
+    button of the plan went from **Play the movie** to a paid **Render 1 video**.
+    """
+    was, now = resolve(p, shot), resolve(new, shot)
+    first = from_keyframe(was) or bool((was.get("control") or {}).get("first_frame"))
+    if prompt(was, "video", from_frame=first) != prompt(now, "video", from_frame=first):
+        return []
+    return [take for take in takes(p, shot, "video") if not stale(p, take)]
+
+
 def write_changes(
-    p: Project, shot: str, changes: dict[str, Any], before: dict[str, Any], new: list[str]
+    p: Project,
+    shot: str,
+    changes: dict[str, Any],
+    before: dict[str, Any],
+    new: list[str],
+    *,
+    voice: bool = False,
 ) -> None:
     """Put the directions of the ``new`` takes in the shot's file, once. ``render`` calls this when
     they are written, so they are fresh. The older takes keep the length and the words of before.
+    ``voice``: the new take is one, so the videos of ``_plays_on`` stay fresh.
 
     A shot that the director changed during the render, or deleted, stays as it is: the new take
     is kept, and it shows as stale because the shot asks for something else.
@@ -305,6 +333,12 @@ def write_changes(
     if doc is None or now not in (before, changes):
         log.warning("take proposal: %s changed during the render, its directions stay", shot)
     elif now == before:
+        same: list[str] = []
+        try:
+            if voice:
+                same = _plays_on(p, _directed(p, shot, changes), shot)
+        except OlfError as exc:  # a picture of the shot is gone: the new words must still be saved
+            log.warning("take proposal: the videos of %s are not compared: %s", shot, exc)
         try:
             text = _edited(p, shot, changes)
             if was := {key: before[key] for key in KEPT if key in changes}:
@@ -314,6 +348,8 @@ def write_changes(
             return
         _save(doc.path, text.splitlines(keepends=True), lambda _: True)
         log.info("take proposal: %s has the directions of its new take: %s", shot, sorted(changes))
+        for take in same:
+            keep_take(p, take)
 
 
 def offer_of(

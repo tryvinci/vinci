@@ -494,7 +494,7 @@ notes: Good. Slight flicker at 3.5s.
 
 - `provenance.provider`, `model`, `created` and `prompt` (when one was sent) are required. `cost` and `qa` are optional.
 - A take that no model made, such as an engine move (`camera.render: engine`), records the engine's own name as `provider` and `model` (the reference engine: `local`, `local:ffmpeg:v1`), has no `prompt`, and SHOULD record the move in `parameters`.
-- A person MAY keep a stale take on purpose: the engine sets `inputs_hash` to the current hash and records the replaced hash in `kept_from`. The take is fresh until an input changes again.
+- A person MAY keep a stale take on purpose: the engine sets `inputs_hash` to the current hash and records the replaced hash in `kept_from`. The take is fresh until an input changes again. When the person confirms a new voice, the engine MAY do this for the videos of the shot, if a video model would get the same words: a video that starts from a picture gets only whose mouth moves, not the line or its delivery.
 - Engines MAY keep each take's hash view next to its take file (`takes/<take>.inputs.json`), so they can say which fields changed when the take becomes stale. Readers skip these files.
 - The engine computes `inputs_hash` from the fully resolved shot and the hashes of all input assets. When the current hash differs from the stored one, the take is `stale`.
 - The same hash, model version and seed SHOULD give the same output on a deterministic backend. The spec does not promise this.

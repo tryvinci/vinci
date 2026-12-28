@@ -1684,7 +1684,8 @@ def _record_takes(
         if "entry" in ours:
             recast.write_entry(p, ours, outputs)
         else:
-            retake.write_changes(p, job["shot"], ours["changes"], ours["before"], written)
+            said = ours["changes"], ours["before"]
+            retake.write_changes(p, job["shot"], *said, written, voice=bool(speech))
     return written
 
 

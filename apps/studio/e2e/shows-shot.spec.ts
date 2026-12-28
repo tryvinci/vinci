@@ -596,6 +596,7 @@ test("a voice that an agent proposes: hear it, reject it, approve the next one, 
   // On the page of the note, the card plays it too.
   await expect(card(page).last()).toContainText("✓ a2 is approved");
   expect(file(dir)).toContain("You kept it?");
+  await expect(step(page)).toHaveCount(0); // the picture is the same: no Render again for the video (COREPRODUC-1052)
 
   // The words change again: the video and the voice are stale. The director keeps the video, and the next step is the voice.
   await write(page, "patch", "/shot/direction", { path: dir, shot: SHOT, dialogue: [{ speaker: "char/mira", line: "You kept this?" }] });

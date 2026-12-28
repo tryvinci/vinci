@@ -325,6 +325,84 @@ def test_new_words_change_the_subtitles_only_with_the_new_take(
     assert lines(film) == [WORDS[0]["line"]] and lines(film, 1) == [OLD]
 
 
+def test_a_new_voice_leaves_the_video_as_it_is(
+    client: TestClient,  # noqa: F811
+    film: str,  # noqa: F811
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    """COREPRODUC-1052: a video that starts from a picture gets only whose mouth moves."""
+
+    def voice(*said: dict[str, str]) -> list[str]:
+        """The director confirms new lines: the takes that the price step calls stale."""
+        made = ask(shot=SHOT, kind="voice", changes={"dialogue": list(said)})
+        told: list[str] = confirm(client, film, made, dry_run=True)["stale"]
+        fresh = {take for take in (V1, V2) if stale(load(film), take) is False}
+        assert confirm(client, film, made, max_total=0)["proposal"]["state"] == "ready"
+        now = {take for take in (V1, V2) if stale(load(film), take) is False}
+        assert fresh - now == {take for take in told if "/v" in take}  # what it said is true
+        return told
+
+    mira = {"speaker": "char/mira"}
+    made_with = load(film).docs[V2].data["inputs_hash"]
+    whisper = mira | {"line": OLD, "delivery": "slow, close to a whisper"}
+    old = Path(film) / "takes" / f"{V1}.yaml"  # v1 is of older directions: no voice renews it
+    old.write_text(re.sub(r"(inputs_hash: sha256:)\w+", rf"\g<1>{'0' * 64}", old.read_text()))
+    assert stale(load(film), V1) is True
+    assert voice(whisper) == []
+    p = load(film)
+    assert p.docs[SHOT].data["dialogue"] == [whisper] and p.docs[V2].data["status"] == "approved"
+    assert stale(p, V2) is False and p.docs[V2].data["kept_from"] == made_with
+    assert stale(p, V1) is True and "kept_from" not in p.docs[V1].data
+    # Other words: the first voice is old, and her mouth still moves for one short line.
+    assert voice(WORDS[0]) == [f"{SHOT}/a1"]
+    # A second line, and a line of somebody else: other mouths move, so this is another video.
+    assert voice(WORDS[0], mira | {"line": "Here."}) == [V2, f"{SHOT}/a2"]
+    # A new video with new words is a decision for that video: the old one is old then.
+    made = ask(shot=SHOT, kind="video", changes={"dialogue": WORDS})
+    confirm(client, film, made, max_total=0)
+    made = ask(shot=SHOT, kind="video", changes={"dialogue": [whisper]})
+    assert V3 in confirm(client, film, made, dry_run=True)["stale"]
+
+
+def test_a_picture_that_goes_away_during_the_render_keeps_no_words_out(
+    client: TestClient,  # noqa: F811
+    film: str,  # noqa: F811
+    ask: Callable[..., dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The voice is paid, so its words are in the shot. Nobody can compare the video then."""
+    place = Path(film) / "bible/locations/lighthouse/establishing.png"
+    picture, real = place.read_bytes(), MockProvider.submit
+
+    def meanwhile(self: Any, req: Any) -> Any:
+        place.unlink(missing_ok=True)
+        return real(self, req)
+
+    made = ask(shot=SHOT, kind="voice", changes={"dialogue": WORDS})
+    monkeypatch.setattr(MockProvider, "submit", meanwhile)
+    assert confirm(client, film, made, max_total=0)["proposal"]["state"] == "ready"
+    place.write_bytes(picture)
+    p = load(film)
+    assert p.docs[SHOT].data["dialogue"] == WORDS and stale(p, f"{SHOT}/a1") is False
+    assert stale(p, V2) is True
+
+
+def test_a_video_made_from_words_has_the_lines_in_its_prompt(
+    client: TestClient,  # noqa: F811
+    film: str,  # noqa: F811
+    ask: Callable[..., dict[str, Any]],
+) -> None:
+    file = Path(film) / "episodes/e02/scenes/s03.yaml"
+    file.write_text(file.read_text().replace("first_frame: keyframe", "first_frame: null"))
+    body = {"path": film, "shot": SHOT, "kind": "video"}
+    (made,) = client.post("/olf/render", json=body).json()["takes"]
+    assert OLD in load(film).docs[made].data["provenance"]["prompt"]
+    voice = ask(shot=SHOT, kind="voice", changes={"dialogue": WORDS})
+    assert confirm(client, film, voice, dry_run=True)["stale"] == [made]
+    confirm(client, film, voice, max_total=0)
+    assert stale(load(film), made) is True
+
+
 def test_a_video_says_the_words_that_it_was_made_for(
     client: TestClient,  # noqa: F811
     film: str,  # noqa: F811

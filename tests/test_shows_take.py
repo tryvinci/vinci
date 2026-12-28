@@ -35,6 +35,7 @@ const said = [{ speaker: "char/ira", line: "Go." }];
 eq(lines({ dialogue: said }, { dialogue: null }), ["Not set", "Ira, off screen: “Go.”"], "the shot shows only Mira (COREPRODUC-1047)");
 eq(lines({ dialogue: said, characters: ["char/ira"] }, { dialogue: said, characters: ["char/mira"] }), ["Ira, off screen: “Go.”", "Ira: “Go.”"], "the new take shows the speaker");
 eq(lines({ dialogue: said, characters: [] }, { dialogue: said, characters: null }), ["Ira: “Go.”", "Ira, off screen: “Go.”"], "the shot had the cast of its scene");
+eq(lines({ dialogue: [{ ...said[0], delivery: "slow, close to a whisper" }] }, { dialogue: said }), ["Ira, off screen: “Go.”", "Ira, off screen: “Go.” (slow, close to a whisper)"], "only how it is said changes (COREPRODUC-1052)");
 eq(newWords("She walks. It is dark.", "She walks. She stops. It is dark."), "… She stops. …", "only the new sentence");
 eq(newWords("She walks.", "She runs."), "She runs.", "all of it is new");
 eq(newWords("She walks. It is dark.", "She walks."), "She walks.", "a sentence went away");
