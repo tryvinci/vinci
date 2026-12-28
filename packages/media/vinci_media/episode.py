@@ -172,9 +172,14 @@ def normalize_clip(
         ]
     lut = dst.with_suffix(".cube")
     color = _color_filter(src, still, matrix, lut)
+    # Bug fixed (since the first export, 2026-11-08, found by a test, COREPRODUC-1053): after the
+    # filter `scale` of FFmpeg 7.1.0, which the apps bring, the last picture stays for one frame
+    # only. A video with 2 pictures a second (the free test model) then ended before a fade could
+    # start, and the film lost a clip. So `tpad` keeps the last picture, as `apad` does for a sound.
     vf = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,{color}"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},"
+        "tpad=stop=-1:stop_mode=clone,format=yuv420p"
     )
     _run(
         [
