@@ -42,6 +42,10 @@
 @media (forced-colors: active) { .olf-composer-chips { display: none; } .olf-composer-field .olf-composer-text { color: CanvasText; } }
 /* A predicted note: grey as a placeholder, a long one makes the field grow, and its hint sits in the last row. */
 .olf-composer .olf-composer-text:is(.is-next, .has-next) { field-sizing: content; min-height: calc(3lh + 20px); max-height: none; padding-bottom: 30px; }
+/* Its words hold the room of the field, unseen, in the layer. Bug fixed (first occurrence, since v0.3.0, found in a test of ours, 0 reports, COREPRODUC-1042):
+   WebKit leaves the padding out when a placeholder gives a field its height, so in the Mac app Tab lay over the end of the third line, and a longer one was cut. */
+.olf-composer-field > :is(.olf-composer-chips.is-next, .olf-composer-text) { grid-area: 1 / 1; }
+.olf-composer-chips.is-next { position: static; visibility: hidden; }
 .olf-next-use { justify-self: end; position: relative; z-index: 1; height: 20px; margin: -28px 8px 8px 0; padding: 0; border: 0; background: none; line-height: 18px; }
 .olf-next-use:hover kbd { color: var(--ink); }
 .olf-touch-only { display: none; }
@@ -204,7 +208,7 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 @media (forced-colors: active) { .olf-sound svg { fill: CanvasText; } .olf-sound.is-alone { outline: 2px solid Highlight; } }
 /* The person's agent (COREPRODUC-861): its menu in the composer's footer, the question before its
    adapter installs, and its line in a thread (quiet while it works, as in T3 Code). */
-.olf-agent-btn { display: inline-flex; align-items: center; gap: 6px; max-width: 240px; }
+.olf-agent-btn { display: inline-flex; align-items: center; gap: 6px; max-width: min(240px, 100%); }
 .olf-composer-foot .olf-agent-pick { flex: 1 1 60px; min-width: 0; } /* it gives its room first, so Send stays in the row at 320 px */
 .olf-agent-btn > svg { flex: none; }
 .olf-agent-btn > svg:last-child { width: 12px; height: 12px; }
@@ -260,6 +264,7 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 /* What an agent said before its newest words, while others worked for it (workFolds). */
 .olf-worked { display: flex; align-items: center; gap: 6px; padding: 0 0 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--dim); font-family: inherit; text-align: left; cursor: pointer; }
 .olf-worked:hover { color: var(--ink); }
+.olf-asked { padding-bottom: 0; border-bottom: 0; }
 .olf-agents { display: flex; }
 .olf-agents-btn { display: inline-flex; align-items: center; gap: 6px; }
 .olf-agents-btn .muted { font-size: inherit; }

@@ -83,7 +83,7 @@ export function sameClip(cut: OlfCut | null | undefined, was: Pick<OlfClip, "ind
  * clip's own grade off.
  */
 export function proposedClip(show: OlfShow, cut: OlfCut | null | undefined, { kind, episode, clip, at }: OlfGradeProposal | OlfTakeProposal): OlfClip | undefined {
-  if (kind || !cut || cut.episode !== episode) return undefined;
+  if (kind || !clip || !cut || cut.episode !== episode) return undefined;
   if (at?.revision === cut.revision) return cut.clips.find((row) => row.index === at?.clip);
   const plays = cut.clips.filter((row) => row.take === clip.take);
   const row = plays[clip.nth - 1];

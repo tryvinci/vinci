@@ -12,6 +12,7 @@ import {
   autoLabel,
   choiceLabel,
   findEntry,
+  firstName,
   mediaUrl,
   sheetsOf,
 } from "../lib/shows";
@@ -487,7 +488,7 @@ function PillShape({ pill, w, h }: { pill: OlfPill; w: number; h: number }) {
       {pill.facing === "away" ? null : <circle cx={dot} cy={eye} r={Math.max(0.8, head * 0.12)} className="olf-pill-eye" />}
       {head >= 8 && pill.name ? (
         <text x={x} y={eye - head * 0.32} fontSize={Math.min(6, Math.max(4, head * 0.3))} textAnchor="middle" dominantBaseline="middle" className="olf-pill-name">
-          {pill.name.split(" ")[0]}
+          {firstName(pill.name)}
         </text>
       ) : null}
     </g>

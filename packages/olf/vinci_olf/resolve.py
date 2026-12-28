@@ -91,10 +91,15 @@ def resolve(p: Project, shot_id: str) -> dict[str, Any]:
             view["location"]["variant"] = view.pop("variant")
     if "characters" in view:
         view["characters"] = [_character(p, cid, looks) for cid in view["characters"]]
+    if heard := _heard(p, view):
+        view["heard"] = heard
     if "props" in view:
         view["props"] = [_entry(p, pid) for pid in view["props"]]
     if isinstance(view.get("camera"), dict) and "template" in view["camera"]:
-        view["camera"] = _camerawork(p, view["camera"])
+        quiet = bool(heard) and not {one["id"] for one in view.get("characters") or []} & {
+            line.get("speaker") for line in view["dialogue"] if isinstance(line, dict)
+        }
+        view["camera"] = _camerawork(p, view["camera"], quiet)
     resolved: dict[str, Any] = _seconds({"id": view.pop("id"), **view})  # id first, for people
     return resolved
 
@@ -155,7 +160,34 @@ def _character(p: Project, cid: str, looks: dict[str, dict[str, str]]) -> dict[s
     return char
 
 
-def _camerawork(p: Project, camera: dict[str, Any]) -> dict[str, Any]:
+def _heard(p: Project, view: dict[str, Any]) -> list[dict[str, Any]]:
+    """The speakers of a shot who are not in its ``characters``: voices from outside the picture
+    (SPEC.md, Dialogue), each with ``id``, ``name`` and ``voice``. A speaker with no entry has only
+    the ID: ``validate`` names it."""
+    seen = {char["id"] for char in view.get("characters") or []}
+    lines = [line for line in view.get("dialogue") or [] if isinstance(line, dict)]
+    out = []
+    for who in dict.fromkeys(str(line.get("speaker")) for line in lines):
+        if who in seen:
+            continue
+        char = _character(p, who, {"forms": {}, "outfits": {}}) if who in p.docs else {}
+        out.append({"id": who} | {key: char[key] for key in ("name", "voice") if key in char})
+    return out
+
+
+def people(view: dict[str, Any]) -> list[dict[str, Any]]:
+    """Everybody of a resolved shot: who is in the picture, then the voices from outside."""
+    return [*(view.get("characters") or []), *(view.get("heard") or [])]
+
+
+def heard_words(view: dict[str, Any]) -> dict[str, str]:
+    """Who is only heard in a shot, in words for an agent: ``{"only_heard": ...}``, or {}."""
+    names = [str(one.get("name") or one["id"]) for one in view.get("heard") or []]
+    says = f"{' and '.join(names)}: a voice from outside the picture, because characters has no "
+    return {"only_heard": f"{says}such name. Add it when the picture shows them"} if names else {}
+
+
+def _camerawork(p: Project, camera: dict[str, Any], quiet: bool = False) -> dict[str, Any]:
     """Fill a camera from its camerawork template (``camera.template``).
 
     The template fills only the fields that no level states. Of the template itself, the view
@@ -163,8 +195,9 @@ def _camerawork(p: Project, camera: dict[str, Any]) -> dict[str, Any]:
     change no render, so they stay out, as ``credits`` does.
 
     ``replaced`` marks a template whose move or direction another level replaced: its motion words
-    describe a move that the shot no longer has (COREPRODUC-932). No take hashes the mark, so the
-    takes from before it stay fresh.
+    describe a move that the shot no longer has (COREPRODUC-932). So do the words for a
+    spoken line when nobody in the picture speaks (``quiet``, COREPRODUC-1047). No take hashes the
+    mark, so the takes from before it stay fresh.
 
     Raises:
         OlfError: The bible has no such entry, or it is not a camerawork template.
@@ -176,6 +209,8 @@ def _camerawork(p: Project, camera: dict[str, Any]) -> dict[str, Any]:
     own = entry.get("camera") or {}
     words = {k: entry[k] for k in ("id", *TEMPLATE_WORDS) if k in entry}
     if any(camera.get(k) not in (None, own[k]) for k in ("move", "direction") if k in own):
+        words["replaced"] = True
+    if quiet and (entry.get("rules") or {}).get("needs_dialogue"):
         words["replaced"] = True
     return {**own, **camera, "template": words}
 
@@ -205,6 +240,8 @@ def hash_view(
             voices (COREPRODUC-796). ``stale`` accepts that hash too, so old takes stay fresh.
     """
     v = copy.deepcopy(view)
+    speak = people(v)
+    v.pop("heard", None)  # only a voice take uses the voices from outside
     v.pop("select", None)
     v.pop("title", None)  # a name for people: no take uses it (SPEC.md, Hash input)
     v.pop("layout", None)  # pills are a plan: no take uses them (SPEC.md, Layout)
@@ -212,7 +249,7 @@ def hash_view(
     if kind == "audio":
         speakers = {line.get("speaker") for line in v.get("dialogue") or []}
         out: dict[str, Any] = {k: v[k] for k in ("id", "dialogue") if k in v}
-        cast = [{k: c[k] for k in ("id", "voice") if k in c} for c in v.get("characters") or []]
+        cast = [{k: c[k] for k in ("id", "voice") if k in c} for c in speak]
         if cast := [c for c in cast if c.get("id") in speakers]:
             out["characters"] = cast
         return out

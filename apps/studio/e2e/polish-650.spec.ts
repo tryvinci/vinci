@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openEditor, showAction } from "./cite";
+import { openBible, openShot, showAction, showsWay } from "./cite";
 
 // COREPRODUC-650: 15 small Studio issues from the 2026-11-13 production crawl, confirmed 2026-11-14.
 // Each test names its finding id. Screenshots go to PLAYWRIGHT_ARTIFACTS for the PR.
@@ -33,19 +33,9 @@ async function slowUploads(page: Page, ms = 800) {
 const log = (page: Page) => page.locator(".top-log");
 
 test.describe("COREPRODUC-650 Studio polish", () => {
-  test("image-12, image-14, paid-8: All tools tabs, upload status, a picture opens full size", async ({ page }) => {
+  test("image-14, paid-8: upload status, a picture opens full size", async ({ page }) => {
     await slowUploads(page);
     await boot(page, "#image");
-    await page.getByRole("button", { name: "All tools" }).click();
-    const tabs = page.locator(".all-tools-tabs");
-    await expect(tabs).toBeVisible();
-    // The labels fit: the row is not squeezed below its buttons (it was 13 px).
-    const row = await tabs.boundingBox();
-    const tab = await tabs.locator("button").first().boundingBox();
-    expect(row && tab && row.height >= tab.height && row.height >= 20).toBe(true);
-    await page.screenshot({ path: path.join(shots, "p650_image12_tabs.png") });
-    await page.keyboard.press("Escape");
-
     await page.getByTestId("image-bar").locator("input[type=file]").setInputFiles(PNG);
     // image-14: the upload shows on the reference chip now, not in the status line (COREPRODUC-815).
     await expect(page.locator(".image-ref-chip")).toHaveCount(1);
@@ -135,10 +125,9 @@ test.describe("COREPRODUC-650 Studio polish", () => {
     const mira = path.join(sample, "bible/characters/mira/mira.yaml");
     writeFileSync(mira, readFileSync(mira, "utf8").replace(/^sheet: .*\n/m, ""));
     // A priced keyframe, as on a host: the render asks first.
-    await page.route(/\/vinci-api\/olf\/shot\?/, async (route) => {
+    await page.route("**/vinci-api/olf/render", async (route) => {
       const body = await (await route.fetch()).json();
-      body.plans.keyframe.total = 2;
-      await route.fulfill({ json: body });
+      await route.fulfill({ json: { ...body, total: 2, plan: body.plan.map((row: object) => ({ ...row, amount: 2 })) } });
     });
 
     await page.locator('nav button[aria-label="Shows"]').click();
@@ -148,25 +137,17 @@ test.describe("COREPRODUC-650 Studio polish", () => {
     await expect(start).not.toContainText("Movie engine");
     await page.screenshot({ path: path.join(shots, "p650_shell12_start.png") });
 
-    await page.getByTestId("shows-open-sample").click();
+    await showsWay(page, "shows-open-sample");
     await expect(page.getByTestId("direct-card")).toHaveCount(3);
-    await openEditor(page);
-    await page.getByTestId("shot-page").getByTestId("render-keyframe").click();
-    const ask = page.getByRole("alertdialog", { name: "Confirm spend" });
-    await expect(ask).toContainText("this keyframe");
-    await expect(ask).not.toContainText("this render");
+    // The words of the button name the picture, and the question about its price does too (shows-16).
+    await openShot(page);
+    await expect(page.getByTestId("next-price")).toHaveText("$2.00");
+    await page.getByTestId("render-keyframe").click();
+    await expect(page.getByTestId("next-box")).toContainText("Keyframe");
     await page.screenshot({ path: path.join(shots, "p650_shows16_prompt.png") });
-    await ask.getByRole("button", { name: "Cancel" }).click();
-    await page.getByTestId("shot-back").click();
+    await page.getByTestId("next-cancel").click();
 
-    await showAction(page, "Cut");
-    const use = page.getByTestId("cut-use-approved");
-    await expect(use).toBeDisabled(); // nothing approved yet: the server would answer 400
-    await expect(use).toHaveAttribute("title", "Approve a keyframe or a video first.");
-    await expect(page.getByTestId("cut-approved-hint")).toHaveText("Approve a keyframe or a video first.");
-    await page.screenshot({ path: path.join(shots, "p650_shows11_cut.png") });
-
-    await page.getByTestId("shows-tab-bible").click(); // the Cut screen puts the sections in the top bar
+    await openBible(page); // of a website
     await expect(page.getByTestId("replace-sheet")).toHaveText("Add a sheet");
     await page.screenshot({ path: path.join(shots, "p650_shows14_sheet.png") });
   });

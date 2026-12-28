@@ -21,6 +21,7 @@ import {
   type Project,
 } from "../lib/projects";
 import { ProjectSwitcher } from "./project-switcher";
+import { CommandList } from "./command-list";
 import { EMPTY_PRESET_DRAFT, type AdaptPresetRow, type AdaptTarget, type BatchStatus, type PresetDraft } from "./adapt-ui-shared";
 import type { CanvasCtx } from "./canvas-workspace";
 import { averageSeconds, modelKind, type RunClock } from "../lib/progress";
@@ -141,20 +142,13 @@ import {
   settingsSection,
   commandSearch,
   editTools,
-  filterTools,
   isCommandHotkey,
   moveCommandIndex,
-  parsePinned,
   pageFromUrl,
   DRAFT_STORAGE_KEY,
   pickCommandHit,
   railItemOn,
-  serializePinned,
   tabLabel,
-  togglePin,
-  visibleCategories,
-  PIN_STORAGE_KEY,
-  TOOLS,
   type CommandHit,
   type CommandModel,
   type FlyoutKind,
@@ -177,7 +171,7 @@ import {
 } from "../lib/library";
 import { topWindow, useUrlPart } from "./url-part";
 import { ThemeChoice, showsTheme } from "./ui/theme-toggle";
-import { directOn } from "../lib/shows";
+import { HOME_EVENT, directOn } from "../lib/shows";
 import { useButtonFocus, useKeyboardMark, usePasteFile } from "./ui/focus";
 import { templateTile } from "../lib/tiles";
 
@@ -211,14 +205,6 @@ function emitBootOnce(payload: Omit<StudioBootTelemetry, "type">) {
   if (bootTelemetrySent) return;
   bootTelemetrySent = true;
   emitStudioBootReady(payload);
-}
-
-/** Visible label for a command row kind. The raw `hit.kind` stays for routing and scoring. */
-function kindWord(kind: CommandHit["kind"]): string {
-  if (kind === "tool") return "Tool";
-  if (kind === "asset") return "File";
-  if (kind === "project") return "Project";
-  return "Model";
 }
 
 /** Hide internal asset URIs and hashes in Find results. */
@@ -731,14 +717,11 @@ export function StudioClient() {
   const [page, setPage] = useState<PageId>("home");
   const [effectAppId, setEffectAppId] = useState(() => defaultAppIdForPage("speak"));
   const [navOpen, setNavOpen] = useState(false);
-  const [pinnedIds, setPinnedIds] = useState<string[]>([]);
-  const [toolsOpen, setToolsOpen] = useState(false);
-  const toolsOpenRef = useRef(false);
-  toolsOpenRef.current = toolsOpen;
-  const toolsBtnRef = useRef<HTMLButtonElement>(null);
-  const [toolsQuery, setToolsQuery] = useState("");
-  const [toolsCategory, setToolsCategory] = useState("all");
+  const searchBtnRef = useRef<HTMLButtonElement>(null);
+  const searchFrom = useRef<HTMLElement | null>(null); // what had the focus when the search opened
   const [commandOpen, setCommandOpen] = useState(false);
+  const commandOpenRef = useRef(false);
+  commandOpenRef.current = commandOpen;
   const [commandQuery, setCommandQuery] = useState("");
   const [commandIndex, setCommandIndex] = useState(0);
   /** Phone only: Settings shows its section list, not the open section (globals.css .settings-page.list). */
@@ -3468,13 +3451,6 @@ export function StudioClient() {
   // 2026-11-13 production crawl, COREPRODUC-642): two own-key runs ($0.052) left "≈ 0 credits used".
   const spentOwn = projectRuns.reduce((sum, r) => sum + Number(r.estimate?.usd || 0), 0);
   const spentText = money(spent) + (spentOwn ? ` + ${money(spentOwn, "USD")} on your keys` : "");
-  const popoverTools = filterTools(toolsQuery, toolsCategory).filter((tool) => served(tool.page));
-  // Only tabs with tools this Studio serves. Bug fixed (first occurrence 2026-11-12, live UI check): on a
-  // host four tabs were empty and said "No tools match" with nothing typed.
-  const popoverTabs = visibleCategories(
-    toolsQuery,
-    TOOLS.filter((tool) => served(tool.page)),
-  );
 
   const saveOutputDestination = useCallback(async () => {
     await api("/settings", {
@@ -3555,14 +3531,6 @@ export function StudioClient() {
         flyout: kind,
       })),
   );
-  const modelQuery = toolsQuery.trim().toLowerCase();
-  const popoverModels = shellModels.filter((row) => {
-    if (toolsCategory === "image" && row.flyout !== "image") return false;
-    if (toolsCategory === "video" && row.flyout !== "video") return false;
-    if (toolsCategory !== "all" && toolsCategory !== "image" && toolsCategory !== "video") return false;
-    if (!modelQuery) return true;
-    return (row.title + " " + row.blurb + " " + row.id).toLowerCase().includes(modelQuery);
-  });
   const commandHits = commandSearch(commandQuery, {
     assets,
     models: shellModels,
@@ -3571,9 +3539,15 @@ export function StudioClient() {
       ...sessions.map((row) => ({ id: row.id, title: row.name, blurb: "Collab session", page: "collab" as const })),
     ],
   }).filter((hit) => !hit.page || served(hit.page));
-  /** Close All tools, Ctrl+K, and the mobile drawer. */
+  /** Open the search with nothing typed. Its focus goes back to `from` on Escape. */
+  function openSearch(from: HTMLElement | null) {
+    searchFrom.current = from;
+    setCommandQuery("");
+    setCommandIndex(0);
+    setCommandOpen(true);
+  }
+  /** Close the search and the mobile drawer. */
   function closeShellOverlays() {
-    setToolsOpen(false);
     setCommandOpen(false);
     setNavOpen(false);
     if (typeof document !== "undefined") {
@@ -3613,15 +3587,7 @@ export function StudioClient() {
     if (next) openPage(next);
     setSettingsList(true); // after openPage, which shows the section
   }
-  function persistPins(next: string[]) {
-    setPinnedIds(next);
-    try {
-      localStorage.setItem(PIN_STORAGE_KEY, serializePinned(next));
-    } catch {
-      /* ignore */
-    }
-  }
-  /** A person picked a model (a page picker, the rail flyout, All tools, Ctrl+K): pages keep it. */
+  /** A person picked a model (a page picker, the rail flyout, the search): pages keep it. */
   function pickModel(id: string, target: PageId = page) {
     modelTouched.current = true;
     pagePicks.current[target] = id;
@@ -4633,7 +4599,7 @@ export function StudioClient() {
   const canvasKeyRef = useRef<(ev: KeyboardEvent) => void>(() => {});
   canvasKeyRef.current = (ev) => {
     const el = ev.target as HTMLElement | null;
-    if (commandOpen || toolsOpen) return;
+    if (commandOpen) return;
     if (el?.closest("input, textarea, select, [contenteditable='true'], .node-pill")) return;
     if (ev.key === " ") {
       if (el?.closest("button")) return; // let a focused toolbar button activate
@@ -4763,14 +4729,6 @@ export function StudioClient() {
       /* storage full or blocked: the draft is a convenience */
     }
   }, [draftReady, prompt, modelId, uploadId, firstFrameId, lastFrameId]);
-
-  useEffect(() => {
-    try {
-      setPinnedIds(parsePinned(localStorage.getItem(PIN_STORAGE_KEY)));
-    } catch {
-      /* ignore */
-    }
-  }, []);
 
   useEffect(() => {
     if (activeProject === undefined) return; // boot has not picked the project yet
@@ -4903,18 +4861,12 @@ export function StudioClient() {
     function onKey(ev: KeyboardEvent) {
       if (isCommandHotkey(ev)) {
         ev.preventDefault();
-        setCommandOpen((open) => !open);
-        setCommandQuery("");
-        setCommandIndex(0);
-        setToolsOpen(false);
-        return;
-      }
-      if (ev.key === "Escape") {
-        // Focus goes back to the All tools button, not to the page (COREPRODUC-642).
-        if (toolsOpenRef.current) requestAnimationFrame(() => toolsBtnRef.current?.focus());
-        setCommandOpen(false);
-        setToolsOpen(false);
-      }
+        if (document.querySelector("dialog:modal")) return; // the search would open behind it, and nobody sees that
+        if (!commandOpenRef.current) return openSearch(document.activeElement as HTMLElement | null);
+      } else if (ev.key !== "Escape" || !commandOpenRef.current) return;
+      // Focus goes back to where it was, not to the page (COREPRODUC-642).
+      requestAnimationFrame(() => searchFrom.current?.focus());
+      setCommandOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -4938,7 +4890,7 @@ export function StudioClient() {
       className={"shell" + (wantsInsp ? " with-insp" : "")}
       data-testid="vinci-studio-root"
     >
-      {navOpen || toolsOpen || commandOpen ? (
+      {navOpen || commandOpen ? (
         <button
           type="button"
           className="rail-scrim"
@@ -4966,6 +4918,7 @@ export function StudioClient() {
                 className={on ? "on" : ""}
                 aria-label={item.title}
                 onClick={() => {
+                  if (item.id === "shows" && page === "shows") window.dispatchEvent(new Event(HOME_EVENT));
                   openPage(item.id);
                   if (item.flyout) setFlyoutOff(item.id);
                 }}
@@ -5042,66 +4995,6 @@ export function StudioClient() {
           </button>
         ) : null}
       </nav>
-      {toolsOpen ? (
-        <div className="all-tools" role="dialog" aria-label="All tools" data-testid="all-tools-popover">
-          <input
-            autoFocus
-            value={toolsQuery}
-            onChange={(ev) => setToolsQuery(ev.target.value)}
-            placeholder="Search tools"
-            aria-label="Search tools"
-          />
-          <div className="all-tools-tabs">
-            {popoverTabs.map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                className={toolsCategory === tab ? "on" : ""}
-                onClick={() => setToolsCategory(tab)}
-              >
-                {tabLabel(tab)}
-              </button>
-            ))}
-          </div>
-          <div className="all-tools-list">
-            {popoverTools.map((tool) => (
-              <div key={tool.id} className="all-tools-row">
-                <button type="button" className="all-tools-open" onClick={() => openPage(tool.page)}>
-                  <strong>{tool.title}</strong>
-                  <span>{tool.blurb}</span>
-                </button>
-                {tool.pinable ? (
-                  <button
-                    type="button"
-                    className={pinnedIds.includes(tool.id) ? "pin on" : "pin"}
-                    aria-label={pinnedIds.includes(tool.id) ? `Unpin ${tool.title}` : `Pin ${tool.title}`}
-                    onClick={() => persistPins(togglePin(pinnedIds, tool.id))}
-                  >
-                    {pinnedIds.includes(tool.id) ? "Unpin" : "Pin"}
-                  </button>
-                ) : null}
-              </div>
-            ))}
-            {popoverModels.length ? <p className="rail-flyout-h">Models</p> : null}
-            {popoverModels.map((row) => (
-              <div key={row.flyout + row.id} className="all-tools-row">
-                <button
-                  type="button"
-                  className="all-tools-open"
-                  onClick={() => {
-                    const model = models.find((item) => item.id === row.id);
-                    if (model) pickFlyoutModel(model, row.flyout);
-                  }}
-                >
-                  <strong>{row.title}</strong>
-                  <span>{row.blurb}</span>
-                </button>
-              </div>
-            ))}
-            {popoverTools.length === 0 && popoverModels.length === 0 ? <p className="muted">No tools match. Try another word.</p> : null}
-          </div>
-        </div>
-      ) : null}
       {commandOpen ? (
         <div
           className="command-box"
@@ -5132,23 +5025,7 @@ export function StudioClient() {
               }
             }}
           />
-          <div className="command-list">
-            {commandHits.map((hit, i) => (
-              <button
-                key={hit.kind + (hit.flyout || "") + hit.id}
-                type="button"
-                className={i === commandIndex ? "on" : ""}
-                onMouseEnter={() => setCommandIndex(i)}
-                onClick={() => openCommandHit(hit)}
-              >
-                <strong>{hit.title}</strong>
-                <span>
-                  {kindWord(hit.kind)} · {hit.blurb}
-                </span>
-              </button>
-            ))}
-            {commandHits.length === 0 ? <p className="muted">No matches. Try another word.</p> : null}
-          </div>
+          <CommandList key={commandQuery} hits={commandHits} at={commandIndex} onMark={setCommandIndex} onOpen={openCommandHit} />
         </div>
       ) : null}
       <section className="main">
@@ -5269,31 +5146,17 @@ export function StudioClient() {
                 {doctor.providers && !(page === "shows" && directOn()) ? `≈ ${spentText} used` : ""}
               </span>
             )}
-            {/* Find is a search, not a setting: it left the rail for the top bar (2026-12-21). */}
-            {served("find") ? (
-              <button
-                className="icon-btn"
-                type="button"
-                aria-label="Find"
-                title="Find files on this computer. Ctrl+K searches tools, models and assets."
-                onClick={() => openPage("find")}
-              >
-                <RailIcon d={FIND_ICON} />
-              </button>
-            ) : null}
+            {/* One search for every page, tool, model and asset, also for a phone, which has no Ctrl+K. The button "All tools" with a second list of its own left the bar (product owner, 2026-12-27, COREPRODUC-1026). */}
             <button
-              ref={toolsBtnRef}
-              className="ghost"
+              ref={searchBtnRef}
+              className="icon-btn"
               type="button"
-              title="All tools"
-              onClick={() => {
-                setToolsOpen(true);
-                setToolsQuery("");
-                setToolsCategory("all");
-                setCommandOpen(false);
-              }}
+              aria-label="Search"
+              title="Search tools, models, assets and projects (Ctrl+K)"
+              onClick={() => openSearch(searchBtnRef.current)}
+              data-testid="search-open"
             >
-              All tools
+              <RailIcon d={FIND_ICON} />
             </button>
           </div>
         </div>

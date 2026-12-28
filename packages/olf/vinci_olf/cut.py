@@ -14,7 +14,7 @@ import re
 from typing import Any
 
 from vinci_olf.api import file_of
-from vinci_olf.edit import set_clip, set_cut, span, trim_problem
+from vinci_olf.edit import cut_rows, kept, set_clip, set_cut, span, trim_problem
 from vinci_olf.grade import matrix, read_grade
 from vinci_olf.project import OlfError, Project, seconds
 from vinci_olf.resolve import cue_view, resolve, stale
@@ -74,6 +74,13 @@ def pick_take(p: Project, shot_id: str) -> str | None:
     return None
 
 
+def _kind(p: Project, take_id: str) -> str:
+    """The kind of a take that a clip plays. Its name says it when the take is not there."""
+    take = p.docs.get(take_id)
+    kind = take.data.get("kind") if take else None
+    return str(kind or ("keyframe" if "/kf" in take_id else "video"))
+
+
 def dialogue_take(p: Project, shot_id: str) -> dict[str, Any] | None:
     """The shot's chosen dialogue take (``select.audio``), which a clip plays with
     ``audio: separate``: ``{"take", "file", "length", "status"}``, or ``None``."""
@@ -114,10 +121,25 @@ def use_approved(
         OlfError: No shot of the episode has an approved take.
     """
     said = notes if notes is not None else []
+    rows = _approved(p, episode_id, said)
+    log.info("episode %s: approved takes in the cut, notes: %s", episode_id, said)
+    return set_cut(p, episode_id, rows)
+
+
+def _approved(
+    p: Project, episode_id: str, said: list[str], only: str = "", still: str = ""
+) -> list[dict[str, Any]]:
+    """The rows of the cut with the approved take of each shot (``use_approved``), or of the shot
+    ``only``: then every other row stays as it is. ``still``: the clips of the shot ``only`` that
+    play a still get this keyframe, and those that play a video stay too."""
     order = play_order(p, episode_id)
-    picks = {shot: take for shot in order if (take := pick_take(p, shot))}
+    picks = {shot: take for shot in order if only in ("", shot) and (take := pick_take(p, shot))}
+    if still:
+        picks = {only: still}
     if not picks:
-        raise OlfError(f"{episode_id}: no approved takes yet; approve a keyframe or a video first")
+        raise OlfError(
+            f"{only or episode_id}: no approved takes yet; approve a keyframe or a video first"
+        )
 
     def speaks(shot: str) -> bool:
         speech = dialogue_take(p, shot)
@@ -125,14 +147,15 @@ def use_approved(
 
     rows: list[dict[str, Any]] = []
     silent: list[str] = []
-    for old in _episode(p, episode_id).data.get("cut") or []:
-        if not isinstance(old, dict):  # a wrong shape by hand is an issue, and it holds no edit
-            continue
+    for old in cut_rows(p, episode_id):
         shot = _shot(old)
+        if (only and shot != only) or (still and _kind(p, str(old.get("take"))) == "video"):
+            rows.append(old)
+            continue
         if shot not in picks:
             said.append(f"{shot} left the cut: it has no approved take.")
             continue
-        row = dict(old) | {"take": picks[shot]}
+        row = old | {"take": picks[shot]}
         if why := trim_problem(p, row):
             row.pop("in", None)
             row.pop("out", None)
@@ -146,8 +169,56 @@ def use_approved(
         if shot in picks and shot not in map(_shot, rows):
             new = {"take": picks[shot]} | ({"audio": "separate"} if speaks(shot) else {})
             rows.insert(_place(order[:n], order[n + 1 :], [_shot(row) for row in rows]), new)
-    log.info("episode %s: approved takes in the cut, notes: %s", episode_id, said)
-    return set_cut(p, episode_id, rows)
+    return rows
+
+
+def join(p: Project, take_id: str, use: bool = False) -> list[str]:
+    """Put a take that the director approved in the cut of its episode (COREPRODUC-1022).
+
+    Only the clips of its shot change. They get the approved take and keep their place, trim,
+    transition, sound and grade; a shot with no clip goes in at its place in the story, as in
+    ``use_approved``. An approved dialogue take is heard: the clips of its shot play it as separate
+    sound.
+
+    The approval of a keyframe decides about the picture that starts a video, not about the video:
+    - a clip of its shot that plays a video stays as it is, also when no one approved that video;
+    - a clip that plays a still gets this keyframe, also when the shot has an approved video;
+    - a shot with no clip and an approved video stays out; with none, the keyframe goes in.
+    A shot can be in the cut two times: each clip follows this by itself.
+
+    Args:
+        p: The loaded project.
+        take_id: The approved take, for example ``e01/s01/sh010/v2``.
+        use: The director pressed **Use in film**: a keyframe takes the place of a video too, as in
+            ``use_approved``.
+
+    Returns:
+        A sentence for each thing that the director may have to look at (a trim that does not fit).
+
+    Raises:
+        OlfError: The take is missing, or the cut of now or the new one is not valid. Nothing is
+            written then.
+    """
+    take = p.docs.get(take_id)
+    if take is None or p.kind(take_id) != "take":
+        raise OlfError(f"{take_id}: no such take")
+    shot, episode_id = take_id.rsplit("/", 1)[0], take_id.split("/", 1)[0]
+    before, kind = cut_rows(p, episode_id), take.data.get("kind")
+    notes: list[str] = []
+    if kind == "audio":
+        rows = [row | {"audio": "separate"} if _shot(row) == shot else row for row in before]
+    elif kind == "keyframe" and not use:
+        left_out = shot not in map(_shot, before) and pick_take(p, shot)
+        if left_out and _kind(p, left_out) == "video":
+            rows = before  # "Put it in the film" is the way for that video
+        else:
+            rows = _approved(p, episode_id, notes, shot, take_id)
+    else:
+        rows = _approved(p, episode_id, notes, shot)
+    if rows != before:
+        set_cut(p, episode_id, rows)
+    log.info("cut %s: %s joins it, changed=%s: %s", episode_id, take_id, rows != before, notes)
+    return notes
 
 
 def _shot(row: dict[str, Any]) -> str:
@@ -174,6 +245,17 @@ def revision(p: Project, episode_id: str) -> str:
 def revision_of(rows: list[Any]) -> str:
     """``revision`` of the rows of a cut list."""
     return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def film_lists(data: dict[str, Any]) -> dict[str, list[Any]]:
+    """The two lists that make the film of an episode's file: its ``cut`` and its ``audio``."""
+    rows = {key: data.get(key) for key in ("cut", "audio")}
+    return {key: value if isinstance(value, list) else [] for key, value in rows.items()}
+
+
+def film_revision(lists: dict[str, list[Any]]) -> str:
+    """A short name for a film: any change of a clip or of a sound gives another one."""
+    return revision_of([lists["cut"], lists["audio"]])
 
 
 def change_cut(
@@ -216,25 +298,30 @@ def change_cut(
     return cut_view(p, episode_id) | {"notes": notes}
 
 
-def cut_view(p: Project, episode_id: str) -> dict[str, Any]:
+def cut_view(
+    p: Project, episode_id: str, lists: dict[str, list[Any]] | None = None
+) -> dict[str, Any]:
     """Return the cut as clips on a timeline, for the Cut screen and for export.
+
+    ``lists``: another ``cut`` and ``audio`` in place of those of the file, for a film that an agent
+    proposes (``vinci_olf.film``): the same calculation gives its times.
 
     Each clip has its take, kind (a keyframe plays as a still), file, trims, length, start on
     the timeline (a fade starts ``FADE`` seconds before the clip before it ends), transition,
     audio source, the shot's chosen dialogue take (``dialogue_take``), color ``grade`` with its
     ``matrix`` (``vinci_olf.grade``; both None with no grade), stale flag and dialogue lines (for
-    subtitles). ``revision`` names this state of the cut (``change_cut``).
+    subtitles). ``revision`` names this state of the cut (``change_cut``), and ``film`` the clips
+    and the sounds together (``vinci_olf.film``).
     """
     episode = _episode(p, episode_id)
+    data = episode.data if lists is None else lists
     cache: dict[str, dict[str, Any]] = {}
     clips: list[dict[str, Any]] = []
     at = 0.0
-    for index, row in enumerate(episode.data.get("cut") or []):
+    rows = cut_rows(p, episode_id) if lists is None else lists["cut"]
+    for index, row in enumerate(rows):
         take_id, shot_id = str(row.get("take") or ""), _shot(row)
         take, shot = p.docs.get(take_id), p.docs.get(shot_id)
-        kind = (take.data.get("kind") if take else None) or (
-            "keyframe" if "/kf" in take_id else "video"
-        )
         file = file_of(p, str(take.data.get("output") or "")) if take else None
         start, end, _ = span(p, row)
         fade = row.get("transition") == "fade" and index > 0
@@ -243,7 +330,11 @@ def cut_view(p: Project, episode_id: str) -> dict[str, Any]:
         grade = read_grade(row)
         try:
             view = cache.setdefault(shot_id, resolve(p, shot_id))
-            dialogue = [line for line in view.get("dialogue") or [] if isinstance(line, dict)]
+            # The words of the take that is heard: a shot can say others since then (edit.keep).
+            separate = speech and speech["file"] and row.get("audio") == "separate"
+            own = kept(p, speech["take"] if speech and separate else take_id)
+            said = own.get("dialogue", view.get("dialogue")) or []
+            dialogue = [line for line in said if isinstance(line, dict)]
             is_stale = stale(p, take_id, cache) if take else None
             if speech:  # an old line in a stale dialogue take would not match the subtitles
                 speech["stale"] = stale(p, speech["take"], cache)
@@ -254,7 +345,7 @@ def cut_view(p: Project, episode_id: str) -> dict[str, Any]:
                 "index": index,
                 "take": take_id,
                 "shot": shot_id,
-                "kind": kind,
+                "kind": _kind(p, take_id),
                 "file": file,
                 "in": start,
                 "out": end,
@@ -280,7 +371,8 @@ def cut_view(p: Project, episode_id: str) -> dict[str, Any]:
             "resolution": str(defaults.get("resolution") or "1920x1080"),
             "fps": defaults.get("fps") or 24,
         },
-        "revision": revision(p, episode_id),
+        "revision": revision_of(data.get("cut") or []),
+        "film": film_revision(film_lists(data)),
         "clips": clips,
         "duration": round(at, 3),
         # A clip is stale when its take is, or when the separate dialogue it plays is.
@@ -291,13 +383,15 @@ def cut_view(p: Project, episode_id: str) -> dict[str, Any]:
             or (clip["audio"] == "separate" and (clip["dialogue_take"] or {}).get("stale"))
         ),
         "missing": sum(1 for clip in clips if clip["missing"]),
-        "audio": audio_rows(p, episode.data.get("audio")),
+        "audio": audio_rows(p, data.get("audio")),
     }
 
 
 def audio_rows(p: Project, rows: Any) -> list[dict[str, Any]]:
     """The episode's audio list as blocks on the timeline (COREPRODUC-551): each music or SFX
-    take with its cue, label, file, start, length, volume, ducking and stale flag."""
+    take with its cue, label, file, start, length, volume, ducking and stale flag. A sound that an
+    agent proposes and nobody made yet has a ``kind`` and a ``description`` in place of a take
+    (``vinci_olf.film``): it is ``missing``."""
     out: list[dict[str, Any]] = []
     for index, row in enumerate(rows if isinstance(rows, list) else []):
         if not isinstance(row, dict):
@@ -307,7 +401,7 @@ def audio_rows(p: Project, rows: Any) -> list[dict[str, Any]]:
         try:
             cue = cue_view(p, cue_id)
         except OlfError:
-            cue = {}
+            cue = {} if take_id else row
         file = file_of(p, str(take.data.get("output") or "")) if take else None
         out.append(
             {

@@ -1,9 +1,9 @@
-"""Studio shell: one format rail, All tools, and Ctrl+K.
+"""Studio shell: one format rail and one search (the icon in the top bar, or Ctrl+K).
 
 The rail is Explore / Image / Video / Canvas / Shows / Library, with Features|Models
 flyouts and one Settings button (General, Connect, Agents, Skills, Cost report,
-Appearance, Account). All tools and Ctrl+K index those same entries. Home, Assets,
-Edit, Find, Supercomputer, 3D, and Collab stay in that index; they are not a second rail.
+Appearance, Account). The search indexes those same entries. Home, Assets, Edit,
+Find, Supercomputer, 3D, and Collab stay in that index; they are not a second rail.
 """
 
 from __future__ import annotations
@@ -24,15 +24,7 @@ def _run(body: str) -> None:
         "FLYOUT_FEATURES",
         "OFF_RAIL_TOOLS",
         "TOOLS",
-        "TOOL_CATEGORIES",
         "filterTools",
-        "visibleCategories",
-        "pinTool",
-        "unpinTool",
-        "togglePin",
-        "sidebarPins",
-        "parsePinned",
-        "serializePinned",
         "parseCollapsed",
         "railItemOn",
         "railPageIds",
@@ -77,7 +69,7 @@ for (const id of ["home", "assets", "edit", "find", "agent", "space", "collab"])
 }
 const indexed = new Set(TOOLS.map((row) => row.page));
 for (const id of onRail) {
-  if (!indexed.has(id) && !settingsSection(id)) throw new Error("All tools missed rail page " + id);
+  if (!indexed.has(id) && !settingsSection(id)) throw new Error("the search missed rail page " + id);
 }
 if (!railItemOn(RAIL_GROUPS[1].items[0], "upscale")) throw new Error("Image flyout covers upscale");
 if (!railItemOn(RAIL_GROUPS[1].items[1], "speak")) throw new Error("Video flyout covers speak");
@@ -86,28 +78,16 @@ if (railItemOn(RAIL_GROUPS[1].items[0], "video")) throw new Error("Image is not 
     )
 
 
-def test_popover_filters_as_you_type_and_pins() -> None:
+def test_tools_filter_as_you_type() -> None:
     _run(
         """
 const typed = filterTools("upsc");
 if (typed.length !== 1 || typed[0].id !== "upscale") throw new Error("type filter");
-const tab = filterTools("", "edit").map((row) => row.id).join(",");
-if (!tab.includes("upscale") || !tab.includes("adapts")) throw new Error("edit tab");
 if (filterTools("zzzz-nope").length !== 0) throw new Error("empty miss");
-if (!visibleCategories("upsc").includes("edit") || visibleCategories("upsc").includes("video")) {
-  throw new Error("tabs should hide empty categories");
+// A name comes before the other words: Edit was the third row, after two tools of the category "edit".
+for (const [words, id] of [["edit", "edit"], ["Find", "find"], ["3d", "space"], ["video", "video"], ["still", "upscale"]]) {
+  if (filterTools(words)[0].id !== id) throw new Error(words + " finds first " + filterTools(words)[0].id);
 }
-const pinned = pinTool([], "upscale");
-if (pinned.join() !== "upscale") throw new Error("pin");
-if (pinTool(pinned, "upscale").join() !== "upscale") throw new Error("pin is idempotent");
-if (pinTool([], "image").length !== 0) throw new Error("core tools are not pinable");
-if (sidebarPins(["upscale", "image", "missing"])[0]?.id !== "upscale") throw new Error("sidebar pins");
-if (unpinTool(pinned, "upscale").length !== 0) throw new Error("unpin");
-if (togglePin([], "adapts").join() !== "adapts") throw new Error("toggle on");
-if (togglePin(["adapts"], "adapts").length !== 0) throw new Error("toggle off");
-if (parsePinned('["skills","cost"]').join() !== "skills,cost") throw new Error("parse pin");
-if (parsePinned("nope").length !== 0) throw new Error("bad pin json");
-if (serializePinned(["keys", "image"]) !== '["keys"]') throw new Error("serialize drops core");
 if (parseCollapsed("1") !== true || parseCollapsed("0") !== false) throw new Error("collapse");
 """
     )
@@ -152,10 +132,10 @@ for (const id of LEGACY_PAGES) {
 for (const id of ["home", "assets", "edit"]) {
   if (!pages.has(id)) throw new Error("missing new page " + id);
 }
-// The avatar menu left (2026-12-21): its pages are in All tools / Ctrl+K or in Settings.
+// The avatar menu left (2026-12-21): its pages are in the search or in Settings.
 const indexed = new Set(TOOLS.map((row) => row.page));
 for (const id of ["keys", "cost", "agent", "space", "collab", "find"]) {
-  if (!indexed.has(id)) throw new Error("All tools missing " + id);
+  if (!indexed.has(id)) throw new Error("the search misses " + id);
 }
 for (const id of ["settings", "agents", "appearance", "account"]) {
   if (!pages.has(id) || !settingsSection(id)) throw new Error("Settings missing " + id);
@@ -175,7 +155,6 @@ def test_studio_client_wires_shell() -> None:
     """The TS Studio uses the shell module; old pages stay as renderers."""
     body = CLIENT.read_text(encoding="utf-8")
     assert 'from "../lib/studio-shell"' in body
-    assert 'data-testid="all-tools-popover"' in body
     assert 'data-testid="command-box"' in body
     assert 'data-testid="studio-sidebar"' in body
     assert "isCommandHotkey" in body
@@ -186,10 +165,10 @@ def test_studio_client_wires_shell() -> None:
     # Settings lists only the sections a host serves (all of them on the local daemon, but Account).
     assert "SETTINGS_SECTIONS.filter((row) => served(row.id))" in body
     assert 'data-testid="rail-settings"' in body and 'data-testid="settings-page"' in body
-    assert 'aria-label="Find"' in body
-    for gone in ("RAIL_FOOTER", "AVATAR_MENU", "avatarOpen", "<ThemeToggle"):
+    # The bar has one search. "All tools", a second list of the same pages, left it (COREPRODUC-1026).
+    assert 'data-testid="search-open"' in body
+    for gone in ("RAIL_FOOTER", "AVATAR_MENU", "avatarOpen", "<ThemeToggle", "all-tools"):
         assert gone not in body, gone
-    assert "All tools" in body
     assert 'page === "home"' in body
     assert 'page === "assets"' in body
     assert 'page === "edit"' in body
@@ -223,7 +202,7 @@ def test_studio_follows_a_host() -> None:
         "group.items.filter((item) => served(item.id))",
         "FLYOUT_FEATURES[kind].filter((row) => served(row.id))",
         "SETTINGS_SECTIONS.filter((row) => served(row.id))",
-        "filterTools(toolsQuery, toolsCategory).filter((tool) => served(tool.page))",
+        "}).filter((hit) => !hit.page || served(hit.page));",
         "if (!served(next)) return;",
         'target="_top"',
     ):

@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
-import { OLF_API, type OlfBatch, type OlfBatchJob, type OlfPlan } from "../lib/shows";
+import { OLF_API, type OlfBatch, type OlfBatchJob, type OlfPlan, readyJobs } from "../lib/shows";
 import { errorText } from "../lib/upload";
 import { awaitingLine } from "./approvals";
+import { NETWORK, plainError } from "./ui/plain-text";
 
 /**
  * The OLF routes the daemon serves (from `/openapi.json`). A host serves fewer for now (Vinci
@@ -152,9 +153,10 @@ export function send(method: string, body: unknown): RequestInit {
   return { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
 }
 
-/** An error as a notice: the engine's words, cut to 320 characters. */
+/** An error as a notice: the engine's words with no run ID, cut to 320 characters, or plain words when no answer came. */
 export function message(err: unknown): string {
-  const text = err instanceof Error ? err.message : String(err ?? "");
+  const text = (err instanceof Error ? err.message : String(err ?? "")).replace(/^run \w+ is (failed|cancelled): /, "The render $1: ");
+  if (NETWORK.test(text)) return plainError(text);
   return text.length > 320 ? `${text.slice(0, 317)}…` : text || "Something went wrong. Try again.";
 }
 
@@ -171,27 +173,42 @@ export function planBatch(path: string, episode: string, mode: OlfBatch["mode"])
  *
  * Args:
  *   onStep: Called before each job (`done` jobs finished so far) and once at the end. False leaves the job out.
+ *
+ * Returns:
+ *   The new takes, their price, the jobs that failed, and how many are left out (another window made them).
  */
 export async function runJobs(
   path: string,
-  jobs: readonly OlfBatchJob[],
+  batch: OlfBatch,
   yes: boolean,
   onStep: (done: number, job: OlfBatchJob | null) => boolean | void | Promise<boolean | void>,
-): Promise<{ takes: string[]; total: number; failed: { shot: string; error: string }[] }> {
-  const out = { takes: [] as string[], total: 0, failed: [] as { shot: string; error: string }[] };
+): Promise<{ takes: string[]; total: number; failed: { shot: string; error: string }[]; left: number }> {
+  const out = { takes: [] as string[], total: 0, failed: [] as { shot: string; error: string }[], left: 0 };
+  const jobs = readyJobs(batch);
   for (const [done, job] of jobs.entries()) {
-    const body = { path, shot: job.shot, kind: job.kind || "keyframe", count: job.count || 1, yes, max_total: job.total ?? 0 };
+    const body = { path, shot: job.shot, kind: job.kind || "keyframe", count: job.count || 1, yes, max_total: job.total ?? 0, batch: batch.mode };
     try {
-      if ((await onStep(done, job)) === false) continue;
+      if ((await onStep(done, job)) === false) {
+        out.left += 1;
+        continue;
+      }
       const made = await olf<OlfPlan>("/render", send("POST", body));
       out.takes.push(...(made.takes || []));
       out.total += made.total || 0;
     } catch (err) {
+      if ((err as Error).cause === 412) {
+        out.left += 1; // of two windows that start it at once, one makes it (`render_job` in vinci_olf/batch.py)
+        continue;
+      }
       const error = message(err);
       console.warn("[shows] batch job failed", { shot: job.shot, kind: job.kind, error });
       out.failed.push({ shot: job.shot, error });
-      // A higher price needs a new confirm; a parked run needs its approval first (COREPRODUC-802).
-      if (error.startsWith("the price changed") || error.startsWith("This run waits")) break;
+      // A higher price needs a new confirm; a parked run needs its approval first (COREPRODUC-802). The rest has no take
+      // either. Bug fixed (since the first batch, found in a review, 0 reports, COREPRODUC-1042): the page counted only this one.
+      if (error.startsWith("the price changed") || error.startsWith("This run waits")) {
+        out.failed.push(...jobs.slice(done + 1).map(({ shot }) => ({ shot, error })));
+        break;
+      }
     }
   }
   await onStep(jobs.length, null);

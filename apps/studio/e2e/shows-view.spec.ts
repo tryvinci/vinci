@@ -2,7 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { lampOil as sample, shots } from "./lamp-oil";
-import { approveTake, openViewer, pageMenu } from "./cite";
+import { approveTake, openViewer, showAction } from "./cite";
 
 /**
  * An agent shows the director a place in the open director view, and reads what is on the screen
@@ -331,8 +331,8 @@ test("two tabs, a hidden tab, no tab, and a daemon that went away (COREPRODUC-86
   await expect(at(page)).toHaveAttribute("data-at", S1);
   await page.unroute("**/vinci-api/olf/view");
 
-  // The editor is no director view: nothing moves, and the agent gets the address of the place.
-  await pageMenu(page, "direct-editor");
+  // The list of shows is no director view: nothing moves, and the agent gets the address of the place.
+  await showAction(page, "Close show");
   await expect(at(page)).toHaveCount(0);
   const closed = await view(page, dir, { shot: S7 });
   expect(closed.state).toBe("closed");

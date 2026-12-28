@@ -144,6 +144,15 @@ def test_shows_are_listed_per_project(client: TestClient) -> None:
     assert listed(pid) == [str(Path(pilot).resolve())]
     assert listed(DEFAULT_ID) == [str(Path(old).resolve())]
     assert len(listed("")) == 2
+
+    def homes() -> dict[str, list[str]]:
+        """The open projects of each show: an address that names no project opens there."""
+        return {row["title"]: row["projects"] for row in client.get("/olf/shows").json()["shows"]}
+
+    assert homes() == {"Pilot": [pid], "Old": [DEFAULT_ID]}
+    assert client.patch(f"/projects/{pid}", json={"archived": True}).status_code == 200
+    assert homes() == {"Pilot": [], "Old": [DEFAULT_ID]}
+    assert client.patch(f"/projects/{pid}", json={"archived": False}).status_code == 200
     assert client.post("/olf/new", json={"title": "X", "project_id": "nope"}).status_code == 404
     assert client.delete(f"/projects/{pid}").status_code == 409
     # Import and the sample join the project too (the Studio sends it since 2026-11-19).

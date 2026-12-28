@@ -60,7 +60,7 @@ def path(client: TestClient, with_takes: Path) -> str:
 def call(client: TestClient, path: str) -> Call:
     """Call a tool over ``POST /mcp``: its JSON (with ``picture`` when it sent one), or an error."""
 
-    def run(name: str, **arguments: Any) -> dict[str, Any]:
+    def run(name: str, /, **arguments: Any) -> dict[str, Any]:
         params = {"name": f"vinci.olf_{name}", "arguments": {"path": path} | arguments}
         rpc = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
         result = client.post("/mcp", content=json.dumps(rpc), headers=JSON).json()["result"]
@@ -664,6 +664,8 @@ def test_any_text_is_read_back(client: TestClient, call: Call, path: str) -> Non
     texts = [": x", "?", "a: b", "null", "1.0", "- a", "'", *("\n".join("ab"), "x\x85y")]
     texts += ["x" + "".join(rng.choices(signs, k=5)) + "x" for _ in range(20)]
     texts += [rng.choice(":?") + "".join(rng.choices(signs, k=4)) + "x" for _ in range(20)]
+    # A long answer with paths of Windows: it was refused, and so it was lost.
+    texts += [("x" * n + '- `C:\\film\\a.png` is "warm"\n' * 200)[:3990] for n in range(9, 60, 8)]
     note = call("annotate", shot=SHOT, marks=[BOX | {"label": ": x"}], text=": x", agent=":")
     for text in texts:
         assert "error" not in director(client, path, thread=note["thread"], text=text), text
@@ -810,3 +812,37 @@ def test_a_frame_lists_its_newest_marks(call: Call) -> None:
         call("annotate", shot=SHOT, marks=[BOX] * 20, thread=thread)
     seen = call("frame", shot=SHOT)
     assert (len(seen["marks"]), seen["marks"][-1]["n"], seen["older_marks"]) == (60, 80, 20)
+
+
+def test_a_note_on_a_shot_with_no_take(client: TestClient, call: Call, path: str) -> None:
+    """COREPRODUC-1012: the thread names its shot, because there is no picture to cite."""
+    empty = "e02/s03/sh015"
+    note = director(client, path, text="Start on her hands", episode="e02", shot=empty)
+    (row,) = listed(client, path)
+    assert (row["shot"], row["episode"], row["waiting"]) == (empty, "e02", True)
+    assert row["messages"][0]["cites"] == []
+    (seen,) = call("threads")["threads"]
+    assert seen["shot"] == empty  # what an agent outside the threads reads
+    # The field is only for a new thread: an answer never moves it.
+    director(client, path, thread=note["thread"], text="And slower", shot=SHOT)
+    assert listed(client, path)[0]["shot"] == empty
+    for wrong in ("e02/s03/sh999", "../../x", "x" * 300):
+        assert "error" in director(client, path, text="Lost", shot=wrong)
+    assert len(listed(client, path)) == 1
+    # A thread with a citation has no such field, as before.
+    cite = {"take": f"{SHOT}/v1", "time": 0.5}
+    director(client, path, parts=["Look"], cites=[cite], episode="e02")
+    assert all("shot" not in t for t in listed(client, path) if t["id"] != note["thread"])
+
+
+def test_the_shot_of_a_thread_moves_with_the_show(
+    client: TestClient, path: str, tmp_path: Path
+) -> None:
+    note = director(client, path, text="Start on her hands", shot=SHOT)
+    package = tmp_path / "show.volf"
+    pack(load(path), package)
+    (row,) = listed(client, str(unpack(package, tmp_path / "copy")))
+    assert (row["id"], row["shot"]) == (note["thread"], SHOT)
+    file = Path(path) / "threads" / f"{note['thread']}.yaml"
+    file.write_text(file.read_text().replace(f"shot: {SHOT}", "shot: 5"))
+    assert listed(client, path) == []  # a wrong type skips the thread, as for each other field

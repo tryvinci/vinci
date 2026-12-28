@@ -1,8 +1,8 @@
 """Episode assembly for exports: clips in one format, joined with cuts or fades, with subtitles.
 
-The OLF engine (``vinci_olf.export``) uses these. Subtitles are caption images drawn with Pillow
-and laid over the video with ffmpeg's ``overlay`` filter, so they work with any ffmpeg build:
-Homebrew ffmpeg has neither ``drawtext`` nor ``subtitles`` (libass).
+The OLF engine (``vinci_olf.export``) uses these. Subtitles are caption images
+(``vinci_media.letters``) laid over the video with ffmpeg's ``overlay`` filter, so they work with
+any ffmpeg build: Homebrew ffmpeg has neither ``drawtext`` nor ``subtitles`` (libass).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from vinci_media.encoders import pick_video_encoder
-from vinci_media.ops import FFMPEG, FFPROBE, MediaError, _fontfile, probe, require_ffmpeg
+from vinci_media.ops import FFMPEG, FFPROBE, MediaError, probe, require_ffmpeg
 
 log = logging.getLogger(__name__)
 # Tags that say "BT.709, limited range": how a player reads the pixels.
@@ -172,9 +172,14 @@ def normalize_clip(
         ]
     lut = dst.with_suffix(".cube")
     color = _color_filter(src, still, matrix, lut)
+    # Bug fixed (since the first export, 2026-11-08, found by a test, COREPRODUC-1053): after the
+    # filter `scale` of FFmpeg 7.1.0, which the apps bring, the last picture stays for one frame
+    # only. A video with 2 pictures a second (the free test model) then ended before a fade could
+    # start, and the film lost a clip. So `tpad` keeps the last picture, as `apad` does for a sound.
     vf = (
         f"scale={width}:{height}:force_original_aspect_ratio=decrease,{color}"
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},format=yuv420p"
+        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={fps},"
+        "tpad=stop=-1:stop_mode=clone,format=yuv420p"
     )
     _run(
         [
@@ -230,8 +235,12 @@ def join_clips(paths: list[Path], transitions: list[str], dst: Path, *, fade: fl
     for i in range(1, len(paths)):
         if transitions[i] == "fade":
             d = min(fade, lengths[i] / 2, total / 2)  # a short clip gets a shorter fade
+            # Bug fixed (since the first export, 2026-11-08, 0 reports, COREPRODUC-1048): a fade
+            # after a hard cut stopped the export. concat counts in microseconds and a clip in the
+            # units of its file, and xfade takes only two inputs with the same unit.
+            graph.append(f"{video}settb=AVTB[m{i}];[{i}:v]settb=AVTB[n{i}]")
             graph.append(
-                f"{video}[{i}:v]xfade=transition=fade:duration={d:.3f}:offset={total - d:.3f}[v{i}]"
+                f"[m{i}][n{i}]xfade=transition=fade:duration={d:.3f}:offset={total - d:.3f}[v{i}]"
             )
             graph.append(f"{audio}[{i}:a]acrossfade=d={d:.3f}[a{i}]")
             total += lengths[i] - d
@@ -384,11 +393,11 @@ def burn_cues(
 ) -> Path:
     """Burn subtitles into a video: each cue ``(start, end, text)`` shows between its times.
 
-    Each cue is a caption image (white text on a dark box, bottom center) drawn with Pillow and
+    Each cue is a caption image (white text on a dark box, bottom center, ``vinci_media.letters``)
     laid over the video with ``overlay``. Without cues the video is copied as it is. With
     ``sound=False`` the result has no audio stream; ``audio`` is its encoder.
     """
-    from PIL import ImageFont  # imported here: only exports need Pillow
+    from vinci_media.letters import font  # imported here: only exports need Pillow
 
     require_ffmpeg()
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -414,13 +423,11 @@ def burn_cues(
             "mute",
         )
         return dst
-    size = max(20, height // 24)  # 45 px on a 1080 px frame, 80 px on a 1920 px frame
-    path = _fontfile()
-    font: Any = ImageFont.truetype(path, size) if path else ImageFont.load_default(size)
+    letters = font(max(20, height // 24))  # 45 px on a 1080 px frame, 80 px on a 1920 px frame
     margin = int(height * 0.06)
     with tempfile.TemporaryDirectory(prefix="vinci-cues-") as raw:
         images = [
-            _caption(Path(raw) / f"cue{i}.png", text, font, width)
+            _caption(Path(raw) / f"cue{i}.png", text, letters, width)
             for i, (_, _, text) in enumerate(cues)
         ]
         graph, label = [], "[0:v]"
@@ -462,28 +469,17 @@ def _caption(path: Path, text: str, font: Any, width: int) -> Path:
     """Draw one caption image: the text wrapped to 86% of the frame width, on a rounded dark box."""
     from PIL import Image, ImageDraw
 
-    measure = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    lines, line = [], ""
-    for word in text.split():
-        trial = f"{line} {word}".strip()
-        if line and measure.textlength(trial, font=font) > width * 0.86:
-            lines.append(line)
-            line = word
-        else:
-            line = trial
-    lines.append(line)
-    pad, step = int(font.size * 0.45), int(font.size * 1.25)
-    box_w = int(max(measure.textlength(row, font=font) for row in lines)) + 2 * pad
-    box_h = step * (len(lines) - 1) + font.size + 2 * pad
+    from vinci_media.letters import depth, length, wrap, write
+
+    rows = wrap(" ".join(text.split()), font, width * 0.86)
+    pad, deep = int(font.size * 0.45), [depth(row, font) for row in rows]
+    step = max(int(font.size * 1.25), max(deep) + font.size // 5)
+    box_w = int(max(length(row, font) for row in rows)) + 2 * pad
+    box_h = step * (len(rows) - 1) + pad + max(font.size + pad, deep[-1] + pad // 2)
     image = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((0, 0, box_w - 1, box_h - 1), radius=pad, fill=(0, 0, 0, 150))
-    for i, row in enumerate(lines):
-        draw.text(
-            ((box_w - measure.textlength(row, font=font)) / 2, pad + i * step),
-            row,
-            font=font,
-            fill="white",
-        )
+    box = (0, 0, box_w - 1, box_h - 1)
+    ImageDraw.Draw(image).rounded_rectangle(box, radius=pad, fill=(0, 0, 0, 150))
+    for i, row in enumerate(rows):
+        write(image, ((box_w - length(row, font)) / 2, pad + i * step), row, font, "white")
     image.save(path)
     return path

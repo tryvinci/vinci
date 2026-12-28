@@ -72,6 +72,12 @@ def test_schemas_describe_and_require(client: TestClient) -> None:
             assert spec.get("description"), f"{name}.{prop}"
 
 
+def test_claude_code_reads_each_tool_text_to_its_end(client: TestClient) -> None:
+    """It cuts the text of a tool after 2 KB. vinci.olf_threads was one sign too long."""
+    rows = rpc(client, "tools/list")["result"]["tools"]
+    assert [t["name"] for t in rows if len(t["description"].encode()) > 2048] == []
+
+
 def test_video_generate_honors_model_id(client: TestClient) -> None:
     result = tool(client, "vinci.video_generate", prompt="a clip", model_id="nope:mp4:v1")
     assert result["isError"] is True  # before: model_id was dropped and the default model ran

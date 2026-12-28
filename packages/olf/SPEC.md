@@ -132,7 +132,7 @@ license:                      # default license for assets the engine adds
 | Audio take | `<shot or cue>/a<N>` | `e02/cue/theme/a1` |
 | Asset | `asset/<full SHA-256 hash>` | `asset/2c1d9f` |
 
-- Slugs use lowercase letters, digits and hyphens.
+- Slugs use lowercase letters, digits and hyphens. An engine MAY write a name in another alphabet in Punycode, as in a web address: `char/xn--r2bd7b` for रमा.
 - IDs MUST be unique in a project. They MUST NOT change after the first render. Examples in this spec shorten asset hashes to 6 characters for space. Real asset IDs MUST use the full hash; tools MAY show a short form.
 - Number new shots in steps of 10 (`sh010`, `sh020`). An insert then takes `sh015` and nothing is renumbered.
 - An ID from another project carries its show ID as a prefix: `tidewatch:char/mira`. Forked bibles use this.
@@ -377,7 +377,7 @@ shots:
 | `characters` | No | Inherited from the scene when absent |
 | `forms`, `outfits` | No | Named looks from the bible, per character. Inherited from the scene when absent |
 | `blocking` | No | Position and action per character |
-| `dialogue` | No | List of `speaker`, `line`, `delivery` |
+| `dialogue` | No | List of `speaker`, `line`, `delivery`. See Dialogue |
 | `props` | No | Prop IDs |
 | `control` | No | Previs inputs: `first_frame`, `last_frame`, `depth`, `pose`, `storyboard` (asset IDs, relative paths or `keyframe`) |
 | `audio` | No | `sfx` and `music` cue references |
@@ -392,6 +392,8 @@ Direction words (`pan`, `tilt`, `truck`) take a direction where needed: `{ move:
 - `scenes/<scene>/<shot>/try-<N>.json`: a shot staged in a room version (`$defs/shotTry`): `room` (its version), `camera` (`at`, and `looks_at`: a point, or the slot of a person, whose eyes the camera follows as they move), `cast` (people by `slot`, with `at`, `faces`, `height`, and `end` when they move), `groups` (background people: `count` in an `area` of the floor, one neutral pin each, never named) and `props` (pieces for that shot only).
 - `scenes/<scene>/<shot>/used.json`: which try the shot's keyframe layout came from: `try`, `room`, `storyboard` (the frame's asset ID), `reference_video` (the try's pin video, when one was recorded) and `pin` (the pin shape in the frame: `pin`, `one-piece` or `capsule`). It counts only while `control.storyboard` is that asset, so a frame drawn another way later is not taken for the try. An engine MAY use it to name the frame's shapes in the keyframe prompt.
 - A piece (`$defs/piece`) is a basic shape (`box`, `cylinder`, `cone`, `sphere`, `plane`, `rock`) with `size` (width, height, depth), `at` (the centre of its bottom: `y` 0 stands on the floor), `turn` (degrees about the up axis) and an optional `name`. Metres; `y` is up. There are no colors or lights: the look comes from the bible's references.
+
+**Dialogue.** A speaker who is not in the shot's `characters` is a voice from outside the picture (V.O. or O.S. in a script): the line is heard, and nobody in the picture moves a mouth for it. Such a speaker needs no reference image.
 
 **Layout.** A `layout` is the staging plan of a shot as pills: flat stand-ins for its characters. It has a `start` list and an optional `end` list (the places when the shot ends, when they move). Each pill has a `slot` (`a` is the shot's first character, `b` the second, then `c` … `z`, `aa`, `ab` …; there is no limit on people), and optional `x` (the centre, 0 at frame left to 1 at frame right), `y` (the eye line, 0 at the frame top), `size` (the head height as a part of the frame height; the body is 7 heads tall), and `facing` (`left`, `right`, `camera`, `away`) or `look_at` (another slot). An engine MAY give a shot with no layout one pill per character. A layout is a plan: no take hashes it, and an engine does not send it to a model. A person can save a pill frame as an image and name it in `control.storyboard`; the file then enters the hash as each asset does.
 
@@ -440,7 +442,7 @@ An engine SHOULD record which bible entries and assets each take used. When one 
 3. Keep only the fields that the take kind uses. Remove a map that becomes empty.
    - Keyframe takes leave out `duration`, `dialogue`, `audio`, `control.first_frame`, `control.last_frame`, `control.reference_video`, and the `voice` of each character. Of the camera they keep `framing`, `angle`, `lens`, `canvas` and the template's `keyframe` words, and leave out the rest: `move`, `direction`, `amount`, `ease`, `hold_start`, `hold_end`, `center`, `render`, and the template's `id`, `prompt` and `avoid`.
    - Video takes replace each `keyframe` value in `control` with the `output` of the keyframe take that they used (`inputs.first_frame` or `inputs.last_frame`). A shot with `camera.render: engine` or `reference` and no `control.first_frame` hashes as if it stated `first_frame: keyframe`, because an engine move animates the chosen keyframe and a reference render takes it as its look. A video's hash keeps `control.reference_video`, so a new reference video makes it stale. Video takes leave out the `voice` of each character: no video model gets a voice, so a voice pick leaves a clip fresh. An engine SHOULD also accept, for a video take, the hash with those voices kept: engines before 2026-11-25 stored that one.
-   - Audio takes for dialogue keep only `id`, `dialogue`, and the `id` and `voice` of each character that speaks.
+   - Audio takes for dialogue keep only `id`, `dialogue`, and the `id` and `voice` of each character that speaks: first the ones of the shot's `characters`, then the voices from outside the picture in the order of their lines.
    - Audio takes for a cue hash the cue instead of a shot: its `id`, `kind`, `description` and `duration` (in seconds).
 4. Normalize values. Durations become seconds as numbers, so `4s` and `4.0s` both become `4`, and `3+12` and `3.5s` both become `3.5`. Engines MUST NOT add values that no file states.
 5. Serialize as JSON with RFC 8785 (JSON Canonicalization Scheme).
@@ -492,7 +494,7 @@ notes: Good. Slight flicker at 3.5s.
 
 - `provenance.provider`, `model`, `created` and `prompt` (when one was sent) are required. `cost` and `qa` are optional.
 - A take that no model made, such as an engine move (`camera.render: engine`), records the engine's own name as `provider` and `model` (the reference engine: `local`, `local:ffmpeg:v1`), has no `prompt`, and SHOULD record the move in `parameters`.
-- A person MAY keep a stale take on purpose: the engine sets `inputs_hash` to the current hash and records the replaced hash in `kept_from`. The take is fresh until an input changes again.
+- A person MAY keep a stale take on purpose: the engine sets `inputs_hash` to the current hash and records the replaced hash in `kept_from`. The take is fresh until an input changes again. When the person confirms a new voice, the engine MAY do this for the videos of the shot, if a video model would get the same words: a video that starts from a picture gets only whose mouth moves, not the line or its delivery.
 - Engines MAY keep each take's hash view next to its take file (`takes/<take>.inputs.json`), so they can say which fields changed when the take becomes stale. Readers skip these files.
 - The engine computes `inputs_hash` from the fully resolved shot and the hashes of all input assets. When the current hash differs from the stored one, the take is `stale`.
 - The same hash, model version and seed SHOULD give the same output on a deterministic backend. The spec does not promise this.

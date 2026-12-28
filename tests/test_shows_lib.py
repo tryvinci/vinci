@@ -68,12 +68,18 @@ NAMES = [
     "showSlug",
     "slugKey",
     "routePart",
+    "threadRoute",
+    "undrawn",
+    "onlyHeard",
+    "spokenLines",
+    "openErrors",
     "partRoute",
     "matchShows",
     "guideStep",
     "showStripe",
     "PIN_STRIPES",
     "reviewTakes",
+    "shotRoute",
     "reviewState",
     "cutTake",
     "takeCut",
@@ -86,6 +92,7 @@ NAMES = [
     "rangeAt",
     "rangeParts",
     "threadNotes",
+    "openNotes",
     "nextCite",
     "draftParts",
     "citeTokens",
@@ -243,6 +250,24 @@ eq(matchShows(rows, "lamp").map((r) => r.title), ["Untitled"], "folder name");
 eq(matchShows(rows, "show").map((r) => r.title), [], "a host path is not searched");
 """
     )
+
+
+def test_a_draft_opens_on_its_talk() -> None:
+    """A show that an agent plans (COREPRODUC-1013): its page is the start thread, and a character with
+    no picture is no fault yet: the next step draws it."""
+    _run("""
+eq(routePart(threadRoute("th-000000000001")), "direct/thread/th-000000000001", "the page of the talk");
+const missing = { level: "error", where: "char/mira", message: "a character needs a sheet or another reference image" };
+const mira = { id: "char/mira", data: {}, files: {}, draw: "new", used_in: [] };
+const ira = { ...mira, id: "char/ira", heard_in: ["e01/s01/sh010"] };
+const draft = { start: "th-000000000001", issues: [missing], bible: { character: [mira, ira, { id: "char/tom", data: {}, files: {}, used_in: [] }] } };
+eq(undrawn(draft).map((row) => row.id), ["char/mira"], "who has no picture");
+eq([ira, { ...ira, used_in: ["e01/s01/sh020"] }, mira].map(onlyHeard), [true, false, false], "a voice needs no picture (COREPRODUC-1047)");
+eq(openErrors(draft), 0, "no fault in a draft");
+eq(openErrors({ ...draft, start: "" }), 1, "a fault when the show is no draft");
+eq(spokenLines(draft, [{ speaker: "char/ira", line: "Go." }, { speaker: "char/mira", line: "Now?" }], ["char/mira"]), ["Ira, off screen: “Go.”", "Mira: “Now?”"], "who is outside the picture");
+eq(spokenLines(draft, null, []), [], "a shot with no line");
+""")
 
 
 def test_season_groups() -> None:
@@ -582,7 +607,7 @@ def test_an_old_stale_take_asks_for_nothing_beside_a_good_one() -> None:
 const id = "e02/s03/sh014", kinds = { k: "keyframe", v: "video", a: "audio" };
 const asks = (text) => { // "kf1 stale, v1 chosen": the takes of a shot, oldest first in each kind
   const rows = text.split(", ").map((row) => row.split(" ")).map(([name, ...words]) => ({ name, kind: kinds[name[0]], has: (word) => words.includes(word) }));
-  const s = { ...show, takes: Object.fromEntries(rows.map(({ name, kind, has }) => [`${id}/${name}`, { ...take(`${id}/${name}`, kind, has("stale"), name), status: has("rejected") ? "rejected" : "approved" }])),
+  const s = { ...show, takes: Object.fromEntries(rows.map(({ name, kind, has }) => [`${id}/${name}`, { ...take(`${id}/${name}`, kind, has("stale"), name), status: ["rejected", "draft"].find(has) || "approved" }])),
     shots: { [id]: { ...show.shots[id], control: { first_frame: "keyframe" }, takes: rows.map(({ name }) => `${id}/${name}`), select: Object.fromEntries(rows.filter(({ has }) => has("chosen")).map(({ name, kind }) => [kind, name])) } } };
   const names = staleTakes(s, id).map((t) => t.id.slice(id.length + 1));
   eq([shotState(s, id), countTakes(s, [id]).stale], [names.length ? "stale" : "fresh", names.length], text);
@@ -599,6 +624,8 @@ check([
   ["v1, v2 stale", "v2"], // the words changed back: the newest is the old one now
   ["v1, v2 stale chosen", "v2"],
   ["v1 chosen, v2 stale", ""],
+  ["v1 stale chosen, v2 draft, v3 stale draft", ""], // the look before the last one is back: v2 has it (COREPRODUC-1040)
+  ["v1 stale chosen, v2 stale draft", "v2 v1"],
   ["v1, a1 stale", "a1"],
   ["v1, a1 stale, a2", ""],
   ["kf1 stale chosen, v1", "kf1"], // the Storyboard shows the keyframe
@@ -621,6 +648,19 @@ def test_a_new_keyframe_of_a_stale_shot_waits_for_the_director() -> None:
     is made from it (COREPRODUC-981)."""
     _run("""
 const id = "e02/s03/sh014", s = JSON.parse(JSON.stringify(show)), kf = (n) => s.takes[`${id}/kf${n}`];
+const states = (...rows) => {
+  const select = rows.pop(), names = rows.map((_, n) => `v${n + 1}`);
+  const s = { ...show, takes: Object.fromEntries(names.map((name, n) => [`${id}/${name}`, { ...take(`${id}/${name}`, "video", false, name), status: "approved", ...rows[n] }])), shots: { [id]: { ...show.shots[id], takes: names.map((name) => `${id}/${name}`), select } } };
+  const { state, take: one } = reviewState(s, id);
+  return `${state} ${one.id.slice(id.length + 1)}`;
+};
+const draft = { status: "draft" };
+eq(states({}, { ...draft, stale: true }, { video: "v1" }), "approved v1", "the old look is back: its draft does not wait");
+eq(states({}, draft, { video: "v1" }), "unapproved v2", "a fresh draft waits");
+eq(states({ stale: true }, { ...draft, stale: true }, { video: "v1" }), "unapproved v2", "both are out of date");
+eq(states({}, { ...draft, stale: true }, {}), "approved v1", "also when nobody chose the old one: the film plays it");
+eq(states({ stale: true }, draft, { ...draft, stale: true }, { video: "v1" }), "unapproved v2", "the look before the last one is back: the take that has it waits");
+eq(states(draft, draft, { ...draft, stale: true }, { video: "v1" }), "unapproved v1", "of two that fit the chosen one");
 const review = () => [reviewTakes(s, id).map((t) => t.id.slice(id.length + 1)), reviewState(s, id).state, reviewState(s, id).take.id.slice(id.length + 1)];
 const video = (n, stale, from) => (s.shots[id].takes.push(`${id}/v${n}`), (s.takes[`${id}/v${n}`] = { ...take(`${id}/v${n}`, "video", stale, `v${n}.mp4`), inputs: { first_frame: `${id}/kf${from}` } }));
 Object.assign(s.shots[id], { takes: [`${id}/kf1`, `${id}/kf2`], control: { first_frame: "keyframe" } });
@@ -670,10 +710,14 @@ def test_media_missing_reads_the_engine_message(tmp_path) -> None:
     from vinci_olf.project import OlfError, load
 
     root = tmp_path / "tidewatch"
-    shutil.copytree(Path(__file__).resolve().parents[1] / "packages/olf/conformance/tidewatch", root)
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "packages/olf/conformance/tidewatch", root
+    )
     (root / "bible/style/mood.png").unlink()
     with pytest.raises(OlfError) as lost:
-        load(root).local_file("asset/2f58f14cb2a5a8f639984afb5442f682133dbb253ac6a924c7c7ebd5c4f26126")
+        load(root).local_file(
+            "asset/2f58f14cb2a5a8f639984afb5442f682133dbb253ac6a924c7c7ebd5c4f26126"
+        )
     _run(
         f"""
 const s = {{ issues: [{{ level: "error", where: "assets/lock.yaml", message: {json.dumps(str(lost.value))} }}] }};
@@ -682,6 +726,10 @@ eq(mediaMissing(s, {{ file: "bible/style/other.png" }}), false, "another file is
 const cut = markMissing(s, {{ clips: [{{ file: "bible/style/mood.png", missing: false }}, {{ file: "bible/style/other.png", missing: false }}], missing: 0 }});
 eq(cut.clips.map((clip) => clip.missing), [true, false], "a saved cut's clip of a lost file is marked missing");
 eq(cut.missing, 1, "the cut counts it");
+const voice = (file) => ({{ dialogue_take: {{ take: "e01/s01/sh010/a1", file }} }}), cue = (file) => ({{ take: "e01/cue/low/a1", file, missing: false }});
+const heard = markMissing(s, {{ clips: [voice("bible/style/mood.png"), voice("bible/style/other.png"), {{ dialogue_take: null }}], audio: [cue("bible/style/mood.png"), cue("bible/style/other.png")] }});
+eq(heard.clips.map((clip) => clip.dialogue_take && clip.dialogue_take.file), [null, "bible/style/other.png", null], "a lost voice has no file");
+eq(heard.audio.map((row) => row.missing), [true, false], "a lost cue is marked missing");
 """
     )
 
@@ -731,8 +779,8 @@ eq(staged(drafted, shot("sh014")), "11/11 Cut shows-section-cut", "the Cut is th
 
 
 def test_the_guide_goes_through_the_directors_pages() -> None:
-    """The local Studio has no Storyboard: the guide goes from the grids to the page of a shot and to
-    its editor, and no card names a page that is not there (COREPRODUC-971)."""
+    """The local Studio has no Storyboard: the guide goes from the grids to the page of a shot,
+    and no card names a page that is not there (COREPRODUC-971, 1012)."""
     _run("""
 globalThis.window = { localStorage: { getItem: () => null } };
 const local = { ...show, issues: [], takes: { ...show.takes }, episodes: [{ id: "e02", scenes: [{ id: "e02/s03", shots: Object.keys(show.shots) }] }] };
@@ -744,28 +792,32 @@ const at = (s, route, marks = ["bible"], stage = false) => {
   said.push(g.chapter, g.title, g.copy, g.tip || "");
   return `${g.n}/${g.total} ${g.chapter}: ${g.title} (${g.targets[0]})`;
 };
-const grid = episodeRoute("e02"), page = (id) => ({ ...grid, at: "e02/s03/" + id }), editor = (id) => ({ view: "shot", shot: "e02/s03/" + id });
+const grid = episodeRoute("e02"), page = (id) => ({ ...grid, at: "e02/s03/" + id }), staged = (id) => ({ ...page(id), stage: true });
+eq(shotRoute("e02/s03/sh016"), page("sh016"), "a shot opens on its page");
 eq(grid, { view: "direct", episode: "e02", at: "" }, "an episode opens on its grid");
-eq(at(null, grid), "1/10 Show: Start a show (shows-start)", "open screen");
-eq(at(local, grid, []), "3/10 Bible: Open the bible (shows-section-bible)", "the bible first");
-eq(at(local, { view: "bible", entry: "style" }, []), "4/10 Bible: The character sheet (sheet-view)", "in the bible");
-eq(at({ ...local, episodes: [], shots: {}, takes: {} }, { view: "season", season: "" }), "5/10 Shots: Add an episode (new-episode)", "a show with no episode");
-eq(at({ ...local, shots: {}, takes: {} }, grid), "5/10 Shots: Add your first shot (add-shot)", "a show with no shot");
-eq(at({ ...local, episodes: [...local.episodes, { id: "e03", scenes: [] }] }, episodeRoute("e03")), "5/10 Shots: Add your first shot (add-shot)", "an empty episode beside a full one");
-eq(at(local, grid), "5/10 Shots: Open a shot (direct-card)", "the grid of shots");
-eq(at(local, page("sh016")), "5/10 Shots: Open the editor (direct-open-editor)", "the page of a shot with no take");
-eq(at(local, editor("sh016")), "6/10 Shot: Draw a keyframe (render-keyframe)", "its editor");
-eq(at(local, editor("sh016"), ["bible"], true), "6/11 Shot: Stage the shot in 3D (scene-lab-use-try)", "with the scene lab");
-eq(at(local, page("sh015")), "7/10 Shot: Approve a keyframe (direct-approve)", "approve it on either page");
-eq(at(local, page("sh014")), "8/10 Shot: Render the video (direct-editor)", "the editor renders");
+eq(at(null, grid), "1/9 Show: Start a show (shows-start)", "open screen");
+eq(guideStep(null, grid, true), null, "the start page: the talk leads");
+eq(guideStep({ ...local, start: "th-000000000001" }, grid, false), null, "a draft: the talk leads");
+eq(guideStep(local, { ...grid, at: "thread", thread: "th-000000000001" }, false), null, "no card covers a talk");
+eq(at(local, grid, []), "2/9 World: Open the world (world-door)", "the world first");
+eq(at(local, { ...grid, at: "world" }, []), "3/9 World: Everyone and everything (world-grid)", "in the world");
+eq(at({ ...local, episodes: [], shots: {}, takes: {} }, { view: "season", season: "" }), "4/9 Shots: Add an episode (new-episode)", "a show with no episode");
+eq(at({ ...local, shots: {}, takes: {} }, grid), "4/9 Shots: Add your first shot (add-shot)", "a show with no shot");
+eq(at({ ...local, episodes: [...local.episodes, { id: "e03", scenes: [] }] }, episodeRoute("e03")), "4/9 Shots: Add your first shot (add-shot)", "an empty episode beside a full one");
+eq(at(local, grid), "4/9 Shots: Open a shot (direct-card)", "the grid of shots");
+eq(at(local, page("sh016")), "5/9 Shot: Draw a keyframe (render-keyframe)", "the page of a shot with no take");
+eq(at(local, page("sh016"), ["bible"], true), "5/9 Shot: Draw a keyframe (render-keyframe)", "the stage is a side way, not a step");
+eq(at(local, staged("sh016"), ["bible"], true), "5/9 Shot: Stage the shot in 3D (scene-lab-use-try)", "on the stage");
+eq(at(local, page("sh015")), "6/9 Shot: Approve a keyframe (direct-approve)", "a keyframe that waits");
+eq(at(local, page("sh014")), "7/9 Shot: Render the video (render-video)", "an approved keyframe");
 local.takes["e02/s03/sh014/v1"] = { ...show.takes["e02/s03/sh014/v1"] };
-eq(at(local, page("sh014")), "9/10 Shot: Approve the video (direct-approve)", "a video that waits");
+eq(at(local, page("sh014")), "8/9 Shot: Approve the video (direct-approve)", "a video that waits");
 local.takes["e02/s03/sh014/v1"].status = "approved";
-eq(at(local, grid), "10/10 Cut: Open the Cut (shot-open-cut)", "an approved video");
-eq(at(local, { view: "cut", episode: "e02" }), "done", "the Cut ends the course");
+eq(at(local, grid), "9/9 Film: Watch the film (direct-play-cut)", "an approved video");
+eq(at(local, page("sh014")), "9/9 Film: Watch the film (direct-play-cut)", "from the page of a shot");
+eq(at(local, { ...grid, at: "cut" }), "done", "the film ends the course");
 eq(said.filter((words) => /storyboard/i.test(words)), [], "no card names the Storyboard");
 """)
-
 
 
 def test_show_stripes_match_the_engine() -> None:
@@ -889,6 +941,18 @@ eq(notes[1].marks, [], "a frame with no mark");
 eq([notes[0].thread, notes[0].message, notes[0].hidden, notes[0].size], ["th-1", "m-1", true, [1920, 1080]], "Hide marks names the message");
 eq(threadNotes([{ ...threads[0], settled_at: "2026-12-22T10:05:00Z" }])[0].settled, true, "a settled thread's notes say so");
 eq(threadNotes([{ ...threads[0], messages: [{ ...threads[0].messages[0], cites: [{ ...cite(1, 2), size: undefined }] }] }])[0].size, [16, 9], "no size: 16:9");
+const shot = "e01/s01/sh010", said = (role, cites = [], more = {}) => ({ id: "m-9", by: { role }, text: "Too dark.", created: "9", cites, hidden: false, ...more });
+const open = (...rows) => { const threads = rows.map((row, n) => ({ id: `th-${n}`, created: String(n), settled_at: null, shot, ...row })); return openNotes({ threads, notes: threadNotes(threads), tree: threadTree(threads) }, shot); };
+eq(open({ messages: [said("director")] }), 1, "a note that cites nothing is a note on the shot of its thread");
+eq(open({ messages: [said("director"), said("agent"), said("director")] }), 1, "one for the thread");
+eq(open({ messages: [said("director", [cite(1, 1)])] }, { messages: [said("director")] }), 2, "beside one that cites a picture");
+eq(open({ messages: [said("director"), said("agent", [cite(1, 1)])] }), 1, "a mark of its answer is the same note");
+eq(open({ settled_at: "9", messages: [said("director")] }, { shot: "e01/s01/sh020", messages: [said("director")] }, { messages: [said("agent")] }), 0, "settled, of another shot, or the work of an agent");
+eq(open({ messages: [said("director", [cite(1, 1)], { hidden: true })] }), 0, "its marks are hidden");
+const helper = { shot: undefined, started_by: { thread: "th-0", agent: "Claude" }, messages: [said("agent", [cite(1, 1)])] };
+eq([null, "9"].map((settled_at) => open({ settled_at, messages: [] }, helper)), [1, 0], "a helper's note goes with the thread that started it");
+const again = { ...helper, messages: [...helper.messages, said("director")] }, its = { ...helper, started_by: { thread: "th-1", agent: "Claude" } };
+eq(["8", "91"].map((settled_at) => open({ settled_at, messages: [] }, again, its)), [2, 0], "the director's new words open it again, and what it started since");
 """
     )
 

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { pageErrors } from "./page-errors";
 
 /**
  * Fail the run when a Studio surface logs a console error, throws, or
@@ -11,11 +12,7 @@ import { expect, test, type Page } from "@playwright/test";
  */
 test.describe("console stays clean", () => {
   test("Image, Video, Canvas, Effects, Assets", async ({ page }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-    page.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(msg.text());
-    });
+    const errors = pageErrors(page);
     page.on("response", (res) => {
       if (res.status() < 400) return;
       if (!res.url().includes("/vinci-api/")) return;

@@ -1,16 +1,55 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { type OlfShow, type ShowRoute, episodeGroups } from "../lib/shows";
-import { findEpisodes, seasonShort, seasonTitle } from "../lib/shows-grids";
+import { findEpisodes, seasonCode, seasonTitle } from "../lib/shows-grids";
+import { coded, episodeName, level, small, thing } from "../lib/shows-words";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-find.css";
 
 const FIELD = "input, textarea, select, [contenteditable], [role=dialog], [role=menu], dialog";
 
 /**
+ * The dialog of a search over a list: Find episode, and the picker of New thread (shows-pick.tsx). A press outside
+ * and Escape close it, and the browser gives the focus back.
+ *
+ * Args:
+ *   box, field: The dialog and its search field.
+ *   input: More attributes of the field.
+ *   empty: Said when nothing matches, else "".
+ *   onEnter: Enter in the field.
+ */
+export function FindDialog({ box, field, title, label = title, input, empty, onEnter, onClose, className = "", children, testId }: { box: RefObject<HTMLDialogElement | null>; field: RefObject<HTMLInputElement | null>; title: string; label?: string; input: InputHTMLAttributes<HTMLInputElement>; empty: string; onEnter: () => void; onClose?: () => void; className?: string; children: ReactNode; testId: string }) {
+  return (
+    <dialog ref={box} className={`olf-dialog olf-find ${className}`} aria-label={label} onClose={onClose} onClick={(event) => event.target === event.currentTarget && box.current?.close()} data-testid={`${testId}-dialog`}>
+      <form
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          onEnter();
+        }}
+      >
+        <header>
+          <h2>{title}</h2>
+          <button type="button" className="olf-x" aria-label="Close" onClick={() => box.current?.close()} data-testid={`${testId}-close`}>
+            <DockIcon d={DOCK_ICON.close} />
+          </button>
+        </header>
+        <label className="olf-find-field">
+          <DockIcon d={DOCK_ICON.zoom} />
+          <input ref={field} {...input} data-testid={`${testId}-query`} />
+        </label>
+        <p className="muted" role="status" data-testid={`${testId}-empty`}>
+          {empty}
+        </p>
+        {children}
+      </form>
+    </dialog>
+  );
+}
+
+/**
  * Find episode in the top bar of the director pages, as in the prototype: a list of all episodes by
- * season, and a search by title or code (`S7E04`, `E04`). `/` opens it, but not while the person types.
+ * season, and a search by title or code (`S7E04`, `E04`). A show with no codes finds by title only. `/` opens it, but not while the person types.
  * A show with one episode has nothing to find, so it gets no button.
  */
 export function FindEpisode({ show, here, onRoute }: { show: OlfShow; /** The open episode, or "". */ here: string; onRoute: (route: ShowRoute) => void }) {
@@ -42,49 +81,38 @@ export function FindEpisode({ show, here, onRoute }: { show: OlfShow; /** The op
     onRoute({ view: "direct", episode, at: "" });
   };
   const first = groups[0]?.episodes[0];
+  const [codes, one, find] = [coded(show), thing(show), `Find ${small(level(show, "episode").one)}`];
   return (
     <>
-      <button type="button" className="ghost olf-small olf-find-btn" aria-label="Find episode" aria-keyshortcuts="/" title="Find episode (/)" onClick={open} data-testid="find-episode">
+      <button type="button" className="ghost olf-small olf-find-btn" aria-label={find} aria-keyshortcuts="/" title={`${find} (/)`} onClick={open} data-testid="find-episode">
         <DockIcon d={DOCK_ICON.zoom} />
-        <span className="olf-find-word">Find episode</span>
+        <span className="olf-find-word">{find}</span>
         <kbd aria-hidden>/</kbd>
       </button>
-      <dialog ref={box} className="olf-dialog olf-find" aria-label="Find an episode" onClick={(event) => event.target === event.currentTarget && box.current?.close()} data-testid="find-dialog">
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (first) go(first.id); // Enter opens the first match
-          }}
-        >
-          <header>
-            <h2>Find an episode</h2>
-            <button type="button" className="olf-x" aria-label="Close" onClick={() => box.current?.close()} data-testid="find-close">
-              <DockIcon d={DOCK_ICON.close} />
-            </button>
-          </header>
-          <label className="olf-find-field">
-            <DockIcon d={DOCK_ICON.zoom} />
-            <input ref={field} value={query} onChange={(event) => setQuery(event.target.value)} placeholder={groups.length > 1 || query ? "Title or S1 E02" : "Title or E02"} aria-label="Title or code" data-testid="find-query" />
-          </label>
-          <p className="muted" role="status" data-testid="find-empty">
-            {groups.length ? "" : "No episode matches. Try a title or a code such as E02."}
-          </p>
-          <div className="olf-find-list">
-            {groups.map(({ season, episodes }) => (
-              <section key={season?.id || "none"} aria-label={seasonTitle(season)}>
-                <h3>{season?.title ? `${seasonShort(season)} · ${season.title}` : seasonTitle(season)}</h3>
-                {episodes.map((ep) => (
-                  <button key={ep.id} type="button" aria-current={ep.id === here ? "page" : undefined} onClick={() => go(ep.id)} data-testid="find-result" data-episode={ep.id}>
-                    <code>{ep.id.toUpperCase()}</code>
-                    <span>{ep.title || "Episode"}</span>
-                    {ep.id === here ? <small>Here</small> : null}
-                  </button>
-                ))}
-              </section>
-            ))}
-          </div>
-        </form>
-      </dialog>
+      <FindDialog
+        box={box}
+        field={field}
+        title={`Find ${thing(show, true)}`}
+        input={{ value: query, onChange: (event) => setQuery(event.target.value), placeholder: !codes ? "Title" : groups.length > 1 || query ? "Title or S1 E02" : "Title or E02", "aria-label": codes ? "Title or code" : "Title" }}
+        empty={groups.length ? "" : `No ${one} matches. Try a title${codes ? " or a code such as E02" : ""}.`}
+        onEnter={() => first && go(first.id)} // Enter opens the first match
+        testId="find"
+      >
+        <div className="olf-find-list">
+          {groups.map(({ season, episodes }) => (
+            <section key={season?.id || "none"} aria-label={seasonTitle(season, show)}>
+              {codes || episodeGroups(show).length > 1 ? <h3>{[seasonCode(season, show), seasonTitle(season, show)].filter(Boolean).join(" · ")}</h3> : null}
+              {episodes.map((ep) => (
+                <button key={ep.id} type="button" aria-current={ep.id === here ? "page" : undefined} onClick={() => go(ep.id)} data-testid="find-result" data-episode={ep.id}>
+                  {codes ? <code>{ep.id.toUpperCase()}</code> : null}
+                  <span>{episodeName(show, ep)}</span>
+                  {ep.id === here ? <small>Here</small> : null}
+                </button>
+              ))}
+            </section>
+          ))}
+        </div>
+      </FindDialog>
     </>
   );
 }

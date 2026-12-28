@@ -21,14 +21,16 @@ _STILLS: dict[
     Path, tuple[int, list[str]]
 ] = {}  # a shot's takes folder: its stamp, pictures (oldest first)
 # What a row keeps of vinci_olf.activity's summary.
-FIELDS = "id title agent_title created updated count last by agent words episode shot cut".split()
+FIELDS = "id title agent_title created updated count last by agent words".split()
+FIELDS += "episode shot cut entry start".split()
 
 
-def rows(shows: Iterable[dict[str, str]], engine: Any = None) -> dict[str, Any]:
+def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
     """The threads of these shows, the newest message first.
 
     Args:
-        shows: ``path`` and ``title`` of each show, as ``GET /olf/shows`` lists them.
+        shows: ``path`` and ``title`` of each show, as ``GET /olf/shows`` lists them, and
+            ``numbers``, ``still`` and ``homes`` (``vinci_olf.api.show_card``) when they are known.
         engine: The runtime: it knows how the render of a proposed take stands.
 
     Returns:
@@ -38,24 +40,36 @@ def rows(shows: Iterable[dict[str, str]], engine: Any = None) -> dict[str, Any]:
           words, so it can have Markdown), ``created``, ``updated``, ``count`` (its messages),
           ``last`` (the newest message's ID, for a delete), ``by`` (who wrote it), ``agent`` and
           ``words`` (the last ones, short).
-        * ``episode``, ``shot`` and ``cut``: the place of its first citation, or "". ``shots``: how
-          many shots the thread and its helpers name (not one: it opens on its own page).
+        * ``episode``, ``shot`` and ``cut``: the place of its first citation, else of the shot that
+          the thread names, or "". ``number``: the number of that shot in its episode, or None.
+          ``home``: what the director calls that episode or scene (``First rain``), None when
+          that is its code (``E02``). ``shots``: how many shots the thread and its helpers name
+          (not one: it opens on its own page). ``entry``: what it is about in the show's world
+          (``world``: all of it), or "". ``start``: the talk that started the show.
         * ``state``: ``working`` (its agent or a helper works, or a proposed take renders),
           ``settled``, ``done`` (the agent's last answer waits for the director) or
           ``needs_you``, with ``why``: ``question`` (an agent of it asks, ``vinci.olf_ask``),
           ``failed``, ``stopped``, ``proposal`` or ``no_answer``.
         * ``turn``: its agent's turn, or None. ``agents``: ``[ended, total]`` when helpers work.
         * ``snoozed``: ``{at, until}`` while the director snoozed it (``until`` None: until a new
-          message), else None. ``picture``: a picture of its first citation in the show (the
-          cited keyframe, else the newest keyframe of that shot), else "".
+          message), else None. ``entry_name``: the name of its entry, whose picture is then
+          ``picture`` (``views``: it shows four views, side by side). ``picture``: a picture of its
+          first citation in the show (the cited keyframe, else the newest keyframe of that shot);
+          of a thread that names no shot, the ``still`` of its show; else "".
     """
     from vinci_olf import activity  # not at daemon start, as olf_routes._load_olf
 
+    shows = list(shows)
     listed = {show["path"]: show["title"] for show in shows}
+    numbers = {show["path"]: show.get("numbers") or {} for show in shows}
+    stills = {show["path"]: show.get("still") or "" for show in shows}
+    homes = {show["path"]: show.get("homes") for show in shows}
+    # First: an agent that ends during the read still works in it (as in GET /olf/threads).
+    working = {path: olf_agents.turns(path) for path in listed}
     found, late = activity.summaries(listed)
     out, now = [], datetime.now(UTC)
     for path, title in listed.items():
-        threads, turns = found[path], olf_agents.turns(path)
+        threads, turns = found[path], working[path]
         above = {key: _above(threads, row) for key, row in threads.items()}
         kids: dict[str, list[dict[str, Any]]] = {}
         for row in threads.values():
@@ -74,15 +88,29 @@ def rows(shows: Iterable[dict[str, str]], engine: Any = None) -> dict[str, Any]:
             snoozed = _snoozed(row["snoozed"], now)
             if snoozed and asks >= snoozed["at"]:
                 snoozed = None  # a helper asked after the snooze: only its own thread woke
+            shots = _shots(kids, row)
             out.append(
                 {"show": path, "show_title": title, "state": state, "why": why, "turn": turn}
                 | {key: row[key] for key in FIELDS}
-                | {"shots": len(_shots(kids, row))}
+                | {"number": numbers[path].get(row["shot"]), "shots": len(shots)}
+                | {"home": _home(homes[path], row)}
                 | {"agents": [len(team) - live, len(team)] if live and len(team) > 1 else None}
-                | {"snoozed": snoozed, "picture": _picture(path, row)}
+                | {
+                    "snoozed": snoozed,
+                    "picture": _picture(path, row) or ("" if shots else stills[path]),
+                }
+                | _face(path, row["entry"])
             )
     out.sort(key=lambda row: (row["updated"], row["id"]), reverse=True)
     return {"threads": out, "loading": sum(map(len, late.values()))}
+
+
+def _home(homes: dict[str, str] | None, row: dict[str, Any]) -> str | None:
+    """The name of the place of a row in a show with names in place of codes; else None."""
+    if homes is None:
+        return None
+    scene = "" if row["cut"] else row["shot"].rpartition("/")[0]
+    return homes.get(scene) or homes.get(row["episode"], "")
 
 
 def _state(row: dict[str, Any], turn: Any, live: int, asks: bool, proposal: Any) -> tuple[str, str]:
@@ -139,6 +167,18 @@ def _picture(root: str, row: dict[str, Any]) -> str:
     own = [one for one in kept[1] if one.rpartition(".")[0] == name and row["kind"] == "keyframe"]
     pick = own[-1] if own else kept[1][-1] if kept[1] else ""
     return f"takes/{shot}/{pick}" if pick else ""
+
+
+def _face(root: str, entry: str) -> dict[str, Any]:
+    """The name of what a thread is about in the show's world, with its picture; {} for none."""
+    if not entry or entry == "world" or ".." in entry:
+        return {}
+    from vinci_olf.world import face
+
+    if not (found := face(Path(root), entry)):
+        return {}
+    shown = {"picture": found["picture"], "views": found["views"]} if found["picture"] else {}
+    return {"entry_name": found["name"]} | shown
 
 
 def _live(turns: dict[str, Any], thread: str) -> bool:

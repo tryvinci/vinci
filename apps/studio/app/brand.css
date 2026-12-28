@@ -154,13 +154,10 @@
   color: var(--btn-ink);
 }
 .command-list button.on,
-.command-list button:hover,
-.all-tools-tabs button.on,
-.all-tools-open:hover {
+.command-list button:hover {
   background: var(--hover);
   color: var(--ink);
 }
-.all-tools,
 .command-box { color: var(--ink); }
 
 @media (max-width: 960px) {
@@ -175,6 +172,9 @@
     row-gap: 8px;
   }
   .top-lead { flex: 1 1 140px; }
+  .top-lead:has(> .space-switch) { flex-basis: max-content; } /* Canvas: Local and Run take a second row, they do not lie on the page switch */
+  .top-lead > .space-switch { flex: none; }
+  .top-meta { margin-left: auto; } /* at the right, on a second row too */
   .top .views { order: 3; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -252,7 +252,7 @@ input[type="file"]::-webkit-file-upload-button {
   .assets-more, .video-overlay, .onboard-card, .shortcut-sheet, .preset-picker, .shows-guide,
   .effects-overlay-panel, .edge-btn, .zoom-pct, .minimap, .assets-selection, .assets-overlay-card,
   .image-card-hover :is(button, a), .assets-hover :is(button, a), .media-viewer-panel,
-  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full,
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .command-box, .scene-lab.is-full,
   .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button, .access-pill, .insp,
   .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
@@ -274,7 +274,7 @@ input[type="file"]::-webkit-file-upload-button {
   .assets-more, .video-overlay, .onboard-card, .shortcut-sheet, .preset-picker, .shows-guide,
   .effects-overlay-panel, .edge-btn, .zoom-pct, .minimap, .assets-selection, .assets-overlay-card,
   .image-card-hover :is(button, a), .assets-hover :is(button, a), .media-viewer-panel,
-  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full,
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass, .command-box, .scene-lab.is-full,
   .run, .ghost, .chip, .icon-round, .views, .space-switch, .cats button, .access-pill, .insp,
   .video-panel, .assets-nav, .shows-nav, .settings-nav, .effects-panel, .olf-panel, .olf-stat, .drawer,
   .olf-dir-details, .olf-take-bar, .olf-take-details, .olf-camera-details, .olf-timeline, .shows-notice,
@@ -296,10 +296,10 @@ input[type="file"]::-webkit-file-upload-button {
 /* HOST: the blur is on ::before, so a fixed child keeps the viewport as its containing block and a
    menu inside still blurs the page (Chromium test, 2026-12-20). A HOST needs a non-static position. */
 :is(
-  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .all-tools, .command-box, .scene-lab.is-full
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .command-box, .scene-lab.is-full
 ) { isolation: isolate; background: none; box-shadow: var(--drop); -webkit-backdrop-filter: none; backdrop-filter: none; }
 :is(
-  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .all-tools, .command-box, .scene-lab.is-full
+  .prompt-bar, .image-bar, .canvas-bar, .float-glass:not(.minimap, .history-panel), .command-box, .scene-lab.is-full
 )::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
   background: var(--glass-sheen) var(--tint); box-shadow: var(--glass-inset);
@@ -325,19 +325,20 @@ input[type="file"]::-webkit-file-upload-button {
   .access-pill, .olf-panel, .olf-stat, .olf-dir-details, .olf-take-bar, .olf-take-details,
   .olf-camera-details, .olf-timeline, .shows-notice, .shows-banner, .node-ui
 ),
-:is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full)
+:is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .command-box, .scene-lab.is-full)
   :is(.run, .ghost, .chip, .icon-round, .views, .space-switch, .access-pill, .olf-panel) {
   -webkit-backdrop-filter: none; backdrop-filter: none; --drop: 0 0 #0000;
 }
-:is(.run, .ghost, .chip, .icon-round, .views button, .space-switch button, .cats button):active:not(:disabled) { scale: 0.96; }
+:is(.run, .ghost, .chip, .icon-round, .views button, .space-switch button, .cats button):active:not(:disabled, [aria-disabled="true"]) { scale: 0.96; }
 /* The full-card Open button of a feed card is a click target, not glass. Bug fixed (first occurrence
    2026-12-20, review): it matched `.image-card-hover button`, so a hovered card had a blurred glass pane. */
 .image-card-hover .image-card-open { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 
 /* Tints by role (Shows values). */
 .run { --tint: var(--btn); color: var(--btn-ink); border-radius: var(--pill); }
-.run:hover:not(:disabled) { --tint: var(--btn-hover); --rim: var(--teal); }
-:is(.ghost, .chip, .icon-round):hover:not(:disabled) { --tint: var(--glass-hover); color: var(--teal); }
+/* Bug fixed (first occurrence 2026-12-27, COREPRODUC-1022): "Exporting…" was gray on teal while the mouse stayed on it. */
+.run:hover:not(:disabled, [aria-disabled="true"]) { --tint: var(--btn-hover); --rim: var(--teal); }
+:is(.ghost, .chip, .icon-round):hover:not(:disabled, [aria-disabled="true"]) { --tint: var(--glass-hover); color: var(--teal); }
 .icon-round.on { --tint: var(--teal-soft); --rim: var(--teal); color: var(--teal); }
 :is(.views, .space-switch) { --tint: var(--glass-track); }
 .cats button { --tint: var(--glass-tab); }
@@ -353,7 +354,7 @@ input[type="file"]::-webkit-file-upload-button {
   .assets-selection, .image-card-hover :is(button, a), .assets-hover :is(button, a)) {
   --tint: var(--glass-strong); --drop: var(--glass-drop-menu);
 }
-:is(.all-tools, .command-box, .shortcut-sheet, .preset-picker, .onboard-card, .shows-guide, .assets-overlay-card,
+:is(.command-box, .shortcut-sheet, .preset-picker, .onboard-card, .shows-guide, .assets-overlay-card,
   .effects-overlay-panel) { --tint: var(--glass-modal); --drop: var(--glass-drop-modal); border-radius: var(--r-float); }
 .scene-lab.is-full { --tint: var(--glass-modal); }
 :is(.node, .node .node-ui) { --tint: var(--glass-node); }
@@ -363,11 +364,11 @@ input[type="file"]::-webkit-file-upload-button {
 :is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .rail-flyout, .model-combo-list, .float-menu,
   .account-popover, .project-menu, .image-mention, .assets-more) { border-radius: var(--r-card); }
 /* Quiet text on menus and modals uses --dim: --mute fails AA there over a white photo (Graphite, 3.5:1). */
-:is(.all-tools, .command-box, .rail-flyout, .image-picker, .model-combo-list, .add-menu, .ctx-menu,
+:is(.command-box, .rail-flyout, .image-picker, .model-combo-list, .add-menu, .ctx-menu,
   .project-menu, .media-viewer-panel) { --mute: var(--dim); }
 /* Menu rows: keyboard focus is an inset ring, so it is not cut by the scroll box. */
 :is(.add-menu, .ctx-menu, .image-picker, .image-chip-menu, .model-combo-list, .float-menu, .account-popover,
-  .project-menu, .image-mention, .command-list, .all-tools-list, .dock-pop) :is(button, a, li):focus-visible {
+  .project-menu, .image-mention, .command-list, .dock-pop) :is(button, a, li):focus-visible {
   outline: 0; box-shadow: inset 0 0 0 1.5px var(--focus);
 }
 /* Danger: tone text on a faint tone fill (the armed Remove, Delete). */
@@ -385,8 +386,8 @@ input[type="file"]::-webkit-file-upload-button {
 }
 .rail-scrim { -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
 @media (min-width: 961px) {
-  /* All tools and Ctrl+K dim and blur the page (Shows finder). */
-  .shell:has(.all-tools, .command-box) .rail-scrim {
+  /* The search dims and blurs the page (Shows finder). */
+  .shell:has(.command-box) .rail-scrim {
     background: var(--scrim-strong); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   }
 }
@@ -404,8 +405,8 @@ input[type="file"]::-webkit-file-upload-button {
 }
 /* Accessibility: system high contrast draws a plain border; reduced motion stops the press spring. */
 @media (forced-colors: active) {
-  :is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools, .command-box, .scene-lab.is-full, .olf-activity, .olf-threads)::before { display: none; }
-  :is(.run, .ghost, .chip, .icon-round, .olf-panel, .node, .prompt-bar, .image-bar, .canvas-bar, .float-glass, .all-tools,
+  :is(.prompt-bar, .image-bar, .canvas-bar, .float-glass, .command-box, .scene-lab.is-full, .olf-activity, .olf-threads)::before { display: none; }
+  :is(.run, .ghost, .chip, .icon-round, .olf-panel, .node, .prompt-bar, .image-bar, .canvas-bar, .float-glass,
     .command-box, .add-menu, .ctx-menu, .float-menu, .image-picker, .model-combo-list, .project-menu,
     .rail-flyout, .image-mention, .media-viewer-panel, .olf-activity, .olf-threads, .olf-find, .update-box) {
     /* !important: the material rule is more specific (up to 0,2,0). */
@@ -417,17 +418,17 @@ input[type="file"]::-webkit-file-upload-button {
   :is(.run, .ghost, .chip, .icon-round, .views button, .space-switch button, .cats button, .access-pill, .edge-btn) { transition: none; scale: none !important; }
 }
 /* Project switcher (COREPRODUC-702): the tab's project in the top bar; the menu uses the glass surface. */
-.project-switch { position: relative; flex: none; }
+.project-switch { position: relative; min-width: 0; max-width: 220px; } /* a long name gets shorter: it does not push the icons to a second row */
 /* Lift the top bar over the page while the menu is open (the page's glass makes stacking contexts). */
 .top:has(.project-menu) { position: relative; z-index: 30; }
 .project-switch-btn {
-  display: inline-flex; align-items: center; gap: 6px; max-width: 220px;
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
   border: 0; background: transparent; color: var(--ink);
   border-radius: var(--pill); padding: 5px 10px; font-size: 13px; font-weight: 600;
 }
 .project-switch-btn:hover,
 .project-switch-btn[aria-expanded="true"] { background: var(--hover); }
-.project-switch-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-switch-name { padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
   width: min(260px, calc(100vw - 32px)); padding: 6px; display: grid; gap: 4px;
@@ -579,14 +580,14 @@ input[type="file"]::-webkit-file-upload-button {
 :is(.views, .space-switch) button:hover:not(.on) { color: var(--ink-strong); }
 :is(.views, .space-switch) button.on { background: var(--raised-2); color: var(--ink-strong); box-shadow: var(--thumb-shadow); }
 /* Tabs inside a panel: flat, a quiet track and a raised thumb. */
-:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) {
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .video-ref-modes) {
   gap: 2px; padding: 3px; border: 0; border-radius: var(--r-control); background: var(--btn-off); box-shadow: none;
 }
-:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) button,
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .video-ref-modes) button,
 .page-bar button[role="tab"] {
   border: 0; border-radius: var(--r-chip); font-weight: 500; letter-spacing: -0.01em; color: var(--dim); background: transparent; box-shadow: none;
 }
-:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .all-tools-tabs, .video-ref-modes) button:is(.on, [aria-selected="true"], [aria-checked="true"]),
+:is(.video-tabs, .video-mode, .olf-tabs, .history-tabs, .video-ref-modes) button:is(.on, [aria-selected="true"], [aria-checked="true"]),
 .page-bar button[role="tab"].on { background: var(--raised-2); color: var(--ink-strong); box-shadow: var(--thumb-shadow); }
 .page-bar button[role="tab"] { border-radius: var(--pill); }
 /* The Video panel is 220px: tighter tabs keep "Motion control" on one line. */

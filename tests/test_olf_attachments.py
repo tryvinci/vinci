@@ -131,7 +131,7 @@ def test_the_type_comes_from_the_bytes(client: Any, path: str, tmp_path: Path) -
         "audio/wav": sound(),
         "audio/mp4": (tmp_path / "a.m4a").read_bytes(),
     }
-    assert set(good) == set(attachments.TYPES)
+    assert set(good) == set(attachments.TYPES) - {attachments.TEXT}
     for kind, data in good.items():
         # The name and the type that the browser says are both wrong.
         done = director(client, path, files=[upload(client, data, "page.html", "text/html")])
@@ -147,7 +147,7 @@ def test_the_type_comes_from_the_bytes(client: Any, path: str, tmp_path: Path) -
     ):
         row = upload(client, data, "ok.png", "image/png")
         refused = director(client, path, text="My words", files=[row])["error"]
-        assert "ok.png is not a picture, video or sound" in refused and "PNG" in refused
+        assert "cannot read ok.png: what is in it does not fit its name" in refused
     assert stored(path) == before and len(listed(client, path)) == len(good)
 
 

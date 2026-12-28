@@ -2,6 +2,7 @@ import { type Page, expect } from "@playwright/test";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pageErrors } from "./page-errors";
 
 /** A Lamp Oil copy with its media, and notes in it: for the specs of what an agent proposes (color, new take) and of a thread's page. */
 
@@ -36,9 +37,7 @@ export async function copyLampOil(dir: string): Promise<void> {
 
 /** Open the Studio with the director view on, and make a Lamp Oil copy with its media. */
 export async function lampOil(page: Page): Promise<Show> {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(err.message));
-  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+  const errors = pageErrors(page);
   await page.addInitScript(() => {
     for (const key of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(key, "done");
     localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity

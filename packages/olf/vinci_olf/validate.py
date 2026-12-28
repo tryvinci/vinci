@@ -59,6 +59,15 @@ def _strings(value: Any) -> Iterator[str]:
         yield value
 
 
+NO_PICTURE = "a character needs a sheet or another reference image"
+
+
+def has_picture(data: dict[str, Any]) -> bool:
+    """True when a character has a picture that a render can use (its sheet or a reference)."""
+    refs = [data.get(k) for k in ("sheet", "sheets", "references", "forms", "details")]
+    return any(ASSET_REF.match(text) for text in _strings(refs))
+
+
 def validate(p: Project) -> list[Issue]:
     """Check a loaded project. An empty list of errors means the project is valid for v0.1.
 
@@ -165,14 +174,21 @@ def _check_object(
             if char is not None and name not in (char.data.get(field) or {}):
                 err(where, f"{cid} has no {field[:-1]} named {name!r}")
     if kind == "character":
-        refs = [data.get(k) for k in ("sheet", "sheets", "references", "forms", "details")]
-        if not any(ASSET_REF.match(text) for text in _strings(refs)):
-            err(where, "a character needs a sheet or another reference image")
-        likeness = data.get("likeness") or {}
+        if not has_picture(data):  # a new one that is in no shot stops nothing (COREPRODUC-1024)
+            from vinci_olf.world import cast_of, heard  # it imports this module
+
+            shots = p.of_kind("shot")
+            if any(key in cast_of(p, shot) for shot in shots):
+                err(where, NO_PICTURE)
+            elif not any(key in heard(p, shot) for shot in shots):  # nobody sees who is only heard
+                warn(where, NO_PICTURE)
+        likeness = data.get("likeness")
+        likeness = likeness if isinstance(likeness, dict) else {}
         if likeness.get("real_person") and not likeness.get("consent"):
             warn(where, "a real person SHOULD point likeness.consent to a consent record")
     if kind == "scene" and (loc := p.docs.get(str(data.get("location")))) and "variant" in data:
-        if data["variant"] not in (loc.data.get("variants") or [data["variant"]]):
+        variants = loc.data.get("variants")
+        if variants and isinstance(variants, dict | list) and data["variant"] not in variants:
             err(where, f"{data['location']} has no variant {data['variant']!r}")
     if kind == "season":
         for episode in data.get("episodes") or []:
@@ -289,9 +305,6 @@ def _check_resolved(p: Project, shot_id: str, where: str, err: Report) -> dict[s
     if lens and lens not in lenses:  # the resolved style includes episode overrides
         err(where, f"lens {lens} is not in style.lenses {lenses}")
     cast = {c["id"] for c in view.get("characters") or []}
-    for line in view.get("dialogue") or []:
-        if line.get("speaker") not in cast:
-            err(where, f"speaker {line.get('speaker')} is not in the shot's characters")
     for cid in view.get("blocking") or {}:
         if cid not in cast:
             err(where, f"blocking names {cid}, who is not in the shot's characters")

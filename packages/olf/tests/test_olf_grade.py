@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 from vinci_media.episode import _color
@@ -281,6 +282,96 @@ def test_use_approved_keeps_the_directors_edit(show: Path) -> None:
     assert notes == [f"{B} left the cut: it has no approved take."] * 2
     set_take(load(show), f"{B}/v1", status="approved")
     assert [row["take"] for row in use_approved(load(show), "e02")] == [f"{A}/v3", f"{B}/v1"]
+
+
+def test_an_approved_take_joins_the_cut(show: Path) -> None:
+    """The director's Approve changes the clips of its own shot, and nothing else."""
+    from vinci_olf import load
+    from vinci_olf.cut import cut_view, join
+    from vinci_olf.edit import set_cut, set_take
+
+    def rows() -> list[dict[str, Any]]:
+        return [dict(row) for row in load(show).docs["e02"].data.get("cut") or []]
+
+    before = rows()
+    assert join(load(show), f"{A}/v2") == []  # both clips of the shot get it and keep their edit
+    assert rows() == [
+        row | ({"take": f"{A}/v2"} if row["take"].startswith(f"{A}/") else {}) for row in before
+    ]
+    text = (show / "episodes/e02/episode.yaml").read_bytes()
+    assert join(load(show), f"{A}/v2") == []  # again: nothing is written
+    assert (show / "episodes/e02/episode.yaml").read_bytes() == text
+    # A take that is too short for the trim plays without it, and the director gets a sentence.
+    _take(show, f"{A}/v3", more="duration: 4.0s\n")
+    assert [note.split(":")[0] for note in join(load(show), f"{A}/v3")] == [
+        f"{A} plays without its trim"
+    ]
+    # A shot that is not in the cut goes in at its place. A shot with no approved take stays there.
+    set_cut(load(show), "e02", [row for row in rows() if row["take"].startswith(f"{A}/")])
+    set_take(load(show), f"{A}/v1", status="draft")
+    set_take(load(show), f"{A}/v2", status="draft")
+    set_take(load(show), f"{A}/v3", status="draft")
+    join(load(show), f"{B}/v1")
+    assert [row["take"] for row in rows()][-1] == f"{B}/v1"
+    assert {row["take"] for row in rows()[:-1]} == {f"{A}/v3"}
+    with pytest.raises(OlfError, match="no approved takes yet"):
+        join(load(show), f"{A}/v3")
+    # An approved voice is heard: the clips of its shot play it as separate sound.
+    _take(show, f"{B}/a1", kind="audio")
+    assert join(load(show), f"{B}/a1") == []
+    assert [clip["audio"] for clip in cut_view(load(show), "e02")["clips"]][-1] == "separate"
+
+
+def test_an_approved_keyframe_keeps_the_videos_of_the_film(show: Path) -> None:
+    """Bug fixed (COREPRODUC-1022, first occurrence, before release, found by a reviewer): a new
+    keyframe put the older approved video back in the film, in place of the one in use."""
+    from vinci_olf import load
+    from vinci_olf.cut import join
+    from vinci_olf.edit import set_cut, set_take
+
+    def rows(*takes: str) -> list[str]:
+        if takes:
+            set_cut(load(show), "e02", [{"take": f"{A}/{name}"} for name in takes])
+        return [row["take"].split("/")[-1] for row in load(show).docs["e02"].data.get("cut") or []]
+
+    for name in ("kf2", "kf3"):
+        _take(show, f"{A}/{name}", kind="keyframe")
+    set_take(load(show), f"{A}/v2", status="draft")
+    set_take(load(show), f"{A}/v1", status="approved")
+    rows("v2", "kf2")  # the shot is in the film two times: a video in use, and a still
+    assert join(load(show), f"{A}/kf3") == [] and rows() == ["v2", "kf3"]
+    set_cut(load(show), "e02", [{"take": f"{B}/v1"}])
+    assert join(load(show), f"{A}/kf3") == [] and rows() == ["v1"]  # it has an approved video
+    set_take(load(show), f"{A}/v1", status="draft")
+    assert rows("v2") == ["v2"]
+    assert join(load(show), f"{A}/kf3") == [] and rows() == ["v2"]  # a draft video in use stays
+    assert join(load(show), f"{A}/kf3", use=True) == [] and rows() == ["kf3"]  # Use in film
+    set_cut(load(show), "e02", [{"take": f"{B}/v1"}])
+    assert join(load(show), f"{A}/kf3") == [] and rows() == ["kf3", "v1"]  # its place in the story
+
+
+def test_words_in_a_cut_are_named_and_stay(show: Path) -> None:
+    """Bug fixed (COREPRODUC-1022, first occurrence, before release, found by a reviewer): words in
+    the cut list were a ValueError (HTTP 500), after the approval was saved."""
+    from vinci_olf import load
+    from vinci_olf.cut import cut_view, join, use_approved
+    from vinci_olf.edit import set_clip
+
+    file = show / "episodes/e02/episode.yaml"
+    file.write_text(file.read_text().replace("cut:\n", "cut:\n  - TODO the storm\n"))
+    text = file.read_bytes()
+    for run in (
+        lambda p: join(p, f"{A}/v2"),
+        lambda p: use_approved(p, "e02"),
+        lambda p: set_clip(p, "e02", 1, out=2),
+        lambda p: cut_view(p, "e02"),
+    ):
+        with pytest.raises(OlfError, match=r"row 1 of the cut in .*yaml is no clip: 'TODO the"):
+            run(load(show))
+    assert file.read_bytes() == text
+    file.write_text(file.read_text().split("cut:\n")[0] + "cut: TODO\n")
+    with pytest.raises(OlfError, match="is no list of clips"):
+        join(load(show), f"{A}/v2")
 
 
 def test_place_of_a_new_shot() -> None:

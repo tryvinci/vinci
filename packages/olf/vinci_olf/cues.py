@@ -98,8 +98,26 @@ def render_cue(
     )
     blob, provenance = result.pop("output"), result.pop("provenance")
     result["takes"] = []
-    if blob is None:
-        return result
+    if blob is not None:
+        result["takes"] = [record_cue(p, cue_id, blob, provenance)]
+    return result
+
+
+def record_cue(
+    p: Project,
+    cue_id: str,
+    blob: bytes,
+    provenance: dict[str, Any],
+    own: dict[str, Any] | None = None,
+) -> str:
+    """Write the sound of a cue as its next take, and return the take's ID.
+
+    ``own``: what the take keeps for Vinci (``extensions.x-vinci``).
+
+    Raises:
+        OlfError: project.yaml has no license for the take.
+    """
+    view, take_id = cue_view(p, cue_id), _next_take(p, cue_id, "a")
     license_ = p.manifest.get("license")
     if not isinstance(license_, dict) or not {"owner", "terms"} <= license_.keys():
         raise OlfError("project.yaml needs license.owner and license.terms: every take gets them")
@@ -116,15 +134,15 @@ def render_cue(
         "status": "draft",
         "output": f"asset/{digest}",
     }
-    take["duration"] = _duration(p.root / rel) or f"{seconds:g}s"
+    take["duration"] = _duration(p.root / rel) or f"{float(view['duration'] or 0):g}s"
     take |= {"inputs_hash": cue_hash(view), "provenance": provenance}
+    take |= {"extensions": {"x-vinci": own}} if own else {}
     write(take, p.root / "takes" / f"{take_id}.yaml")
     p.add_to_lock(
         {f"asset/{digest}": _lock_entry(rel.as_posix(), digest, mime, "generated", license_)}
     )
     log.info("wrote cue take %s (%s, model %s)", take_id, rel, provenance["model"])
-    result["takes"] = [take_id]
-    return result
+    return take_id
 
 
 def place_cue(

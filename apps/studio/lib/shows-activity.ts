@@ -1,5 +1,7 @@
 import { type OlfMessage, type OlfShow, type OlfThread, type OlfTurn, type ShowRoute, episodeGroups, seasonLabel, shotLabel } from "./shows";
 import { titleOf } from "./shows-markdown";
+import { episodeCall, placed } from "./shows-words";
+import { worldRoute } from "./shows-world";
 
 /** The Activity panel's rows and words (COREPRODUC-864); the panel itself is `app/shows-activity.tsx`. */
 
@@ -49,9 +51,20 @@ export type ActivityRow = {
   episode: string;
   shot: string;
   cut: boolean;
+  /** The number of that shot in its episode, as the cards count it. Unset: an older daemon, or no such shot. */
+  number?: number | null;
+  /** What the director calls that place (`First rain`, `Scene 4`, "" for none); null, or an older daemon: the code of its episode. */
+  home?: string | null;
   /** How many shots the thread and its helpers name; unset: an older daemon. */
   shots?: number;
   state: ActivityState;
+  /** What it is about in the show's world: an entry, or `world`; "" for a note on the film. Unset: an older daemon. */
+  entry?: string;
+  /** The name of that entry. `views`: its `picture` shows four views, side by side. */
+  entry_name?: string;
+  views?: boolean;
+  /** The thread that started the show: it has a page of its own, with the plan. */
+  start?: boolean;
   /** Why it needs the director, else "". `question`: an agent asks (`vinci.olf_ask`). */
   why: "" | "question" | "failed" | "stopped" | "proposal" | "no_answer";
   turn: OlfTurn | null;
@@ -100,15 +113,18 @@ export function activityTitle(row: Pick<ActivityRow, "title" | "agent_title">): 
   return titleOf({ title: row.title, messages: [head] });
 }
 
-/** The place of a row in its show: `E02 · s03/sh014`, `E02 · Full cut`, `4 shots`, or "". `name`: a shot of the open show, as its cards count it (`Shot 07`). */
-export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots">, name: (shot: string) => string = shotLabel): string {
+/** The place of a row in its show: `E02 · Shot 07`, as the cards count it, `First rain · Full cut`, `4 shots`, or "". */
+export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots" | "number" | "home" | "entry" | "entry_name">): string {
+  if (row.entry) return row.entry_name || "World";
   if ((row.shots ?? 1) > 1) return `${row.shots} shots`;
-  return row.episode ? `${row.episode.toUpperCase()} · ${row.cut ? "Full cut" : name(row.shot)}` : "";
+  const shot = row.number ? `Shot ${String(row.number).padStart(2, "0")}` : shotLabel(row.shot);
+  return row.episode ? placed(row.home ?? row.episode.toUpperCase(), row.cut ? "Full cut" : shot) : "";
 }
 
 /** Where a row opens: a thread that names one shot at that shot (or its place in the cut), each other one on its own page (COREPRODUC-872). */
-export function activityRoute(row: Pick<ActivityRow, "id" | "episode" | "shot" | "cut" | "shots">): Extract<ShowRoute, { view: "direct" }> {
-  const own = (row.shots ?? 1) !== 1;
+export function activityRoute(row: Pick<ActivityRow, "id" | "episode" | "shot" | "cut" | "shots" | "start" | "entry">): Extract<ShowRoute, { view: "direct" }> {
+  if (row.entry) return worldRoute(row.entry, row.id);
+  const own = row.start || (row.shots ?? 1) !== 1;
   return { view: "direct", episode: own ? "" : row.episode, at: own ? "thread" : row.cut ? "cut" : row.shot, thread: row.id };
 }
 
@@ -150,19 +166,23 @@ export function activityScopes(rows: readonly ActivityRow[], open: OlfShow | nul
     { show: "", episodes: [], label: "All shows", name: "All shows", level: 0 },
     ...shows.flatMap(([show, title]) => {
       const own = { show, episodes: [] as string[], label: title, name: title, level: 0 };
-      const episode = (id: string, level: number) => ({ show, episodes: [id], label: `${title} · ${id.toUpperCase()}`, name: id.toUpperCase(), level });
+      const its = rows.filter((row) => row.show === show && row.episode);
+      const episode = (id: string, level: number) => {
+        const name = show === open?.path ? episodeCall(open, id) : its.find((row) => row.episode === id)?.home || id.toUpperCase();
+        return { show, episodes: [id], label: `${title} · ${name}`, name, level };
+      };
       if (show === open?.path) {
         if (open.episodes.length < 2) return [own];
         return [
           own,
           ...episodeGroups(open).flatMap(({ season, episodes }) => [
-            ...(season ? [{ show, episodes: episodes.map((ep) => ep.id), label: `${title} · ${seasonLabel(season)}`, name: seasonLabel(season), level: 1 }] : []),
+            ...(season ? [{ show, episodes: episodes.map((ep) => ep.id), label: `${title} · ${seasonLabel(season, open)}`, name: seasonLabel(season, open), level: 1 }] : []),
             // A season of one episode is that episode.
             ...(season && episodes.length < 2 ? [] : episodes.map((ep) => episode(ep.id, season ? 2 : 1))),
           ]),
         ];
       }
-      const ids = show === chosen ? [...new Set(rows.filter((row) => row.show === show && row.episode).map((row) => row.episode))].sort() : [];
+      const ids = show === chosen ? [...new Set(its.map((row) => row.episode))].sort() : [];
       return ids.length > 1 ? [own, ...ids.map((id) => episode(id, 1))] : [own];
     }),
   ];

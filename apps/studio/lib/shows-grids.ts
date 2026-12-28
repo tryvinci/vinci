@@ -1,5 +1,6 @@
-import { type OlfEpisode, type OlfSeason, type OlfShow, type OlfTake, type ReviewState, type ShowRoute, durationSeconds, episodeGroups, episodeShots, filmKeyframe, mediaMissing } from "./shows";
+import { type OlfEpisode, type OlfScene, type OlfSeason, type OlfShow, type OlfTake, type ReviewState, type ShowRoute, durationSeconds, entryName, episodeGroups, episodeShots, filmKeyframe, findEntry, mediaMissing, runtimeText } from "./shows";
 import { shotDecision } from "./shows-assets";
+import { type Named, coded, episodeName, level, numbered, sceneCall, small } from "./shows-words";
 
 /**
  * One grid at every level (docs/VINCI_SHOWS_DIRECTOR_PLAN.md, "One grid at every level"): a show, a
@@ -47,14 +48,27 @@ export function tally(tones: readonly Tone[]): string {
   return !tones.length ? "No shots yet" : tones.every((tone) => tone === "approved") ? "All approved" : "Nothing to decide";
 }
 
+/** The state of a film or a scene on its card: `tally`, and `Not started` while no shot has a take. */
+export const stateOf = (tones: readonly Tone[]): string => (tones.length && tones.every((tone) => tone === "quiet") ? "Not started" : tally(tones));
+
 /** The steps of an episode: one for each shot, as long as the shot. */
 export function episodeSteps(show: OlfShow, episode: OlfEpisode, ctx: GridContext): Step[] {
-  return episodeShots(episode).map((id) => ({ id, tone: shotTone(show, id, ctx), weight: durationSeconds(show.shots[id]?.duration) || 1 }));
+  return shotSteps(show, episodeShots(episode), ctx);
+}
+
+/** The steps of these shots, for a scene or an episode. */
+export function shotSteps(show: OlfShow, ids: readonly string[], ctx: GridContext): Step[] {
+  return ids.map((id) => ({ id, tone: shotTone(show, id, ctx), weight: durationSeconds(show.shots[id]?.duration) || 1 }));
 }
 
 /** The still of an episode: the first approved keyframe a shot shows, in story order, else the first one with a file. */
 export function episodeStill(show: OlfShow, episode: OlfEpisode | undefined): OlfTake | undefined {
-  const shown = episodeShots(episode)
+  return shotStill(show, episodeShots(episode));
+}
+
+/** The same for these shots. */
+export function shotStill(show: OlfShow, ids: readonly string[]): OlfTake | undefined {
+  const shown = ids
     .map((id) => filmKeyframe(show, id))
     .filter((take): take is OlfTake => Boolean(take?.file && !mediaMissing(show, take)));
   return shown.find((take) => take.status === "approved") || shown[0];
@@ -65,15 +79,19 @@ function seasonNumber(id: string): string {
   return String(Number(id.slice(id.indexOf("/") + 1)) || id);
 }
 
-/** The short name of a season in the breadcrumb: `S1`; the episodes in no season: `Episodes`. */
-export function seasonShort(season: OlfSeason | null): string {
-  return season ? `S${seasonNumber(season.id)}` : "Episodes";
+/** The short name of a season in the breadcrumb: `S1`, or its title where a season has no code (`Spring`); the episodes in no season: `Episodes`, `Films`. */
+export function seasonShort(season: OlfSeason | null, show?: Named): string {
+  if (!season) return level(show, "episode").many;
+  return numbered(show) ? `S${seasonNumber(season.id)}` : seasonTitle(season, show);
 }
 
-/** The title of a season card: its title, else `Season 1`; the episodes in no season: `Other episodes`. */
-export function seasonTitle(season: OlfSeason | null): string {
-  return season ? season.title || `Season ${seasonNumber(season.id)}` : "Other episodes";
+/** The title of a season card: its title, else `Season 1`, `Campaign 1`; the episodes in no season: `Other episodes`. */
+export function seasonTitle(season: OlfSeason | null, show?: Named): string {
+  return season ? season.title || `${level(show, "season").one} ${seasonNumber(season.id)}` : `Other ${small(level(show, "episode").many)}`;
 }
+
+/** What a card says of its place, before the state: `S1` for a season with a title and a code, else "". */
+export const seasonCode = (season: OlfSeason | null, show?: Named): string => (season?.title && numbered(show) ? seasonShort(season) : "");
 
 /** The season group of an episode, or of a season ID ("" for the episodes in no season). */
 export function groupOf(show: OlfShow, find: { episode?: string; season?: string }) {
@@ -82,29 +100,58 @@ export function groupOf(show: OlfShow, find: { episode?: string; season?: string
 
 /**
  * The episodes that Find episode lists, by season: all of them for an empty search. A code names its
- * season and episode (`s7e4`, `S7 E04`, `season 7`, `e4`); other words are in the title of the episode
- * or of its season.
+ * season and episode (`s7e4`, `S7 E04`, `season 7`, `e4`) in a show that has codes on the screen; other words
+ * are in the title of the episode or of its season.
  */
 export function findEpisodes(show: OlfShow, query: string) {
   const bare = (words: string) => words.toLowerCase().replace(/season|episode/g, (word) => word[0]).replace(/[\s·.]/g, "").replace(/([se])0+(?=\d)/g, "$1");
   const want = bare(query);
-  const code = /^(?:s(\d+))?(?:e(\d+))?$/.exec(want);
+  const code = coded(show) ? /^(?:s(\d+))?(?:e(\d+))?$/.exec(want) : null;
   return episodeGroups(show)
     .map(({ season, episodes }) => ({
       season,
       episodes: episodes.filter((ep) => {
         if (!want) return true;
         if (code) return (!code[1] || bare(seasonShort(season)) === `s${code[1]}`) && (!code[2] || bare(ep.id) === `e${code[2]}`);
-        return [ep.title || "Episode", season?.title || ""].some((words) => bare(words).includes(want));
+        return [episodeName(show, ep), season?.title || ""].some((words) => bare(words).includes(want));
       }),
     }))
     .filter((group) => group.episodes.length);
 }
 
+/** `2 of 5 films approved`, for the line below the title. */
+export const approvedOf = (tones: readonly Tone[], what: string): string => `${tones.filter((tone) => tone === "approved").length} of ${tones.length} ${what} approved`;
+
+/** The length of a film on its card: `30 s`, `1:52` from 100 seconds; "" for none. */
+export function lengthText(ids: readonly string[], show: OlfShow): string {
+  const total = ids.reduce((sum, id) => sum + (durationSeconds(show.shots[id]?.duration) || 0), 0);
+  return total >= 99.5 ? runtimeText(total) : total ? `${Math.max(1, Math.round(total))} s` : "";
+}
+
+/** What the first shot shows: the words of a card with no picture. */
+export const firstWords = (show: OlfShow, ids: readonly string[]): string => ids.map((id) => show.shots[id]?.description || "").find(Boolean) || "";
+
+/** The place and the time of a scene from its heading: `EXT. CLIFF PATH - DAWN` is `Cliff path`, `Dawn`. */
+export function headingPlace(heading = ""): { place: string; time: string } {
+  const said = (text = "") => {
+    const line = text.trim();
+    return line === line.toUpperCase() ? line.charAt(0) + line.slice(1).toLowerCase() : line; // capitals are the habit of a script
+  };
+  const [place, ...time] = heading.replace(/^\s*(?:(?:INT|EXT|EST|I|E)[./ ]+)+/i, "").split(/\s+[-–—]\s+/);
+  return { place: said(place), time: said(time.pop()) };
+}
+
+/** The card of a scene in words: its place (the entry of its location, else its heading, else `Scene 4`), and `Scene 4 · Night · 5 shots`. */
+export function sceneWords(show: OlfShow, scene: OlfScene): { name: string; facts: string; call: string } {
+  const [call, { place, time }] = [sceneCall(show, scene.id), headingPlace(scene.heading)];
+  const n = scene.shots.length;
+  return { name: entryName(findEntry(show, scene.location)) || place || call, call, facts: [call, time, n ? `${n} ${n === 1 ? "shot" : "shots"}` : ""].filter(Boolean).join(" · ") };
+}
+
 /**
  * Where `#shows/<slug>/direct` opens: the season grid for two or more seasons (episodes in no season
  * count as one more), else the episode grid when the one season has two or more episodes, else the
- * shot grid of the one episode. A show with no episodes opens on an empty episode grid, to add the first one.
+ * shot grid of the one episode (a movie: its grid of scenes, at the same address). A show with no episodes opens on an empty episode grid, to add the first one.
  */
 export function directTop(show: OlfShow): ShowRoute {
   const groups = episodeGroups(show);

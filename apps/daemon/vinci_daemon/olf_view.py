@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 from vinci_mcp.olf_tools import SCHEMAS
 
@@ -39,12 +39,13 @@ Id = Field(default="", max_length=200)
 
 class Screen(BaseModel):
     """What a director view shows. ``at``: "" (the grid), "cut", "thread" (a
-    thread's own page) or a shot; ``time``: seconds in the
-    take's file, or in the cut (then ``take_time`` is the second of the take); ``work``: what the
-    director does there, so a move only shows as a line."""
+    thread's own page), "world" (with ``entry``: the page of one entry) or a shot; ``time``:
+    seconds in the take's file, or in the cut (then ``take_time`` is the second of the take);
+    ``work``: what the director does there, so a move only shows as a line."""
 
     episode: str = Id
     at: str = Id
+    entry: str = Id
     take: str = Id
     time: float | None = None
     take_time: float | None = None
@@ -84,17 +85,21 @@ class Tab:
 
 
 _TABS: dict[str, Tab] = {}
-_CHANGED = threading.Condition()  # guards _TABS, and tells a call about each report
+_CHANGED = threading.Condition()  # guards _TABS and _STUDIO, and tells a call about each report
+_STUDIO = ""  # the host and port of the last page that reported
 
 
 @router.post("/olf/view", tags=["olf"])
-def report_view(body: ViewBody) -> dict[str, Any]:
+def report_view(body: ViewBody, request: Request) -> dict[str, Any]:
     """Keep what a director view shows, and answer with the move that waits for it (or null).
 
     The page gets the same move again until it says what it did with it (``done``).
     """
+    global _STUDIO
     root, now = show_key(body.path), time.monotonic()
     with _CHANGED:
+        # The Studio passes the request on with the name that the browser used (``bridge_auth``).
+        _STUDIO = request.headers.get("x-forwarded-host", "").split(",")[0].strip() or _STUDIO
         tab = _TABS.get(body.tab)
         if tab and body.n <= tab.n:  # an older report that came late, also after the last one
             return {"move": None}
@@ -212,7 +217,8 @@ def _read(p: Any, root: str) -> dict[str, Any]:
             return {"open": False, "url": _url(p, {}), "next": NEXT["closed"]}
         shown = {key: value for key, value in tab.screen.items() if value not in (None, "")}
         age = round(time.monotonic() - tab.seen, 1)
-    page = {"": "episode", "cut": "cut", "thread": "thread"}.get(shown.pop("at", ""), "shot")
+    pages = {"": "episode", "cut": "cut", "thread": "thread", "world": "world"}
+    page = pages.get(shown.pop("at", ""), "shot")
     if page == "shot":
         shown["shot"] = tab.screen["at"]
     return {"open": True, "on_screen": not tab.hidden, "age": age, "page": page, **shown}
@@ -220,7 +226,10 @@ def _read(p: Any, root: str) -> dict[str, Any]:
 
 def _url(p: Any, where: dict[str, Any]) -> str:
     """The address of a place in the Studio on this computer (``showKey`` and ``routePart`` in
-    lib/shows.ts; it has no time)."""
+    lib/shows.ts; it has no time).
+
+    Bug fixed (first occurrence, found in the first real test, 0 reports, COREPRODUC-1042): it had
+    always the port of ``vinci studio``, and the Mac and Windows apps have another one."""
     key = 0x811C9DC5
     units = str(p.root).encode("utf-16-le")
     for i in range(0, len(units), 2):
@@ -228,5 +237,5 @@ def _url(p: Any, where: dict[str, Any]) -> str:
     at = where.get("at", "")
     spot = (at,) if "/" in at else (where.get("episode"), at)
     part = "/".join(filter(None, (*spot, where.get("thread"))))
-    port = os.environ.get("VINCI_STUDIO_PORT", "4311")
-    return f"http://127.0.0.1:{port}/#shows/{key:08x}/direct" + (f"/{part}" if part else "")
+    host = _STUDIO or f"127.0.0.1:{os.environ.get('VINCI_STUDIO_PORT', '4311')}"
+    return f"http://{host}/#shows/{key:08x}/direct" + (f"/{part}" if part else "")

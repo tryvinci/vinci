@@ -3,7 +3,7 @@ import { pastedFile } from "../../lib/upload";
 
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
-// An open dialog or menu (All tools, Search, presets) keeps the paste; the view behind it does not take it.
+// An open dialog or menu (Search, presets) keeps the paste; the view behind it does not take it.
 const OPEN_LAYER = '[role="dialog"], [role="menu"]';
 
 /**

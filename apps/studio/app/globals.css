@@ -134,37 +134,10 @@ h1, h2 { color: var(--ink-strong); }
   padding: 24px; text-align: center; background: var(--bg); color: var(--ink);
 }
 .session-ended p { margin: 0; max-width: 28rem; color: var(--dim); line-height: 1.5; }
-.all-tools {
-  position: fixed; left: 50%; top: 72px; z-index: 50;
-  width: min(440px, calc(100vw - 32px)); max-height: min(72vh, 640px);
-  transform: translateX(-50%);
-  display: flex; flex-direction: column; gap: 10px;
-  padding: 12px; overflow: hidden;
-  color: var(--rail-ink); /* HOST glass (brand.css) */
-}
-.all-tools button { border: 0; background: transparent; color: inherit; }
-.all-tools input, .command-box input {
+.command-box input {
   width: 100%; border: 1px solid var(--field-line); background: var(--field);
   color: var(--rail-ink); border-radius: 10px; padding: 9px 12px;
 }
-/* flex: none: the column squeezed the row to 13 px and cut the labels (COREPRODUC-650 image-12). */
-.all-tools-tabs { display: flex; flex: none; flex-wrap: nowrap; gap: 4px; overflow-x: auto; }
-.all-tools-tabs button {
-  height: auto; padding: 4px 8px; border-radius: 999px; font-size: 11px; text-transform: capitalize;
-  color: var(--dim);
-}
-.all-tools-list { overflow: auto; display: flex; flex-direction: column; gap: 2px; }
-.all-tools-row { display: flex; gap: 6px; align-items: stretch; }
-.all-tools-open {
-  flex: 1; height: auto; padding: 8px 10px; border-radius: 10px;
-  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left;
-  color: var(--rail-ink);
-}
-.all-tools-open span { font-size: 11px; color: var(--mute); }
-.all-tools .pin {
-  width: auto; height: auto; padding: 8px 10px; font-size: 11px; color: var(--dim);
-}
-.all-tools .pin.on { color: var(--ink); }
 .command-box {
   position: fixed; left: 50%; top: 18vh; z-index: 60;
   width: min(520px, calc(100vw - 32px)); transform: translateX(-50%);
@@ -217,7 +190,6 @@ kbd {
      (first occurrence 2026-11-12, live UI check): it stayed open over the page's left panel (focus and
      hover), so the pointer on its way to the Video controls landed on the flyout. */
   .rail-entry.flyout-off .rail-flyout { visibility: hidden; opacity: 0; transition: none; }
-  .shell:has(.all-tools) .rail-scrim,
   .shell:has(.command-box) .rail-scrim { display: block; background: transparent; }
   /* A short window scrolls the list instead of cutting it off at the bottom of the screen. */
   .rail-flyout > div { max-height: calc(100dvh - 220px); overflow-y: auto; }
@@ -254,6 +226,7 @@ kbd {
 }
 .top h1 { margin: 0; font-size: 16px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-meta { display: flex; gap: 8px; align-items: center; flex: none; }
+.top > span:empty, .top-meta > span:empty { display: none; } /* an empty place takes no gap, so the icons stand evenly */
 .top-meta .muted { white-space: nowrap; }
 /* Two lines, not one: the plan refusal (83 characters) was cut to "Please upgrad..." (COREPRODUC-642). */
 .top-log {
@@ -889,7 +862,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   .rail-flyout button.flyout-row span { display: none; }
   .rail-flyout button.flyout-row { min-height: 36px; margin: 0; padding: 0 12px 0 40px; justify-content: center; color: var(--mute); }
   .rail-flyout button.flyout-row strong { font-weight: 500; }
-  .all-tools { left: 12px; right: 12px; width: auto; top: 68px; transform: none; }
+  .command-box { left: 12px; right: 12px; width: auto; top: 68px; transform: none; }
   .insp { border-left: 0; border-top: 1px solid var(--line); max-height: 42vh; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1143,6 +1116,7 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
 }
 .ref-view audio { width: min(480px, 100%); }
 .ref-view img, .ref-view video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 12px; cursor: default; }
+.ref-view-text { width: min(72ch, 100%); max-height: 100%; margin: 0; padding: 20px 24px; overflow: auto; border-radius: 12px; background: var(--bg); color: var(--ink); font: 13.5px/1.6 var(--font-ui, inherit); white-space: pre-wrap; overflow-wrap: anywhere; cursor: auto; }
 .ref-view-close {
   position: absolute; top: 16px; right: 16px; width: 36px; height: 36px; border: 0; border-radius: 50%;
   background: rgb(255 255 255 / 0.16); color: #fff; font-size: 20px; line-height: 1; cursor: pointer;

@@ -32,6 +32,9 @@ export function templateTile(id: string, fallback: string): string {
   return TEMPLATE_TILES.has(id) ? `${BASE}/tiles/templates/${id}.webp` : fallback;
 }
 
+/** The URL of a still of the Lamp Oil sample (400 px wide, CC BY 4.0), for the card of a series on the start page of Shows. */
+export const showTile = (name: string): string => `${BASE}/tiles/shows/${name}.webp`;
+
 /**
  * Tile URL for an Effects preset, or null when the effect keeps its CSS art.
  *

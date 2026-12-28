@@ -39,11 +39,7 @@ export function useNextNote(
     event.preventDefault(); // Escape stays here too: the page would go back to the grid
     if (act === "take") accept();
     else {
-      try {
-        window.sessionStorage.setItem(dismissKey(offer), "1");
-      } catch {
-        // no storage: it stays away while the page does
-      }
+      dismissNote(offer);
       setDismissed(offer.after);
     }
     return true;
@@ -66,6 +62,15 @@ export function useNextNote(
     </>
   );
   return { text: offer?.text || "", onKey, hint };
+}
+
+/** Put a prediction away for its answer: also when a button did what it says (`usePlanStep`). */
+export function dismissNote(next: NextNote) {
+  try {
+    window.sessionStorage.setItem(dismissKey(next), "1");
+  } catch {
+    // no storage: it stays away while the page does
+  }
 }
 
 function stored(next: NextNote): boolean {

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
+import { pageErrors } from "./page-errors";
 
 const SHOT = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 
@@ -8,11 +9,7 @@ async function shot(page: Page, name: string) {
 }
 
 function watchConsole(page: Page) {
-  const errors: string[] = [];
-  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-  page.on("console", (msg) => {
-    if (msg.type() === "error") errors.push(msg.text());
-  });
+  const errors = pageErrors(page);
   page.on("response", (res) => {
     if (res.status() < 400) return;
     if (!res.url().includes("/vinci-api/")) return;

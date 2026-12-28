@@ -1,5 +1,6 @@
-import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, mediaMissing, shotLabel, shownKeyframe, words } from "./shows";
+import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, isWorldProposal, mediaMissing, shotLabel, shownKeyframe, takesOf, words } from "./shows";
 import type { TakeChange } from "./shows-take";
+import { type Named, counted, homeOf } from "./shows-words";
 
 /** A changed bible entry that an agent proposes (COREPRODUC-912): its words, its shots by episode, and their price. */
 
@@ -14,7 +15,7 @@ export type RecastPlan = OlfPlan & { price?: RecastPrice };
 export const REFERENCE = "reference_picture";
 
 /** One shot in the card's list. `state` is null when nobody confirmed a render of it; `price` is undefined with no price on screen. */
-export type RecastRow = { shot: string; place: string; clips: number; /** Its new take is a first picture, and the shot has a video: that one comes after an approval. */ half: boolean; still?: string; video?: string; state: OlfEntryProposal["renders"][number]["state"] | null; why: string; made: string | null; old: string | null; /** The place of its first clip in the cut, or -1. */ clip: number; price?: number; can: boolean; error: string };
+export type RecastRow = { shot: string; place: string; clips: number; /** Its new take is a first picture, and the film plays the video of the old one. What comes next: the approval of the picture, the render of its video, or the approval of that. */ half: "" | "picture" | "render" | "approve"; /** The film plays its new picture as the video that starts from it. */ filmed: boolean; still?: string; video?: string; state: OlfEntryProposal["renders"][number]["state"] | null; why: string; made: string | null; old: string | null; /** The place of its first clip in the cut, or -1. */ clip: number; price?: number; can: boolean; error: string };
 
 /** `Shot 03`: the shot's place in its episode, as the director view counts them. */
 export function shotPlace(show: OlfShow, shot: string): string {
@@ -23,14 +24,14 @@ export function shotPlace(show: OlfShow, shot: string): string {
   return at < 0 ? shotLabel(shot) : `Shot ${String(at + 1).padStart(2, "0")}`;
 }
 
-/** The same for a text about more than one episode: `E02 Shot 03`. */
-export const longPlace = (show: OlfShow, shot: string, episodes: number): string => `${episodes > 1 ? `${shot.split("/")[0].toUpperCase()} ` : ""}${shotPlace(show, shot)}`;
+/** The same for a text about more than one episode: `E02 Shot 03`, `First rain Shot 03`. */
+export const longPlace = (show: OlfShow, shot: string, episodes: number): string => `${episodes > 1 ? `${homeOf(show, shot.split("/")[0], shot)} ` : ""}${shotPlace(show, shot)}`;
 
 export const hasVideo = (show: OlfShow, shot: string): boolean => Boolean(show.shots[shot]?.takes?.some((id) => show.takes[id]?.kind === "video"));
 
 /** What changes in the entry, in words: `Outfit default`, the old words, the new ones. */
 export function entryChanges({ changes, before }: Pick<OlfEntryProposal, "changes" | "before">): TakeChange[] {
-  const say = (value: string | string[]) => (Array.isArray(value) ? value.join(", ") : value).trim();
+  const say = (value: string | string[] | null) => (Array.isArray(value) ? value.join(", ") : value || "").trim();
   return Object.keys(changes).map((field) => {
     const [group, name] = field.split(".");
     const label = { forms: `Form ${name}`, outfits: `Outfit ${name}`, negative: "Not in the picture" }[group] || words(name || group);
@@ -55,7 +56,14 @@ export function recastRows(show: OlfShow, proposal: OlfEntryProposal, price?: Re
     const take = show.takes[played];
     const first = take?.kind === "keyframe" ? take : show.takes[String(take?.inputs?.first_frame || "")] || (take ? undefined : shownKeyframe(show, shot));
     const [still, video] = [first, take].map((one) => (one?.file && !mediaMissing(show, one) ? one.file : undefined));
-    return { shot, place: shotPlace(show, shot), clips: done?.clips ?? cost?.clips ?? proposal.clips[shot] ?? 0, half: show.takes[done?.new_take || ""]?.kind === "keyframe" && hasVideo(show, shot), still, video: still ? undefined : video, state: done?.state || null, why: done?.why || "", made: done?.new_take || null, old: done?.old || null, clip: done?.clip ?? -1, price: cost && !done?.new_take ? cost.total : undefined, can: Boolean(price?.chosen.includes(shot)), error: cost?.error || "" };
+    const clips = done?.clips ?? cost?.clips ?? proposal.clips[shot] ?? 0; // of the kind of its new take
+    // An approval puts the video in the film. Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): beside
+    // that film the card said "not in the film yet".
+    const made = show.takes[done?.new_take || ""];
+    const videos = made ? takesOf(show, shot, "video").filter((one) => one.inputs?.first_frame === made.id && one.status !== "rejected") : [];
+    const good = videos.some((one) => one.status === "approved");
+    const half = made?.kind !== "keyframe" || !hasVideo(show, shot) || good ? "" : made.status !== "approved" ? "picture" : videos.some((one) => !one.stale) ? "approve" : "render";
+    return { shot, place: shotPlace(show, shot), clips, half, filmed: !clips && good, still, video: still ? undefined : video, state: done?.state || null, why: done?.why || "", made: done?.new_take || null, old: done?.old || null, clip: done?.clip ?? -1, price: cost && !done?.new_take ? cost.total : undefined, can: Boolean(price?.chosen.includes(shot)), error: cost?.error || "" };
   });
   const order = show.episodes.map((one) => one.id);
   const home = (shot: string) => shot.split("/")[0];
@@ -71,7 +79,7 @@ export function recastRows(show: OlfShow, proposal: OlfEntryProposal, price?: Re
  */
 export function tally(price: RecastPrice, chosen: (shot: string) => boolean, place = shotLabel): OlfPlan {
   const rows = price.shots.filter((row) => price.chosen.includes(row.shot) && chosen(row.shot));
-  const pictures = rows.length ? price.pictures : [];
+  const pictures = rows.length ? price.pictures.filter((row) => !row.made) : []; // the first step drew them
   const plan = new Map<string, { node: string; model: string; amount: number; count: number }>();
   const steps = [...pictures.map((row) => ({ ...row, node: REFERENCE })), ...rows.flatMap((row) => row.plan)];
   for (const { node, model, amount } of steps) {
@@ -95,14 +103,16 @@ export function tally(price: RecastPrice, chosen: (shot: string) => boolean, pla
 
 /** The revision of an episode's cut that a proposal has seen: "" when its clip is gone, undefined when it is not about that cut. */
 export function toldCut(proposal: OlfProposal, episode: string): string | undefined {
+  if (proposal.kind === "film") return undefined; // it has seen the sounds too: `OlfCut.film`
   if (proposal.kind === "entry") return proposal.revisions[episode];
+  if (isWorldProposal(proposal) || !proposal.clip) return undefined; // the next take of a shot: no cut has to play it
   return proposal.episode === episode ? proposal.at?.revision || "" : undefined;
 }
 
 /** `9 shots in 2 episodes`, `1 shot`. */
-export function shotsText(groups: readonly { rows: readonly unknown[] }[]): string {
+export function shotsText(groups: readonly { rows: readonly unknown[] }[], show?: Named): string {
   const n = groups.reduce((sum, group) => sum + group.rows.length, 0);
-  return `${count(n)}${groups.length > 1 ? ` in ${groups.length} episodes` : ""}`;
+  return `${count(n)}${groups.length > 1 ? ` in ${counted(show, "episode", groups.length)}` : ""}`;
 }
 
 /** `1 shot`, `9 shots`. */

@@ -99,12 +99,12 @@ test.describe("Hosted shell", () => {
     }
   });
 
-  test("All tools shows only tabs with tools the host serves", async ({ page }) => {
+  test("the search lists only the pages that the host serves", async ({ page }) => {
     await openHosted(page);
-    await page.getByRole("button", { name: "All tools" }).click();
-    const tabs = (await page.locator(".all-tools-tabs button").allTextContents()).map((tab) => tab.trim());
-    expect(tabs).toContain("Image");
-    for (const empty of ["Audio", "Edit", "Library", "Templates"]) expect(tabs).not.toContain(empty);
+    await page.getByTestId("search-open").click();
+    const names = await page.getByTestId("command-box").locator("strong").allTextContents();
+    expect(names).toContain("Create Image");
+    for (const other of ["Upscale Still", "Edit", "Library", "Find"]) expect(names).not.toContain(other);
   });
 
   test("the canvas offers only runnable starters, and its access pill opens Connect", async ({ page }) => {

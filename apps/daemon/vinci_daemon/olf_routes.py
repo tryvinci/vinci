@@ -20,7 +20,7 @@ from contextlib import suppress
 from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
-from typing import Any, BinaryIO, TypeVar
+from typing import Any, BinaryIO, Literal, TypeVar
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -53,14 +53,14 @@ def _load_olf() -> None:
     global build, check, keep_room, overview, save_answer, use, bible_names, draft, import_script
     global preview, split_with_model, check_cites, hide_message, post_message, settle, read_threads
     global rename_thread, delete_thread, check_files, read_file, confirm_take, confirm_entry
-    global snooze_thread
-    global use_entry, stamp, sound_view
+    global snooze_thread, confirm_film, preview_film
+    global use_entry, stamp, sound_view, draw_cast, is_start, running, join_cut, exported
+    global offer_picture, restore, use_picture, put_back, render_job
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
     from vinci_olf.api import library, sample_path, shot_detail, summary
     from vinci_olf.author import (
-        _slug,
         add_character,
         add_entry,
         add_episode,
@@ -84,24 +84,31 @@ def _load_olf() -> None:
         set_voice,
         write_source,
     )
-    from vinci_olf.batch import render_batch
+    from vinci_olf.batch import render_batch, render_job
+    from vinci_olf.cast import draw as draw_cast
     from vinci_olf.cues import MAX_SECONDS, add_cue, place_cue, render_cue
     from vinci_olf.cut import change_cut, cut_view
+    from vinci_olf.cut import join as join_cut
     from vinci_olf.edit import set_select, set_take
+    from vinci_olf.entries import offer_picture, restore, use_picture
     from vinci_olf.explain import explain, keep_take
-    from vinci_olf.export import export
+    from vinci_olf.export import export, exported
+    from vinci_olf.film import confirm as confirm_film
+    from vinci_olf.film import preview as preview_film
+    from vinci_olf.names import slug as _slug
     from vinci_olf.package import pack, unpack
     from vinci_olf.project import EXTS, stamp
     from vinci_olf.project import read as read_file
     from vinci_olf.provenance import available as c2pa_available
     from vinci_olf.recast import confirm as confirm_entry
+    from vinci_olf.recast import put_back
     from vinci_olf.recast import use as use_entry
-    from vinci_olf.render import record_parked_runs, render, run_one
+    from vinci_olf.render import record_parked_runs, render, run_one, running
     from vinci_olf.retake import confirm as confirm_take
     from vinci_olf.scene_lab import build, check, keep_room, overview, save_answer, use
     from vinci_olf.script import bible_names, draft, import_script, preview, split_with_model
     from vinci_olf.sounds import sound_view
-    from vinci_olf.threads import check_cites, check_files, settle
+    from vinci_olf.threads import check_cites, check_files, is_start, settle
     from vinci_olf.threads import delete as delete_thread
     from vinci_olf.threads import hide as hide_message
     from vinci_olf.threads import post as post_message
@@ -127,6 +134,8 @@ def __getattr__(name: str) -> Any:
 router = APIRouter(prefix="/olf", tags=["olf"], dependencies=[Depends(_load_olf)])
 MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mov", ".wav", ".mp3", ".m4a"}
 MEDIA |= {".pdf"}  # the e-conte sheet (previs)
+EXPORTED = MEDIA | {".srt", ".otio"}  # in exports/ also the subtitles and the timeline
+TEXTS = Path("threads/files")  # the one folder with files that go out as plain text (a script)
 T = TypeVar("T")
 _LOCKS_GUARD = threading.Lock()
 _PROJECT_LOCKS: dict[Path, threading.Lock] = {}
@@ -153,6 +162,7 @@ class RenderBody(BaseModel):
     yes: bool = False
     max_total: float | None = None  # the price the Studio confirmed; a higher plan stops
     dry_run: bool = False
+    batch: str | None = None  # the mode of the batch that it is a job of: made once, HTTP 412 else
 
 
 class RetakeBody(BaseModel):
@@ -168,11 +178,26 @@ class RetakeBody(BaseModel):
     dry_run: bool = False
 
 
+class FilmBody(BaseModel):
+    """The director's answer to a proposed film: the price of its new sounds (``dry_run``), use it,
+    or (``undo``) bring back the film from before."""
+
+    path: str
+    thread: str
+    message: str  # the message with the proposal
+    revision: str | None = None  # the film that the person saw (``at`` of the proposal)
+    undo: bool = False
+    # The total that the person saw; a higher price stops.
+    max_total: float | None = Field(None, ge=0, allow_inf_nan=False)
+    dry_run: bool = False
+
+
 class RecastBody(RetakeBody):
     """The director's answer to a proposed bible entry: the price of its shots, or the renders."""
 
     shots: list[str] | None = None  # None: each shot that has no new take
     attempt: int | None = None  # from the dry run: one attempt renders once
+    pictures: bool = False  # the first step: only the entry's new pictures
 
 
 class UseRecastBody(BaseModel):
@@ -197,6 +222,16 @@ class BatchBody(BaseModel):
     dry_run: bool = False
 
 
+class CastBody(BaseModel):
+    """Draw the characters that have no picture (``vinci_olf.cast``), or only these ``entries``."""
+
+    path: str
+    entries: list[str] | None = None
+    yes: bool = False
+    max_total: float | None = None  # the total the Studio confirmed; a higher plan stops
+    dry_run: bool = False
+
+
 class KeepBody(BaseModel):
     path: str
     take: str
@@ -208,6 +243,9 @@ class TakeBody(BaseModel):
     status: str | None = None
     notes: str | None = None
     renew: bool = False  # a new decision: a new approved_at for a take that is already approved
+    # With "approved", the take goes in the cut too: true (the director's Approve), or "use" (Use in
+    # film: a keyframe takes the place of a video too).
+    cut: bool | Literal["use"] = False
 
 
 class ThreadPost(BaseModel):
@@ -219,9 +257,23 @@ class ThreadPost(BaseModel):
     parts: list[Any] | None = None  # text and {"cite": k}; empty: the text alone
     cites: list[Any] = []
     episode: str = ""
+    shot: str = ""  # the shot that a new thread is about, when it cites no picture
+    entry: str = ""  # the entry of the world that a new thread is about, or "world"
+    about: list[Any] = []  # {"entry", "part"}: the entries that the message points at
     id: str = ""  # the message's ID, made by the page: the same send twice writes one message
     replaces: str = ""  # the director's own message that this one corrects
     files: list[Any] = []  # {"id", "name"}: files uploaded with POST /assets first
+
+
+class StartBody(BaseModel):
+    """The first message of a new show: a draft show, its start thread and the agent's turn."""
+
+    agent: str
+    text: str = ""
+    id: str = ""  # as in ThreadPost: the same send twice makes one show
+    files: list[Any] = []
+    template: str = ""  # vinci_olf.templates; "": the agent chooses
+    project_id: str | None = None
 
 
 class ThreadPatch(BaseModel):
@@ -531,11 +583,12 @@ def list_shows(request: Request, project: str = "") -> dict[str, list[dict[str, 
 
     A folder counts when it has a manifest (``project.yaml``, ``.yml`` or ``.json``); its
     ``title`` names it. A show in another folder still opens by its path. With ``project``:
-    only that Studio project's shows.
+    only that Studio project's shows. ``projects``: the open projects that have the show.
     """
     rows = _shows(request, project)
     log.info("olf: %d shows in %s", len(rows), Path(request.app.state.engine.config.home))
-    return {"shows": rows}
+    inside = ("numbers", "homes")  # for the rows of Activity
+    return {"shows": [{k: v for k, v in row.items() if k not in inside} for row in rows]}
 
 
 def _shows(request: Request, project: str) -> list[dict[str, Any]]:
@@ -544,12 +597,15 @@ def _shows(request: Request, project: str) -> list[dict[str, Any]]:
     if project:
         projects.store(engine).get(project)  # 404 for an unknown project
     inside = projects.member(engine, "show", project) if project else (lambda _key: True)
+    owners = projects.store(engine).linked("show")
+    shut = {row["id"] for row in projects.store(engine).all() if row["archived_at"]}
     rows = []
     home = Path(request.app.state.engine.config.home) / "shows"
     found = (m for ext in reversed(EXTS) for m in home.glob(f"*/project{ext}") if m.is_file())
     manifests = {m.parent: m for m in found}
     for manifest in manifests.values():  # project.yaml wins over .yml and .json, as in load()
-        if not inside(projects.show_key(manifest.parent)):
+        key = projects.show_key(manifest.parent)
+        if not inside(key):
             continue
         changed = max(manifest.stat().st_mtime, manifest.parent.stat().st_mtime)
         rows.append(
@@ -557,8 +613,10 @@ def _shows(request: Request, project: str) -> list[dict[str, Any]]:
                 # Resolved, as /project reports it: a URL slug's key hashes it (COREPRODUC-698).
                 "path": str(manifest.parent.resolve()),
                 "title": _show_title(manifest),
+                "projects": sorted(owners.get(key, {projects.DEFAULT_ID}) - shut),
                 "updated_at": datetime.fromtimestamp(changed, UTC).isoformat(),
                 **_card(manifest.parent),  # the still, counts and steps of the show's card
+                "start": _start_thread(manifest.parent),
             }
         )
     rows.sort(key=lambda row: row["updated_at"], reverse=True)
@@ -590,6 +648,17 @@ def _card(root: Path) -> dict[str, Any]:
         facts = {}
     _CARDS[root] = (key, facts)
     return facts
+
+
+def _start_thread(root: Path) -> str:
+    """The thread that started a show, while the show has no take; else ""."""
+    if next((root / "takes").rglob("*.yaml"), None):
+        return ""
+    for file in root.glob("threads/th-*.yaml"):
+        with suppress(OSError):  # deleted while this reads; the word is enough to read it whole
+            if b"\nstart: true" in file.read_bytes() and is_start(root, file.stem):
+                return file.stem
+    return ""
 
 
 def _show_title(manifest: Path) -> str:
@@ -667,26 +736,28 @@ def _unit_price(engine: Any, capability: str) -> dict[str, Any] | None:
     return {"model": model.id, "amount": amount, "unpriced": bool(price_key(model)[0])}
 
 
+def _claim(engine: Any, slug: str) -> Path:
+    """Make an empty folder for a new show: ``shows/<slug>``, else ``<slug>-2``, ``-3``...
+
+    It claims the folder, as Import does: with an exists() check, two New shows with one title at
+    once wrote one folder, and the second took the show's project link (CodeRabbit on #691).
+    """
+    base = Path(engine.config.home) / "shows"
+    base.mkdir(parents=True, exist_ok=True)
+    for name in (slug, *(f"{slug}-{n}" for n in range(2, 1000))):
+        with suppress(FileExistsError):
+            (base / name).mkdir()
+            return base / name
+    raise HTTPException(status_code=409, detail=f"too many shows named {slug}")
+
+
 @router.post("/new")
 def new(body: NewShowBody, request: Request) -> dict[str, Any]:
     """Create a show in ``$VINCI_HOME/shows/<title>`` (design: New show): project and style, the
     first character, and episode 1 from the script. A failed create leaves no folder behind."""
     engine = request.app.state.engine
     project_id = projects.stamp(engine, body.project_id)  # checked before any file is written
-    base = Path(request.app.state.engine.config.home) / "shows"
-    slug = _slug(body.title) or "show"
-    base.mkdir(parents=True, exist_ok=True)
-    # Claim the folder, as Import does: with an exists() check, two New shows with one title at
-    # once wrote one folder, and the second took the show's project link (CodeRabbit on #691).
-    for name in (slug, *(f"{slug}-{n}" for n in range(2, 1000))):
-        root = base / name
-        try:
-            root.mkdir()
-            break
-        except FileExistsError:
-            continue
-    else:
-        raise HTTPException(status_code=409, detail=f"too many shows named {slug}")
+    root = _claim(engine, _slug(body.title) or "show")
 
     def create() -> dict[str, Any]:
         p = new_show(root, body.title, medium=body.medium, aspect=body.aspect)
@@ -720,6 +791,56 @@ def new(body: NewShowBody, request: Request) -> dict[str, Any]:
     except Exception:
         shutil.rmtree(root, ignore_errors=True)
         raise
+
+
+DRAFT = "New show"  # the title of a draft, until its agent writes one
+_STARTING = threading.Lock()  # the same first message twice at once makes one show
+
+
+@router.post("/start")
+def start(body: StartBody, request: Request) -> dict[str, Any]:
+    """Start a new show from the director's first message (COREPRODUC-1013): a draft show, a thread
+    with the message, and the agent's turn in it. A failed step leaves no show behind. The same
+    message again gives the show that it made.
+    """
+    engine = request.app.state.engine
+    project_id = projects.stamp(engine, body.project_id)  # each check comes before any file
+    olf_agents.ready(request, body.agent)
+    with _STARTING:
+        if sent := _sent(engine, body.id):
+            log.info("olf: message %s started %s already", body.id, sent["path"])
+            return sent
+        root = _claim(engine, "new-show").resolve()
+        try:
+            p = _olf(lambda: new_show(root, DRAFT, template=body.template))
+            message = ThreadPost(path=str(root), text=body.text, id=body.id, files=body.files)
+            made = _post(message, p, engine, start=True)
+            projects.store(engine).link("show", projects.show_key(root), project_id, fresh=True)
+            olf_agents.begin(request, str(root), made["thread"], body.agent)
+        except Exception:
+            shutil.rmtree(root, ignore_errors=True)
+            raise
+    log.info(
+        "olf: %s starts %s in %s (template: %s)",
+        body.agent,
+        root,
+        project_id or "the default project",
+        body.template or "none",
+    )
+    return {"path": str(root), "thread": made["thread"]}
+
+
+def _sent(engine: Any, message: str) -> dict[str, Any] | None:
+    """The show and the thread that a first message made already, or None."""
+    for root in (Path(engine.config.home) / "shows").glob("new-show*") if message else ():
+        for row in _olf(lambda root=root: read_threads(root)) if _is_show(root) else ():
+            if row.get("start") and any(m["id"] == message for m in row["messages"]):
+                return {"path": str(root.resolve()), "thread": row["id"]}
+    return None
+
+
+def _is_show(root: Path) -> bool:
+    return any((root / f"project{ext}").is_file() for ext in EXTS)
 
 
 @router.post("/script/preview")
@@ -843,14 +964,27 @@ def new_cue(body: CueBody, request: Request) -> dict[str, Any]:
 def project(path: str, request: Request) -> dict[str, Any]:
     """The show; approved renders that finished first write their takes (COREPRODUC-804).
 
-    ``stamp`` says which files this is (``GET /olf/threads`` has the one of now).
+    ``stamp`` says which files this is, and ``renders`` which renders run (``vinci_olf.render``,
+    ``running``); ``GET /olf/threads`` has the ones of now. ``start`` is the thread that started
+    the show, while the show has no take: a draft opens on its talk. Bug fixed (found in the
+    review of COREPRODUC-1012, 0 reports): a page that loaded again during a slow render did not
+    know of it, and offered the paid render of the same shot again.
     """
+    engine = request.app.state.engine
     now = stamp(path)  # before the load: a write during it shows as a change
+    renders = running(engine, path)  # before it too: one that ends during it left its take there
     p = _project(path)
-    if record_parked_runs(request.app.state.engine, p.root):
+    if record_parked_runs(engine, p.root):
         now = stamp(path)
         p = _project(path)
-    return _olf(lambda: summary(p)) | {"stamp": now}
+    if restore(p, engine):  # a lost picture that is still on this computer comes back by itself
+        now = stamp(path)
+        p = _project(path)
+    return _olf(lambda: summary(p)) | {
+        "stamp": now,
+        "renders": renders,
+        "start": _start_thread(p.root),
+    }
 
 
 @router.get("/shot")
@@ -954,7 +1088,9 @@ def render_shot(body: RenderBody, request: Request) -> dict[str, Any]:
     _no_journal(eng, body.dry_run)
     p = _project(body.path)
     log.info("olf: render %s kind=%s dry_run=%s in %s", body.shot, body.kind, body.dry_run, p.root)
-    opts = body.model_dump(exclude={"path", "shot"})
+    opts = body.model_dump(exclude={"path", "shot", "batch"})
+    if body.batch:
+        return _olf(lambda: render_job(p, body.shot, str(body.batch), engine=eng, **opts))
     return _olf(lambda: render(p, body.shot, engine=eng, **opts))
 
 
@@ -998,6 +1134,46 @@ def use_recast(body: UseRecastBody, request: Request) -> dict[str, Any]:
         return _olf(lambda: use_entry(p, body.thread, body.message, engine=eng, **opts))
 
 
+class BackBody(BaseModel):
+    """The proposed look (``message`` in ``thread``) whose entry gets its old look back, or after
+    that the ``new`` one."""
+
+    path: str
+    thread: str
+    message: str
+    look: Literal["old", "new"] = "old"
+
+
+@router.post("/recast/back")
+def recast_back(body: BackBody, request: Request) -> dict[str, Any]:
+    """Give an entry its look from before a proposed one, for $0 (``vinci_olf.recast.put_back``)."""
+    p, eng = _project(body.path), request.app.state.engine
+    log.info("olf: %s look back, %s in %s", body.look, body.message, p.root)
+    return _olf(lambda: put_back(p, body.thread, body.message, engine=eng, look=body.look))
+
+
+class PictureBody(BaseModel):
+    """A picture on a note as the picture of an entry: ``file`` offers it (with no agent), and
+    ``message`` uses the offer, or takes it back (``undo``)."""
+
+    path: str
+    thread: str
+    entry: str = ""
+    file: str = ""
+    message: str = ""
+    undo: bool = False
+
+
+@router.post("/world/picture")
+def world_picture(body: PictureBody, request: Request) -> dict[str, Any]:
+    """The director's own picture for a character, a place or a thing (``vinci_olf.entries``)."""
+    p, eng = _project(body.path), request.app.state.engine
+    log.info("olf: picture for %s undo=%s in %s", body.entry or body.message, body.undo, p.root)
+    if body.message:
+        return _olf(lambda: use_picture(p, body.thread, body.message, engine=eng, undo=body.undo))
+    return _olf(lambda: offer_picture(p, body.entry, body.file, thread=body.thread))
+
+
 @router.post("/batch")
 def batch_render(body: BatchBody, request: Request) -> dict[str, Any]:
     """Plan an episode batch with one price, then run it shot after shot (``render_batch``)."""
@@ -1020,6 +1196,18 @@ def batch_render(body: BatchBody, request: Request) -> dict[str, Any]:
     )
 
 
+@router.post("/cast")
+def draw_characters(body: CastBody, request: Request) -> dict[str, Any]:
+    """Draw a model sheet for each character with no picture, and again for a drawn one with other
+    words: one price first, then one run for each. ``entries`` names places and things too."""
+    eng = request.app.state.engine
+    _no_journal(eng, body.dry_run)
+    p = _project(body.path)
+    log.info("olf: cast dry_run=%s in %s", body.dry_run, p.root)
+    opts = body.model_dump(exclude={"path"})
+    return _olf(lambda: draw_cast(p, engine=eng, **opts))
+
+
 @router.get("/stale")
 def stale_cause(path: str, take: str) -> dict[str, Any]:
     """What changed since a take was rendered (``vinci_olf.explain``)."""
@@ -1037,11 +1225,23 @@ def keep(body: KeepBody) -> dict[str, Any]:
 
 @router.patch("/take")
 def review_take(body: TakeBody) -> dict[str, Any]:
+    """Change a take's status or note. With ``cut`` an approved take also goes in the cut of its
+    episode (``vinci_olf.cut.join``), and the answer has ``cut``: its ``notes`` for the director,
+    and ``error``, why the cut stayed as it was. The approval holds in both cases."""
     with _project_lock(body.path):
         p = _project(body.path)
-        return _olf(
+        saved = _olf(
             lambda: set_take(p, body.take, status=body.status, notes=body.notes, renew=body.renew)
         )
+        if not (body.cut and saved.get("status") == "approved"):
+            return saved
+        try:
+            return saved | {
+                "cut": {"notes": join_cut(p, body.take, body.cut == "use"), "error": ""}
+            }
+        except OlfError as exc:
+            log.warning("olf: %s is approved, but it is not in the cut: %s", body.take, exc)
+            return saved | {"cut": {"notes": [], "error": str(exc)}}
 
 
 @router.get("/threads")
@@ -1055,11 +1255,13 @@ def review_threads(
     ``turns`` says which thread has an agent at work (or one that failed): ``olf_agents``. A thread
     with ``next`` has a predicted next note (``olf_predict``). A ``stamp`` other than the one of the
     loaded show (``GET /olf/project``) says that a take or a shot changed: an approval in another
-    window (COREPRODUC-874).
+    window (COREPRODUC-874). Other ``renders`` than its own say that a render started or ended.
     """
-    rows = _olf(lambda: read_threads(path, open_only=open_only, engine=request.app.state.engine))
-    turns = olf_agents.turns(path)
-    return {"threads": olf_predict.add(path, rows), "turns": turns, "stamp": stamp(path)}
+    engine = request.app.state.engine
+    turns = olf_agents.turns(path)  # first: an agent that ends during the read still works in it
+    rows = _olf(lambda: read_threads(path, open_only=open_only, engine=engine))
+    now = {"stamp": stamp(path), "renders": running(engine, path)}
+    return {"threads": olf_predict.add(path, rows), "turns": turns} | now
 
 
 @router.get("/activity")
@@ -1081,9 +1283,13 @@ def activity(request: Request, project: str = "", path: str = "") -> dict[str, A
 def post_thread(body: ThreadPost, request: Request) -> dict[str, Any]:
     """Post the director's message. Each citation is checked against its take file only. Attached
     files are copied from the daemon's assets into the show, so they move with it."""
-    p = _project(body.path)
+    return _post(body, _project(body.path), request.app.state.engine)
+
+
+def _post(body: ThreadPost, p: Project, engine: Any, start: bool = False) -> dict[str, Any]:
+    """Check and write a director's message. ``start``: its new thread starts the show."""
     cites = _olf(lambda: check_cites(p, body.cites, body.replaces))
-    cas = request.app.state.engine.cas
+    cas = engine.cas
 
     def upload(digest: str) -> BinaryIO | None:
         if not cas.exists(digest):
@@ -1097,9 +1303,13 @@ def post_thread(body: ThreadPost, request: Request) -> dict[str, Any]:
         "text": body.text,
         "parts": body.parts,
         "episode": body.episode,
+        "shot": body.shot,
+        "entry": body.entry,
+        "about": body.about,
         "key": body.id,
         "replaces": body.replaces,
         "files": files,
+        "start": start,
     }
     return _olf(lambda: post_message(p, by={"role": "director", "name": ""}, cites=cites, **fields))
 
@@ -1480,12 +1690,40 @@ def pick_voice(body: VoiceBody) -> dict[str, str]:
     return {"voice": _olf(lambda: set_voice(p, body.character, body.voice_id, body.name))}
 
 
+def _cut(p: Any, view: dict[str, Any]) -> dict[str, Any]:
+    """A cut as the Studio reads it: also ``c2pa``, whether an export can be signed
+    (``c2pa-python`` is installed), and ``exports``, the files of the last exports."""
+    return view | {"c2pa": c2pa_available(), "exports": exported(p, view)}
+
+
 @router.get("/cut")
 def get_cut(path: str, episode: str) -> dict[str, Any]:
-    """The episode's cut as clips on a timeline (``vinci_olf.cut.cut_view``), and whether the
-    export can sign C2PA (``c2pa-python`` installed)."""
+    """The episode's cut as clips on a timeline (``vinci_olf.cut.cut_view``)."""
     p = _project(path)
-    return _olf(lambda: cut_view(p, episode)) | {"c2pa": c2pa_available()}
+    return _cut(p, _olf(lambda: cut_view(p, episode)))
+
+
+@router.get("/film")
+def film_preview(path: str, thread: str, message: str, request: Request) -> dict[str, Any]:
+    """The film that an agent proposed, for the viewer (``vinci_olf.film.preview``)."""
+    eng = request.app.state.engine
+    p = _project(path)
+    return _olf(lambda: preview_film(p, thread, message, eng))
+
+
+@router.post("/film")
+def use_film(body: FilmBody, request: Request) -> dict[str, Any]:
+    """Use the film that an agent proposed, or take it back (``vinci_olf.film.confirm``).
+
+    Only the director comes here, as in ``POST /olf/retake``.
+    """
+    eng = request.app.state.engine
+    _no_journal(eng, body.dry_run)
+    p = _project(body.path)
+    log.info("olf: film %s undo=%s dry_run=%s", body.message, body.undo, body.dry_run)
+    opts = body.model_dump(exclude={"path", "thread", "message"})
+    lock = _project_lock(body.path)
+    return _olf(lambda: confirm_film(p, body.thread, body.message, engine=eng, lock=lock, **opts))
 
 
 @router.get("/sounds")
@@ -1522,7 +1760,7 @@ def patch_cut(body: CutBody) -> dict[str, Any]:
         view["revision"],
         view["notes"],
     )
-    return view
+    return _cut(p, view)
 
 
 @router.post("/export")
@@ -1624,7 +1862,8 @@ def import_show(request: Request, file: UploadFile, project_id: str = Form("")) 
 
 @router.get("/file")
 def project_file(path: str, rel: str) -> FileResponse:
-    """Serve a media file from inside the project folder (images, video, audio only).
+    """Serve a media file from inside the project folder (images, video, audio), a text file of a
+    note, and each file that an export wrote.
 
     It reads no other file of the show: a page asks for many pictures at once, and to parse the show
     for each one kept all connections of the browser busy for seconds.
@@ -1635,7 +1874,14 @@ def project_file(path: str, rel: str) -> FileResponse:
     if find(p.root / "project") is None:
         raise HTTPException(status_code=404, detail=f"{p.root}: this is not an OLF project")
     target = _olf(lambda: p.inside(p.root / rel))
-    if target.suffix.lower() not in MEDIA or not target.is_file():
+    text = target.suffix == ".txt" and target.parent == p.inside(p.root / TEXTS)
+    kinds = EXPORTED if target.is_relative_to(p.root / "exports") else MEDIA
+    if not (text or target.suffix.lower() in kinds) or not target.is_file():
         raise HTTPException(status_code=404, detail="no such media file in this project")
     # A show can come from somebody else: the browser takes the type from the name, not the bytes.
-    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
+    headers = {"X-Content-Type-Options": "nosniff"}
+    # Bug fixed (in each version with an export, found by a review, 0 reports, COREPRODUC-1042): a
+    # new export and a new preview have the address of the old one, so Chrome played the old film.
+    if any(target.is_relative_to(p.root / folder) for folder in ("exports", "previs")):
+        headers["Cache-Control"] = "no-cache"
+    return FileResponse(target, headers=headers)

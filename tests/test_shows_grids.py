@@ -6,7 +6,7 @@ from __future__ import annotations
 from ts_module import run_ts
 
 LIB = "apps/studio/lib/shows-grids.ts"
-NAMES = ["directTop", "tally", "groupTone", "reviewTone", "seasonShort", "seasonTitle", "episodeSteps", "groupOf"]
+NAMES = ["directTop", "tally", "stateOf", "groupTone", "reviewTone", "seasonShort", "seasonTitle", "episodeSteps", "groupOf"]
 HELPERS = """
 const { shotTitle, routePart, partRoute } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
@@ -30,11 +30,21 @@ const show = { shots: {
   "e01/s01/sh020": { description: "The cliff path at dusk. The white lighthouse stands on the rock." },
   "e01/s01/sh030": { description: "Mira climbs the iron stair to the lamp room, slowly" },
   "e01/s01/sh040": { description: "" },
+  "e01/s01/sh050": { description: "Anju, Basheer and Dev stand squeezed shoulder to shoulder, stiff and polite." },
+  "e01/s01/sh060": { description: "Out on the sea wall, the can stands beside the bag." },
+  "e01/s01/sh070": { description: "Nila speaks (softly, to the boat)." },
+  "e01/s01/sh080": { description: "Conductor speaks (looks at the drawing)." },
+  "e01/s01/sh090": { description: "Nila (8) looks at the rain." },
 } };
 eq(shotTitle(show, "e01/s01/sh010"), "The lighthouse", "the title, one line");
 eq(shotTitle(show, "e01/s01/sh020"), "The cliff path at dusk", "the first clause");
 eq(shotTitle(show, "e01/s01/sh030"), "Mira climbs the iron stair…", "cut at a word to 28 characters");
 eq(shotTitle(show, "e01/s01/sh040"), "s01/sh040", "no words: the file label");
+eq(shotTitle(show, "e01/s01/sh050"), "Anju, Basheer and Dev stand…", "one word before a comma says too little");
+eq(shotTitle(show, "e01/s01/sh060"), "Out on the sea wall", "a clause before a comma");
+eq(shotTitle(show, "e01/s01/sh070"), "Nila speaks", "a comma inside a bracket: not half of it");
+eq(shotTitle(show, "e01/s01/sh080"), "Conductor speaks…", "a cut inside a bracket: not half of it");
+eq(shotTitle(show, "e01/s01/sh090"), "Nila (8) looks at the rain", "a whole bracket stays");
 eq(shotTitle(show, "e01/s01/sh999"), "s01/sh999", "a shot that is gone");
 """)
 
@@ -70,6 +80,7 @@ def test_card_words_and_steps() -> None:
 eq(tally(["decide", "decide", "work", "change", "approved"]), "2 to decide · 1 in work · 1 change", "the open work");
 eq(tally(["change", "change"]), "2 changes", "plural");
 eq([tally(["approved", "approved"]), tally(["approved", "quiet"]), tally([])], ["All approved", "Nothing to decide", "No shots yet"], "no open work");
+eq([stateOf(["quiet", "quiet"]), stateOf(["approved", "quiet"]), stateOf([])], ["Not started", "Nothing to decide", "No shots yet"], "a film or a scene with no take");
 eq([groupTone(["approved", "change", "decide"]), groupTone(["approved", "work"]), groupTone(["approved"]), groupTone(["approved", "quiet"]), groupTone([])],
    ["decide", "work", "approved", "quiet", "quiet"], "a group takes the first open tone; approved only when all are");
 eq(["approved", "unapproved", "missing", "error", "empty"].map(reviewTone), ["approved", "decide", "decide", "decide", "quiet"], "home card steps");

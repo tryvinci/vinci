@@ -7,6 +7,7 @@ import {
   type OlfBatch,
   type OlfScriptPreview,
   type OlfTextStep,
+  firstName,
   framingShort,
   keyframeEstimate,
   newEntries,
@@ -26,9 +27,9 @@ const MEDIUMS = ["2D anime", "3D animation", "Live-action", "Stop-motion"];
 const ASPECTS = ["16:9", "9:16", "1:1"];
 const STEPS = ["Show", "First character", "First episode"];
 
-/** The ID the engine gives a new character: its first name as a slug (`Mira Sol` -> `char/mira`). */
+/** The ID of the new character while the show is not there: its first name (`Mira Sol` -> `char/mira`), as the engine will write it from A to Z. */
 function charId(name: string): string {
-  return `char/${(name.trim().split(/\s+/)[0] || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+  return `char/${firstName(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "new"}`;
 }
 
 /**
@@ -251,7 +252,7 @@ export function ScriptStep({
           <span className="muted olf-small-text" data-testid="script-found">
             {busy || scriptFound(view)}
           </span>
-          <span className="muted olf-small-text">{found.map((row) => `${row.name.split(" ")[0]} → ${row.id}`).join(" · ")}</span>
+          <span className="muted olf-small-text">{found.map((row) => `${firstName(row.name)} → ${row.id}`).join(" · ")}</span>
         </footer>
         {error ? <p className="olf-error olf-small-text">{error}</p> : null}
         {copied ? (
@@ -421,7 +422,7 @@ export function NewShow({ onCancel, onOpen }: { onCancel: () => void; onOpen: (p
           const plan = await olf<OlfBatch>("/batch", send("POST", { path: made.path, episode: made.episode, mode: "keyframes", dry_run: true }));
           if (plan.total > estimate.total + 1e-9) throw new Error(`the price changed: the keyframes cost ${price(plan.total)}, more than the ${price(estimate.total)} you confirmed`);
           const jobs = readyJobs(plan);
-          const result = await runJobs(made.path, jobs, yes, (done) => setBusy(`Drawing keyframes: ${done} of ${jobs.length} shots done…`));
+          const result = await runJobs(made.path, plan, yes, (done) => setBusy(`Drawing keyframes: ${done} of ${jobs.length} shots done…`));
           notice +=
             ` and drew ${result.takes.length} keyframes · ${price(result.total)}` +
             (result.failed.length ? ` · ${result.failed.length} failed: ${result.failed[0].error}` : "");

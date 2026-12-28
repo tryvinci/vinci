@@ -6,15 +6,18 @@ to ``exports/<episode>/`` (derived output, not in ``assets/lock.yaml``; SPEC.md)
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from vinci_olf import provenance
 from vinci_olf.cut import FADE, cut_view
+from vinci_olf.names import first_name
 from vinci_olf.otio import timeline
 from vinci_olf.project import OlfError, Project, swapped
 from vinci_olf.sounds import line_times
@@ -22,6 +25,7 @@ from vinci_olf.sounds import line_times
 log = logging.getLogger(__name__)
 # 9:16 is a center crop of the episode frame (vinci_media.reframe_9x16), at 1080 x 1920 for X.
 ASPECTS: dict[str, tuple[int, int] | None] = {"16:9": None, "9:16": (1080, 1920)}
+MADE = "made.json"  # in exports/<episode>/: what each file was made from (``exported``)
 LEAD, SHORTEST = 0.1, 1.0  # a subtitle: seconds before its voice, and the least time on screen
 NO_DERIVATIVES = re.compile(r"\bnd\b|no[-_ ]?deriv", re.IGNORECASE)
 
@@ -118,6 +122,73 @@ def srt(cue_list: list[tuple[float, float, str]]) -> str:
     )
 
 
+def _first_names(p: Project) -> dict[str, str]:
+    """Speaker ID -> first name, for the subtitles of a film with no sound (as the mock render)."""
+    return {k: first_name(d.data.get("name"), k) for k, d in p.of_kind("character").items()}
+
+
+def _made_from(p: Project, view: dict[str, Any], sound: bool, subtitles: bool) -> str:
+    """A digest of all that a film is made from: another digest is another film.
+
+    It has the takes, not their files: a take never changes, and a lost file is no other film.
+    """
+    words = cues(view, None if sound else _first_names(p)) if subtitles else []
+    clips = []
+    for clip in view["clips"]:
+        own = [clip[k] for k in ("take", "in", "out", "transition", "matrix")]
+        voice = sound and clip["audio"] == "separate" and (clip["dialogue_take"] or {}).get("take")
+        clips.append([*own, voice])
+    audio = [[row[k] for k in ("take", "start", "volume", "duck")] for row in view["audio"]]
+    parts = [view["format"], clips, audio if sound else [], words]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def _made(out: Path) -> dict[str, Any]:
+    """What each file of an export folder was made from (``MADE``); empty when nobody can say."""
+    try:
+        rows = json.loads((out / MADE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return rows if isinstance(rows, dict) else {}
+
+
+def exported(p: Project, view: dict[str, Any]) -> list[dict[str, Any]]:
+    """The files that exports of an episode left in the show, the film first (COREPRODUC-1022).
+
+    Args:
+        p: The loaded project.
+        view: The cut of the episode now (``cut_view``).
+
+    Returns:
+        For each file: ``file`` (project-relative), ``at`` (when it was made, UTC) and ``old``: an
+        export of now, with the same sound and subtitles, gives another film. A file with no record
+        (from Vinci 0.5.2 or before) is old when the file of the episode changed after it.
+    """
+    episode_id = view["episode"]
+    out = p.root / "exports" / episode_id
+    names = [f"{episode_id}-{aspect.replace(':', 'x')}.mp4" for aspect in ASPECTS]
+    names += [f"{episode_id}.srt", f"{episode_id}.otio"]
+    names += [f"stems/{episode_id}-{kind}.wav" for kind in ("dialogue", "music", "sfx")]
+    changed, made = p.docs[episode_id].path.stat().st_mtime, _made(out)
+
+    def old(file: str, at: float) -> bool:
+        row = made.get(file)
+        if not isinstance(row, dict):
+            return at < changed
+        now = _made_from(p, view, bool(row.get("sound")), bool(row.get("subtitles")))
+        return bool(row.get("from") != now)
+
+    return [
+        {
+            "file": p.rel(out / name),
+            "at": datetime.fromtimestamp(at, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "old": old(p.rel(out / name), at),
+        }
+        for name in names
+        if (out / name).is_file() and (at := (out / name).stat().st_mtime)
+    ]
+
+
 def export(
     p: Project,
     episode_id: str,
@@ -191,8 +262,16 @@ def export(
             f"{', '.join(silent)}: audio is separate, but the shot has no chosen dialogue take "
             "(select.audio) with a file. Render and approve dialogue, or use the take's own sound"
         )
-    if lost := [row["take"] for row in view["audio"] if row["missing"]]:
+    if sound and (lost := [row["take"] for row in view["audio"] if row["missing"]]):
         raise OlfError(f"the audio list has no file for {', '.join(lost)}")
+    # Bug fixed (first occurrence, since 2026-11-08, found by a test of COREPRODUC-1022, 0 reports):
+    # a film with a file that is not there any more was "Internal Server Error".
+    needed = [clip["file"] for clip in view["clips"]]
+    if sound:
+        needed += [c["dialogue_take"]["file"] for c in view["clips"] if c["audio"] == "separate"]
+        needed += [row["file"] for row in view["audio"]]
+    if gone := [file for file in dict.fromkeys(needed) if not p.inside(p.root / file).is_file()]:
+        raise OlfError(f"the film needs {', '.join(gone)}, which is not in the show any more")
     if problems := check_licenses(p, view):
         more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
         raise OlfError(f"export stopped by licenses: {'; '.join(problems[:3])}{more}")
@@ -204,10 +283,9 @@ def export(
     out = p.inside(p.root / "exports" / episode_id)
     out.mkdir(parents=True, exist_ok=True)
     # With no sound, a subtitle names its speaker (the first name), as the mock render does.
-    first = {k: str(d.data.get("name") or k).split()[0] for k, d in p.of_kind("character").items()}
     cue_list: list[tuple[float, float, str]] = []
     if subtitles:  # they follow the voice, when a voice is heard and its times are known
-        cue_list = cues(view, None, line_times(p, view)) if sound else cues(view, first)
+        cue_list = cues(view, None, line_times(p, view)) if sound else cues(view, _first_names(p))
     files: list[str] = []
     with tempfile.TemporaryDirectory(prefix="olf-export-") as raw:
         tmp = Path(raw)
@@ -274,6 +352,10 @@ def export(
         doc = timeline(view, rate=fps, base="../..")
         (out / f"{episode_id}.otio").write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
         files.append(p.rel(out / f"{episode_id}.otio"))
+    row = {"sound": sound, "subtitles": subtitles, "from": _made_from(p, view, sound, subtitles)}
+    made = _made(out) | dict.fromkeys(files, row)
+    with swapped(out / MADE) as draft:
+        draft.write_text(json.dumps(made, indent=2) + "\n", encoding="utf-8")
     log.info(
         "exported %s: %s (%d clips, %.1f s, %d subtitles)",
         episode_id,

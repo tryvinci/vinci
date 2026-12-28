@@ -154,7 +154,8 @@ test("Adapts: a pasted picture is the source", async ({ page }) => {
 
 test("Shows: on the new show's character step, a pasted picture is the sheet", async ({ page }) => {
   await open(page, "Shows");
-  await page.getByTestId("shows-new").click();
+  await page.goto("/#shows/new/by-hand"); // the form of a website, and of a computer with no agent
+  await expect(page.getByTestId("setup-title")).toBeVisible();
   expect(await paste(page)).toBe(false); // the show step has no picture slot
   await page.getByTestId("setup-title").fill("Paste test");
   await page.getByTestId("setup-next").click();

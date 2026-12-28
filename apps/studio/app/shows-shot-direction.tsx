@@ -18,8 +18,9 @@ export type DialogueLine = { speaker: string; line: string; delivery?: string };
 /**
  * A shot's own direction, edited in place (COREPRODUC-831): its cast, its props and its dialogue
  * lines. Each edit is one `PATCH /olf/shot/direction` that names only the field it changes, so the
- * rest stay as they are. The engine refuses a cast that drops a speaker or a blocked person; its
- * words show under the field, and nothing is saved. Cast and props sit in a closed "Cast & props"
+ * rest stay as they are. The engine refuses a cast that drops a blocked person; its words show under the
+ * field, and nothing is saved. A speaker who is not in the cast is a voice from outside the picture
+ * (COREPRODUC-1047). Cast and props sit in a closed "Cast & props"
  * drawer whose summary names who is in, so Dialogue stays near the top; a refused edit opens it.
  *
  * Args:
@@ -164,6 +165,7 @@ export function ShotDirection({
       ) : null}
       <DialogueEditor
         show={show}
+        cast={cast.map((char) => String(char.id))}
         lines={lines}
         disabled={!editable || Boolean(saving)}
         busy={saving === "dialogue"}
@@ -271,6 +273,7 @@ function ListToggle({
  */
 function DialogueEditor({
   show,
+  cast,
   lines,
   disabled,
   busy,
@@ -278,6 +281,8 @@ function DialogueEditor({
   children,
 }: {
   show: OlfShow;
+  /** Who is in the picture. */
+  cast: readonly string[];
   lines: DialogueLine[];
   disabled: boolean;
   busy: boolean;
@@ -310,6 +315,7 @@ function DialogueEditor({
                 {people.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entryName(entry, entry.id)}
+                    {cast.includes(entry.id) ? "" : ", off screen"}
                   </option>
                 ))}
               </select>

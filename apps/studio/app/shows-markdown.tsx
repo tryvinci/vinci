@@ -33,7 +33,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 
 /**
  * An agent's message, formatted (COREPRODUC-901). It draws React elements from `parseMessage`: no HTML
- * of the agent runs, and nothing remote loads.
+ * of the agent runs, and nothing remote loads. A link only goes to a place in this Studio.
  *
  * Args (props):
  *   parts: The message's text and citations.
@@ -45,6 +45,12 @@ export function Markdown({ parts, chip }: { parts: OlfMessage["parts"]; chip: (n
       if (typeof node === "string") return <Fragment key={i}>{node}</Fragment>;
       if ("cite" in node) return <Fragment key={i}>{chip(node.cite)}</Fragment>;
       if (node.tag === "pre") return <CodeBlock key={i} lang={node.lang} code={node.code} />;
+      if (node.tag === "a")
+        return (
+          <a key={i} className="olf-link" href={node.to}>
+            {draw(node.kids)}
+          </a>
+        );
       const Tag = node.tag;
       return (
         <Tag key={i} {...(node.start === undefined ? {} : { start: node.start })}>

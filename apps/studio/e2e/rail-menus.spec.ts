@@ -135,6 +135,31 @@ test.describe("Rail menus", () => {
     await expect(flyout).toBeVisible();
   });
 
+  // The search is the one list of all pages (COREPRODUC-1026). Two old faults that a review found, 0 reports: the arrow
+  // keys took the mark out of sight, and "edit" found two tools of that category before the page Edit.
+  test("the search: the mark stays in sight with the arrow keys, a still mouse marks nothing, and a name comes first", async ({ page }) => {
+    await openImage(page);
+    await page.getByTestId("search-open").click();
+    const rows = page.locator(".command-list button");
+    const last = rows.nth((await rows.count()) - 1);
+    const { x, y, width, height } = (await page.locator(".command-list").boundingBox())!;
+    await page.mouse.move(x + width / 2, y + height / 2); // it stands over a row in the middle
+    await expect(rows.first()).toHaveClass("on");
+    await page.keyboard.press("ArrowUp"); // from the first row to the last one: the list moves under the mouse
+    await expect(last).toBeInViewport({ ratio: 0.98 });
+    await page.waitForTimeout(300); // a browser sends a mouse event of its own after a scroll
+    await expect(last).toHaveClass("on");
+    await page.keyboard.press("ArrowDown");
+    await expect(rows.first()).toBeInViewport({ ratio: 0.98 });
+    await page.waitForTimeout(300);
+    await expect(rows.first()).toHaveClass("on");
+    await page.mouse.move(x + width / 2, y + height / 2 + 4); // a mouse that moves marks its row
+    await expect(rows.first()).not.toHaveClass("on");
+    await page.keyboard.type("edit");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/#edit$/);
+  });
+
   // Bug fixed (first occurrence 2026-11-13, 1 report): on a phone each flyout was a glass card.
   test("on a phone the drawer lists the other features as plain rows", async ({ page }) => {
     await openImage(page);

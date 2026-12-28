@@ -15,7 +15,7 @@ import zlib
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-from vinci_olf.project import EXTS, OlfError, Project
+from vinci_olf.project import DRAFTS, EXTS, OlfError, Project
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +31,10 @@ def pack(
 ) -> int:
     """Write ``project`` as a ``.volf`` package: one top folder named after the project folder.
 
-    ``exports/`` and ``previs/`` are left out (derived files). A link that leaves the project is
-    skipped, so a package never carries a file from outside the folder. A show past the limits
-    that ``unpack`` uses is refused before anything is written: an Export always imports again.
+    ``exports/`` and ``previs/`` (derived files) and the drafts of a plan are left out. A link that
+    leaves the project is skipped, so a package never carries a file from outside the folder. A show
+    past the limits that ``unpack`` uses is refused before anything is written: an Export always
+    imports again.
 
     Args:
         project: The loaded project.
@@ -50,7 +51,7 @@ def pack(
     files = []
     for file in sorted(project.root.rglob("*")):
         rel = file.relative_to(project.root)
-        if not file.is_file() or rel.parts[0] in DERIVED:
+        if not file.is_file() or rel.parts[0] in DERIVED or rel.parts[0].startswith(DRAFTS):
             continue
         try:
             project.inside(file)  # resolves links: one that leaves the project is skipped

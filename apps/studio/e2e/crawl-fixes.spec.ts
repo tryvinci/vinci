@@ -672,14 +672,19 @@ test.describe("Production crawl fixes on a host", () => {
     await expect(page.getByTestId("video-page")).toBeVisible();
   });
 
-  test("STU-13: Escape gives focus back to All tools", async ({ page }) => {
+  test("STU-13: Escape gives focus back to where the search was opened", async ({ page }) => {
     await openHosted(page);
-    await expect(page.getByTestId("image-page")).toBeVisible();
-    await page.getByRole("button", { name: "All tools" }).click();
-    await expect(page.getByTestId("all-tools-popover")).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByTestId("all-tools-popover")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "All tools" })).toBeFocused();
+    const box = page.getByTestId("command-box");
+    for (const [from, open] of [
+      [page.getByTestId("search-open"), () => page.getByTestId("search-open").click()],
+      [page.getByRole("textbox", { name: "Image prompt" }), async () => (await page.getByRole("textbox", { name: "Image prompt" }).focus(), page.keyboard.press("Control+k"))],
+    ] as const) {
+      await open();
+      await expect(box.getByRole("textbox")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(box).toHaveCount(0);
+      await expect(from).toBeFocused();
+    }
   });
 
   test("STU-16: a network failure on Connect is an error, in plain words", async ({ page }) => {

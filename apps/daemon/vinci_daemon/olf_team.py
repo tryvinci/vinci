@@ -295,6 +295,28 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         raise OlfError(f"{exc.detail}. vinci.olf_agents lists the ready ones") from exc
 
 
+def plan(args: dict[str, Any]) -> dict[str, Any]:
+    """Run ``vinci.olf_plan``: the agent of a thread that can plan writes the plan of its show.
+
+    Raises:
+        OlfError: No such agent asks, or what it has to change.
+    """
+    from vinci_olf import OlfError, load
+    from vinci_olf.plan import change
+
+    from vinci_daemon.olf_routes import _project_lock
+
+    me = CALLER.get()
+    if me is None:
+        raise OlfError(
+            "vinci.olf_plan works only for an agent that answers in a thread of the show"
+        )
+    parts = ("template", "title", "look", "frame", "entries", "episode", "shots")
+    given = {key: args.get(key) for key in parts}
+    with _project_lock(me.root):  # the pages of the Studio write the same files
+        return change(load(me.root), thread=me.thread, agent=me.agent, **given)
+
+
 def _start(me: agents.Turn, args: dict[str, Any]) -> dict[str, Any]:
     """Make a thread with a task and start the agent that does it."""
     from vinci_olf import OlfError, load
@@ -505,4 +527,4 @@ def answer(row: dict[str, Any]) -> str:
     return f"{early}{last['text']}"
 
 
-olf_tools.HOST = SimpleNamespace(call=call, turns=turns, view=olf_view.view)
+olf_tools.HOST = SimpleNamespace(call=call, turns=turns, view=olf_view.view, plan=plan)
