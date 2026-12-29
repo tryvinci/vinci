@@ -1,13 +1,13 @@
-import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, isWorldProposal, mediaMissing, shotLabel, shownKeyframe, takesOf, words } from "./shows";
+import { type OlfEntryProposal, type OlfPlan, type OlfProposal, type OlfShow, andList, entryName, episodeOf, episodeShots, findEntry, isStep, isWorldProposal, mediaMissing, shotLabel, shownKeyframe, takesOf, words } from "./shows";
 import type { TakeChange } from "./shows-take";
 import { type Named, counted, homeOf } from "./shows-words";
 
 /** A changed bible entry that an agent proposes (COREPRODUC-912): its words, its shots by episode, and their price. */
 
 /** An affected shot in the dry run of `POST /olf/recast` (`vinci_olf.recast._row`); `kind` null: it has no take yet. */
-export type RecastShot = { shot: string; take: string | null; clips: number; new_take: string | null; file: string | null; kind: "video" | "keyframe" | null; plan: { node: string; model: string; amount: number; made?: boolean }[]; total: number; unpriced: string[]; notes: string[]; error: string };
+export type RecastShot = { shot: string; take: string | null; clips: number; new_take: string | null; file: string | null; kind: "video" | "keyframe" | null; plan: { node: string; model: string; label?: string; amount: number; made?: boolean }[]; total: number; unpriced: string[]; notes: string[]; error: string };
 /** The dry run: `chosen` can render now; `pictures` are the entry's reference pictures that are drawn again. */
-export type RecastPrice = { shots: RecastShot[]; pictures: { path: string; model: string; amount: number; unpriced: boolean; made?: boolean }[]; chosen: string[]; total: number; unpriced: string[]; attempt: number };
+export type RecastPrice = { shots: RecastShot[]; pictures: { path: string; model: string; label?: string; amount: number; unpriced: boolean; made?: boolean }[]; chosen: string[]; total: number; unpriced: string[]; attempt: number };
 /** The dry run as the card has it: `plan` is there when there is something to confirm. */
 export type RecastPlan = OlfPlan & { price?: RecastPrice };
 
@@ -80,11 +80,11 @@ export function recastRows(show: OlfShow, proposal: OlfEntryProposal, price?: Re
 export function tally(price: RecastPrice, chosen: (shot: string) => boolean, place = shotLabel): OlfPlan {
   const rows = price.shots.filter((row) => price.chosen.includes(row.shot) && chosen(row.shot));
   const pictures = rows.length ? price.pictures.filter((row) => !row.made) : []; // the first step drew them
-  const plan = new Map<string, { node: string; model: string; amount: number; count: number }>();
+  const plan = new Map<string, { node: string; model: string; label?: string; amount: number; count: number }>();
   const steps = [...pictures.map((row) => ({ ...row, node: REFERENCE })), ...rows.flatMap((row) => row.plan)];
-  for (const { node, model, amount } of steps) {
+  for (const { node, model, label, amount } of steps) {
     const key = `${node} ${model}`;
-    const old = plan.get(key) || { node, model, amount: 0, count: 0 };
+    const old = plan.get(key) || { node, model, label, amount: 0, count: 0 };
     plan.set(key, { ...old, amount: old.amount + amount, count: old.count + 1 });
   }
   const sum = (amounts: number[]) => amounts.reduce((a, b) => a + b, 0);
@@ -105,7 +105,7 @@ export function tally(price: RecastPrice, chosen: (shot: string) => boolean, pla
 export function toldCut(proposal: OlfProposal, episode: string): string | undefined {
   if (proposal.kind === "film") return undefined; // it has seen the sounds too: `OlfCut.film`
   if (proposal.kind === "entry") return proposal.revisions[episode];
-  if (isWorldProposal(proposal) || !proposal.clip) return undefined; // the next take of a shot: no cut has to play it
+  if (isStep(proposal) || isWorldProposal(proposal) || !proposal.clip) return undefined; // the next take of a shot: no cut has to play it
   return proposal.episode === episode ? proposal.at?.revision || "" : undefined;
 }
 

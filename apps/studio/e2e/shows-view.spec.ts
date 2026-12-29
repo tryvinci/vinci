@@ -52,11 +52,11 @@ const framed = async (page: Page) => {
 };
 /** The page is still: the last key or press is more than two seconds ago. */
 const quiet = (page: Page) => page.waitForTimeout(2100);
-/** Open a place, and wait until the daemon knows it. */
+/** Open a place, and wait until the daemon knows it: for 5 seconds it can still know the page of the test before. */
 async function openAt(page: Page, { dir, slug }: Show, place: string) {
   await page.goto(`/#shows/${slug}/direct/${place}`);
   await expect(at(page)).toBeVisible();
-  await expect.poll(async () => (await view(page, dir)).open).toBe(true);
+  await expect.poll(() => view(page, dir).then(({ shot, episode }) => shot || episode)).toBe(place);
 }
 /** Hide the page, or bring it back, as another tab in front does. */
 const hide = (page: Page, hidden: boolean) =>
@@ -110,27 +110,28 @@ test("an agent goes to each kind of place, and Back returns to the place and the
   await expect(page.locator('[data-testid="direct-take"][aria-selected="true"]')).toHaveAttribute("data-take", own!);
   await expect.poll(() => playhead(page)).toBeCloseTo(before, 1);
 
-  // A thread: its shot, with the focus on it.
+  // A thread: its talk opens beside its shot.
   const cites = [{ take: `${S7}/v2`, kind: "video", time: 1, until: 1.04 }];
   const { thread } = await (await page.request.post("/vinci-api/olf/threads", { data: { path: dir, parts: ["She turns too fast ", { cite: 1 }], cites } })).json();
   await quiet(page);
   expect((await view(page, dir, { thread })).state).toBe("moved");
   await expect(at(page)).toHaveAttribute("data-at", S7);
-  await expect(page.locator(`[data-thread="${thread}"]`)).toBeFocused();
+  await expect(page.locator(`[data-testid="threads"][data-thread="${thread}"]`)).toContainText("She turns too fast");
   await expect(said(page)).toHaveText(/^Claude Code opened (a note|the note “She turns too fast.*”)$/);
   await expect.poll(async () => (await view(page, dir)).thread).toBe(thread);
 
-  // Another episode is a new page: the line and Back go with it. Then the grid, from there.
+  // Another episode: the talk stays, and so do the line and Back. Then its shots, from there.
   const there = S1.replace("e01", "e02");
   expect((await view(page, dir, { shot: there, time: 1 })).state).toBe("moved");
-  await expect(page).toHaveURL(new RegExp(`${there}$`));
+  await expect(page).toHaveURL(new RegExp(`${there}/${thread}$`));
   await expect(said(page)).toHaveText("Claude Code opened E02 · Shot 01 · v1 at 0:01.0");
   await expect.poll(() => playhead(page)).toBeCloseTo(1, 1);
   expect((await view(page, dir, { episode: "e02" })).state).toBe("moved");
   await expect(at(page)).toHaveAttribute("data-at", "grid");
   await expect(said(page)).toHaveText("Claude Code opened all shots");
   await page.getByTestId("view-back").click();
-  await expect(page).toHaveURL(new RegExp(`${S2}$`)); // still the director's own place, in the first episode
+  await expect(page).toHaveURL(new RegExp(`${S2}$`)); // still the director's own place, in the first episode, with no talk beside it as before
+  await expect(page.locator('[data-testid="threads"][data-thread]')).toHaveCount(0);
 
   // The line ends when the director goes on.
   await quiet(page);

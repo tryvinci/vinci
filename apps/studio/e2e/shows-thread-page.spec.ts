@@ -6,9 +6,10 @@ import { approveTake, citeFrom, openViewer } from "./cite";
 import { pageErrors } from "./page-errors";
 
 /**
- * A review thread on its own page (COREPRODUC-872) and the panel of the unapproved takes that it touched
- * (COREPRODUC-874). Each test has a Studio project of its own with a copy of Lamp Oil in two episodes. The
- * agents are the fake ones of e2e/fake-cli: no real agent and no paid model runs.
+ * The talk of a show in the middle of the page, with the project in a panel beside it (COREPRODUC-872, 1060), and the
+ * unapproved takes that it touched, one press away in that panel (COREPRODUC-874). Each test has a Studio project of its
+ * own with a copy of Lamp Oil in two episodes. The agents are the fake ones of e2e/fake-cli: no real agent and no paid
+ * model runs.
  */
 
 /** The takes that wait: Shot 01 and Shot 03 of the first episode, Shot 02 of the second one. */
@@ -83,7 +84,19 @@ const approve = async (page: Page, world: World, take: string) => {
 };
 
 const rows = (page: Page) => page.getByTestId("takes-row");
+/** The bar of the drawer, on a narrow page. */
 const toggle = (page: Page) => page.getByTestId("takes-toggle");
+/** The button of the unapproved takes, in the head of the talk. */
+const count = (page: Page) => page.getByTestId("takes-count");
+/** The talk in the middle of the page. */
+const talkOf = (page: Page, thread: string) => page.locator(`[data-testid="threads"][data-thread="${thread}"]`);
+/** Open the page of a talk, with the takes that it touched in the panel. */
+async function openTakes(page: Page, world: World, thread: string): Promise<void> {
+  await visit(page, world, `thread/${thread}`);
+  await expect(talkOf(page, thread)).toBeVisible();
+  await count(page).click();
+  await expect(count(page)).toHaveAttribute("aria-expanded", "true");
+}
 /** The viewer has its picture. */
 const framed = async (page: Page) => {
   await openViewer(page);
@@ -91,7 +104,7 @@ const framed = async (page: Page) => {
 };
 const wide = (page: Page) => page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector(".shows-main")?.scrollWidth || 0) - innerWidth);
 
-test("a thread on three shots in two episodes: Activity opens its page, one approval takes one video away, Back returns", async ({ page }) => {
+test("a thread on three shots in two episodes: Activity opens its talk beside the project, its takes are one press away, and one approval takes one away", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await team(page, world);
@@ -100,10 +113,13 @@ test("a thread on three shots in two episodes: Activity opens its page, one appr
   await expect(row).toContainText("3 shots");
   await row.getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
-  await expect(page.getByTestId("thread-page")).toHaveAttribute("data-thread", id);
+  await expect(talkOf(page, id)).toBeVisible();
   await expect(page.getByTestId("activity")).toBeVisible(); // it stays beside the thread
+  await expect(page.getByTestId("project-episodes").getByTestId("grid-card")).toHaveCount(2); // the project
+  await expect(rows(page)).toHaveCount(0);
+  await expect(count(page)).toHaveAccessibleName("3 unapproved takes");
+  await count(page).click();
   await expect(rows(page)).toHaveCount(3);
-  await expect(toggle(page)).toHaveAccessibleName("3 unapproved takes");
   await expect(rows(page).nth(2)).toContainText("E02 · Shot 02");
   await framed(page);
   await expect(page.locator(".olf-player video")).toHaveCount(1); // only the chosen row loads its video
@@ -124,11 +140,12 @@ test("a thread on three shots in two episodes: Activity opens its page, one appr
   await approveTake(page);
   await expect(page.getByTestId("direct-shot-state")).toContainText("Approved");
   await page.goBack();
-  await expect(rows(page)).toHaveCount(2);
-  await expect(page.locator(`[data-shot="${shotOf(LAMP)}"]`)).toHaveCount(0);
-  // Back goes to the page that the person came from.
+  await expect(rows(page)).toHaveCount(2); // the takes are still in the panel
+  await expect(page.locator(`[data-testid="takes-row"][data-shot="${shotOf(LAMP)}"]`)).toHaveCount(0);
+  // The arrow goes back to the project, and the talk stays.
   await page.getByTestId("direct-back").click();
-  await expect(page).toHaveURL(new RegExp(shotOf(LAMP)));
+  await expect(page.getByTestId("project-episodes")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
   expect(world.errors).toEqual([]);
 });
 
@@ -137,7 +154,7 @@ test("a note that loads after its page takes no focus from an open menu or from 
   const world = await boot(page);
   await note(page, world, "The lamp is too dark", [LAMP]);
   const id = await note(page, world, "Make the path longer", [LAMP]);
-  const thread = page.locator(`[data-testid="thread"][data-thread="${id}"]`);
+  const thread = talkOf(page, id);
   /** Open the shot for the second note, with the notes held back. Returns what lets them load. */
   const open = async () => {
     let load = () => undefined as void;
@@ -151,15 +168,14 @@ test("a note that loads after its page takes no focus from an open menu or from 
     await expect(thread).toHaveCount(0);
     return async () => {
       load();
-      await expect(thread).toHaveAttribute("data-open", "true"); // the page still goes to the note
-      await expect(thread).toBeInViewport();
+      await expect(thread).toContainText("Make the path longer");
       await page.waitForTimeout(300); // it took the focus some frames after that
     };
   };
 
-  // Nothing is in use: the note has the focus.
+  // Nothing is in use: the picture has the focus, and keeps it.
   await (await open())();
-  await expect(thread).toBeFocused();
+  await expect(page.getByTestId("player-picture")).toBeFocused();
 
   // Words that the person types go on in the text field: outside of it, C cites a frame, R opens a range and the rest is lost.
   const words = page.getByTestId("composer-text");
@@ -291,7 +307,7 @@ test("the panel: play, step, cite the frame, a point and a box, and send them in
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await team(page, world);
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await framed(page);
   await rows(page).nth(1).click();
   await framed(page);
@@ -325,74 +341,97 @@ test("the panel: play, step, cite the frame, a point and a box, and send them in
   expect(world.errors).toEqual([]);
 });
 
-test("every take approved, in another tab: the page says it, and the conversation has the room", async ({ page }) => {
+test("every take approved, in another tab: the panel goes back to the project, and the focus stays on the page", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await team(page, world);
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await rows(page).first().focus();
   for (const take of [LAMP, PATH_]) await approve(page, world, take);
   await expect(rows(page)).toHaveCount(1); // the poll of the notes says that the takes changed
   await expect(page.getByTestId("takes-said")).toHaveText("1 unapproved take");
   await expect(page.getByTestId("player-picture")).toBeFocused(); // the row that had the focus is gone
   await approve(page, world, SEA);
-  await expect(page.getByTestId("takes")).toHaveCount(0);
-  await expect(page.getByTestId("takes-why")).toHaveText("Every shot that this thread touched is approved.");
-  await expect(page.getByTestId("composer-text")).toBeFocused(); // the picture that had the focus is gone
+  await expect(page.getByTestId("project-episodes")).toBeVisible();
+  await expect(count(page)).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => Boolean(document.activeElement?.closest(".olf-review")))).toBe(true); // the picture that had the focus is gone
   await page.screenshot({ path: path.join(shots, "thread_page_empty.png") });
-  // A new take of a shot that it touched waits again: the panel is back.
+  // A new take of a shot that it touched waits again: the takes are back.
   await post(page, "/olf/render", { path: world.dir, shot: shotOf(SEA), kind: "video" });
+  await expect(count(page)).toHaveAccessibleName("1 unapproved take");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText("v3");
   expect(world.errors).toEqual([]);
 });
 
-test("a thread with no shot, a thread on one shot, a deleted thread, and the old links", async ({ page }) => {
+test("a talk about nothing, a talk on one shot, the way back in the panel, a deleted talk, and the old links", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const loose = await note(page, world, "Think about the season");
   const one = await note(page, world, "Warm the lamp", [LAMP]);
   await visit(page, world, "e01");
-  // About the whole show: its own page, with no word about takes. About an episode: the reason in place of the panel.
+  // About the whole show: its talk has no word about a place or about takes.
   await page.locator(`[data-row="${loose}"]`).getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${loose}$`));
-  await expect(page.getByTestId("thread-page")).toContainText("The whole show");
+  await expect(talkOf(page, loose)).toBeVisible();
   await expect(page.getByTestId("crumb-episode")).toHaveCount(0);
-  await expect(page.getByTestId("takes-why")).toHaveCount(0);
+  await expect(count(page)).toHaveCount(0);
   const { thread: ofEpisode } = await post(page, "/olf/threads", { path: world.dir, text: "Think about the end", episode: "e01" });
   await visit(page, world, `thread/${ofEpisode}`);
-  await expect(page.getByTestId("takes-why")).toHaveText("This thread has not touched a shot yet.");
   await expect(page.getByTestId("crumb-episode")).toHaveText("E01"); // the path of a thread names its episode
   await expect(page.getByTestId("composer-text")).toBeVisible();
   await page.screenshot({ path: path.join(shots, "thread_page_no_shot.png") });
-  // One shot: the note stays beside its shot, and the menu opens it alone. Browser Back returns there.
+  // One shot: the talk opens beside its shot. The arrow goes up in the panel: the shots of its episode, then the project.
   await page.locator(`[data-row="${one}"]`).getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${one}$`));
-  await page.getByTestId("thread-more").click();
-  await page.getByTestId("thread-open").click();
+  await expect(talkOf(page, one)).toContainText("Warm the lamp");
+  const back = page.getByTestId("direct-back");
+  await expect(back).toHaveAccessibleName("Back: Lamp Oil");
+  await back.click();
+  await expect(page).toHaveURL(new RegExp(`/direct/e01/${one}$`));
+  await expect(page.locator(`[data-testid="direct-card"][data-shot="${shotOf(LAMP)}"]`)).toBeFocused();
+  await expect(back).toHaveAccessibleName("Back: Lamp Oil");
+  await back.click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${one}$`));
-  await expect(rows(page)).toHaveCount(1);
-  await expect(page.getByTestId("direct-back")).toHaveAccessibleName("Back: Shot 01");
+  await expect(page.getByTestId("project-episodes")).toBeVisible();
+  // Escape goes the same way from a shot.
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${one}$`));
+  await page.getByTestId("player-picture").focus();
   await page.keyboard.press("Escape");
-  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}`));
-  // The links of before: a thread on a shot, on the full cut, and one with no shot on the full cut.
-  for (const [link, at] of [[`${shotOf(LAMP)}/${one}`, `${shotOf(LAMP)}/${one}`], [`e01/cut/${one}`, `e01/cut/${one}`], [`e01/cut/${loose}`, `thread/${loose}`]]) {
+  await expect(page).toHaveURL(new RegExp(`/direct/e01/${one}$`));
+  // The links of before: a thread beside a shot and beside the full cut, also one with no shot.
+  for (const link of [`${shotOf(LAMP)}/${one}`, `e01/cut/${one}`, `e01/cut/${loose}`]) {
     await visit(page, world, link);
-    await expect(page).toHaveURL(new RegExp(`/direct/${at}$`));
-    await expect(page.locator(`[data-thread="${link.split("/").pop()}"]`).first()).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/direct/${link}$`));
+    await expect(talkOf(page, link.split("/").pop()!)).toBeVisible();
   }
-  // Deleted from its own page: the page says so, with a way back. So does a link to it.
+  // Deleted from its own menu: the newest other talk takes its place, and the panel stays. Bug fixed before a release: it left an empty page.
+  await visit(page, world, `${shotOf(LAMP)}/${one}`);
+  const gone = async (thread: string) => {
+    await talkOf(page, thread).getByTestId("thread-more").first().click();
+    await page.getByTestId("thread-delete").click();
+    await page.getByTestId("thread-delete").click(); // it asks once
+    await expect(page.getByTestId("shows-notice")).toHaveText("That note was deleted.");
+  };
+  await gone(one);
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(LAMP)}/${ofEpisode}$`));
+  await expect(talkOf(page, ofEpisode)).toContainText("Think about the end");
+  // A link to it does the same. With words that were not sent the page stays, and says why.
   await visit(page, world, `thread/${one}`);
-  await page.getByTestId("thread-more").click();
-  await page.getByTestId("thread-delete").click();
-  await page.getByTestId("thread-delete").click(); // it asks once
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${ofEpisode}$`));
+  await page.getByTestId("composer-text").fill("Not sent yet");
+  const deleted = await page.request.delete("/vinci-api/olf/threads", { data: { path: world.dir, thread: ofEpisode } });
+  expect(deleted.ok(), await deleted.text()).toBe(true);
   await expect(page.getByTestId("thread-gone")).toHaveText("This note was deleted.");
-  await expect(page.getByTestId("direct-back")).toBeFocused();
-  await visit(page, world, `thread/${one}`);
-  await expect(page.getByTestId("thread-gone")).toHaveText("This note was deleted.");
+  await expect(page.getByTestId("composer-text")).toHaveValue("Not sent yet");
   await page.screenshot({ path: path.join(shots, "thread_page_deleted.png") });
-  await page.getByTestId("direct-back").click();
-  await expect(page.getByTestId("direct-grid")).toBeVisible();
+  // The last one: the field of a new talk.
+  await visit(page, world, `thread/${loose}`);
+  await gone(loose);
+  await expect(page).toHaveURL(/\/direct\/thread\/new$/);
+  await expect(page.getByRole("heading", { name: /What do you want to do in/ })).toBeVisible();
   expect(world.errors).toEqual([]);
 });
 
@@ -405,7 +444,7 @@ test("a read-only sample: the takes play, and a reply needs a copy", async ({ pa
     const res = await route.fetch();
     await route.fulfill({ response: res, json: { ...(await res.json()), read_only: true } });
   });
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await framed(page);
   await expect(rows(page)).toHaveCount(2);
   await expect(page.getByTestId("thread-copy")).toHaveText("Make a copy to reply");
@@ -414,43 +453,46 @@ test("a read-only sample: the takes play, and a reply needs a copy", async ({ pa
   expect(world.errors).toEqual([]);
 });
 
-test("what an agent proposes: its take is in the panel, Preview goes to the full cut, and Back returns", async ({ page }) => {
+test("what an agent proposes: Preview goes to the full cut beside the talk, and Back returns", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await note(page, world, "Grade this for evening", [LAMP], true);
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await expect(rows(page)).toHaveCount(1);
   await page.getByTestId("proposal-preview").click();
-  await expect(page).toHaveURL(/\/direct\/e01\/cut$/);
+  await expect(page).toHaveURL(new RegExp(`/direct/e01/cut/${id}$`));
   await expect(page.getByTestId("grade-panel")).toBeVisible();
+  await expect(talkOf(page, id)).toContainText("Grade this for evening");
   await page.goBack();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
   await expect(rows(page)).toHaveCount(1);
   expect(world.errors).toEqual([]);
 });
 
-test("a new take from this thread: rendered here, it is in the panel, and Compare goes to its shot page", async ({ page }) => {
+test("a new take from this thread: rendered here, it is one press away, and Compare goes to its shot beside the talk", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const old = "e01/s01/sh020/v2";
   const id = await note(page, world, "Let her look back at the sea first", [old], true);
   await visit(page, world, `thread/${id}`);
-  await expect(page.getByTestId("takes-why")).toBeVisible(); // v2 is approved
+  await expect(talkOf(page, id)).toBeVisible();
+  await expect(count(page)).toHaveCount(0); // v2 is approved
   await page.getByTestId("proposal-price").click();
   await expect(page.getByTestId("proposal-render")).toHaveText("Render for $0"); // the fake provider
   await page.waitForTimeout(450); // a press at once after the price does nothing
   await page.getByTestId("proposal-render").click();
   await expect(page.getByTestId("proposal-state")).toContainText("v3 is ready");
-  await expect(toggle(page)).toHaveAccessibleName("1 unapproved take");
+  await expect(count(page)).toHaveAccessibleName("1 unapproved take");
+  await count(page).click();
   await expect(rows(page)).toContainText("Shot 02");
   await page.waitForTimeout(450);
   await page.getByTestId("proposal-compare").click();
-  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(old)}$`));
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(old)}/${id}$`));
   await expect(page.getByTestId("compare")).toContainText("v3 new"); // the choice survives the new page
   expect(world.errors).toEqual([]);
 });
 
-test("an agent moves the view from the thread page, and to a thread with no shot; Back returns (COREPRODUC-861)", async ({ page }) => {
+test("an agent moves the panel beside the talk, also a closed one, and opens another talk; Back returns (COREPRODUC-861)", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const id = await team(page, world);
@@ -462,17 +504,36 @@ test("an agent moves the view from the thread page, and to a thread with no shot
     expect(result.isError, result.content[0].text).toBeFalsy();
     return JSON.parse(result.content[0].text);
   };
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await framed(page);
   await expect.poll(async () => (await view()).take).toBe(LAMP);
   expect(await view()).toMatchObject({ page: "thread", thread: id });
   await page.waitForTimeout(2100); // the director rests, so the page moves
   expect((await view({ take: PATH_, time: 1, agent: "Claude Code" })).state).toBe("moved");
-  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(PATH_)}$`));
+  await expect(page).toHaveURL(new RegExp(`/direct/${shotOf(PATH_)}/${id}$`));
   await expect.poll(async () => Number(await page.getByTestId("cut-time").getAttribute("data-time"))).toBeCloseTo(1, 1);
+  // What it says is in the talk: the head of the panel is free, and so is the menu of the talk.
+  const [said, picture, more] = [await page.getByTestId("view-said").boundingBox(), await page.getByTestId("takes").boundingBox(), await talkOf(page, id).getByTestId("thread-more").first().boundingBox()];
+  expect(said!.x + said!.width).toBeLessThan(picture!.x);
+  expect(said!.y).toBeGreaterThan(more!.y + more!.height);
+  await page.screenshot({ path: path.join(shots, "thread_page_moved.png") });
   await page.getByTestId("view-back").click();
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
   await expect(rows(page)).toHaveCount(3);
+  // The person closed the panel: it opens for what the agent shows.
+  await page.getByTestId("takes-close").click();
+  await expect(page.getByTestId("takes")).toHaveCount(0);
+  await page.waitForTimeout(2100);
+  expect((await view({ shot: shotOf(PATH_), agent: "Claude Code" })).state).toBe("moved");
+  await expect(page.getByTestId("player-picture")).toBeVisible();
+  await page.getByTestId("view-back").click();
+  await expect(page).toHaveURL(new RegExp(`/direct/thread/${id}$`));
+  // A second of the full cut. Bug fixed before a release: the film stayed at its start.
+  await page.waitForTimeout(2100);
+  expect((await view({ episode: "e01", time: 12, agent: "Claude Code" })).state).toBe("moved");
+  await expect(page).toHaveURL(new RegExp(`/direct/e01/cut/${id}$`));
+  await expect.poll(async () => Number(await page.getByTestId("cut-time").getAttribute("data-time"))).toBeCloseTo(12, 1);
+  await page.getByTestId("view-back").click();
   await page.waitForTimeout(2100);
   expect((await view({ thread: alone, agent: "Claude Code" })).state).toBe("moved");
   await expect(page).toHaveURL(new RegExp(`/direct/thread/${alone}$`));
@@ -503,7 +564,7 @@ test("cited sounds: the panel plays a line of its video, an approved line opens 
   const cites = [heard(again), heard((row) => row.take.startsWith(first)), heard((row) => row.kind === "music")];
   const far = { ...cites[0], take: cites[0].take.replace("e01", "e02"), cut: undefined }; // the same line in the other episode
   const { thread } = await post(page, "/olf/threads", { path: world.dir, parts: ["Listen to these ", ...[1, 2, 3, 4].map((n) => ({ cite: n }))], cites: [...cites, far] });
-  await visit(page, world, `thread/${thread}`);
+  await openTakes(page, world, thread);
 
   // Every sound is there in words, and none of them is a row of its own.
   const chips = page.getByTestId("cite");
@@ -541,7 +602,8 @@ test("cited sounds: the panel plays a line of its video, an approved line opens 
     await expect(page.locator(".olf-sound svg").first()).toBeVisible();
     await expect(chips.nth(n)).toHaveAttribute("aria-disabled", "false");
     await page.goBack();
-    await expect(page.getByTestId("thread-page")).toHaveAttribute("data-thread", thread);
+    await expect(page).toHaveURL(new RegExp(`/direct/thread/${thread}$`));
+    await expect(talkOf(page, thread)).toBeVisible();
   }
   expect(world.errors).toEqual([]);
 });
@@ -551,18 +613,20 @@ test("closed stays closed, and a narrow desktop with Activity open has the drawe
   const world = await boot(page);
   const id = await team(page, world);
   await page.addInitScript(() => localStorage.setItem("vinci-theme", "graphite"));
-  await visit(page, world, `thread/${id}`);
+  await openTakes(page, world, id);
   await framed(page);
   await page.screenshot({ path: path.join(shots, "thread_page_dark.png") });
   await page.getByTestId("takes-close").click();
   await expect(page.getByTestId("takes")).toHaveCount(0);
-  await expect(toggle(page)).toBeFocused();
-  await expect(toggle(page)).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("panel-open")).toBeFocused();
+  await expect(count(page)).toHaveAttribute("aria-expanded", "false");
   await page.reload();
-  await expect(toggle(page)).toHaveAccessibleName("3 unapproved takes");
+  await expect(count(page)).toHaveAccessibleName("3 unapproved takes");
   await expect(page.getByTestId("takes")).toHaveCount(0);
   await page.screenshot({ path: path.join(shots, "thread_page_closed.png") });
-  await toggle(page).click();
+  await page.getByTestId("panel-open").click(); // the project
+  await expect(page.getByTestId("project-episodes")).toBeVisible();
+  await count(page).click();
   await framed(page);
   await page.setViewportSize({ width: 1024, height: 700 });
   await expect(page.getByTestId("activity")).toBeVisible();
@@ -582,18 +646,23 @@ test("closed stays closed, and a narrow desktop with Activity open has the drawe
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("the drawer: one bar at the top, closed at the start; a citation made in it waits in the composer", async ({ page }) => {
+  test("the drawer: one bar at the top, closed at the start; the takes come with one press, and a citation made in it waits in the composer", async ({ page }) => {
     test.setTimeout(180_000);
     const world = await boot(page);
     const id = await team(page, world);
     await visit(page, world, `thread/${id}`);
-    await expect(toggle(page)).toContainText("3 unapproved takes");
+    await expect(toggle(page)).toContainText("Lamp Oil");
+    await expect(toggle(page)).toContainText("2 episodes");
     await expect(page.getByTestId("takes")).toHaveCount(0);
     await expect(page.locator("video")).toHaveCount(0); // nothing loads before the drawer opens
-    expect((await toggle(page).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    for (const button of [toggle(page), count(page)]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await wide(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: path.join(shots, "thread_phone.png") });
     await toggle(page).tap();
+    await expect(page.getByTestId("project-episodes")).toBeInViewport();
+    await page.screenshot({ path: path.join(shots, "thread_phone_project.png") });
+    await page.getByTestId("takes-close").tap();
+    await count(page).tap();
     await framed(page);
     for (const name of ["takes-open-shot", "takes-close", "direct-back", "takes-row"]) {
       const box = (await page.getByTestId(name).first().boundingBox())!;
@@ -609,7 +678,8 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("composer")).toContainText("E01 · Shot 01 · v1");
     await page.screenshot({ path: path.join(shots, "thread_phone_cited.png") });
     for (const take of [LAMP, PATH_, SEA]) await approve(page, world, take);
-    await expect(toggle(page)).toContainText("Every shot that this thread touched is approved."); // the bar stays
+    await expect(count(page)).toHaveCount(0);
+    await expect(toggle(page)).toContainText("Lamp Oil"); // the bar stays
     await page.screenshot({ path: path.join(shots, "thread_phone_empty.png") });
     expect(world.errors).toEqual([]);
   });

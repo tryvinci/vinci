@@ -3,7 +3,8 @@
 import { type FormEvent, type InputHTMLAttributes, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { type OlfShow, type ShowRoute, episodeGroups } from "../lib/shows";
 import { findEpisodes, seasonCode, seasonTitle } from "../lib/shows-grids";
-import { coded, episodeName, level, small, thing } from "../lib/shows-words";
+import { filmsOf } from "../lib/shows-films";
+import { codeOf, coded, episodeName, level, small, thing } from "../lib/shows-words";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-find.css";
 
@@ -56,7 +57,7 @@ export function FindEpisode({ show, here, onRoute }: { show: OlfShow; /** The op
   const box = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const many = show.episodes.length > 1;
+  const many = filmsOf(show).length > 1;
   const open = () => {
     if (box.current?.open) return;
     console.info("[shows] find episode");
@@ -104,7 +105,7 @@ export function FindEpisode({ show, here, onRoute }: { show: OlfShow; /** The op
               {codes || episodeGroups(show).length > 1 ? <h3>{[seasonCode(season, show), seasonTitle(season, show)].filter(Boolean).join(" · ")}</h3> : null}
               {episodes.map((ep) => (
                 <button key={ep.id} type="button" aria-current={ep.id === here ? "page" : undefined} onClick={() => go(ep.id)} data-testid="find-result" data-episode={ep.id}>
-                  {codes ? <code>{ep.id.toUpperCase()}</code> : null}
+                  {codes ? <code>{codeOf(ep)}</code> : null}
                   <span>{episodeName(show, ep)}</span>
                   {ep.id === here ? <small>Here</small> : null}
                 </button>

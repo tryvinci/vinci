@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { assetMediaSrc, firstFrameSrc } from "../lib/asset-urls";
 import { type OlfEntryProposal, type OlfShow, andList, costText, fileUrl, price as money, takeName, undecidedTake } from "../lib/shows";
-import { coded, episodeCall, thing } from "../lib/shows-words";
+import { coded, episodeCall } from "../lib/shows-words";
 import { REFERENCE, type RecastPlan, type RecastPrice, type RecastRow, count, entryChanges, entryTitle, hasVideo, longPlace, recastRows, shotsText, tally } from "../lib/shows-recast";
 import { agedShots, agedWords, backWords, changedPhrases, otherLook, swappedShots } from "../lib/shows-world";
 import { AWAITING_EVENT } from "./approvals";
@@ -313,7 +313,7 @@ function ShotsCard({ proposal, thread, id, show, copying, onCopy, onCompare, onR
       </details>
       {drafts && current && !rendering ? ( // not with the old look back: the shots wait with their earlier takes
         <p className="muted olf-small-text" data-testid="take-approval">
-          {drafts === 1 ? `${made === 1 ? "The new take is" : "1 new take is"} a draft: approve it on its shot page.` : `${made === drafts ? "The" : drafts} new takes are drafts: the page of the ${thing(show)} has the button to approve them.`}
+          {drafts === 1 ? `${made === 1 ? "The new take is" : "1 new take is"} a draft: approve it on its shot page.` : `${made === drafts ? "The" : drafts} new takes are drafts: ask here to approve them all, or approve each one on its shot page.`}
         </p>
       ) : null}
     </ProposalFrame>
@@ -366,7 +366,7 @@ export function LookBack({ show, look, thread, message, onChanged }: { show: Olf
 
 /** The first step as a price: only the pictures, drawn with the model for pictures. */
 function picturePlan(price: RecastPrice): RecastPlan {
-  const rows = price.pictures.map((row) => ({ node: "keyframe", model: row.model, amount: row.amount }));
+  const rows = price.pictures.map((row) => ({ node: "keyframe", model: row.model, label: row.label, amount: row.amount }));
   return { plan: rows, total: rows.reduce((sum, row) => sum + row.amount, 0), unpriced: price.unpriced };
 }
 

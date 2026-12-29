@@ -31,6 +31,7 @@ from vinci_olf.render import (
     _sentence,
     _stage,
     _style_words,
+    named_model,
     run_one,
     take_license,
 )
@@ -244,6 +245,7 @@ def draw(
     yes: bool = False,
     max_total: float | None = None,
     dry_run: bool = False,
+    model: str = "",
 ) -> dict[str, Any]:
     """Draw the pictures that the next step of a plan needs (``next_ones``), or say what they cost.
 
@@ -259,11 +261,12 @@ def draw(
         yes: Draw. Without it, a price above 0 stops.
         max_total: The total that the person confirmed; a higher one draws nothing.
         dry_run: Only the price.
+        model: The name of the model that draws them (``named_model``); empty: the routing picks.
 
     Returns:
-        ``characters`` (``character``, ``name``, ``again``, ``model``, ``amount``, ``made``: the
-        runtime has it already, ``error``, ``file``), ``total``, ``unpriced``, ``running`` and
-        ``drawing`` (the entries that another press draws now).
+        ``characters`` (``character``, ``name``, ``again``, ``model`` and its name ``label``,
+        ``amount``, ``made``: the runtime has it already, ``error``, ``file``), ``total``,
+        ``unpriced``, ``running`` and ``drawing`` (the entries that another press draws now).
 
     Raises:
         OlfError: No such entry, the price, or pictures are drawn already now (409). Nothing ran
@@ -282,14 +285,15 @@ def draw(
             continue
         name = str(p.docs[char_id].data.get("name") or char_id)
         row = {"character": char_id, "name": name, "again": want == "again", "model": ""}
-        row |= {"amount": 0.0, "made": False, "unpriced": False, "error": "", "file": None}
+        row |= {"label": "", "amount": 0.0, "made": False, "unpriced": False}
+        row |= {"error": "", "file": None}
         rows.append(row)
         try:
-            job = jobs[char_id] = _job(p, char_id, want == "again", engine)
+            job = jobs[char_id] = _job(p, char_id, want == "again", engine, model)
         except OlfError as exc:
             row["error"] = str(exc)
             continue
-        row |= {key: job[key] for key in ("model", "amount", "made", "unpriced")}
+        row |= {key: job[key] for key in ("model", "label", "amount", "made", "unpriced")}
     ready = [row for row in rows if not row["error"]]
     out: dict[str, Any] = {"characters": rows, "total": sum(row["amount"] for row in ready)}
     out["unpriced"] = sorted({row["model"] for row in ready if row["unpriced"]})
@@ -331,8 +335,9 @@ def draw(
     return out
 
 
-def _job(p: Project, char_id: str, again: bool, engine: Any) -> dict[str, Any]:
-    """How to draw one sheet: the request, its price, and whether the runtime has its result."""
+def _job(p: Project, char_id: str, again: bool, engine: Any, name: str = "") -> dict[str, Any]:
+    """How to draw one sheet: the request, its price, and whether the runtime has its result.
+    ``name``: the model that the director wants, or ""."""
     params: dict[str, Any] = {"prompt": sheet_prompt(p, char_id, again)}
     old = ""
     if again:
@@ -341,12 +346,14 @@ def _job(p: Project, char_id: str, again: bool, engine: Any) -> dict[str, Any]:
         params |= {"image": digest, "image_urls": [digest]}
     params["olf_take"] = f"{p.root.name}/{char_id}"
     capability = "i2i" if again else "t2i"
-    plan = run_one(capability, params, dry_run=True, engine=engine)
-    model = str(plan["plan"][0]["model"])
+    pick = named_model(engine, name, capability) if name else None
+    plan = run_one(capability, params, model=pick, dry_run=True, engine=engine)
+    model, label = (str(plan["plan"][0][key]) for key in ("model", "label"))
     if shape := nearest_shape(SHAPE, engine, model):
         params["aspect_ratio"] = shape
     made = _output_of(engine, model, params) is not None
     job = {"capability": capability, "params": params, "model": model, "old": old, "made": made}
+    job["label"] = label
     job |= {"amount": 0.0 if made else plan["total"], "unpriced": bool(plan["unpriced"])}
     return job | {"total": plan["total"], "words": words_hash(p, char_id)}
 

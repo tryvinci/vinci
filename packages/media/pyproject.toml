@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vinci-media"
-version = "0.6.0"
+version = "0.7.0"
 description = "FFmpeg media ops (Phase 2)."
 requires-python = ">=3.11"
 license = { text = "MIT" }
 # Pillow and resvg draw burned-in subtitles (vinci_media.letters), so exports need no ffmpeg
 # drawtext/libass. resvg (2 MB, MIT) is for alphabets that Pillow cannot draw, such as Hindi.
-dependencies = ["vinci-protocol==0.6.0", "pillow>=10.1", "resvg-py>=0.6"]
+dependencies = ["vinci-protocol==0.7.0", "pillow>=10.1", "resvg-py>=0.6"]
 
 [tool.setuptools.packages.find]
 include = ["vinci_media*"]

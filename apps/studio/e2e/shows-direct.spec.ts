@@ -192,10 +192,9 @@ async function touchScrub(page: Page, ruler = false): Promise<number[]> {
   return seen;
 }
 
-/** No sideways scroll: neither the page nor the Shows stage (it scrolls by itself) is wider than the window. */
+/** No sideways scroll: neither the page nor the Shows stage (it scrolls by itself) is wider than the window. WebKit has the old layout for two frames after a new size. */
 async function noSideways(page: Page, width: number) {
-  const wide = await page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector(".shows-main")?.scrollWidth || 0));
-  expect(wide).toBeLessThanOrEqual(width);
+  await expect.poll(() => page.evaluate(() => Math.max(document.documentElement.scrollWidth, document.querySelector(".shows-main")?.scrollWidth || 0))).toBeLessThanOrEqual(width);
 }
 
 const cards = (page: Page) => page.getByTestId("direct-card");
@@ -646,7 +645,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await page.getByTestId("crumb-show").click();
     await expect(page).toHaveURL(new RegExp(`#shows/${slug}/seasons$`));
     await expect(at("season/01")).toBeFocused();
-    // A reload keeps each grid, and a season the show does not have falls back to the season grid.
+    // A reload keeps each grid, and a season the show does not have falls back to the first page: its talk, a new one here.
     await page.reload();
     await expect(page.getByTestId("grid-page")).toHaveAttribute("data-level", "seasons");
     await page.goto(`/#shows/${slug}/season/01`);
@@ -655,7 +654,30 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(grid).toHaveCount(3);
     await page.goto(`/#shows/${slug}/season/09`);
     await expect(page.getByTestId("shows-notice")).toContainText("That place is not in this show");
-    await expect(page).toHaveURL(new RegExp(`#shows/${slug}/seasons$`));
+    await expect(page).toHaveURL(new RegExp(`#shows/${slug}/direct/thread/new$`));
+    // The project beside the talk has the seasons as pills, and the episodes of the one that is on.
+    const panel = page.getByTestId("project-episodes").getByTestId("grid-card");
+    await expect(page.getByTestId("project-season")).toHaveText(["Lantern Sound", "The Long Night"]);
+    await expect(panel).toHaveCount(3);
+    await page.getByTestId("project-season").nth(1).click();
+    await expect(page.getByTestId("project-season").nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(panel.locator(".olf-gcard-name")).toHaveText(["Keeper's Oath", /./]);
+    // A press on an episode shows its shots in the panel: the field of the new talk and its words stay.
+    const words = page.getByTestId("composer-text");
+    await words.fill("A colder sea");
+    await panel.first().click();
+    await expect(page).toHaveURL(new RegExp(`direct/e04/new$`));
+    await expect(cards(page)).toHaveCount(12);
+    await expect(words).toHaveValue("A colder sea");
+    // A shot has a field of its own, for a note about it; the arrow goes back to the field of before.
+    await cards(page).nth(2).click();
+    await expect(page).toHaveURL(new RegExp(`direct/e04/s01/sh030$`));
+    await expect(words).toHaveValue("");
+    await expect(words).toHaveAttribute("placeholder", /Shot 03/);
+    await page.getByTestId("direct-back").click();
+    await expect(page).toHaveURL(new RegExp(`direct/e04/new$`));
+    await expect(words).toBeFocused();
+    await expect(words).toHaveValue("A colder sea");
     expect(errors).toEqual([]);
   });
 
@@ -687,7 +709,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await expect(page.getByTestId("cut-time")).toHaveText("00:45:00");
     // A press on a clip goes to that moment, a key press to its start: the 8th occurrence (Scene 3's first shot) starts at 23 s.
     await clips.nth(7).click();
-    await expect.poll(() => playhead(page)).toBeCloseTo(26, 1);
+    const px = 45 / (await page.getByTestId("cut-ruler").boundingBox())!.width; // seconds
+    await expect.poll(async () => Math.abs((await playhead(page)) - 26)).toBeLessThan(px);
     await clips.nth(7).press("Enter");
     await expect(page.getByTestId("cut-time")).toHaveText("00:23:00");
     await expect(clips.nth(7)).toHaveClass(/\bon\b/);
@@ -1858,7 +1881,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     // The chips stay on their characters with long words, line breaks, a scroll and a resize.
     await caretAt(text, (await text.inputValue()).length);
     await page.keyboard.type("a-very-long-word-with-no-break-at-all-and-more-and-more-letters-to-wrap");
-    for (let i = 0; i < 8; i++) await page.keyboard.press("Enter");
+    for (let i = 0; i < 14; i++) await page.keyboard.press("Enter"); // more than the field shows
     await page.keyboard.type("last line");
     await citeFrom(page);
     await expect(tokens).toHaveText(["[1]", "[3]"]);
@@ -1957,9 +1980,11 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
     await title.fill("The lamp is too cold here, make it warmer and softer too, OK");
     await title.press("Enter");
     await expect(thread.locator(".olf-thread-title")).toContainText("softer too, OK");
+    await page.setViewportSize({ width: 1000, height: 900 }); // a narrow column
     const [name, more] = [(await thread.locator(".olf-thread-title").boundingBox())!, (await thread.getByTestId("thread-more").boundingBox())!];
     expect(name.height).toBeGreaterThan(30); // two lines
     expect(more.x).toBeGreaterThanOrEqual(name.x + name.width);
+    await page.setViewportSize({ width: 1440, height: 900 });
     await (await menu(thread)).getByTestId("thread-rename").click();
     await title.fill("Lamp colour");
     await title.press("Enter");
@@ -2318,7 +2343,7 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       const more = page.getByTestId("show-more");
       await more.tap();
       const menu = page.getByRole("menu", { name: "Show menu" });
-      await expect(menu.getByRole("menuitem")).toHaveText(["World", "Shot list from script", "New episode", "Export film", "Export show (.volf)", "Guide", "All shows"]);
+      await expect(menu.getByRole("menuitem")).toHaveText(["World", "Shot list from script", "New episode", "Export film", "Export show (.volf)", "All shows"]);
       for (const one of await menu.getByRole("menuitem").all()) expect((await one.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await page.screenshot({ path: path.join(shots, "direct_phone_menu.png") });
       await page.keyboard.press("Escape");
@@ -3082,7 +3107,7 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     await expect(lamp.getByTestId("helper-open")).toBeFocused();
     await expect(coat).toHaveAttribute("data-state", "working");
     await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent stopped in Go slow on the lamp");
-    // The list on the page of another shot: by keyboard to the helper's thread, open and with the focus.
+    // The list on the page of another shot: by keyboard to the helper's own talk, beside the shot of its parent.
     await expect(turn).toContainText("Cursor Agent waits for 1 agent");
     await page.goto(`/#shows/${slug}/direct/${E01[4]}`);
     await framed(page);
@@ -3103,20 +3128,24 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     await page.screenshot({ path: path.join(shots, "team_list.png") });
     await works.getByTestId("agents-go").focus();
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(new RegExp(`${E01[0]}$`));
-    await expect(coat.getByTestId("helper-open")).toBeFocused();
-    await expect(coat.getByTestId("helper-open")).toHaveAttribute("aria-expanded", "true");
-    await expect(coat).toBeInViewport();
-    await expect(coat.getByTestId("agent-turn")).toHaveCount(0); // its row has the state and Stop
-    // Stop on the parent stops what it started too, and says so.
-    await turn.getByTestId("agent-stop").focus();
+    await expect(page).toHaveURL(new RegExp(`${E01[0]}/th-`));
+    const talk = page.locator('[data-testid="threads"][data-thread]');
+    await expect(talk).toContainText("Go slow on the coat");
+    // Its parent is one press away. Stop on the parent stops what it started too, and says so.
+    await talk.getByTestId("thread-up").click();
+    const [own, mine] = [talk.getByTestId("agent-turn").last(), talk.getByTestId("helper").filter({ hasText: "the coat" })];
+    await expect(own).toContainText("Cursor Agent waits for 1 agent");
+    await expect(mine).toHaveAttribute("data-state", "working");
+    await own.getByTestId("agent-stop").focus();
     await page.keyboard.press("Enter");
-    await expect(turn).toContainText("You stopped Cursor Agent.");
-    await expect(turn.getByTestId("agent-close")).toBeFocused();
-    await expect(coat).toHaveAttribute("data-state", "stopped");
+    await expect(own).toContainText("You stopped Cursor Agent.");
+    await expect(own.getByTestId("agent-close")).toBeFocused();
+    await expect(mine).toHaveAttribute("data-state", "stopped");
     await expect(page.getByTestId("agents-pill")).toHaveCount(0);
     expect(await states()).toEqual(["stopped", "stopped", "stopped"]);
     // Stop all, in the list: two notes and one helper; the focus goes to the composer when the list goes.
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
     await team(page, "Go slow on the door");
     await note(page, "Go slow on this one");
     await expect(page.getByTestId("agents-count")).toHaveText("0/3");
@@ -3128,7 +3157,7 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the list goes to a thread in another episode, open and with the focus", async ({ page }) => {
+  test("the list goes to a thread in another episode: its talk opens beside its shot", async ({ page }) => {
     test.setTimeout(180_000);
     const { errors, tidewatch } = await boot(page);
     const { dir, slug } = await lampOilShow(tidewatch, `lamp-oil-team-episodes-${Date.now()}`);
@@ -3150,10 +3179,10 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     await expect(page.getByTestId("thread")).toHaveCount(0);
     await page.getByTestId("agents-pill").click();
     await page.getByTestId("agents-go").click();
-    await expect(page).toHaveURL(new RegExp(`${there}$`));
-    const thread = page.getByTestId("thread");
+    await expect(page).toHaveURL(new RegExp(`${there}/th-`));
+    const thread = page.locator('[data-testid="threads"][data-thread]');
     await expect(thread).toContainText("Go slow on the path");
-    await expect(thread).toBeFocused();
+    await expect(page.getByTestId("player-picture")).toBeFocused(); // the list is gone: the picture has the focus
     await thread.getByTestId("agent-stop").click();
     await expect(page.getByTestId("agents-pill")).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -3184,11 +3213,13 @@ test.describe("agents that work with other threads (COREPRODUC-898)", () => {
     await expect(thread.getByTestId("helper")).toHaveCount(1);
     await expect(thread.getByTestId("agent-stop")).toHaveText("Stop all 2");
     await thread.getByTestId("thread-up").click();
-    await expect(page).toHaveURL(new RegExp(`${E01[0]}$`));
-    await expect(thread).toBeFocused();
-    await expect(thread).toContainText("Compare the light");
-    await thread.getByTestId("agent-stop").last().click();
+    await expect(page).toHaveURL(new RegExp(`${E01[0]}/th-`));
+    const talk = page.locator('[data-testid="threads"][data-thread]');
+    await expect(talk.getByTestId("thread-message").first()).toContainText("Compare the light");
+    await talk.getByTestId("agent-stop").last().click();
     await expect(page.getByTestId("agents-pill")).toHaveCount(0);
+    await page.goto(`/#shows/${slug}/direct/${E01[0]}`);
+    await framed(page);
     // A thread of an agent outside the show's threads, and it cites nothing: in the fold, and the list opens it.
     await work(page, dir, { text: "Go slow on the sound" }, "Codex");
     await expect(page.getByTestId("agents-count")).toHaveText("0/1");

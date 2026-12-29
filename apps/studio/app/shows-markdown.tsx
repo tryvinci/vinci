@@ -4,6 +4,7 @@ import { Fragment, type ReactNode, useState } from "react";
 import { type Md, parseMessage } from "../lib/shows-markdown";
 import type { OlfMessage } from "../lib/shows";
 import { message } from "./shows-api";
+import { bringPanel } from "./shows-review";
 
 /** A code block with its language and Copy. A long line scrolls in the block, not in the thread. */
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
@@ -38,8 +39,9 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
  * Args (props):
  *   parts: The message's text and citations.
  *   chip: What stands for citation `n` in the words.
+ *   link: The address for a link to a place in this Studio: beside the talk (`linkWithTalk`).
  */
-export function Markdown({ parts, chip }: { parts: OlfMessage["parts"]; chip: (n: number) => ReactNode }) {
+export function Markdown({ parts, chip, link }: { parts: OlfMessage["parts"]; chip: (n: number) => ReactNode; link: (to: string) => string }) {
   const draw = (nodes: readonly Md[]): ReactNode =>
     nodes.map((node, i) => {
       if (typeof node === "string") return <Fragment key={i}>{node}</Fragment>;
@@ -47,7 +49,7 @@ export function Markdown({ parts, chip }: { parts: OlfMessage["parts"]; chip: (n
       if (node.tag === "pre") return <CodeBlock key={i} lang={node.lang} code={node.code} />;
       if (node.tag === "a")
         return (
-          <a key={i} className="olf-link" href={node.to}>
+          <a key={i} className="olf-link" href={link(node.to)} onClick={(event) => event.metaKey || event.ctrlKey || event.shiftKey || bringPanel()}>
             {draw(node.kids)}
           </a>
         );

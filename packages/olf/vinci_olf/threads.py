@@ -19,6 +19,11 @@ A citation can point at a sound: ``sound`` says which one (``vinci_olf.sounds.ci
 An agent's message can ask the director short ``questions`` with options (``ask``); its text says
 the same, so old readers show it as words. A thread can be ``snoozed`` in the Studio's Activity
 panel until a time or a new message (``snooze``). Both are optional; neither changes a take.
+A message with ``answers`` ends the step that an earlier message of its thread offers
+(``vinci_olf.steps``): the director's answer, or how its work ended. Old readers show its words.
+When that step proposed threads, ``started`` has the ID of each one that the director started, in
+their order, and "" for one that stayed out. A thread with ``of`` brings these parts of the show to
+their end (scenes, an episode, shots; COREPRODUC-1060). Older readers skip both fields.
 
 The daemon routes and the MCP tools run in one process, so one lock covers every writer. A file that
 is hand-edited into a wrong shape is skipped with a warning: it never stops the list.
@@ -164,6 +169,10 @@ def post(
     proposal: dict[str, Any] | None = None,
     files: list[attachments.Checked] | tuple[()] = (),
     questions: list[dict[str, Any]] | None = None,
+    answers: Any = "",
+    started: list[str] | tuple[()] = (),
+    title: Any = "",
+    of: list[str] | tuple[()] = (),
 ) -> dict[str, Any]:
     """Add a message: to ``thread``, else in a new thread. A settled thread opens again, and a
     snoozed one wakes (``snooze``).
@@ -202,6 +211,11 @@ def post(
             can accept. Optional in the file, as ``interim``.
         files: Checked files (``check_files``): they are copied into the show with the message.
         questions: Checked questions of an agent (``check_questions``); only ``ask`` gives them.
+        answers: The message of this thread whose offered step (``proposal.STEPS``) this one ends.
+        started: With ``answers`` of a step that proposed threads: the ID of each one, "" for one
+            that the director left out.
+        title: The title of a new thread; empty: its first words.
+        of: The parts of the show that a new thread brings to their end (``proposal.PARTS``).
 
     Returns:
         ``{"thread": ..., "message": ...}``; the message has its numbered citations.
@@ -231,7 +245,7 @@ def post(
     if entry and not thread and entry != WORLD and not has_entry(p, entry):
         raise OlfError(f"no entry {entry} in this show: load the show again")
     about = check_about(p, about)
-    replaces = _words(replaces, MAX_ID, "replaces")
+    replaces, answers = _words(replaces, MAX_ID, "replaces"), _words(answers, MAX_ID, "answers")
     if key and not MESSAGE.fullmatch(key):
         raise OlfError("id must be m- and 12 hex characters")
     with _LOCK:
@@ -259,6 +273,8 @@ def post(
             data |= {"settled_at": None, "episode": episode, "messages": []}
             data |= {"shot": shot} if shot else {}
             data |= {"entry": entry} if entry else {}
+            data |= {"title": _words(title, MAX_TITLE, "title")} if title else {}
+            data |= {"of": list(of)} if of else {}
             data |= {"start": True} if start else {}
             data |= {"started_by": started_by} if started_by else {}
         if event and data["settled_at"]:
@@ -268,6 +284,9 @@ def post(
             raise OlfError(
                 f"no {role} message {replaces} in {thread} to correct: leave out replaces"
             )
+        step = (_find(data, answers) or {}).get("proposal") or {}
+        if answers and step.get("kind") not in proposals.STEPS:
+            raise OlfError(f"{thread} has no step {answers}: load the show again")
         if len(data["messages"]) >= MAX_MESSAGES:
             raise OlfError(f"{thread} has {MAX_MESSAGES} messages: start a new thread")
         first = _top(data) + 1
@@ -281,6 +300,8 @@ def post(
         rows = sorted((row for row, _ in files), key=lambda row: row["type"] == attachments.TEXT)
         message |= {"files": rows} if rows else {}  # texts last, as ``_loaded`` gives them
         message |= {"questions": questions} if questions else {}
+        message |= {"answers": answers} if answers else {}
+        message |= {"started": list(started)} if started else {}
         message |= {"about": about} if about else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
         data["messages"].append(message)
@@ -321,18 +342,20 @@ def is_start(root: Path | str, thread: str) -> bool:
 
 def about_show(row: dict[str, Any]) -> bool:
     """True when the director started this thread about the whole show (COREPRODUC-1021): it has no
-    shot, no episode and no entry, and its first note cites nothing. Older versions always gave a
-    thread of the director an episode."""
-    if any(row.get(key) for key in ("start", "started_by", "shot", "episode", "entry")):
+    shot, no episode, no entry and no parts, and its first note cites nothing. Older versions always
+    gave a thread of the director an episode."""
+    if any(row.get(key) for key in ("start", "started_by", "shot", "episode", "entry", "of")):
         return False
     first = row["messages"][0]
     return first["by"]["role"] == "director" and not first["cites"]
 
 
-def can_plan(root: Path | str, thread: str) -> bool:
-    """True when the agent of this thread can write the plan of the show (``plan.change``)."""
-    data = _read(_path(root, thread)) if THREAD.fullmatch(thread) else None
-    return bool(data and (data.get("start") or about_show(data)))
+def brings(row: dict[str, Any]) -> list[str] | None:
+    """The parts of the show that a thread brings to their end, step by step: ``[]`` is the whole
+    show. None: it is about something else (a frame, an entry, the task of an agent)."""
+    if row.get("start") or about_show(row):
+        return []
+    return row.get("of") or ([row["shot"]] if row.get("shot") else None)
 
 
 def settle(root: Path | str, thread: str, settled: bool) -> dict[str, Any]:
@@ -720,6 +743,7 @@ def _whole(data: Any, stem: str) -> bool:
             and isinstance(data["settled_at"], str | None)
             and all(isinstance(data.get(key, ""), str) for key in ("episode", "shot", "entry"))
             and isinstance(data.get("start", False), bool)
+            and all(proposals.part(one) for one in data.get("of", []))
             and type(data.get("last_cite", 0)) is int  # not True, which Python counts as 1
             and all(isinstance(data.get("started_by", {}).get(k, ""), str) for k in STARTER)
             and _whole_snooze(data.get("snoozed", {"at": "", "until": None}))
@@ -753,6 +777,8 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and isinstance(row["created"], str)
         and isinstance(row["hidden"], bool)
         and isinstance(row.get("replaced_by", ""), str)
+        and isinstance(row.get("answers", ""), str)
+        and all(one == "" or THREAD.fullmatch(one) for one in row.get("started", []))
         and _parts(row["parts"], [cite["n"] for cite in cites]) == row["parts"]
         and isinstance(cites, list)
         and len(cites) <= MAX_CITES

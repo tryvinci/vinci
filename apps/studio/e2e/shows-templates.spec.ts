@@ -50,12 +50,36 @@ async function planned(page: Page, project: string, words: string, template?: st
   return { dir, at: `/x-${showKey(dir)}/direct` };
 }
 
+/** The approved takes, in their order. */
+const approved = async (page: Page, dir: string): Promise<string[]> =>
+  Object.entries<{ status: string }>((await read(page, dir)).takes).flatMap(([id, take]) => (take.status === "approved" ? [id] : []));
+/** Each shot of a film has one picture, and it is approved, as the page of a shot does it. */
+async function pictured(page: Page, dir: string, film: string): Promise<void> {
+  for (const shot of Object.keys((await read(page, dir)).shots).filter((id) => id.startsWith(`${film}/`))) {
+    await post(page, "/olf/render", { path: dir, shot, kind: "keyframe" });
+    for (const [route, data] of [["select", { shot, choices: { keyframe: "kf1" } }], ["take", { take: `${shot}/kf1`, status: "approved", cut: true }]] as const)
+      expect((await page.request.patch(`/vinci-api/olf/${route}`, { data: { path: dir, ...data } })).ok()).toBe(true);
+  }
+}
+
 const templates = (page: Page) => page.getByTestId("template");
 const field = (page: Page) => page.getByTestId("composer-text");
-/** Press a button that just came: in its first 400 ms a step takes no press, so a double click is one press (`ARM_MS`). */
-const pressNew = async (button: Locator) => (await button.page().waitForTimeout(450), await button.click());
+/** The step that an agent offers (shows-step.spec.ts). */
+const popup = (page: Page) => page.getByTestId("step-card");
+const approve = (page: Page) => page.getByTestId("step-approve");
+/** Say something in the talk. */
+const say = async (page: Page, words: string) => (await field(page).fill(words), await page.getByTestId("composer-send").click());
+/** Press a button that just came: in its first 400 ms it takes no press, so a double click is one press (`ARM_MS`). */
+async function pressNew(button: Locator): Promise<void> {
+  await expect(button).toBeVisible({ timeout: 30_000 });
+  await button.page().waitForTimeout(450);
+  await button.click();
+}
 const grid = (page: Page) => page.getByTestId("grid-card");
-const scenes = (page: Page) => page.getByTestId("scene-card");
+/** The films on the board of a campaign: a row for each one. */
+const films = (page: Page) => page.getByTestId("board-film");
+const scenes = (page: Page) => page.getByTestId("story-scene");
+const story = (page: Page) => page.getByTestId("story-shot");
 const shots = (page: Page) => page.getByTestId("direct-card");
 /** The heading of a grid. */
 const title = (page: Page) => page.locator('[data-testid="grid-page"] h1, [data-testid="direct-page"] h1');
@@ -63,6 +87,14 @@ const title = (page: Page) => page.locator('[data-testid="grid-page"] h1, [data-
 async function replan(page: Page, dir: string, words: string, plan: Record<string, unknown>): Promise<void> {
   const { thread } = await post(page, "/olf/threads", { path: dir, parts: [`${words}\n!${JSON.stringify({ tool: "plan", ...plan })}`], cites: [] });
   await post(page, "/olf/threads/agent", { path: dir, thread, agent: "cursor_agent" });
+}
+/** Words of a page without the lines of the fake agent: its orders and its answers are JSON, with the IDs of the engine. */
+const plain = (words: string) => words.replace(/^.*"(?:tool|changed)".*$/gm, "");
+/** The fake agent makes a film once more: `{ of: "e01", frame: "9:16" }`, or `{ of: "e01" }` for another version. */
+async function again(page: Page, dir: string, episode: Record<string, string>): Promise<void> {
+  const before = (await read(page, dir)).episodes.length;
+  await replan(page, dir, "Once more, please.", { episode });
+  await expect.poll(async () => (await read(page, dir)).episodes.length, { timeout: 30_000 }).toBe(before + 1);
 }
 /** The fake agent takes a film out of the plan, as "We do not need this one" does. */
 async function takeOut(page: Page, dir: string, id: string): Promise<void> {
@@ -134,11 +166,14 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     await expect(page.getByTestId("thread-message").last()).toContainText("I planned 3 films for Pellow", { timeout: 30_000 });
     await expect(page.getByTestId("plan").locator("h3")).toHaveText(["Characters", "First rain", "Rooftops", "Last light"]);
     expect(await said(page)).not.toMatch(/\bE\d\d\b|episode|season/i);
-    // Its first page: the films by name, with their length and state.
-    await page.getByTestId("crumb-show").click();
+    // The project on a page of its own: the films by name, with their length and state. The way back goes to the talk.
+    await page.getByTestId("panel-grow").click();
     await expect(title(page)).toHaveText("Pellow");
     await expect(page.getByTestId("grid-summary")).toHaveText("0 of 3 films approved");
-    await expect(grid(page)).toContainText([/First rain.*30 s · Not started/s, /Rooftops.*30 s/s, /Last light.*30 s/s]);
+    await expect(films(page)).toContainText([/First rain\s*30 s · 4 shots.*Not started\s*Not made\s*Not made/s, /Rooftops\s*30 s/, /Last light\s*30 s/]);
+    await page.getByTestId("show-talk").click();
+    await expect(page).toHaveURL(talkUrl);
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned 3 films for Pellow");
     expect(errors).toEqual([]);
   });
 
@@ -148,7 +183,7 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     await visit(page, project, at);
     await expect(grid(page)).toHaveCount(3);
     await expect(page.getByTestId("grid-summary")).toHaveText("0 of 3 films approved");
-    await expect(grid(page).nth(0)).toContainText("30 s · 1 to decide");
+    await expect(films(page).nth(0)).toContainText(/First rain\s*30 s · 4 shots.*1 to decide/s);
     await expect(grid(page).nth(1)).toContainText("A runner jumps from one wet roof to the next.");
     await expect(page.getByTestId("new-episode")).toHaveText(/New film/);
     const seen = [await said(page)];
@@ -178,90 +213,154 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     expect(errors).toEqual([]);
   });
 
-  test("the page of a film draws its people first, and says it one time", async ({ page }) => {
-    const { errors, project } = await boot(page);
-    const { dir, at } = await planned(page, project, "Three films for a shoe", "ad", false);
-    await visit(page, project, at);
-    await expect(page.getByTestId("shows-undrawn")).toHaveText(/^The runner has no picture yet/); // the grid of the films has no step
-    await grid(page).nth(1).click();
-    await expect(title(page)).toHaveText("Rooftops");
-    await expect(page.getByTestId("draw-cast")).toHaveText("Draw The runner");
-    await expect(page.getByTestId("shows-undrawn")).toHaveCount(0);
-    await page.getByTestId("draw-cast").click();
-    await expect(page.getByTestId("draw-pictures")).toHaveText("Draw 3 shots", { timeout: 30_000 });
-    expect(Object.keys((await read(page, dir)).takes)).toEqual([]);
-    expect(errors).toEqual([]);
-  });
-
-  test("the page of a film draws the shots that have no picture", async ({ page }) => {
-    // Bug fixed (found in a review before the release, 0 reports, COREPRODUC-1041): only the first talk had the button.
+  test("the board of a campaign: each film in its formats and versions, and a wish for the ones that are not made (COREPRODUC-1060)", async ({ page }) => {
     const { errors, project } = await boot(page);
     const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
-    const draw = page.getByTestId("draw-pictures");
+    await pictured(page, dir, "e02");
+    await again(page, dir, { of: "e02", title: "Rooftops, a slow end" });
+    await again(page, dir, { of: "e02", frame: "9:16" });
+    const roofs = films(page).nth(1);
     await visit(page, project, at);
-    await grid(page).nth(1).click();
-    await expect(title(page)).toHaveText("Rooftops");
-    await expect(draw).toHaveText("Draw 3 shots");
-    // The page loads again after the first of them: the rest is offered.
-    let left = 1;
-    await page.route("**/vinci-api/olf/render", (route) => (left-- > 0 ? route.continue() : new Promise(() => undefined)));
-    await draw.click();
-    await expect(draw).toContainText("Drawing 2 of 3", { timeout: 30_000 });
-    await page.reload();
-    await page.unroute("**/vinci-api/olf/render");
-    await expect(draw).toHaveText("Draw 2 shots");
-    // While another window draws one of them, this one waits.
-    const second = `/vinci-api/olf/project?path=${encodeURIComponent(dir)}`;
-    await page.route(`**${second}*`, async (route) => {
-      const res = await route.fetch();
-      await route.fulfill({ response: res, json: { ...(await res.json()), renders: [{ shot: "e02/s01/sh020", kind: "keyframe" }] } }).catch(() => undefined); // the page reads often: one read can be on its way at `unroute`
-    });
-    await page.reload();
-    await expect(draw).toHaveText("Drawing…");
-    await expect(draw).toHaveAttribute("aria-disabled", "true");
-    await page.unroute(`**${second}*`);
-    await page.reload();
-    await expect(draw).toHaveText("Draw 2 shots");
-    await draw.click();
-    const approve = page.getByTestId("draw-approve");
-    await expect(approve).toHaveText("Approve 3 pictures", { timeout: 60_000 });
-    await expect(page.getByTestId("direct-summary")).toContainText("3 to decide");
-    await expect(shots(page).locator("img")).toHaveCount(3);
-    // One press for all, then the videos, and the next film stays as it is (COREPRODUC-1044).
-    await pressNew(approve);
-    await expect(page.getByTestId("batch-animate")).toHaveText("Render 3 videos · $0");
-    await expect(page.getByTestId("plan-step")).toHaveCount(0);
-    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 3 in the cut · Nothing to decide");
-    // The pressed button keeps the focus while it works, then the title has it. Bug fixed (since the first version, each press,
-    // found in a review, 0 reports, COREPRODUC-1044): the focus was nowhere, and Escape did nothing.
-    await page.getByTestId("batch-animate").focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByTestId("batch-animate")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("batch-animate")).toBeFocused();
-    await expect(approve).toHaveText("Approve 3 videos", { timeout: 60_000 });
-    await expect(title(page)).toBeFocused();
-    await pressNew(approve);
-    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 3 in the cut · Nothing to decide");
-    await expect(page.getByTestId("plan-step")).toHaveCount(0);
-    expect(Object.entries<{ status: string }>((await read(page, dir)).takes).filter(([, take]) => take.status === "approved").map(([id]) => id.slice(0, 3))).toEqual(Array(6).fill("e02"));
+    await expect(films(page)).toHaveCount(3); // another version and a tall one are no films of their own
+    await expect(page.getByTestId("grid-summary")).toHaveText("0 of 3 films approved"); // the tall one has no pictures yet
+    await expect(roofs).toContainText(/Rooftops\s*30 s · 3 shots\s*B\s*A\s*Approved.*Not started\s*Not made/s);
+    await expect(roofs.getByTestId("board-none")).toHaveCount(1);
+    // A shot of version B changes: its approved picture is of the old plan, and the board says so.
+    const file = path.join(dir, "episodes/e04/scenes/s01.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/framing: \w+/, "framing: extreme_close_up"));
+    await expect(roofs).toContainText(/B\s*A\s*Approved · 1 stale/);
+    const seen = [await said(page)];
+    // The picture opens the newest version; the letters and the buttons on its page open the others.
+    await roofs.getByTestId("grid-card").nth(0).click();
+    await expect(title(page)).toHaveText("Rooftops, a slow end · Wide B");
+    const formats = page.getByTestId("film-format");
+    await expect(formats).toHaveText(["Wide A", "Wide B", "Tall"]);
+    await expect(formats.nth(1)).toHaveAttribute("aria-pressed", "true");
+    await expect(shots(page).nth(0)).toContainText("Shot 01");
+    await formats.nth(2).click();
+    await expect(title(page)).toHaveText("Rooftops · Tall");
+    await expect(page.getByTestId("crumb-episode")).toHaveText("Rooftops · Tall");
+    await expect(page.getByTestId("direct-grid")).toHaveAttribute("data-frame", "9:16");
+    await expect(shots(page)).toHaveCount(3);
+    seen.push(await said(page));
+    await visit(page, project, at);
+    // The arrow keys move over the pictures of the board.
+    await grid(page).nth(0).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(films(page).nth(0).getByTestId("board-none").nth(0)).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(roofs.getByTestId("grid-card").nth(1)).toBeFocused();
+    await page.getByTestId("board-version").nth(1).click();
+    await expect(title(page)).toHaveText("Rooftops"); // version A, the first one
+    // One picture of the tall film: a dot on its button and on the board says that it waits.
+    const tall = Object.keys((await read(page, dir)).shots).filter((id) => id.startsWith("e05/"));
+    await post(page, "/olf/render", { path: dir, shot: tall[0], kind: "keyframe" });
+    await visit(page, project, at);
+    await expect(roofs.getByTestId("board-cell").nth(1).getByTestId("card-dot")).toHaveAttribute("data-tone", "decide");
+    await expect(roofs).toContainText("1 to decide");
+    // What is not made is a wish in the message field of the talk, below the words that are there. Nothing is sent.
+    await page.getByTestId("show-talk").click();
+    await expect(page).toHaveURL(talkUrl);
+    await field(page).fill("One more thing.");
+    await films(page).nth(0).getByTestId("board-none").nth(0).click();
+    await expect(field(page)).toHaveValue("One more thing.\nMake First rain tall too (9:16).");
+    await expect(field(page)).toBeFocused();
+    await expect(films(page)).toHaveCount(3); // the project stays beside the talk
+    seen.push(await said(page));
+    for (const words of seen) expect(plain(words)).not.toMatch(/\bE\d\d\b|\bS\d\d?\b|\bsh\d{3}\b|episode|season/i);
+    // The same from the wide page: it goes to the talk.
+    await field(page).fill("");
+    await page.getByTestId("panel-grow").click();
+    await films(page).nth(2).getByTestId("board-none").nth(1).click();
+    await expect(page).toHaveURL(talkUrl);
+    await expect(field(page)).toHaveValue("Make Last light square too (1:1).");
     expect(errors).toEqual([]);
   });
 
-  test("a talk about the whole show offers the film that it planned", async ({ page }) => {
+  test("a tall film is exported whole, with no tall copy of it (COREPRODUC-1060)", async ({ page }) => {
+    const { errors, project } = await boot(page);
+    const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
+    await pictured(page, dir, "e01");
+    await again(page, dir, { of: "e01", frame: "9:16" });
+    await pictured(page, dir, "e04");
+    await post(page, "/olf/render", { path: dir, shot: "e04/s01/sh010", kind: "video" });
+    expect((await page.request.patch("/vinci-api/olf/take", { data: { path: dir, take: "e04/s01/sh010/v1", status: "approved", cut: true } })).ok()).toBe(true);
+    await visit(page, project, `${at}/e04/cut`);
+    // The viewer has the shape of the film: a wide one is 0.56 times as high as it is wide.
+    const picture = (await page.getByTestId("player-picture").boundingBox())!;
+    expect(picture.height / picture.width).toBeGreaterThan(0.7);
+    await showAction(page, "Export film");
+    const dialog = page.getByTestId("export-dialog");
+    await expect(dialog).toContainText(/First rain · Tall.*Film\s*1080 × 1920/s);
+    await expect(dialog.getByTestId("export-tall")).toHaveCount(0);
+    await dialog.getByTestId("export-run").click();
+    const files = dialog.getByTestId("export-files");
+    await expect(files.getByRole("listitem").first()).toContainText("Film", { timeout: 60_000 });
+    await expect(files).not.toContainText("Tall copy");
+    await expect(files.getByTestId("export-save").first()).toHaveAttribute("download", "Pellow First rain Tall.mp4");
+    expect(errors).toEqual([]);
+  });
+
+  test("an ad campaign: its pages say who has no picture, and the talk draws film by film", async ({ page }) => {
+    const { errors, project } = await boot(page);
+    const { dir, at } = await planned(page, project, "Three films for a shoe", "ad", false);
+    const undrawn = page.getByTestId("shows-undrawn");
+    await visit(page, project, at);
+    await expect(undrawn).toContainText("The runner has no picture yet. The characters are drawn before the shots.");
+    await grid(page).nth(1).click();
+    await expect(title(page)).toHaveText("Rooftops");
+    await expect(page.getByTestId("batch-animate")).toHaveCount(0);
+    await undrawn.getByRole("button", { name: "Open the talk" }).click();
+    await expect(page).toHaveURL(talkUrl);
+    await say(page, "Good. Draw it.");
+    await expect(popup(page)).toContainText(/Approve 4 pictures.*First rain · Shots 01–04.*Shot 01\s*Shot 02\s*Shot 03\s*Shot 04/s, { timeout: 60_000 });
+    expect(await said(page)).not.toMatch(/\bE\d\d\b|\bsh\d{3}\b|episode|season/i);
+    await pressNew(approve(page));
+    await expect(popup(page)).toContainText("Approve 4 videos", { timeout: 60_000 });
+    await pressNew(approve(page));
+    // The first film is ready: the second one.
+    await expect(popup(page)).toContainText(/Approve 3 pictures.*Rooftops · Shots 01–03/s, { timeout: 60_000 });
+    expect((await approved(page, dir)).map((id) => id.slice(0, 3))).toEqual(Array(8).fill("e01"));
+    expect(errors).toEqual([]);
+  });
+
+  test("the videos of one film: the pressed button keeps the focus, then the title has it", async ({ page }) => {
+    // Bug fixed (since the first version, each press, found in a review, 0 reports, COREPRODUC-1044): the focus was nowhere, and
+    // Escape did nothing.
+    const { errors, project } = await boot(page);
+    const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
+    await pictured(page, dir, "e02");
+    await visit(page, project, `${at}/e02`);
+    const videos = page.getByTestId("batch-animate");
+    await expect(videos).toHaveText("Render 3 videos · $0");
+    await expect(page.getByTestId("direct-summary")).toHaveText("3 shots · 3 in the cut · Nothing to decide");
+    await videos.focus();
+    await page.keyboard.press("Enter");
+    await expect(videos).toHaveAttribute("aria-disabled", "true");
+    await expect(videos).toBeFocused();
+    await expect(page.getByTestId("direct-summary")).toContainText("3 to decide", { timeout: 60_000 });
+    await expect(title(page)).toBeFocused();
+    await expect(videos).toHaveCount(0);
+    const { takes } = await read(page, dir);
+    expect(Object.keys(takes).filter((id) => /\/v\d$/.test(id)).map((id) => id.slice(0, 3))).toEqual(Array(3).fill("e02"));
+    expect(errors).toEqual([]);
+  });
+
+  test("a talk about the whole show offers the next step too, and a film that it adds comes last", async ({ page }) => {
     const { errors, project } = await boot(page);
     const { dir, at } = await planned(page, project, "A quiet movie about a train", "movie");
-    for (const shot of Object.keys((await read(page, dir)).shots)) if (!Object.keys((await read(page, dir)).takes).some((take) => take.startsWith(shot))) await post(page, "/olf/render", { path: dir, shot, kind: "keyframe" });
     await visit(page, project, `${at}/thread/new`);
-    await expect(field(page)).toBeVisible();
-    await expect(page.getByTestId("plan-step")).toHaveCount(0);
-    await field(page).fill("one more episode");
-    await page.getByTestId("composer-send").click();
+    await say(page, "one more episode");
     await expect(page).toHaveURL(talkUrl);
     await expect(page.getByTestId("thread-message").last()).toContainText("I added the episode Low Tide", { timeout: 30_000 });
-    await expect(page.getByTestId("draw-pictures")).toHaveText("Draw the pictures of Low Tide");
-    await page.getByTestId("draw-pictures").click();
-    await expect(page.getByTestId("plan-step")).toHaveCount(0, { timeout: 60_000 });
-    expect((await read(page, dir)).takes["e02/s01/sh010/kf1"]).toBeTruthy();
+    await expect(popup(page)).toHaveCount(0); // it offers nothing by itself
+    await say(page, "Good. Draw it.");
+    await expect(popup(page)).toContainText(/Approve 8 pictures.*Shots 01–08/s, { timeout: 60_000 });
+    await pressNew(approve(page));
+    await expect(popup(page)).toContainText("Approve 8 videos", { timeout: 60_000 });
+    await pressNew(approve(page));
+    await expect(popup(page)).toContainText(/Approve 1 picture.*Low Tide · Shot 01/s, { timeout: 60_000 });
+    expect((await approved(page, dir)).length).toBe(16);
     expect(errors).toEqual([]);
   });
 
@@ -274,13 +373,15 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     await expect(shots(page)).toHaveCount(3);
     await takeOut(page, dir, "e03");
     await expect(gone(page)).toBeVisible({ timeout: 15_000 });
-    await expect(page).toHaveURL(/\/season$/);
+    await expect(page).toHaveURL(talkUrl); // the talk of the show, with what is left beside it
     await expect(grid(page)).toHaveCount(2);
     await visit(page, project, `${at}/e02/cut`);
     await expect(page.getByTestId("crumb-episode")).toHaveText("Rooftops");
     await takeOut(page, dir, "e02");
     await expect(gone(page)).toBeVisible({ timeout: 15_000 });
-    await expect(title(page)).toHaveText("First rain"); // one film: its page is the start of the show
+    await expect(page).toHaveURL(talkUrl);
+    await expect(shots(page).first()).toBeVisible(); // one film: its shots are below its row of the board
+    await expect(films(page)).toHaveCount(1);
     expect(errors).toEqual([]);
   });
 
@@ -307,147 +408,93 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a shot with an open note waits: the step says so and opens it, and a newer take is the answer", async ({ page }) => {
-    // Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): each open note kept its shot out until a person
-    // settled it. After the change, and for each video, no button came back, and the page did not say why.
+  test("the price of the videos comes back after a stop of the engine, and a video of another window is no failure", async ({ page }) => {
+    // Bug fixed before release (found in a review, 0 reports, COREPRODUC-1044): the button stayed away until the show changed.
     const { errors, project } = await boot(page);
     const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
-    const [one, two, three] = ["sh010", "sh020", "sh030"].map((id) => `e02/s01/${id}`);
-    const again = (shot: string) => post(page, "/olf/render", { path: dir, shot, kind: "keyframe" });
-    await post(page, "/olf/batch", { path: dir, episode: "e02", mode: "keyframes", yes: true });
-    const notes = [];
-    for (const shot of [one, two, three]) notes.push((await post(page, "/olf/threads", { path: dir, shot, parts: ["Too dark."], cites: [] })).thread);
-    await visit(page, project, `${at}/e02`);
-    const [step, way, approve, videos] = ["plan-step", "next-way", "draw-approve", "batch-animate"].map((id) => page.getByTestId(id));
-    await expect(step).toContainText("3 shots have an open note.");
-    await expect(way).toHaveText("Open Shot 01");
-    // Found in a review (0 reports, COREPRODUC-1044): the button was lower than its sentence, and at the right of it.
-    const [said, button] = await Promise.all([page.getByTestId("plan-error").boundingBox(), way.boundingBox()]);
-    expect(Math.abs(said!.y + said!.height / 2 - button!.y - button!.height / 2)).toBeLessThan(2);
-    await way.click();
-    await expect(page).toHaveURL(new RegExp(`/direct/${one}`));
-    await expect(page.getByTestId("thread-message")).toContainText("Too dark.");
-    await page.waitForTimeout(1000); // the times of notes and takes are in whole seconds
-    await Promise.all([again(one), again(two)]);
-    await page.getByTestId("direct-back").click();
-    await expect(approve).toHaveText("Approve the other 2 pictures");
-    // The engine starts again while the page asks for the price: the button comes back with no reload of the page. Found in a
-    // review (0 reports, COREPRODUC-1044): it stayed away until the show changed.
+    await pictured(page, dir, "e02");
     await page.route("**/vinci-api/olf/batch", (route) => route.fulfill({ status: 500, body: "Internal Server Error" }));
-    await pressNew(approve);
-    await expect(page.getByTestId("shows-notice")).toBeVisible();
+    await visit(page, project, `${at}/e02`);
+    await expect(shots(page)).toHaveCount(3);
+    const videos = page.getByTestId("batch-animate");
     await expect(videos).toHaveCount(0);
     await page.unroute("**/vinci-api/olf/batch");
-    // Another window makes one of the two videos: that is no failure.
-    await expect(videos).toHaveText("Render 2 videos · $0", { timeout: 15_000 });
+    await expect(videos).toHaveText("Render 3 videos · $0", { timeout: 15_000 });
+    const one = "e02/s01/sh010";
     await page.route("**/vinci-api/olf/render", (route) => (route.request().postData()?.includes(one) ? route.fulfill({ status: 412, json: { detail: "made in another window" } }) : route.continue()));
     await videos.click();
     await expect(page.getByTestId("shows-notice")).toContainText("1 left out: it changed in the meantime", { timeout: 60_000 });
     await page.unroute("**/vinci-api/olf/render");
     await expect(videos).toHaveText("Render 1 video · $0");
-    await videos.click();
-    await expect(approve).toHaveText("Approve the other 2 videos", { timeout: 60_000 }); // the notes from before them are open
-    await pressNew(approve);
-    await expect(step).toContainText("Shot 03 has an open note.");
-    await expect(way).toHaveText("Open Shot 03");
-    expect((await page.request.patch("/vinci-api/olf/threads", { data: { path: dir, thread: notes[2], settled: true } })).ok()).toBe(true);
-    await expect(approve).toHaveText("Approve 1 picture");
     expect(errors).toEqual([]);
   });
 
-  test("a new person of another film has no picture: a film with videos to render offers to draw them", async ({ page }) => {
+  test("a new person with no picture, or a broken file: the page of a film says why nothing renders, and shows the way", async ({ page }) => {
     // Bug fixed (since the batch buttons, each time; found with a show of v0.5.2, 0 reports, COREPRODUC-1044): nothing renders
     // while the show has an error, and the page of the film had no button for its videos and no reason.
     const { errors, project } = await boot(page);
     const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
-    await post(page, "/olf/batch", { path: dir, episode: "e02", mode: "keyframes", yes: true });
+    await pictured(page, dir, "e02");
     await visit(page, project, `${at}/e02`);
-    const [cast, approve, videos] = ["draw-cast", "draw-approve", "batch-animate"].map((id) => page.getByTestId(id));
-    await expect(approve).toHaveText("Approve 3 pictures");
+    const [videos, undrawn, broken] = ["batch-animate", "shows-undrawn", "shows-banner"].map((id) => page.getByTestId(id));
+    await expect(videos).toHaveText("Render 3 videos · $0");
     const tomas = { kind: "character", name: "Tomas", description: "A postman of 60 with a grey beard." };
     await replan(page, dir, "Tomas brings the shoes.", { entries: [tomas], shots: { "e03/s01/sh010": ["Tomas"] } });
-    await expect.poll(async () => (await read(page, dir)).issues.filter((one: { level: string }) => one.level === "error").length, { timeout: 30_000 }).toBe(1);
-    await pressNew(approve); // an approval does not need him
-    await expect(cast).toHaveText("Draw Tomas");
+    await expect(undrawn).toContainText("Tomas has no picture yet. The characters are drawn before the shots.", { timeout: 30_000 });
+    await expect(broken).toHaveCount(0); // he is no fault
     await expect(videos).toHaveCount(0);
-    await pressNew(cast);
-    await expect(videos).toHaveText("Render 3 videos · $0", { timeout: 60_000 });
-    await expect(cast).toHaveCount(0);
-    const scene = path.join(dir, "episodes/e03/scenes/s01.yaml"); // any other error: World has it
-    writeFileSync(scene, readFileSync(scene, "utf8").replace(/^location: .*$/m, "location: loc/attic"));
-    await expect(page.getByTestId("plan-error")).toHaveText("This show has errors.", { timeout: 15_000 });
-    await page.getByTestId("next-way").click();
+    await undrawn.getByRole("button", { name: "Open World" }).click();
     await expect(page).toHaveURL(/\/world$/);
+    await expect(undrawn).toHaveCount(0);
+    const card = page.locator('.w-card[data-id="char/tomas"]');
+    await card.locator(".olf-gcard").click();
+    await pressNew(page.getByRole("button", { name: "Draw it" }));
+    await expect(page.getByTestId("world-entry").locator("img").first()).toBeVisible({ timeout: 30_000 });
+    await visit(page, project, `${at}/e02`);
+    await expect(videos).toHaveText("Render 3 videos · $0", { timeout: 15_000 });
+    await expect(undrawn).toHaveCount(0);
+    // An error in a file, also one that a card of World shows.
+    const file = path.join(dir, "bible/characters/tomas/tomas.yaml");
+    writeFileSync(file, `${readFileSync(file, "utf8")}\nsheets: 5\n`);
+    await expect(broken).toContainText("This show has 1 error. Render stays off until you fix the files.", { timeout: 15_000 });
+    await expect(videos).toHaveCount(0);
+    await broken.getByRole("button", { name: "Show them" }).click();
+    await expect(page).toHaveURL(/\/world$/);
+    await expect(broken).toHaveCount(0); // the card has it
+    await expect(card).toContainText("Vinci cannot read it");
     expect(errors).toEqual([]);
   });
 
-  test("a movie: the pictures are approved scene by scene, on the page that shows them", async ({ page }) => {
-    // Bug fixed before release (found in two reviews, 0 reports, COREPRODUC-1044): one press on the first page approved all
-    // the pictures of the movie, and it shows one of each scene.
-    const { errors, project } = await boot(page);
-    const { dir, at } = await planned(page, project, "An old man gives his ticket away", "movie");
-    await post(page, "/olf/batch", { path: dir, episode: "e01", mode: "keyframes", yes: true });
-    const approved = async () => Object.values<{ status: string }>((await read(page, dir)).takes).filter((take) => take.status === "approved").length;
-    await visit(page, project, at);
-    const approve = page.getByTestId("draw-approve");
-    await expect(approve).toHaveText("Look at 8 pictures");
-    await page.waitForTimeout(450);
-    await approve.dblclick(); // the second click is on the page of the scene
-    let done = 0;
-    for (const [scene, count] of [["Market street", 2], ["Tea stall", 3], ["Night train", 1], ["Platform", 2]] as const) {
-      await expect(title(page)).toHaveText(scene);
-      await expect(shots(page)).toHaveCount(count);
-      await expect(approve).toHaveText(`Approve ${count} ${count === 1 ? "picture" : "pictures"}`);
-      expect(await approved()).toBe(done);
-      if (done + count === 8) await page.route("**/vinci-api/olf/batch", (route) => new Promise((go) => setTimeout(go, 1500)).then(() => route.continue()));
-      await pressNew(approve);
-      done += count;
-      if (done === 8) break;
-      await expect(approve).toHaveText(`Look at ${8 - done} pictures`);
-      await pressNew(approve);
-    }
-    // The way goes on where the person is: the videos of the whole movie. It ended here, on a page with no button. And the
-    // button had the number from before the last approval (found in a review, 0 reports): a quick press left a scene out.
-    await expect(page.getByTestId("batch-animate")).toHaveText("Checking…");
-    await expect(page.getByTestId("batch-animate")).toHaveAttribute("aria-disabled", "true");
-    await expect(page.getByTestId("batch-animate")).toContainText("Render 8 videos");
-    await page.unroute("**/vinci-api/olf/batch");
-    await expect(page.getByTestId("plan-step")).toHaveCount(0);
-    expect(await approved()).toBe(8);
-    await expect(title(page)).toBeFocused(); // the button went with its press, and Escape still works
-    await page.keyboard.press("Escape");
-    await expect(title(page)).toHaveText("The Last Train");
-    await expect(page.getByTestId("batch-animate")).toContainText("Render 8 videos");
-    expect(errors).toEqual([]);
-  });
-
-  test("a movie: the grid of scenes, the shots of one, and the way back", async ({ page }) => {
+  test("a movie: its story scene by scene on a page of its own, the shots of one scene, and the way back", async ({ page }) => {
     const { errors, project } = await boot(page);
     const { at } = await planned(page, project, "An old man gives his ticket away", "movie");
     await visit(page, project, at);
     await expect(title(page)).toHaveText("The Last Train");
     await expect(page.getByTestId("direct-summary")).toHaveText("0 of 4 scenes approved");
-    await expect(scenes(page)).toContainText([/Market street.*Scene 1 · Night · 2 shots · 1 to decide/s, /Tea stall.*Scene 2 · Night · 3 shots/s, /Night train.*Scene 3 · Night · 1 shot/s, /Platform.*Scene 4 · Dawn · 2 shots/s]);
+    await expect(scenes(page)).toContainText([/Scene 1\s*Market street, night/s, /Scene 2\s*Tea stall, night/s, /Scene 3\s*Night train, night/s, /Scene 4\s*Platform, dawn/s]);
+    await expect(story(page)).toHaveCount(8);
     const seen = [await said(page)];
-    await scenes(page).nth(1).press("Enter");
+    // The arrows move over the shots of all scenes, and a press opens one.
+    await story(page).nth(0).focus();
+    await page.keyboard.press("End");
+    await expect(story(page).nth(7)).toBeFocused();
+    await story(page).nth(3).press("Enter");
+    await expect(page).toHaveURL(/\/direct\/e01\/s02\/sh020$/);
+    await expect(page.getByTestId("direct-back")).toHaveAccessibleName(/Scene 2/);
+    await expect(page.getByTestId("crumb-scene")).toHaveText("Scene 2");
+    seen.push(await said(page));
+    // Back goes to the shots of the scene, then to the story at that scene; the shot that was open has the focus.
+    await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/direct\/e01\/s02$/);
     await expect(title(page)).toHaveText("Tea stall");
     await expect(shots(page)).toHaveCount(3);
-    await expect(page.getByTestId("crumb-scene")).toHaveText("Scene 2");
-    seen.push(await said(page));
-    await shots(page).nth(1).press("Enter");
-    await expect(page).toHaveURL(/\/direct\/e01\/s02\/sh020$/);
-    await expect(page.getByTestId("direct-back")).toHaveAccessibleName(/Scene 2/);
-    seen.push(await said(page));
-    // Back goes to the shots of the scene, then to the scenes; the card that was open has the focus.
-    await page.keyboard.press("Escape");
-    await expect(page).toHaveURL(/\/direct\/e01\/s02$/);
     await expect(shots(page).nth(1)).toBeFocused();
+    seen.push(await said(page));
     await page.reload();
     await expect(title(page)).toHaveText("Tea stall");
     await page.keyboard.press("Escape");
     await expect(scenes(page)).toHaveCount(4);
-    await expect(scenes(page).nth(1)).toBeFocused();
+    await expect(scenes(page).nth(1).getByTestId("story-shot").first()).toBeFocused();
     await page.goBack();
     await expect(title(page)).toHaveText("Tea stall");
     // Another scene from the path, and a new scene from the first page.
@@ -469,24 +516,89 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     await visit(page, project, `${at}/e01/s09`);
     await expect(page.getByText("That place is not in this show.")).toBeVisible();
     await expect(scenes(page)).toHaveCount(4);
+    // Beside the talk a scene of the path is a place in the story.
+    await page.getByTestId("show-talk").click();
+    await expect(page).toHaveURL(talkUrl);
+    await story(page).nth(0).click();
+    await expect(page).toHaveURL(/\/direct\/e01\/s01\/sh010\/th-/);
+    await page.getByTestId("crumb-menu").click();
+    await page.getByTestId("crumb-option").filter({ hasText: "Scene 4 · Platform" }).click();
+    await expect(page.getByTestId("crumb-scene")).toHaveText("Scene 4");
+    await expect(scenes(page).nth(3)).toBeInViewport();
+    await expect(page.getByTestId("talk")).toBeVisible();
     await showAction(page, "Close show");
     await expect(page.getByTestId("show-card")).toContainText("4 scenes");
     expect(errors).toEqual([]);
   });
 
-  test("no choice: the agent takes the template from the words, or asks when nothing fits", async ({ page }) => {
+  test("a movie that is tall too keeps its story as the first page (COREPRODUC-1060)", async ({ page }) => {
+    const { errors, project } = await boot(page);
+    const { dir, at } = await planned(page, project, "An old man gives his ticket away", "movie");
+    await again(page, dir, { of: "e01", frame: "9:16" });
+    await visit(page, project, at);
+    await expect(title(page)).toHaveText("The Last Train");
+    await expect(scenes(page)).toHaveCount(4);
+    await expect(page.getByTestId("film-format")).toHaveText(["Wide", "Tall"]);
+    await expect(page.getByTestId("find-episode")).toHaveCount(0); // one movie: nothing to find
+    await page.getByTestId("film-format").nth(1).click();
+    await expect(title(page)).toHaveText("The Last Train · Tall");
+    await expect(page.getByTestId("crumb-episode")).toHaveText("Tall");
+    await expect(page.getByTestId("story")).toHaveAttribute("data-frame", "9:16");
+    await story(page).nth(3).click();
+    await expect(page).toHaveURL(/\/direct\/e02\/s02\/sh020$/);
+    await expect(page.locator(".olf-crumbs")).toHaveText(/The Last Train\s*\/\s*Tall\s*\/\s*Scene 2/);
+    expect(plain(await said(page))).not.toMatch(/\bE\d\d\b|\bS\d\d?\b|\bsh\d{3}\b|episode|season/i);
+    await page.keyboard.press("Escape");
+    await expect(title(page)).toHaveText("Tea stall");
+    await page.keyboard.press("Escape");
+    await expect(title(page)).toHaveText("The Last Train · Tall");
+    // Beside the talk: the same two buttons, and Wide is the first page of the project again.
+    await page.getByTestId("show-talk").click();
+    await expect(page.getByTestId("talk")).toBeVisible();
+    await expect(page.getByTestId("plan")).toHaveAttribute("data-film", "e02");
+    await page.getByTestId("film-format").nth(0).click();
+    await expect(page.getByTestId("plan")).not.toHaveAttribute("data-film", /./);
+    await expect(scenes(page)).toHaveCount(4);
+    // The list of shows counts one movie.
+    await showAction(page, "Close show");
+    await expect(page.getByTestId("show-card")).toContainText("4 scenes");
+    expect(errors).toEqual([]);
+  });
+
+  test("a second film with no shots yet is on the first page beside the first one", async ({ page }) => {
+    const { errors, project } = await boot(page);
+    const { dir, at } = await planned(page, project, "An old man gives his ticket away", "movie");
+    await post(page, "/olf/episode", { path: dir, title: "The way back" });
+    await visit(page, project, `${at}/thread/new`);
+    await expect(page.getByTestId("project-episodes").getByTestId("grid-card")).toContainText([/8 shots|1:|\d+ s/, /The way back/]);
+    await page.getByTestId("project-episodes").getByTestId("grid-card").nth(1).click();
+    await expect(page.getByTestId("plan")).toContainText("No shots yet.");
+    expect(errors).toEqual([]);
+  });
+
+  test("no choice: the agent takes the template from the words, or asks with the three pictures", async ({ page }) => {
     const { errors, project } = await boot(page);
     await field(page).fill("I need an ad for a running shoe");
     await page.getByTestId("composer-send").click();
     await expect(page.getByTestId("thread-message").last()).toContainText("I set this up as an ad campaign.", { timeout: 30_000 });
-    await expect(page.getByTestId("question-card")).toHaveCount(0);
+    await expect(page.getByTestId("template-card")).toHaveCount(0);
     await visit(page, project, "/new");
     await field(page).fill("I want to make something with my dog");
     await page.getByTestId("composer-send").click();
-    const question = page.getByTestId("question-card");
-    await expect(question).toContainText("Which of these is nearest?", { timeout: 30_000 });
-    await question.getByText("Movie", { exact: true }).click();
-    await question.getByRole("button", { name: /^Submit/ }).click();
+    // Its own choice is on. The person can take it with one press, choose another one, or write (COREPRODUC-1060).
+    const [question, submit] = [page.getByTestId("template-card"), page.getByTestId("template-submit")];
+    await expect(question).toContainText(/What do we make\?\s*Claude Code/, { timeout: 30_000 });
+    await expect(page.getByTestId("thread-message").nth(1)).toContainText("I would take the campaign");
+    await expect(templates(page)).toHaveText([/^Ad campaign/, /^Movie/, /^Series/]);
+    await expect(templates(page).first()).toHaveAttribute("aria-checked", "true");
+    await expect(submit).toHaveText("Make an ad campaign");
+    await templates(page).nth(1).click();
+    await templates(page).nth(1).click(); // a second press takes nothing back: one is always on
+    await expect(submit).toHaveText("Make a movie");
+    await page.reload();
+    await expect(submit).toHaveText("Make a movie");
+    await submit.click();
+    await expect(question).toHaveCount(0);
     await expect(page.getByTestId("thread-message").last()).toContainText("four scenes", { timeout: 30_000 });
     expect(errors).toEqual([]);
   });
@@ -554,6 +666,26 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
       await templates(page).nth(2).scrollIntoViewIfNeeded();
       await templates(page).nth(2).tap();
       await expect(field(page)).toHaveAttribute("placeholder", "Tell me about the world and the people in it");
+      expect(errors).toEqual([]);
+    });
+
+    test("the board of a campaign: three formats in a row, with room for a thumb, and a wish closes the project (COREPRODUC-1060)", async ({ page }) => {
+      const { errors, project } = await boot(page);
+      const { dir, at } = await planned(page, project, "Three films for a shoe", "ad");
+      await pictured(page, dir, "e01");
+      await again(page, dir, { of: "e01" });
+      const { thread } = (await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).threads.map((row: { id: string }) => ({ thread: row.id }))[0];
+      await visit(page, project, `${at}/thread/${thread}`);
+      await page.getByTestId("takes-toggle").tap();
+      await expect(films(page)).toHaveCount(3);
+      const cells = await films(page).nth(0).getByTestId("board-cell").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
+      expect(new Set(cells.map((one) => Math.round(one.top))).size).toBe(1);
+      expect(cells[2].right).toBeLessThanOrEqual(390);
+      for (const box of await page.getByTestId("board-version").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))) expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(43.9);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+      await films(page).nth(1).getByTestId("board-none").first().tap();
+      await expect(page.getByTestId("board")).toBeHidden();
+      await expect(field(page)).toHaveValue("Make Rooftops tall too (9:16).");
       expect(errors).toEqual([]);
     });
   });

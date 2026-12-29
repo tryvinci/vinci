@@ -187,7 +187,9 @@ def test_shows_flow(client: TestClient) -> None:
     # The cut lists the files of its last export, and Approve of the director puts a take in the cut
     # too (COREPRODUC-1022). A keyframe changes nothing here: the shot has an approved video.
     def cut_now() -> dict[str, Any]:
-        view: dict[str, Any] = client.get("/olf/cut", params={"path": path, "episode": "e02"}).json()
+        view: dict[str, Any] = client.get(
+            "/olf/cut", params={"path": path, "episode": "e02"}
+        ).json()
         return view
 
     before = cut_now()
@@ -1271,7 +1273,8 @@ def test_engine_move_routes(client: TestClient) -> None:
         },
     }
     plan = client.get("/olf/shot", params={"path": path, "shot": SHOT}).json()["plans"]["video"]
-    row = {"node": "video", "model": "local:ffmpeg:v1", "amount": 0.0, "capability": None}
+    row = {"node": "video", "model": "local:ffmpeg:v1", "label": "Camera move"}
+    row |= {"amount": 0.0, "capability": None}
     assert plan["plan"] == [row] and plan["choices"] == [] and "enlarges it" in plan["notes"][0]
     _small(path)
     done = client.post("/olf/render", json={"path": path, "shot": SHOT, "max_total": 0})

@@ -1,5 +1,5 @@
-"""The plan of a show that an agent writes with the director in a start thread (COREPRODUC-1013),
-or in a thread about the whole show (COREPRODUC-1021, ``threads.about_show``).
+"""The plan of a show that an agent writes with the director in a thread: in the talk that starts
+the show (COREPRODUC-1013), and in each other one (a thread can do anything, COREPRODUC-1060).
 
 ``change`` is the agent's half (``vinci.olf_plan``): the template, the title, the look, the frame,
 the characters, the places, the props, the episodes with their scripts, and who and what is in the
@@ -26,7 +26,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from vinci_olf import attachments, cast, templates
+from vinci_olf import attachments, cast, films, templates
 from vinci_olf.api import _files, _uses
 from vinci_olf.author import (
     ASPECTS,
@@ -65,7 +65,8 @@ from vinci_olf.script import (
     shot_text,
     usual_words,
 )
-from vinci_olf.threads import can_plan, folder, threads
+from vinci_olf.steps import following
+from vinci_olf.threads import brings, folder, threads
 from vinci_olf.validate import NO_PICTURE, validate
 from vinci_olf.world import cast_of, heard, only_heard, uses
 
@@ -103,15 +104,16 @@ def change(
 
     Args:
         p: The show.
-        thread: The thread that the agent answers in: its notes have the files.
+        thread: The thread that the agent answers in. ``next`` is about its part of the show.
         template: One of ``templates.TEMPLATES``: other words and another first page, also in a
             show with takes.
         title: The new title.
         look: Fields of ``style.look`` (``medium`` and own ones); null takes one out.
         frame: One of ``ASPECTS``.
         entries: ``{"kind", "name", "description", "picture", "remove", "id"}`` for each entry.
-        episode: ``{"id", "title", "script"}``, ``{"id", "title", "script_file"}``, or
-            ``{"id", "remove"}``.
+        episode: ``{"id", "title", "script"}``, ``{"id", "title", "script_file"}``,
+            ``{"of", "frame", "title"}``: a film once more, in another format or as another version
+            (``films.again``), or ``{"id", "remove"}``.
         shots: ``{shot: [names or IDs]}``: the characters and things in its picture, [] for none.
         agent: Who writes, for the log.
 
@@ -119,18 +121,17 @@ def change(
         The plan as it is now (``_view``), and with a change ``changed``: what it wrote.
 
     Raises:
-        OlfError: Another thread, or a part of the call cannot be. Nothing is written then.
+        OlfError: No such thread, or a part of the call cannot be. Nothing is written then.
     """
-    if not can_plan(p.root, str(thread or "")):
-        raise OlfError(
-            "vinci.olf_plan works only in the thread that started this show, or in one about the "
-            "whole show"
-        )
+    here = next((row for row in threads(p.root) if row["id"] == thread), None)
+    if here is None:
+        raise OlfError("vinci.olf_plan works only for an agent in a thread of this show")
+    of = brings(here) or []
     given = {"template": template, "title": title, "look": look, "frame": frame}
     given |= {"entries": entries, "episode": episode, "shots": shots}
     asked = {key: value for key, value in given.items() if value is not None}
     if not asked:
-        return _view(p, scripts=True)
+        return _view(p, of, scripts=True)
     with _RECORDING, tempfile.TemporaryDirectory(prefix="olf-plan-") as tmp:
         seen = stamp(p.root)
         p = load(p.root, hashes=p.known)  # the show of now: another writer can have been faster
@@ -144,7 +145,7 @@ def change(
         _check(p, edit.show())
         _commit(p, work, before, seen)
     log.info("plan of %s: %s changed %s", p.root.name, agent or "an agent", edit.changed)
-    view = _view(load(p.root), scripts=False)
+    view = _view(load(p.root), of, scripts=False)
     if "template" in asked:  # what it asks and plans, for an agent that had none or another one
         view["how"] = templates.TEMPLATES[view["template"]].plan
     return {"changed": edit.changed} | view
@@ -344,14 +345,18 @@ class _Edit:
         self.changed.append(f"{key}: picture {row['name']}")
 
     def episode(self, row: Any) -> None:
-        """A new episode, a new title of one, its scenes again from a script, or one out."""
-        keys = {"id", "title", "script", "script_file", "remove"}
+        """A new episode, a new title of one, its scenes again from a script, a film in another
+        format or version, or one out."""
+        keys = {"id", "title", "script", "script_file", "remove", "of", "frame"}
         if not isinstance(row, dict) or set(row) - keys:
             raise OlfError(f"episode must be an object with {', '.join(sorted(keys))}")
         p = self.show()
         have = sorted(p.of_kind("episode"))
         key = str(row.get("id") or "")
         new = next_episode(p, self.real)
+        if row.get("of") is not None or row.get("frame") is not None:
+            self._again(p, row, new)
+            return
         if not key and have:
             raise OlfError(f"give id: {', '.join(have)} to write it again, or {new} for a new one")
         if key and key not in have and key != new:
@@ -404,6 +409,37 @@ class _Edit:
             for one in added.get("asides", [])[:MOST_LISTED]
         ]
 
+    def _again(self, p: Project, row: dict[str, Any], new: str) -> None:
+        """A film once more: in another format, or as another version of it (``films.again``)."""
+        have, first = p.of_kind("episode"), str(row.get("of") or "")
+        if first not in have:
+            raise OlfError(
+                f"of must be the film to make again, one of {', '.join(sorted(have)) or 'none'}. "
+                "The format of a new project is frame, beside episode"
+            )
+        if set(row) - {"of", "frame", "title", "id"} or row.get("id") not in (None, "", new):
+            raise OlfError(
+                f"with of, give only frame and title: the new film is {new}, with the shots of "
+                f"{first}. Change them after that (vinci.olf_make, changes)"
+            )
+        if not any(shot.startswith(f"{first}/") for shot in p.of_kind("shot")):
+            raise OlfError(f"{first} has no shots yet: write its script first")
+        aspect = str(row.get("frame") or films.aspect_of(p, first))
+        if aspect not in ASPECTS:
+            raise OlfError(f"frame must be one of {', '.join(ASPECTS)}, not {aspect[:40]!r}")
+        title = _line(row["title"], "episode.title", 200) if row.get("title") else ""
+        made = films.again(p, first, new, aspect=aspect, title=title)
+        if season := p.season_of(first):
+            listed = [str(one) for one in season.data["episodes"]]
+            _set(season.path, {"episodes": [*listed, new]})
+        films.link(p, {**films.table(p), new: films.table(p).get(first, first)})
+        start = f", {made['starts']} of them start from an approved picture of {first}"
+        self.changed.append(
+            f"new film: {new}, {first} in {aspect}: {made['shots']} shots"
+            + (start if made["starts"] else "")
+            + (f", with {made['takes']} takes of {first}" if made["takes"] else "")
+        )
+
     def _without(self, p: Project, key: str, have: list[str]) -> None:
         """Take out an episode of which nothing is made, with its scenes and its script.
 
@@ -414,8 +450,7 @@ class _Edit:
             raise OlfError(f"no such episode to remove: the show has {', '.join(have) or 'none'}")
         if len(have) == 1:
             raise OlfError(f"{key} is the only one here: write its script again")
-        made = any((p.root / top / key).exists() for top in ("takes", "scenes", "storyboards"))
-        if made or any(take.startswith(f"{key}/") for take in p.of_kind("take")):
+        if films.made(p, key):
             raise OlfError(
                 f"{key} stays: it has takes or sketches, and an episode goes only while nothing of "
                 "it is made"
@@ -721,8 +756,9 @@ def _commit(p: Project, work: Path, before: dict[str, bytes], seen: str) -> None
             shutil.rmtree(drafts, ignore_errors=True)
 
 
-def _view(p: Project, *, scripts: bool) -> dict[str, Any]:
-    """The plan of a show for an agent. ``scripts``: with the script of each episode."""
+def _view(p: Project, of: list[str], *, scripts: bool) -> dict[str, Any]:
+    """The plan of a show for an agent. ``of``: the parts that its thread brings to their end, for
+    ``next``. ``scripts``: with the script of each episode."""
     look = (p.docs["style"].data.get("look") if "style" in p.docs else None) or {}
     used, draws, shown = _used(p), cast.next_ones(p), cast.things_in(p)
     voices = only_heard(p)
@@ -753,22 +789,11 @@ def _view(p: Project, *, scripts: bool) -> dict[str, Any]:
         for row in lost
         if not row["shots"]
     ]
-    draw = [_name(p, key) for key in draws]
     issues = [i for i in validate(p) if i.level == "error" and i.message != NO_PICTURE]
     missing += [f"{i.where}: {i.message}" for i in issues[:10]]
-    waits = any(not e["made"] and e["shots"] for e in episodes)
     ended = bool(episodes) and all(e["made"] for e in episodes)
-    if draw:
-        step = f"the director's button draws the pictures of {', '.join(draw)}"
-    elif waits:
-        step = "the director's button draws the first pictures of the shots"
-    elif ended:  # `usePlanStep` in shows-plan.tsx does these for a whole film, one after the other
-        step = (
-            "nothing: every episode has pictures. The director's button does the rest: it approves "
-            "them, renders all the videos for one price, approves these, and plays the film"
-        )
-    else:
-        step = ""
+    watch = "nothing: the director can watch the film (vinci.olf_view: episode, time 0, play)"
+    step = following(p, of) or (watch if ended else "")
     if missing and not ended:
         step = "write what is missing" + (f", then {step}" if step else "")
     return {
@@ -820,6 +845,9 @@ def _episode(p: Project, key: str, script: bool) -> dict[str, Any]:
         text.append(shot_text(data, cast_now, names, there or [], _place_of(p, shot)))
     whole = "\n\n".join(filter(None, text))
     out = {"id": key, "title": p.docs[key].data.get("title")}
+    aspect, first = films.aspect_of(p, key), films.table(p).get(key)
+    out |= {"frame": aspect} if aspect != (p.manifest.get("defaults") or {}).get("aspect") else {}
+    out |= {"of": first} if first else {}
     out["made"] = any(take.startswith(f"{key}/") for take in p.of_kind("take"))
     out["shots"] = shots[:MOST_SHOTS]
     out |= {"more_shots": len(shots) - MOST_SHOTS} if len(shots) > MOST_SHOTS else {}

@@ -22,8 +22,11 @@ test.describe("URL slugs", () => {
     cpSync(SAMPLE, sample, { recursive: true });
     await page.locator('nav button[aria-label="Shows"]').click();
     await showsWay(page, "shows-open-sample");
-    await expect.poll(() => hash(page)).toMatch(/^#shows\/tidewatch-[0-9a-f]{8}\/direct\/e02$/);
+    // A show opens on its talk, and one with no talk on the field of a new one (COREPRODUC-1060). ⤢ is the way to its wide page.
+    await expect.poll(() => hash(page)).toMatch(/^#shows\/tidewatch-[0-9a-f]{8}\/direct\/thread\/new$/);
     const show = (await hash(page)).split("/")[1];
+    await page.getByTestId("panel-grow").click();
+    await expect.poll(() => hash(page)).toBe(`#shows/${show}/direct/e02`);
 
     await openShot(page);
     await expect.poll(() => hash(page)).toBe(`#shows/${show}/direct/e02/s03/sh014`);

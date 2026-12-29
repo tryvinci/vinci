@@ -265,7 +265,9 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 .olf-worked { display: flex; align-items: center; gap: 6px; padding: 0 0 6px; border: 0; border-bottom: 1px solid var(--line); background: none; color: var(--dim); font-family: inherit; text-align: left; cursor: pointer; }
 .olf-worked:hover { color: var(--ink); }
 .olf-asked { padding-bottom: 0; border-bottom: 0; }
-.olf-agents { display: flex; }
+.olf-agents { display: flex; flex-wrap: wrap; gap: 8px; }
+.olf-agents:empty { display: none; }
+.olf-budget-pick .float-menu { left: 0; right: auto; }
 .olf-agents-btn { display: inline-flex; align-items: center; gap: 6px; }
 .olf-agents-btn .muted { font-size: inherit; }
 .olf-agents-pick .float-menu { left: 0; right: auto; width: min(400px, calc(100vw - 48px)); max-height: min(60vh, 460px); overflow-y: auto; }
@@ -313,7 +315,6 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 .olf-notes .olf-take-changes li { display: block; padding: 0; border: 0; }
 .olf-take-changes details p { margin: 4px 0 0; }
 .olf-take-price { display: grid; gap: 6px; }
-.olf-take-price .plan-row code { overflow-wrap: anywhere; }
 /* The shots of a changed bible entry (shows-recast-proposal.tsx, COREPRODUC-912). */
 .olf-recast > div { display: grid; gap: 6px; margin-top: 8px; }
 .olf-recast ~ .olf-take-price .plan-row { grid-template-columns: 104px 1fr auto; } /* Reference picture, Keyframe × 9 */

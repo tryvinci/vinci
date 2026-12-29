@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from vinci_daemon import olf_activity, olf_agents, olf_predict, projects
+from vinci_daemon import olf_activity, olf_agents, olf_predict, olf_steps, projects
 
 if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
     raise ImportError("vinci_olf is not installed")
@@ -55,10 +55,11 @@ def _load_olf() -> None:
     global rename_thread, delete_thread, check_files, read_file, confirm_take, confirm_entry
     global snooze_thread, confirm_film, preview_film
     global use_entry, stamp, sound_view, draw_cast, is_start, running, join_cut, exported
-    global offer_picture, restore, use_picture, put_back, render_job
+    global offer_picture, restore, use_picture, put_back, render_job, last_talk
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
+    from vinci_olf.activity import last_talk
     from vinci_olf.api import library, sample_path, shot_detail, summary
     from vinci_olf.author import (
         add_character,
@@ -246,6 +247,29 @@ class TakeBody(BaseModel):
     # With "approved", the take goes in the cut too: true (the director's Approve), or "use" (Use in
     # film: a keyframe takes the place of a video too).
     cut: bool | Literal["use"] = False
+
+
+class StepBody(BaseModel):
+    """The director's answer to a step that an agent offers (``olf_steps``): its price
+    (``dry_run``), the press that makes, approves or starts, ``decline`` for "Not now", or ``stop``
+    for one at work."""
+
+    path: str
+    thread: str
+    message: str  # the message with the step
+    dry_run: bool = False
+    # The total that the person saw; a higher price stops.
+    max_total: float | None = Field(None, ge=0, allow_inf_nan=False)
+    decline: bool = False
+    stop: bool = False
+    threads: list[int] | None = None  # the places of the proposed threads to start; None: all
+
+
+class BudgetBody(BaseModel):
+    """What the agents of a show may spend with no question, in USD; None ends the budget."""
+
+    path: str
+    limit: float | None = Field(None, gt=0, allow_inf_nan=False)
 
 
 class ThreadPost(BaseModel):
@@ -702,7 +726,7 @@ def open_sample(request: Request, body: SampleBody | None = None) -> dict[str, s
     if free:
         shutil.copytree(source, dest, dirs_exist_ok=True)
         log.info("olf: copied the sample show to %s", dest)
-        projects.store(engine).link("show", projects.show_key(dest), project_id, fresh=True)
+        _moved_in(engine, dest, project_id)
     return {"path": str(dest)}
 
 
@@ -734,6 +758,13 @@ def _unit_price(engine: Any, capability: str) -> dict[str, Any] | None:
     model = rows[0]["model"]
     amount = float(rows[0]["estimate"].amount)
     return {"model": model.id, "amount": amount, "unpriced": bool(price_key(model)[0])}
+
+
+def _moved_in(engine: Any, root: Path, project_id: str | None) -> None:
+    """Put a new show in its project. A deleted show can have had this folder: its project and its
+    budget (``olf_steps``) end here, or its money would pay for the agents of the new one."""
+    projects.store(engine).link("show", projects.show_key(root), project_id, fresh=True)
+    olf_steps.set_budget(Path(engine.config.home), _root(str(root)), None)
 
 
 def _claim(engine: Any, slug: str) -> Path:
@@ -786,7 +817,7 @@ def new(body: NewShowBody, request: Request) -> dict[str, Any]:
     )
     try:
         out = _olf(create)
-        projects.store(engine).link("show", projects.show_key(root), project_id, fresh=True)
+        _moved_in(engine, root, project_id)
         return out
     except Exception:
         shutil.rmtree(root, ignore_errors=True)
@@ -815,7 +846,7 @@ def start(body: StartBody, request: Request) -> dict[str, Any]:
             p = _olf(lambda: new_show(root, DRAFT, template=body.template))
             message = ThreadPost(path=str(root), text=body.text, id=body.id, files=body.files)
             made = _post(message, p, engine, start=True)
-            projects.store(engine).link("show", projects.show_key(root), project_id, fresh=True)
+            _moved_in(engine, root, project_id)
             olf_agents.begin(request, str(root), made["thread"], body.agent)
         except Exception:
             shutil.rmtree(root, ignore_errors=True)
@@ -966,7 +997,8 @@ def project(path: str, request: Request) -> dict[str, Any]:
 
     ``stamp`` says which files this is, and ``renders`` which renders run (``vinci_olf.render``,
     ``running``); ``GET /olf/threads`` has the ones of now. ``start`` is the thread that started
-    the show, while the show has no take: a draft opens on its talk. Bug fixed (found in the
+    the show, while the show has no take: a draft opens on its talk. ``talk`` is the open thread
+    that was written in last: a show opens on that one. Bug fixed (found in the
     review of COREPRODUC-1012, 0 reports): a page that loaded again during a slow render did not
     know of it, and offered the paid render of the same shot again.
     """
@@ -984,6 +1016,7 @@ def project(path: str, request: Request) -> dict[str, Any]:
         "stamp": now,
         "renders": renders,
         "start": _start_thread(p.root),
+        "talk": last_talk(p.root),
     }
 
 
@@ -1256,12 +1289,46 @@ def review_threads(
     with ``next`` has a predicted next note (``olf_predict``). A ``stamp`` other than the one of the
     loaded show (``GET /olf/project``) says that a take or a shot changed: an approval in another
     window (COREPRODUC-874). Other ``renders`` than its own say that a render started or ended.
+    ``budget``: what the agents may still spend with no question (``olf_steps``), or None.
     """
     engine = request.app.state.engine
     turns = olf_agents.turns(path)  # first: an agent that ends during the read still works in it
     rows = _olf(lambda: read_threads(path, open_only=open_only, engine=engine))
     now = {"stamp": stamp(path), "renders": running(engine, path)}
+    now["budget"] = olf_steps.budget(Path(engine.config.home), _root(path))
     return {"threads": olf_predict.add(path, rows), "turns": turns} | now
+
+
+@router.post("/step")
+def answer_step(body: StepBody, request: Request) -> dict[str, Any]:
+    """The director's press on a step that an agent offers in its thread (``olf_steps.answer``).
+
+    Only the director comes here: no MCP tool calls it, and the token of a thread's agent does not
+    open it. The work goes on when the page closes, and the agent hears how it ended.
+    """
+    log.info(
+        "olf: step %s dry_run=%s decline=%s stop=%s",
+        body.message,
+        body.dry_run,
+        body.decline,
+        body.stop,
+    )
+    seat = olf_agents.seat(request, _root(body.path), body.thread)
+    opts = body.model_dump(exclude={"path", "thread", "message"})
+    return _olf(lambda: olf_steps.answer(seat, body.message, **opts))
+
+
+@router.put("/budget")
+def set_budget(body: BudgetBody, request: Request) -> dict[str, Any]:
+    """Set or end the budget of a show (``olf_steps.set_budget``)."""
+    root = _project(body.path).root
+    home = Path(request.app.state.engine.config.home)
+    return {"budget": olf_steps.set_budget(home, str(root), body.limit)}
+
+
+def _root(path: str) -> str:
+    """A show folder as the daemon's own lists name it."""
+    return str(Path(path).expanduser().resolve())
 
 
 @router.get("/activity")
@@ -1339,9 +1406,11 @@ def change_thread(body: ThreadPatch) -> dict[str, Any]:
 def remove_thread(body: ThreadDelete) -> dict[str, Any]:
     """Delete a director's message for good, or the whole thread: ``thread`` is null when its file
     is gone. Only the director can: no agent tool deletes."""
+    works = _olf(lambda: olf_steps.at_work(_root(body.path), body.thread))
     row = _olf(lambda: delete_thread(body.path, body.thread, body.message, body.last))
     if row is None:
         olf_agents.forget(body.path, body.thread)
+        olf_steps.halt(works)
     return {"thread": row}
 
 
@@ -1851,7 +1920,7 @@ def import_show(request: Request, file: UploadFile, project_id: str = Form("")) 
     finally:
         shutil.rmtree(staging, ignore_errors=True)
     try:
-        projects.store(engine).link("show", projects.show_key(dest), project, fresh=True)
+        _moved_in(engine, dest, project)
     except Exception:
         shutil.rmtree(dest, ignore_errors=True)  # as New show: a failed import leaves no show
         raise

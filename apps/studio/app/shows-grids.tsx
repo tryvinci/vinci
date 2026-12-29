@@ -1,13 +1,16 @@
 "use client";
 
 import { type ReactNode, useEffect, useId, useRef } from "react";
-import { NEW_THREAD, type OlfScene, type OlfShow, type ShowRoute, cardFrame, episodeGroups, episodeShots, fileUrl, openNotes } from "../lib/shows";
-import { type GridContext, type Step, type Tone, approvedOf, directTop, episodeSteps, episodeStill, firstWords, groupOf, groupTone, lengthText, sceneWords, seasonCode, seasonShort, seasonTitle, shotSteps, shotStill, stateOf, tally } from "../lib/shows-grids";
-import { coded, counted, episodeLine, episodeName, isMovie, level, movieScenes, small } from "../lib/shows-words";
+import { NEW_THREAD, type OlfEpisode, type OlfShow, type ShowRoute, cardFrame, episodeGroups, episodeShots, fileUrl, openNotes } from "../lib/shows";
+import { type GridContext, type Step, type Tone, approvedOf, directTop, dotOf, episodeSteps, episodeStill, firstWords, groupOf, groupTone, lengthText, sceneWords, seasonCode, seasonShort, seasonTitle, stateOf, tally } from "../lib/shows-grids";
+import { coded, counted, episodeCall, episodeLine, episodeName, isMovie, level, movieScenes, small } from "../lib/shows-words";
 import { worldEntry, worldRoute, worldRows } from "../lib/shows-world";
+import { filmsOf, variantOf } from "../lib/shows-films";
 import { AddCard } from "./shows-add";
 import { arrowFocus } from "./shows-direct";
 import { focusHeading } from "./shows-parts";
+import { Board, projectLine } from "./shows-project";
+import { TalkButton } from "./shows-review";
 import { More, useThreads } from "./shows-threads";
 import { WorldDoor } from "./shows-world";
 import "./shows-grids.css";
@@ -104,18 +107,21 @@ export function GridCard({
   );
 }
 
-/** The mark on a card with no code: something waits, renders or has an open note. */
-const dotOf = (tone: Tone): Tone | "" => (tone === "approved" || tone === "quiet" ? "" : tone);
-
-/** The first page of a movie: a card for each scene, with the state of its shots, as an episode card has it (COREPRODUC-1013). */
-export function SceneCards({ show, scenes, ctx, onOpen }: { show: OlfShow; scenes: readonly OlfScene[]; ctx: GridContext; onOpen: (scene: string) => void }) {
-  return scenes.map((scene) => {
-    const { name, facts } = sceneWords(show, scene);
-    const steps = shotSteps(show, scene.shots, ctx);
-    const tones = steps.map((step) => step.tone);
-    const [still, line] = [shotStill(show, scene.shots)?.file, `${facts} · ${stateOf(tones)}`];
-    return <GridCard key={scene.id} name={name} facts={line} still={still ? { src: fileUrl(show.path, still) } : null} placeholder={firstWords(show, scene.shots) || "No still yet"} steps={steps} dot={dotOf(groupTone(tones))} label={`${name} · ${line}`} onOpen={() => onOpen(scene.id)} testId="scene-card" data={{ scene: scene.id }} />;
-  });
+/** What the card of an episode says: its name, its facts and its shots as steps. `all`: its other formats and versions count for its state too. */
+export function episodeCard(show: OlfShow, episode: OlfEpisode, ctx: GridContext, all: readonly OlfEpisode[] = [episode]) {
+  const [ids, steps, codes] = [episodeShots(episode), episodeSteps(show, episode, ctx), coded(show)];
+  const tones = all.flatMap((one) => episodeSteps(show, one, ctx).map((step) => step.tone));
+  const still = episodeStill(show, episode);
+  return {
+    key: episode.id,
+    name: episodeName(show, episode),
+    facts: [codes ? episode.id.toUpperCase() : lengthText(ids, show), codes ? tally(tones) : stateOf(tones)].filter(Boolean).join(" · "),
+    steps,
+    still: still?.file ? { src: fileUrl(show.path, still.file) } : null,
+    go: { view: "direct", episode: episode.id, at: "" } as const,
+    tone: groupTone(tones),
+    placeholder: codes ? "" : firstWords(show, ids),
+  };
 }
 
 /**
@@ -127,9 +133,10 @@ export function SceneCards({ show, scenes, ctx, onOpen }: { show: OlfShow; scene
  * Args:
  *   came: The place on screen before this one: its card takes the focus.
  *   busy: Renders that run now, by shot.
- *   onAdd: Asks for a new episode of this season; unset on a read-only show.
+ *   onAdd: Asks for a new episode of this season; unset on a read-only show. onTalk: the talk with the project beside it, with
+ *     words for its message field.
  */
-export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd }: { show: OlfShow; route: Extract<ShowRoute, { view: "seasons" | "season" }>; came: ShowRoute | null; busy: Record<string, string>; onRoute: (route: ShowRoute) => void; onRefresh: () => Promise<boolean>; onAdd?: () => void }) {
+export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd, onTalk }: { show: OlfShow; route: Extract<ShowRoute, { view: "seasons" | "season" }>; came: ShowRoute | null; busy: Record<string, string>; onRoute: (route: ShowRoute) => void; onRefresh: () => Promise<boolean>; onAdd?: () => void; onTalk: (words?: string) => void }) {
   // The open notes of each shot: a step of a shot with one asks a change (lavender), as on the shot grid.
   const threads = useThreads(show, onRefresh, () => undefined);
   const ctx: GridContext = { busy, notes: (shot) => openNotes(threads, shot) };
@@ -140,42 +147,32 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd }
   const cards =
     route.view === "seasons"
       ? groups.map(({ season, episodes }) => {
-          const tones = episodes.map((ep) => episodeSteps(show, ep, ctx).map((step) => step.tone));
+          const films = filmsOf(show, episodes);
+          const tones = films.map(({ all }) => all.flatMap((ep) => episodeSteps(show, ep, ctx).map((step) => step.tone)));
           const key = season?.id || "";
           return {
             key,
             name: seasonTitle(season, show),
-            facts: [codes ? seasonCode(season, show) : counted(show, "episode", episodes.length), tally(tones.flat())].filter(Boolean).join(" · "), // its line has one step for each episode
-            steps: episodes.map((ep, i) => ({ id: ep.id, tone: groupTone(tones[i]), weight: 1 })),
+            facts: [codes ? seasonCode(season, show) : counted(show, "episode", films.length), tally(tones.flat())].filter(Boolean).join(" · "), // its line has one step for each episode
+            steps: films.map(({ first }, i) => ({ id: first.id, tone: groupTone(tones[i]), weight: 1 })),
             still: still(episodes.map((ep) => episodeStill(show, ep)).find(Boolean)),
             go: { view: "season", season: key } as const,
             tone: groupTone(tones.flat()),
             placeholder: "",
           };
         })
-      : (groupOf(show, { season: route.season })?.episodes || []).map((ep) => {
-          const [ids, steps] = [episodeShots(ep), episodeSteps(show, ep, ctx)];
-          const tones = steps.map((step) => step.tone);
-          return {
-            key: ep.id,
-            name: episodeName(show, ep),
-            facts: [codes ? ep.id.toUpperCase() : lengthText(ids, show), codes ? tally(tones) : stateOf(tones)].filter(Boolean).join(" · "),
-            steps,
-            still: still(episodeStill(show, ep)),
-            go: { view: "direct", episode: ep.id, at: "" } as const,
-            tone: groupTone(tones),
-            placeholder: codes ? "" : firstWords(show, ids),
-          };
-        });
+      : filmsOf(show, groupOf(show, { season: route.season })?.episodes || []).map(({ first, all }) => episodeCard(show, first, ctx, all));
   const at = groups.findIndex(({ season }) => route.view === "season" && (season?.id || "") === route.season);
   const group = groups[at];
   const alone = !codes && groups.length === 1; // its films are the first page: a season with no code is not named
   const [one, many] = [level(show, "season"), level(show, "episode").many];
-  const approved = codes || route.view === "seasons" ? "" : approvedOf(cards.map((card) => card.tone), small(many)); // `2 of 5 films approved`
-  const films = () => groups.flatMap(({ episodes }) => episodes.map((ep) => groupTone(episodeSteps(show, ep, ctx).map((step) => step.tone))));
+  /** The state of each film, with all its formats and versions. */
+  const states = (episodes: OlfEpisode[] = []) => filmsOf(show, episodes).map(({ all }) => groupTone(all.flatMap((ep) => episodeSteps(show, ep, ctx).map((step) => step.tone))));
+  const approved = codes || route.view === "seasons" ? "" : alone && cards.length === 1 ? projectLine(show, ctx) : approvedOf(states(group?.episodes), small(many)); // `2 of 5 films approved`
   // The card of the place you came from: an episode on its season's grid, a season on the season grid ("": no season).
   const cameKey = !came ? null : came.view === "season" ? came.season : "episode" in came && came.episode ? (route.view === "season" ? came.episode : groupOf(show, { episode: came.episode })?.season?.id || "") : null;
   const place = route.view === "season" ? route.season : "seasons";
+  const board = show.template === "ad" && route.view === "season" && cards.length > 0; // the films of a campaign, in their formats
   const door = <WorldDoor show={show} onOpen={() => onRoute(worldRoute())} />;
   useEffect(() => {
     const now = document.activeElement;
@@ -194,7 +191,7 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd }
             {!groups.length
               ? `No ${small(many)} yet`
               : route.view === "seasons"
-                ? `${counted(show, "season", groups.length)} · ${codes ? counted(show, "episode", show.episodes.length) : approvedOf(films(), small(many))}`
+                ? `${counted(show, "season", groups.length)} · ${codes ? counted(show, "episode", filmsOf(show).length) : approvedOf(states(show.episodes), small(many))}`
                 : approved || `${group?.season ? seasonTitle({ ...group.season, title: "" }, show) : `No ${small(one.one)}`} · ${counted(show, "episode", cards.length)}`}
           </p>
         </div>
@@ -207,13 +204,18 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd }
               ›
             </button>
             {door}
+            <TalkButton onTalk={onTalk} />
           </div>
         ) : (
-          <div className="olf-head-actions">{door}</div>
+          <div className="olf-head-actions">
+            {door}
+            <TalkButton onTalk={onTalk} />
+          </div>
         )}
       </header>
-      <div className="olf-ggrid" data-frame={cardFrame(show)} role="group" aria-label={route.view === "seasons" ? one.many : many} onKeyDown={(event) => arrowFocus(event, ".olf-gcard")} data-testid="grid-cards">
-        {cards.map((card) => (
+      {board ? <Board show={show} ctx={ctx} films={filmsOf(show, group.episodes)} onOpen={(episode) => onRoute({ view: "direct", episode, at: "" })} onAsk={show.read_only ? undefined : onTalk} /> : null}
+      <div className="olf-ggrid" data-frame={cardFrame(show)} role="group" aria-label={route.view === "seasons" ? one.many : board ? `New ${small(level(show, "episode").one)}` : many} onKeyDown={(event) => arrowFocus(event, ".olf-gcard")} data-testid="grid-cards">
+        {(board ? [] : cards).map((card) => (
           <GridCard
             key={card.key}
             name={card.name}
@@ -249,11 +251,11 @@ export function Crumbs({ show, route, place, onRoute }: { show: OlfShow; route: 
   const group = route.view === "season" ? groupOf(show, { season: route.season }) : episode ? groupOf(show, { episode }) : undefined;
   const top = directTop(show);
   const movie = isMovie(show);
-  const ep = movie ? undefined : group?.episodes.find((row) => row.id === episode);
+  const ep = group?.episodes.find((row) => row.id === episode && (!movie || row.of)); // the first film of a movie has the name of the show
   const seasoned = coded(show) || groups.length > 1;
-  const scenes = movieScenes(show);
+  const scenes = movieScenes(show, episode);
   const scene = route.view === "direct" ? scenes.find((one) => one.id === route.scene || one.shots.includes(route.at)) : undefined;
-  const first = route.view === "seasons" || (!seasoned && route.view === "season") || (movie && route.view === "direct" && !route.at && !scene); // the first page of the show
+  const first = route.view === "seasons" || (!seasoned && route.view === "season") || (movie && route.view === "direct" && !route.at && !scene && !ep); // the first page of the show
   // The menu of the last part: the other episodes of the season, or the other seasons.
   const menu = (label: string, rows: { key: string; text: string; on: boolean; go: ShowRoute }[]) =>
     rows.length > 1 ? (
@@ -292,17 +294,10 @@ export function Crumbs({ show, route, place, onRoute }: { show: OlfShow; route: 
           ) : null}
         </>
       ) : null}
-      {route.view === "direct" && route.thread === NEW_THREAD ? (
+      {route.view === "direct" && route.at === "thread" && route.thread === NEW_THREAD ? (
         <>
           <span className="muted" aria-hidden>/</span>
           {part("New thread", null, true, "crumb-new-thread")}
-        </>
-      ) : null}
-      {scene && route.view === "direct" ? (
-        <>
-          <span className="muted" aria-hidden>/</span>
-          {part(sceneWords(show, scene).call, { view: "direct", episode: route.episode, at: "", scene: scene.id }, !route.at, "crumb-scene")}
-          {menu("Switch scene", scenes.map((row) => ({ key: row.id, text: [...new Set([sceneWords(show, row).call, sceneWords(show, row).name])].join(" · "), on: row === scene, go: { view: "direct", episode: route.episode, at: "", scene: row.id } })))}
         </>
       ) : null}
       {group && seasoned && !movie ? (
@@ -315,8 +310,15 @@ export function Crumbs({ show, route, place, onRoute }: { show: OlfShow; route: 
       {ep && group ? (
         <>
           <span className="muted" aria-hidden>/</span>
-          {part(coded(show) ? ep.id.toUpperCase() : episodeName(show, ep), { view: "direct", episode: ep.id, at: "" }, route.view === "direct" && !route.at, "crumb-episode")}
-          {menu(`Switch ${small(level(show, "episode").one)}`, group.episodes.map((row) => ({ key: row.id, text: episodeLine(show, row), on: row.id === ep.id, go: { view: "direct", episode: row.id, at: "" } })))}
+          {part(movie ? variantOf(show, ep) : episodeCall(show, ep.id), { view: "direct", episode: ep.id, at: "" }, route.view === "direct" && !route.at && !scene, "crumb-episode")}
+          {movie ? null : menu(`Switch ${small(level(show, "episode").one)}`, group.episodes.map((row) => ({ key: row.id, text: episodeLine(show, row), on: row.id === ep.id, go: { view: "direct", episode: row.id, at: "" } })))}
+        </>
+      ) : null}
+      {scene && route.view === "direct" ? (
+        <>
+          <span className="muted" aria-hidden>/</span>
+          {part(sceneWords(show, scene).call, { view: "direct", episode: route.episode, at: "", scene: scene.id }, !route.at, "crumb-scene")}
+          {menu("Switch scene", scenes.map((row) => ({ key: row.id, text: [...new Set([sceneWords(show, row).call, sceneWords(show, row).name])].join(" · "), on: row === scene, go: { view: "direct", episode: route.episode, at: "", scene: row.id } })))}
         </>
       ) : null}
     </nav>

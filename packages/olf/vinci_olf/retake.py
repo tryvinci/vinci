@@ -38,7 +38,7 @@ from vinci_olf.validate import validate
 log = logging.getLogger(__name__)
 # A video that starts from its keyframe cannot change these: they need a new keyframe first.
 PICTURE = ("framing", "angle", "lens", "characters", "props")
-FIXED = ("template", "canvas", "render")  # camera fields to know about, not to change here
+FIXED = ("template", "canvas")  # camera fields to know about, not to change here
 MAKES = {"keyframe": "keyframe", "video": "video", "voice": "audio"}  # what an agent can ask for
 _LOCK = threading.Lock()
 
@@ -162,7 +162,7 @@ def try_take(
             raise OlfError(f"{issue.where}: {issue.message}")
     redraw = new_keyframe is True or any(key in after for key in PICTURE)
     redraw = redraw and makes == "video" and from_keyframe(view)
-    if redraw and out["fixed"].get("render") == "reference":  # its look is the approved keyframe
+    if redraw and out["directions"]["render"]["now"] == "reference":  # it looks as its keyframe
         if new_keyframe is True:
             raise OlfError(f"{shot} follows a reference video: it keeps its chosen keyframe")
         redraw = False
@@ -263,10 +263,7 @@ def confirm(
         else:
             old_take = offer["clip"]["take"]
             makes = str(p.docs[old_take].data.get("kind"))
-        new = _directed(p, shot, offer["changes"])
-        first = None if offer.get("new_keyframe") else _first_picture(p, shot, old_take)
-        _start_from(new, shot, first)
-        plan, options = _plan(p, new, (shot, makes, old_take), engine, model, keyframe_model)
+        new, plan, options = ready(p, (shot, makes, old_take), offer, engine, model, keyframe_model)
         if dry_run:
             kinds = ("keyframe", "video", "audio")
             same = _plays_on(p, new, shot) if makes == "audio" else []
@@ -292,6 +289,25 @@ def confirm(
         if not dry_run:
             CONFIRMING.discard(key)
     return {"proposal": offer_of(p, thread, message, engine)}
+
+
+def ready(
+    p: Project,
+    asked: tuple[str, str, str | None],
+    offer: dict[str, Any],
+    engine: Any,
+    model: str | None = None,
+    keyframe_model: str | None = None,
+) -> tuple[Project, dict[str, Any], dict[str, Any]]:
+    """The show in memory with the changed directions of an ``offer`` (``changes`` and
+    ``new_keyframe``), the price of the take that they make, and the options of its render.
+
+    ``asked``, ``model``, ``keyframe_model``: As ``_plan`` takes them.
+    """
+    shot, _, take = asked
+    new = _directed(p, shot, offer["changes"])
+    _start_from(new, shot, None if offer.get("new_keyframe") else _first_picture(p, shot, take))
+    return new, *_plan(p, new, asked, engine, model, keyframe_model)
 
 
 def _plays_on(p: Project, new: Project, shot: str) -> list[str]:
@@ -386,7 +402,8 @@ def _directions(p: Project, view: dict[str, Any], kind: str, starts: str | None)
         if key in SHOT_LISTS:
             fields[key] = {"now": [row["id"] for row in view.get(key) or []], "one_of": bible[key]}
             continue
-        fields[key] = {"now": view.get(key) if key == "description" else camera.get(key)}
+        now = view.get(key) if key == "description" else camera.get(key)
+        fields[key] = {"now": now or "model" if key == "render" else now}
         if allowed := lenses if key == "lens" else CAMERA.get(key, {}).get("enum"):
             fields[key]["one_of"] = allowed
     fixed = {key: view[key] for key in KEPT if view.get(key) and key not in fields}

@@ -64,11 +64,13 @@ RESERVED = frozenset(
 )
 
 
-def references(view: dict[str, Any]) -> list[str]:
+def references(view: dict[str, Any], again: bool = False) -> list[str]:
     """Pick reference images in priority order: characters, props, location, style.
 
     Each node sends the first as ``image`` and all of them as ``image_urls``. Models that take
     several (fal, Higgsfield, Wavespeed's Seedream and Nano Banana Pro edit routes) read all.
+    ``again``: the shot starts from its finished picture in another format (``films.again``), so
+    that one is the first, also for a model that takes one.
     """
     refs: list[str] = []
     for char in view.get("characters") or []:
@@ -81,7 +83,8 @@ def references(view: dict[str, Any]) -> list[str]:
     refs += _leaves((view.get("style") or {}).get("references"))
     # The pill frame goes last, inside the cap: it places the cast (author.add_storyboard).
     board = _leaves((view.get("control") or {}).get("storyboard"))[:1]
-    return [r for r in dict.fromkeys(refs) if r not in board][: REF_LIMIT - len(board)] + board
+    rest = [r for r in dict.fromkeys(refs) if r not in board][: REF_LIMIT - len(board)]
+    return board + rest if again else rest + board
 
 
 def _leaves(value: Any) -> list[str]:
@@ -139,9 +142,15 @@ def prompt(
 
 
 def _staging(p: Project, shot: str) -> dict[str, str]:
-    """The scene lab's words for the shot's keyframe layout (``scene_lab.layout_words``)."""
+    """The scene lab's words for the shot's keyframe layout (``scene_lab.layout_words``). When the
+    layout is a finished picture, the one of this shot in another format (``films.again``), only
+    ``again``: the format of the film."""
     from vinci_olf.scene_lab import layout_words
 
+    board = _leaves((p.docs[shot].data.get("control") or {}).get("storyboard"))[:1]
+    entry = p.lock.get(board[0]) if board else None
+    if isinstance(entry, dict) and str(entry.get("uri") or "").startswith("takes/"):
+        return {"again": str(p.defaults(shot.split("/")[0]).get("aspect") or "16:9")}
     return layout_words(p, shot)
 
 
@@ -181,6 +190,15 @@ def _style_words(view: dict[str, Any]) -> str | None:
     return "Style: " + "; ".join(pairs)
 
 
+# The picture of the same shot in another format of the film (``films.again``).
+AGAIN = (
+    "Image {n} is this same moment, finished, in another picture format. Draw it again for a "
+    "{shape} picture: the same people in the same clothes and poses, the same place and things, "
+    "the same light, colours and drawing. Compose it anew, so that what matters fills the new "
+    "shape: move the camera, and show more of the place where the picture needs it. Never crop "
+    "image {n}, never put it in a frame, and add no bars and no borders"
+)
+SHAPES = {"9:16": "tall 9:16", "16:9": "wide 16:9", "1:1": "square 1:1"}
 # How to read the 3D pill frame of ``control.storyboard`` (``author.add_storyboard``): the sketch
 # route of github.com/sirioberati/ai-filmmaking-camera-control-seedance-2-5 (MIT), for a still.
 BOARD = (
@@ -218,7 +236,8 @@ def _keyframe_words(
     names = {c["id"]: str(c.get("name", c["id"])) for c in cast}
     look = (view.get("style") or {}).get("look") or {}
     medium = str(look.get("medium") or "illustration")
-    board = bool(_leaves((view.get("control") or {}).get("storyboard")))
+    again = staging.get("again")  # a finished picture, and no pins
+    board = bool(_leaves((view.get("control") or {}).get("storyboard"))) and not again
     pills = sorted(
         (x for x in (plan or {}).get("start") or [] if x.get("id") in names and 0 <= x["x"] <= 1),
         key=lambda x: x["x"],
@@ -265,7 +284,7 @@ def _keyframe_words(
                 view.get("description"),
             ],
         ),
-        ("References", _reference_roles(view, names, staging.get("pin", "pin"))),
+        ("References", _reference_roles(view, names, staging.get("pin", "pin"), again)),
         ("People and place", people),
         ("Camera", camera),
         ("Look", [_style_words(view), f"Mood: {view['mood']}" if view.get("mood") else None]),
@@ -502,8 +521,11 @@ PINS = {
 }
 
 
-def _reference_roles(view: dict[str, Any], names: dict[str, str], pin: str = "pin") -> list[str]:
-    """One narrow role for each reference image, numbered in the order ``references`` sends."""
+def _reference_roles(
+    view: dict[str, Any], names: dict[str, str], pin: str = "pin", again: str | None = None
+) -> list[str]:
+    """One narrow role for each reference image, numbered in the order ``references`` sends.
+    ``again``: the first one is this shot in another format, and this is the format to draw."""
     sheets = {r: names[c["id"]] for c in view.get("characters") or [] if c.get("id") in names
               for r in references({"characters": [c]})}  # fmt: skip
     # A prop by its name (`prop/great-lamp`: "great lamp"); its description is in People and place.
@@ -515,8 +537,10 @@ def _reference_roles(view: dict[str, Any], names: dict[str, str], pin: str = "pi
     place = _leaves((view.get("location") or {}).get("references"))[:1]
     board = _leaves((view.get("control") or {}).get("storyboard"))[:1]
     words = []
-    for n, ref in enumerate(references(view), 1):
-        if ref in board:
+    for n, ref in enumerate(references(view, bool(again)), 1):
+        if ref in board and again:
+            words.append(AGAIN.format(n=n, shape=SHAPES.get(again, again)))
+        elif ref in board:
             stand_in, head = PINS.get(pin, PINS["pin"])
             words.append(BOARD.format(n=n, pin=stand_in, head=head))
         elif ref in sheets:
@@ -1060,7 +1084,8 @@ def plan_render(
         )
     base = {"aspect_ratio": (view.get("defaults") or {}).get("aspect")}
     base["negative_prompt"] = ", ".join((view.get("style") or {}).get("negative") or [])
-    refs = references(view) if new_kf else []
+    staged = _staging(p, shot_id)
+    refs = references(view, "again" in staged) if new_kf else []
     nodes: list[dict[str, Any]] = []
     # Params hold asset IDs while planning; they are staged into the runtime CAS only to run.
     # A drawing larger than the frame (camera.canvas, for a pan or a tilt) has the canvas shape.
@@ -1068,11 +1093,7 @@ def plan_render(
     if new_kf:
         params = (
             base
-            | {
-                "prompt": prompt(
-                    view, "keyframe", shot_plan(p, shot_id), staging=_staging(p, shot_id)
-                )
-            }
+            | {"prompt": prompt(view, "keyframe", shot_plan(p, shot_id), staging=staged)}
             | ({"aspect_ratio": canvas} if canvas else {})
         )
         if refs:
@@ -1100,9 +1121,7 @@ def plan_render(
             board = _leaves(control.get("storyboard"))
             looks = [source, *(r for r in references(view) if r not in board)]
             params = base | {
-                "prompt": prompt(
-                    view, "video", shot_plan(p, shot_id), staging=_staging(p, shot_id)
-                ),
+                "prompt": prompt(view, "video", shot_plan(p, shot_id), staging=staged),
                 "duration": math.ceil(float(view["duration"])),
                 "reference_videos": [control["reference_video"]],
                 "reference_images": list(dict.fromkeys(looks))[:REFERENCE_IMAGES],
@@ -1182,13 +1201,15 @@ def plan_render(
         {
             "node": row["node_id"],
             "model": row["model"].id,
+            "label": row["model"].display_name,
             "amount": float(row["estimate"].amount),
             "capability": caps.get(row["node_id"]),
         }
         for row in rows
     ]
     if engine_move:  # the runtime's local job: no model, so no price and no menu
-        plan.append({"node": "video", "model": LOCAL, "amount": 0.0, "capability": None})
+        free = {"model": LOCAL, "label": "Camera move", "amount": 0.0, "capability": None}
+        plan.append({"node": "video"} | free)
     chosen = {row["node_id"]: row["model"] for row in rows}
     added: dict[str, list[str]] = {}  # node -> keys from extensions, shown with the plan
     for node in nodes:  # pin the planned model, so the extensions of its provider apply
@@ -1275,6 +1296,53 @@ def plan_render(
     return result, job
 
 
+def named_model(engine: Any, words: str, capability: str) -> str:
+    """The ID of the connected model that a person means with ``words``.
+
+    One name is good for each shot of a step: a model can have a row for pictures from words and
+    another one for pictures from pictures ("Nano Banana Pro", "Nano Banana Pro Edit"), so what a
+    row does ("edit", "i2v", "image to video") does not count. An exact name wins over a part of
+    one, and only a price in the currency of the routing can be confirmed.
+
+    Args:
+        engine: The runtime with the catalog of the connected providers.
+        words: A name as "Nano Banana Pro", or an ID of the catalog.
+        capability: What the model has to do, as ``i2i``.
+
+    Raises:
+        OlfError: No model, or more than one: with the names and prices of those that can do it.
+    """
+    from vinci_core.catalog import price_key
+
+    def key(text: str) -> set[str]:
+        does = r"\b([it]2[iv]|edit|(image|text)[ -]to[ -](image|video))\b"
+        found = re.findall(r"[a-z]+|\d+(?:\.\d+)*", re.sub(does, " ", text.lower()))
+        return {word.removesuffix(".0") for word in found}  # "Kling 3" is "Kling 3.0" too
+
+    catalog, connected = engine.catalog(), engine.routing_providers()
+    rows = [
+        model
+        for model in catalog.by_capability(capability)
+        if model.provider in connected
+        and model.status.value == "active"
+        and model.pricing.currency.upper() == catalog.currency.upper()
+        and not price_key(model)[0]
+    ]
+    # The checked rows first, then the whole list of a provider (``live``), which can be hundreds.
+    rows.sort(key=lambda model: (model.live, model.pricing.amount))
+    want = key(words)
+    exact = [m for m in rows if words == m.id or want == key(m.display_name)]
+    near = [m for m in rows if want <= key(m.display_name)]
+    if exact or (want and len(near) == 1):
+        return str((exact or near)[0].id)
+    shown = near or rows
+    names = ", ".join(f"{m.display_name} (${m.pricing.amount:g})" for m in shown[:12])
+    more = f", and {len(shown) - 12} more" if len(shown) > 12 else ""
+    # Not "connected model": the Studio reads that as "open Connect" (``steps.price``).
+    said = "more than one model is called" if want and near else "no model with a price is called"
+    raise OlfError(f"{said} {words[:60]!r}. For this there are: {names or 'none'}{more}")
+
+
 def run_one(
     capability: str,
     params: dict[str, Any],
@@ -1322,7 +1390,10 @@ def run_one(
         raise OlfError(f"no connected model can make {capability} ({exc})") from exc
     spec, amount = rows[0]["model"], float(rows[0]["estimate"].amount)
     unpriced = [spec.id] if price_key(spec)[0] else []  # amount 0 on a live provider: per token
-    plan = [{"node": capability, "model": spec.id, "amount": amount, "capability": capability}]
+    plan = [
+        {"node": capability, "model": spec.id, "label": spec.display_name, "amount": amount}
+        | {"capability": capability}
+    ]
     result: dict[str, Any] = {"plan": plan, "total": amount, "unpriced": unpriced}
     result |= {"output": None, "provenance": None}
     log.info(

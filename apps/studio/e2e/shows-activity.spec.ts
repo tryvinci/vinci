@@ -137,7 +137,7 @@ test("open by default, open from page to page, closed until the person opens it 
   await expect(row(page, "Warm the lamp")).toBeVisible();
   // A column: it lies on nothing, and the page has no scroll to the side.
   const [side, cards] = [(await panel(page).boundingBox())!, (await page.getByTestId("direct-grid").boundingBox())!];
-  expect(cards.x + cards.width).toBeLessThanOrEqual(side.x + 1);
+  expect(side.x + side.width).toBeLessThanOrEqual(cards.x + 1); // at the left, as in T3 Code
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
 
   // A shot and the full cut have it too, beside the picture and its conversation; a window with no room for the three has it closed.
@@ -238,6 +238,25 @@ test("rows by state: each names its show and place, and moves to another group w
   expect(world.errors).toEqual([]);
 });
 
+test("a message to an agent moves its row to Working, and the row never says No answer on the way", async ({ page }) => {
+  const world = await boot(page);
+  const thread = await note(page, world.tide, "Warm the lamp");
+  await visit(page, world, `/${world.tide.slug}/direct/thread/${thread}`);
+  await unfold(page, "working");
+  await expect(group(page, "you").filter({ has: row(page, "Warm the lamp") })).toContainText("Done");
+  // Every state of the list from now on. The message goes right after a read, so the next one of its own is 3 s away.
+  const seen: string[] = [];
+  await page.exposeFunction("said", (words: string) => void seen.push(words));
+  await panel(page).evaluate((el) => new MutationObserver(() => (window as unknown as { said: (words: string) => void }).said(el.innerText)).observe(el, { childList: true, subtree: true, characterData: true }));
+  await page.getByTestId("composer-text").fill("A slow look, please.");
+  await page.waitForResponse((res) => res.url().includes("/olf/activity"));
+  await page.getByTestId("composer-send").click();
+  await expect(group(page, "working").filter({ has: row(page, "Warm the lamp") })).toBeVisible();
+  expect(seen.length).toBeGreaterThan(0);
+  expect(seen.filter((words) => words.includes("No answer"))).toEqual([]);
+  expect(world.errors).toEqual([]);
+});
+
 test("helpers are under their thread: one row counts them, and it is done when all of them stopped", async ({ page }) => {
   const world = await boot(page);
   await note(page, world.tide, 'Use helpers: "Is the lamp warm?" and "Look at the slow coat"');
@@ -293,7 +312,7 @@ test("one scope menu and a search over titles and last words", async ({ page }) 
 
   // The scope stays while the person goes to a note and back.
   await row(page, "Cut the coat").getByRole("button").first().click();
-  await expect(page.getByTestId("thread")).toHaveCount(2);
+  await expect(page.locator('[data-testid="threads"][data-thread]')).toContainText("Cut the coat shorter");
   await page.goBack();
   await expect(scope).toHaveText("Harbor");
   expect(world.errors).toEqual([]);
@@ -384,7 +403,7 @@ test("a row opens its note at the shot, also in another show; Back returns, and 
   await expect(other.locator(`[data-thread="${there}"]`)).toBeInViewport();
   await other.close();
 
-  // Over a shot in a smaller window: the button opens it over the notes, a row closes it and goes there.
+  // Over a shot in a smaller window: the button opens it over the notes, and a row goes there.
   await page.setViewportSize({ width: 1200, height: 800 });
   await visit(page, world, `/${world.tide.slug}/direct/${COAT}`);
   await expect(page.locator(".olf-direct")).toContainText("Shot 02");
@@ -393,8 +412,8 @@ test("a row opens its note at the shot, also in another show; Back returns, and 
   await expect(panel(page)).toHaveAttribute("data-over", "1");
   await row(page, "Warm the lamp").getByRole("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/direct/${LAMP}/${here}$`));
-  await expect(panel(page)).toHaveCount(0);
   await expect(page.locator(`[data-thread="${here}"]`)).toBeInViewport();
+  await expect(panel(page)).not.toHaveAttribute("data-over", "1"); // beside a talk it is a column, and the shot is a drawer
   expect(world.errors).toEqual([]);
 });
 
@@ -556,7 +575,8 @@ test("with no notes no page has the panel; the first note opens it, and the word
   await expect(row(page, "Warm the lamp")).toBeVisible({ timeout: 1000 });
   await expect(words).toHaveValue("And hold on it for a second");
   await expect(words).toBeFocused();
-  expect((await words.boundingBox())!.x).toBeLessThan(field.x); // the panel is a column: it lies on nothing
+  const list = (await panel(page).boundingBox())!;
+  expect((await words.boundingBox())!.x).toBeGreaterThanOrEqual(list.x + list.width); // the list is a column: it lies on nothing
   await expect(button(page)).toHaveAttribute("aria-expanded", "true");
   await page.reload();
   await expect(row(page, "Warm the lamp")).toBeVisible();

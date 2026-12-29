@@ -18,7 +18,7 @@ from vinci_olf import OlfError, entries, load, validate
 from vinci_olf.api import summary
 from vinci_olf.cast import main_picture
 from vinci_olf.project import stamp
-from vinci_olf.threads import can_plan, post, threads
+from vinci_olf.threads import brings, post, threads
 from vinci_olf.world import face
 
 from test_olf_agents import Show, note, prompts, show, wait  # noqa: F401
@@ -48,7 +48,7 @@ def test_a_thread_is_about_an_entry(client: TestClient, path: str) -> None:  # n
     assert posted.status_code == 200, posted.text
     (row,) = listed(client, path)
     assert row["entry"] == "char/mira" and row["messages"][0]["about"] == about
-    assert not can_plan(path, row["id"])  # it is not about the whole show
+    assert brings(row) is None  # it is not about the whole show
     (shown,) = client.get("/olf/activity", params={"path": path}).json()["threads"]
     assert (shown["entry"], shown["entry_name"]) == ("char/mira", "Mira Sol")
     assert shown["picture"] == SHEET

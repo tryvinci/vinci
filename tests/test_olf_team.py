@@ -239,10 +239,12 @@ def test_every_agent_has_the_same_closed_tools(show: Show, ask: Ask) -> None:  #
     names, paid_refused, _seen, asks = json.loads(answer)
     assert set(names) == olf_agents.SHOW_TOOLS and paid_refused
     assert asks == ["yes", "no", "no", "no"]
-    # One of the tools, and none that renders, spends, approves, settles or reads a file.
+    # One of the tools, and none that settles, reads a file, confirms a price or approves: with make
+    # and approve it offers that to the director.
     assert {n.removeprefix("vinci.olf_") for n in names} == {
         *("validate", "resolve", "status", "frame", "threads", "annotate", "grade", "reply", "ask"),
         *("cut", "retake", "recast", "world", "view", "agents", "start", "send", "wait", "stop"),
+        *("make", "approve", "propose", "plan"),
     }
     assert olf_agents.SERVER == "vinci_thread"
 
@@ -513,9 +515,7 @@ def test_a_parent_that_fails_before_its_child(show: Show, ask: Ask) -> None:  # 
 def test_a_restart_starts_nothing_and_loses_nothing(show: Show, ask: Ask) -> None:  # noqa: F811
     _client, _path, home = show
     parent = ask(start({"hold": True}))
-    found = until(
-        show, lambda t: len(t) == 2 and {state(r) for r in t.values()} >= {"waiting"}
-    )
+    found = until(show, lambda t: len(t) == 2 and {state(r) for r in t.values()} >= {"waiting"})
     (child,) = children(found, parent)
     kept = json.loads((home / "agents/turns.json").read_text())["turns"]
     assert {(row["thread"], row["parent"]) for row in kept} == {(parent, ""), (child, parent)}

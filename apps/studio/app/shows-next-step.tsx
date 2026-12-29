@@ -1,7 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
-import { type OlfPlan, type OlfShow, type OlfTake, type RenderKind, andList, costText, durationSeconds, entryName, fileUrl, framingShort, mediaMissing, openErrors, takeName, undrawn } from "../lib/shows";
+import { type OlfPlan, type OlfShow, type OlfTake, type RenderKind, andList, cardFrame, costText, durationSeconds, entryName, episodeOf, fileUrl, framingShort, mediaMissing, openErrors, takeName, undrawn } from "../lib/shows";
 import { olf, send } from "./shows-api";
 import { PillFrame } from "./shows-parts";
 import { VoiceButton } from "./shows-sounds";
@@ -18,7 +18,8 @@ import { topWindow } from "./url-part";
 /** The URL of a shot's 3D layout, or "" without one; a new layout has another hash in its URL. */
 export function layoutUrl(show: OlfShow, id: string): string {
   const { storyboard, control } = show.shots[id];
-  return storyboard ? `${fileUrl(show.path, storyboard)}&v=${String(control?.storyboard || "").slice(6, 18)}` : "";
+  // A film in another format starts from a finished picture of the first one: that is no layout, and no picture of this film.
+  return storyboard && !storyboard.startsWith("takes/") ? `${fileUrl(show.path, storyboard)}&v=${String(control?.storyboard || "").slice(6, 18)}` : "";
 }
 
 /** The plan of a shot in the place of its picture: its 3D layout, else who stands where, else its framing in words. */
@@ -26,9 +27,9 @@ export function ShotPlan({ show, id, label, line, actions, between }: { show: Ol
   const shot = show.shots[id];
   return (
     <div className="olf-player" data-testid="shot-plan">
-      <div className="olf-still-pic" tabIndex={0} role="group" aria-label={label} data-viewer="1">
+      <div className="olf-still-pic" data-frame={cardFrame(show, episodeOf(show, id))} tabIndex={0} role="group" aria-label={label} data-viewer="1">
         <div className="olf-cut-wide olf-plan">
-          {shot.storyboard ? (
+          {layoutUrl(show, id) ? (
             <img src={layoutUrl(show, id)} alt="3D layout of this shot" data-testid="shot-preview-layout" />
           ) : shot.pills?.start.length ? (
             <PillFrame pills={shot.pills} />
@@ -63,7 +64,7 @@ export function ShotPlan({ show, id, label, line, actions, between }: { show: Ol
  * Args:
  *   step: What to render (`nextRender`), or null; `again`: in place of a stale take.
  */
-export function useNextStep({ show, id, step, tools, onIssues, onStage, onPlan }: { show: OlfShow; id: string; step: { kind: RenderKind; again: boolean } | null; tools: ShotTools; onIssues: () => void; onStage: () => void; onPlan: () => void }): { button: ReactNode; box: ReactNode; open: boolean; close: () => void } {
+export function useNextStep({ show, id, step, tools, onIssues, onStage, onPlan }: { show: OlfShow; id: string; step: { kind: RenderKind; again: boolean } | null; tools: ShotTools; onIssues: () => void; onStage: () => void; /** To the talk of a plan; unset: it is beside the shot. */ onPlan?: () => void }): { button: ReactNode; box: ReactNode; open: boolean; close: () => void } {
   const kind = step?.kind || "keyframe";
   const [open, setOpen] = useState(false);
   const busy = Boolean(tools.busy);
@@ -96,11 +97,11 @@ export function useNextStep({ show, id, step, tools, onIssues, onStage, onPlan }
   }, [open, cost]);
   if (!step) return { button: null, box: null, open: false, close };
   const words = kind === "keyframe" ? "Draw keyframe" : kind === "audio" ? "Render voice" : step.again ? "Render again" : "Render video";
-  const faceless = show.start && !openErrors(show) ? undrawn(show) : []; // a draft: its plan draws them first
+  const faceless = openErrors(show) ? [] : undrawn(show); // they are drawn before the shots
   const follows = /needs a reference video/.test(offer?.error || ""); // the recording of its camera move, which only the stage makes
   const why = busy ? "" : faceless.length ? `${andList(faceless.map((row) => entryName(row)))} ${faceless.length === 1 ? "has" : "have"} no picture yet.` : tools.locked ? "This show has errors." : picks || !offer?.error ? "" : follows ? "Record the camera move of this shot first." : offer.error;
-  const way = faceless.length
-    ? { words: "Open the plan", run: onPlan }
+  const way = faceless.length && show.start && onPlan
+    ? { words: "Open the talk", run: onPlan }
     : tools.locked
     ? { words: "Open World", run: onIssues }
     : offer?.connect

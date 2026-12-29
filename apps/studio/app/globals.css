@@ -1121,6 +1121,9 @@ input[type="range"] { accent-color: var(--teal); width: 100%; padding: 0; border
   position: absolute; top: 16px; right: 16px; width: 36px; height: 36px; border: 0; border-radius: 50%;
   background: rgb(255 255 255 / 0.16); color: #fff; font-size: 20px; line-height: 1; cursor: pointer;
 }
+.ref-view-close.is-back, .ref-view-close.is-next { top: calc(50% - 22px); width: 44px; height: 44px; font-size: 24px; }
+.ref-view-close.is-back { right: auto; left: 16px; }
+.ref-view-name { position: absolute; bottom: 14px; margin: 0; color: #fff; font-size: 13px; }
 .image-bar-prompt { flex: 1; min-width: 0; position: relative; }
 .image-bar-prompt textarea {
   min-height: 44px; max-height: 88px; border-radius: 0.9rem; resize: none;

@@ -69,6 +69,9 @@ NAMES = [
     "slugKey",
     "routePart",
     "threadRoute",
+    "talkOf",
+    "linkWithTalk",
+    "withTalk",
     "undrawn",
     "onlyHeard",
     "spokenLines",
@@ -254,7 +257,7 @@ eq(matchShows(rows, "show").map((r) => r.title), [], "a host path is not searche
 
 def test_a_draft_opens_on_its_talk() -> None:
     """A show that an agent plans (COREPRODUC-1013): its page is the start thread, and a character with
-    no picture is no fault yet: the next step draws it."""
+    no picture is no fault yet: its agent offers to draw it."""
     _run("""
 eq(routePart(threadRoute("th-000000000001")), "direct/thread/th-000000000001", "the page of the talk");
 const missing = { level: "error", where: "char/mira", message: "a character needs a sheet or another reference image" };
@@ -262,9 +265,14 @@ const mira = { id: "char/mira", data: {}, files: {}, draw: "new", used_in: [] };
 const ira = { ...mira, id: "char/ira", heard_in: ["e01/s01/sh010"] };
 const draft = { start: "th-000000000001", issues: [missing], bible: { character: [mira, ira, { id: "char/tom", data: {}, files: {}, used_in: [] }] } };
 eq(undrawn(draft).map((row) => row.id), ["char/mira"], "who has no picture");
+const inShot = { ...mira, id: "char/tom", used_in: ["e01/s01/sh010"] };
+eq(undrawn({ start: "", bible: { character: [mira, inShot] } }).map((row) => row.id), ["char/tom"], "no draft: no shot waits for a character that no shot has");
 eq([ira, { ...ira, used_in: ["e01/s01/sh020"] }, mira].map(onlyHeard), [true, false, false], "a voice needs no picture (COREPRODUC-1047)");
 eq(openErrors(draft), 0, "no fault in a draft");
-eq(openErrors({ ...draft, start: "" }), 1, "a fault when the show is no draft");
+eq(openErrors({ ...draft, start: "" }), 1, "a website: a fault when the show is no draft");
+globalThis.window = { localStorage: { getItem: () => null } };
+eq(openErrors({ ...draft, start: "" }), 0, "the local Studio: World draws them");
+delete globalThis.window;
 eq(spokenLines(draft, [{ speaker: "char/ira", line: "Go." }, { speaker: "char/mira", line: "Now?" }], ["char/mira"]), ["Ira, off screen: “Go.”", "Mira: “Now?”"], "who is outside the picture");
 eq(spokenLines(draft, null, []), [], "a shot with no line");
 """)
@@ -559,10 +567,42 @@ for (const place of direct) {
 }
 eq(routePart(direct[2]), "direct/e01/s02/sh010", "a shot names its episode once");
 eq(routePart(direct[3]), "direct/thread/th-0123456789ab", "a thread's own page names no episode (COREPRODUC-872)");
+// The page of a thread that brings a part of the show to its end (COREPRODUC-1060).
+const mine = "th-0123456789ab";
+for (const [of, part] of [
+  [["e01/s02"], `direct/e01/s02/${mine}`], [["e01"], `direct/e01/${mine}`], [["e01/s02/sh010"], `direct/e01/s02/sh010/${mine}`],
+  [["e01/s01", "e01/s02"], `direct/e01/${mine}`], [["e01/s02/sh010", "e01/s02/sh020"], `direct/e01/s02/${mine}`],
+  [["e01", "e02"], `direct/thread/${mine}`], [["char/mira"], `direct/thread/${mine}`], [["char/mira", "e01"], `direct/thread/${mine}`], [[], `direct/thread/${mine}`],
+]) {
+  eq(routePart(threadRoute(mine, of)), part, `a thread about ${of}`);
+  eq(partRoute(part), threadRoute(mine, of), `and back: ${of}`);
+}
 eq(partRoute("direct/thread"), { view: "direct", episode: "", at: "" }, "no thread: the grid");
 eq(partRoute("direct/e01/cut/th-0123456789ab"), { view: "direct", episode: "e01", at: "cut", thread: "th-0123456789ab" }, "a link of before");
 eq(partRoute("direct"), { view: "direct", episode: "", at: "" }, "direct alone: the page picks the episode");
 eq(partRoute("direct/e01/zzz"), { view: "direct", episode: "e01", at: "zzz" }, "an unknown place stays unknown, so the page says so");
+""")
+
+
+def test_the_talk_stays_while_the_panel_moves() -> None:
+    """COREPRODUC-1060: the thread of the address is the talk in the middle, whatever the panel shows."""
+    _run("""
+const [mine, other] = ["th-0123456789ab", "th-ba9876543210"];
+const at = (at, more = {}) => ({ view: "direct", episode: "e01", at, ...more });
+const shot = at("e01/s01/sh010");
+const talk = threadRoute(mine), fresh = threadRoute("new");
+eq([talk, at("cut", { thread: mine }), fresh, shot, { view: "seasons" }].map(talkOf), [mine, mine, "", "", ""], "a new talk has no thread yet");
+eq([shot, at(""), at("cut"), at("world")].map((to) => withTalk(to, talk).thread), [mine, mine, mine, mine], "each place keeps the talk");
+eq(withTalk({ ...shot, thread: other }, talk).thread, other, "a place with a talk of its own");
+eq([{ view: "seasons" }, { view: "season", season: "season/01" }].map((to) => withTalk(to, at("", { thread: mine }))), [talk, talk], "the grids are the first page of the project");
+eq([at(""), { view: "seasons" }, shot, at("cut"), at("world")].map((to) => withTalk(to, fresh).thread), ["new", "new", undefined, undefined, undefined], "the field of a new talk stays beside the project only");
+eq(withTalk(shot, at("")), shot, "a page with no talk");
+eq(partRoute(routePart(at("", { thread: "new" }))), at("", { thread: "new" }), "the shots of a film beside the field of a new talk");
+// The link of an agent, as `vinci.olf_view` gives it: only the key names the show.
+const lamp = { path: "/work/lamp-oil", title: "Lamp Oil" }, given = `#shows/${showKey(lamp.path)}`, here = `#shows/${showSlug(lamp.path, lamp.title)}`;
+eq(["direct/e01/s01/sh040", "direct/e01/cut", "world/char/mira"].map((to) => linkWithTalk(`${given}/${to}`, lamp, mine)), ["direct/e01/s01/sh040", "direct/e01/cut", "world/char/mira"].map((to) => `${here}/${to}/${mine}`), "a link keeps the talk that has it");
+eq(linkWithTalk(`${given}/direct/thread/${other}`, lamp, mine), `${here}/direct/thread/${other}`, "a link to another talk");
+for (const link of [`#shows/0123abcd/direct/e01/cut`, given, `${given}/nowhere`]) eq(linkWithTalk(link, lamp, mine), link, "another show, or no place");
 """)
 
 
@@ -778,45 +818,14 @@ eq(staged(drafted, shot("sh014")), "11/11 Cut shows-section-cut", "the Cut is th
 """)
 
 
-def test_the_guide_goes_through_the_directors_pages() -> None:
-    """The local Studio has no Storyboard: the guide goes from the grids to the page of a shot,
-    and no card names a page that is not there (COREPRODUC-971, 1012)."""
+def test_the_local_studio_has_no_guide() -> None:
+    """The agent leads in the talk of a show, so no card lies over a page (COREPRODUC-1060)."""
     _run("""
 globalThis.window = { localStorage: { getItem: () => null } };
-const local = { ...show, issues: [], takes: { ...show.takes }, episodes: [{ id: "e02", scenes: [{ id: "e02/s03", shots: Object.keys(show.shots) }] }] };
-delete local.takes["e02/s03/sh014/v1"];
-const said = [];
-const at = (s, route, marks = ["bible"], stage = false) => {
-  const g = guideStep(s, route, false, stage, marks);
-  if (g === "done") return g;
-  said.push(g.chapter, g.title, g.copy, g.tip || "");
-  return `${g.n}/${g.total} ${g.chapter}: ${g.title} (${g.targets[0]})`;
-};
-const grid = episodeRoute("e02"), page = (id) => ({ ...grid, at: "e02/s03/" + id }), staged = (id) => ({ ...page(id), stage: true });
-eq(shotRoute("e02/s03/sh016"), page("sh016"), "a shot opens on its page");
+const grid = episodeRoute("e02");
+eq(shotRoute("e02/s03/sh016"), { ...grid, at: "e02/s03/sh016" }, "a shot opens on its page");
 eq(grid, { view: "direct", episode: "e02", at: "" }, "an episode opens on its grid");
-eq(at(null, grid), "1/9 Show: Start a show (shows-start)", "open screen");
-eq(guideStep(null, grid, true), null, "the start page: the talk leads");
-eq(guideStep({ ...local, start: "th-000000000001" }, grid, false), null, "a draft: the talk leads");
-eq(guideStep(local, { ...grid, at: "thread", thread: "th-000000000001" }, false), null, "no card covers a talk");
-eq(at(local, grid, []), "2/9 World: Open the world (world-door)", "the world first");
-eq(at(local, { ...grid, at: "world" }, []), "3/9 World: Everyone and everything (world-grid)", "in the world");
-eq(at({ ...local, episodes: [], shots: {}, takes: {} }, { view: "season", season: "" }), "4/9 Shots: Add an episode (new-episode)", "a show with no episode");
-eq(at({ ...local, shots: {}, takes: {} }, grid), "4/9 Shots: Add your first shot (add-shot)", "a show with no shot");
-eq(at({ ...local, episodes: [...local.episodes, { id: "e03", scenes: [] }] }, episodeRoute("e03")), "4/9 Shots: Add your first shot (add-shot)", "an empty episode beside a full one");
-eq(at(local, grid), "4/9 Shots: Open a shot (direct-card)", "the grid of shots");
-eq(at(local, page("sh016")), "5/9 Shot: Draw a keyframe (render-keyframe)", "the page of a shot with no take");
-eq(at(local, page("sh016"), ["bible"], true), "5/9 Shot: Draw a keyframe (render-keyframe)", "the stage is a side way, not a step");
-eq(at(local, staged("sh016"), ["bible"], true), "5/9 Shot: Stage the shot in 3D (scene-lab-use-try)", "on the stage");
-eq(at(local, page("sh015")), "6/9 Shot: Approve a keyframe (direct-approve)", "a keyframe that waits");
-eq(at(local, page("sh014")), "7/9 Shot: Render the video (render-video)", "an approved keyframe");
-local.takes["e02/s03/sh014/v1"] = { ...show.takes["e02/s03/sh014/v1"] };
-eq(at(local, page("sh014")), "8/9 Shot: Approve the video (direct-approve)", "a video that waits");
-local.takes["e02/s03/sh014/v1"].status = "approved";
-eq(at(local, grid), "9/9 Film: Watch the film (direct-play-cut)", "an approved video");
-eq(at(local, page("sh014")), "9/9 Film: Watch the film (direct-play-cut)", "from the page of a shot");
-eq(at(local, { ...grid, at: "cut" }), "done", "the film ends the course");
-eq(said.filter((words) => /storyboard/i.test(words)), [], "no card names the Storyboard");
+eq([null, show].map((one) => guideStep(one, grid, false, true)), [null, null], "no step on the list of shows or in a show");
 """)
 
 

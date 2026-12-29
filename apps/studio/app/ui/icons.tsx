@@ -28,8 +28,11 @@ export const DOCK_ICON = {
   copy: "M6 6h7v7H6zM3.5 10V3.5H10",
   trash: "M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v3.5M9 7v3.5",
   expand: "M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5L9 7M2.5 13.5L7 9",
+  shrink: "M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5L14 2M6.5 9.5L2 14",
   reference: "M3 4.5h10v7H3zM3 9.5l2.2-2 1.6 1.5L8.6 7 13 10",
-  // A panel at the right: a box with its column, and the way that the panel moves (as T3 Code, for the left).
+  // The list at the left and the panel at the right: a box with its column, and the way that it moves (as T3 Code).
+  openLeft: "M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM6 2.5v11M9 6.2L10.8 8L9 9.8",
+  closeLeft: "M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM6 2.5v11M10.6 6.2L8.8 8L10.6 9.8",
   openRight: "M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM10 2.5v11M7 6.2L5.2 8L7 9.8",
   closeRight: "M4.5 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2zM10 2.5v11M5.4 6.2L7.2 8L5.4 9.8",
   pin: "M8 2.5l1.6 3.2 3.5.5-2.5 2.5.6 3.5L8 10.6 4.8 12.2l.6-3.5L2.9 6.2l3.5-.5z",

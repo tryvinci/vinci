@@ -75,8 +75,8 @@ export function FilmCard({ proposal, thread, id, show, episode, playing, refused
     shot: "",
     kind: "sound",
     read: async () => {
-      const { sounds, total, unpriced } = await olf<{ sounds?: { sound: number; description: string; model: string; price: number }[]; total?: number; unpriced?: string[] }>("/film", send("POST", { ...base, dry_run: true }));
-      return sounds ? { total, unpriced, plan: sounds.map((row) => ({ node: proposal.audio[row.sound]?.kind === "sfx" ? "Sound effect" : "Music", capability: "", model: row.model, amount: row.price })) } : {};
+      const { sounds, total, unpriced } = await olf<{ sounds?: { sound: number; description: string; model: string; label?: string; price: number }[]; total?: number; unpriced?: string[] }>("/film", send("POST", { ...base, dry_run: true }));
+      return sounds ? { total, unpriced, plan: sounds.map((row) => ({ node: proposal.audio[row.sound]?.kind === "sfx" ? "Sound effect" : "Music", capability: "", model: row.model, label: row.label, amount: row.price })) } : {};
     },
     confirm: (_, total) => olf("/film", send("POST", { ...base, revision: proposal.at.revision, max_total: total })),
     onReload,

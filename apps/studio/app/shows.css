@@ -124,7 +124,7 @@
 /* The two live regions stay in the box (status, alert); only the one with words takes room. */
 .shows-notice-text:not(:empty) { flex: 1; }
 .shows-notice > .olf-x { margin-left: 12px; }
-.shows-banner .ghost { padding: 4px 12px; font-size: 12px; }
+.shows-banner .ghost { flex: none; padding: 4px 12px; font-size: 12px; }
 .olf-x {
   border: 0;
   border-radius: 8px;
@@ -377,7 +377,7 @@ img + .olf-pills-tag {
 .hash-list dd { margin: 0; color: var(--dim); font: 12px var(--font-mono); }
 .plan-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 8px; align-items: baseline; font-size: 12px; }
 .plan-row span { color: var(--mute); }
-.plan-row code { font: 11.5px var(--font-mono); color: var(--dim); }
+.plan-row .olf-plan-model { color: var(--dim); overflow-wrap: anywhere; }
 .olf-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 
 /* Shot page: full width, no left panel (design) */

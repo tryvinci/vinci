@@ -36,7 +36,7 @@ from vinci_olf.package import pack
 from vinci_olf.project import read, stamp
 from vinci_olf.render import at_work, render, renders_now
 from vinci_olf.resolve import stale
-from vinci_olf.threads import check_files, folder, post, threads
+from vinci_olf.threads import check_files, folder, post
 from vinci_provider_sdk.mock import MockProvider
 from vinci_runtime.engine import Engine
 
@@ -164,7 +164,7 @@ def test_one_call_writes_the_whole_plan(root: Path, change: Change) -> None:
     cliff, can = done["missing"]
     assert cliff == "the words of loc/cliff: it has only its name from the script"
     assert can.startswith("the shots of prop/oil-can: it is in no shot")
-    assert done["unused"] == ["prop/oil-can"] and "Mira" in done["next"]
+    assert done["unused"] == ["prop/oil-can"] and "pictures of char/mira (" in done["next"]
 
     p = load(root)
     assert (
@@ -299,7 +299,8 @@ def test_no_words_go_when_the_disk_stays_full(
     assert not any("/.plan-" in name for name in ZipFile(tmp_path / "show.volf").namelist())
 
 
-def test_it_works_only_in_a_thread_that_can_plan(root: Path, thread: str) -> None:
+def test_each_thread_can_plan(root: Path, thread: str) -> None:
+    """A thread can do anything (COREPRODUC-1060)."""
     p = load(root)
     director, agent = {"role": "director", "name": ""}, {"role": "agent", "name": "Codex"}
     old = post(p, by=director, text="A note of an older app", episode="e01")["thread"]
@@ -307,13 +308,12 @@ def test_it_works_only_in_a_thread_that_can_plan(root: Path, thread: str) -> Non
     helper = post(p, by=agent, text="A task", started_by=by)["thread"]
     first = post(p, by=agent, text="An agent wrote first")["thread"]
     post(p, by=director, text="And I answered", thread=first)
-    for wrong in (old, helper, first, "", "th-000000000000", "../x", None):
-        with pytest.raises(OlfError, match="only in the thread that started"):
+    for wrong in ("", "th-000000000000", "../x", None):
+        with pytest.raises(OlfError, match="only for an agent in a thread of this show"):
             plan.change(p, thread=wrong, title="X")
-    assert [t.get("start") for t in threads(root) if t["id"] == thread] == [True]
-    # The director's note about the whole show: no shot, no episode, no citation (COREPRODUC-1021).
     about = post(p, by=director, text="A better title, please")["thread"]
-    assert plan.change(p, thread=about, title="Low Tide")["title"] == "Low Tide"
+    for one in (thread, old, helper, first, about):
+        assert plan.change(load(root), thread=one, title=f"In {one}")["title"] == f"In {one}"
 
 
 def test_comments_and_other_lines_stay(root: Path, change: Change) -> None:
@@ -886,7 +886,7 @@ def test_a_new_look_of_the_show_comes_before_new_pictures_of_the_people(
     p = load(root)
     assert cast.wants(p, mira) == "again" and cast.next_ones(p) == {}  # World still offers it
     assert cast.draw(p, engine=engine, dry_run=True)["characters"] == []
-    assert change()["next"].startswith("nothing")
+    assert change()["next"].startswith("when they are good, ask for the approval of e01/s01/sh010/")
     for take in p.of_kind("take"):
         if not stale(p, take):
             set_take(load(root), take, status="rejected")
@@ -917,5 +917,6 @@ def test_from_the_plan_to_the_first_pictures(
     done = render_batch(load(root), "e01", mode="keyframes", yes=True, engine=engine)
     assert not any(job.get("error") for job in done["jobs"]) and len(done["takes"]) == 8
     seen = change()
-    assert seen["episodes"][0]["made"] and seen["next"].startswith("nothing")
+    assert seen["episodes"][0]["made"]
+    assert seen["next"].startswith("when they are good, ask for the approval of e01/s01/sh010/")
     assert "the show has takes" in seen["allowed"]["fixed"]

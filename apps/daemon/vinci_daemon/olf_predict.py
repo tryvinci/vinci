@@ -78,8 +78,9 @@ def expect(root: str, thread: str, name: str) -> Prediction | None:
 
     Returns:
         None when no person waits for one: an agent started the thread, the note before the answer
-        is not the director's, or the thread has a newer message.
+        is not the director's, the answer offers a step, or the thread has a newer message.
     """
+    from vinci_olf.proposal import STEPS
     from vinci_olf.threads import threads
 
     found = (t["messages"] for t in threads(root) if t["id"] == thread)
@@ -89,7 +90,8 @@ def expect(root: str, thread: str, name: str) -> Prediction | None:
     others = [m["by"]["role"] for m in said if m["by"] != mine and not m.get("event")]
     if not others or said[0]["by"]["role"] != "director" or others[-1] != "director":
         return None
-    if said[-1]["by"] != mine:
+    # A step is answered with a press: a guess such as "Yes, draw them" would be in its way.
+    if said[-1]["by"] != mine or said[-1].get("proposal", {}).get("kind") in STEPS:
         return None
     with _LOCK:
         row = _NEXT[(root, thread)] = Prediction(after=said[-1]["id"])

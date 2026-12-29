@@ -230,11 +230,12 @@ test("an answer and a note that are sent before the list of agents is there star
   await page.reload();
   await page.getByTestId("composer-text").fill("Too dark at the door");
   await page.getByTestId("composer-send").click();
-  const note = page.getByTestId("thread").filter({ hasText: "Too dark at the door" });
-  await expect(note).toBeVisible();
+  const talk = page.getByTestId("talk");
+  await expect(talk.getByTestId("thread-message").last()).toContainText("Too dark at the door");
   await expect(page.getByTestId("agent-chosen")).toHaveCount(0);
-  await expect(note.getByTestId("agent-turn")).toHaveCount(0);
+  await expect(talk.getByTestId("agent-turn")).toHaveCount(0);
+  const said = await talk.getByTestId("thread-message").count();
   list();
-  await expect(note.getByTestId("thread-message")).toHaveCount(2, { timeout: 30_000 }); // the note and the agent's answer
+  await expect(talk.getByTestId("thread-message")).toHaveCount(said + 1, { timeout: 30_000 }); // the agent's answer
   expect(world.errors).toEqual([]);
 });

@@ -14,7 +14,7 @@
 
 import type { OlfQuestion } from "./shows-activity";
 import { showsInCredits } from "./shows-credits";
-import { type Levels, type Named, counted, level, movieScenes, small, thing } from "./shows-words";
+import { type Levels, type Named, counted, level } from "./shows-words";
 
 export const OLF_API = "/vinci-api/olf";
 export const RECENT_KEY = "vinci-shows-recent-v1";
@@ -162,6 +162,10 @@ export type OlfEpisode = {
   file?: string;
   season?: string | null;
   title?: string;
+  /** Its format (`9:16`), when the engine says it: a film can have another one than its project. */
+  frame?: string;
+  /** The film that this one is another format or version of (`shows-films.ts`). */
+  of?: string | null;
   synopsis?: string;
   forms?: Record<string, string> | null;
   outfits?: Record<string, string> | null;
@@ -198,6 +202,8 @@ export type OlfShow = {
   stamp?: string;
   /** A draft (COREPRODUC-1013): the thread that started this show, while the show has no take; else "". */
   start?: string;
+  /** The open thread that was written in last: the show opens on it (COREPRODUC-1060). "" for none, unset on a host. */
+  talk?: string;
 };
 /** A row of `GET /olf/shows`: the open screen lists the daemon's (or the host's) shows. */
 export type OlfShowRow = {
@@ -237,7 +243,7 @@ export type OlfModels = { choices: OlfChoice[]; auto: { model: string; amount: n
  */
 export type OlfOwnStep = { node?: string; model?: string; amount: number; currency: string };
 export type OlfPlan = {
-  plan?: { node: string; model: string; amount: number; currency?: string; capability?: string; extensions?: string[]; /** How many shots it is for. */ count?: number }[];
+  plan?: { node: string; model: string; /** The name of the model, for a person. */ label?: string; amount: number; currency?: string; capability?: string; extensions?: string[]; /** How many shots it is for. */ count?: number }[];
   choices?: OlfChoice[];
   total?: number;
   /** Live models with no flat price (per-token billing): they need a confirm, like a paid total. */
@@ -674,32 +680,17 @@ export function issueCounts(issues: readonly OlfIssue[]): { errors: number; warn
 /** The show only hears this person: no shot has them in its picture, so they need none of their own (COREPRODUC-1047). */
 export const onlyHeard = (entry: OlfEntry): boolean => !entry.used_in.length && Boolean(entry.heard_in?.length);
 
-/** The characters that need a picture and have none: the engine counts an error for each one in a shot. */
+/** The characters with no picture that the shots wait for: the ones in a shot, and each one that the plan of a draft names. */
 export function undrawn(show: OlfShow): OlfEntry[] {
-  return show.bible.character.filter((row) => row.draw === "new" && !onlyHeard(row));
-}
-
-/**
- * The characters and things that the next step of a plan draws, by the rule of `next_ones` in cast.py: each character with
- * no picture, each thing that a shot shows and that has none, and a character whose words, or the look of the show, changed
- * since the picture was drawn. That one only while no take has the words of now: another picture makes each of these out of date.
- * A person who is only heard is never one of them.
- *
- * Bug fixed before release (first occurrence, a test with a real agent, 0 reports, COREPRODUC-1044): after a new look of the
- * whole show the plan offered the characters once more, before its finished shots, so these had to be paid twice.
- */
-export function entriesToDraw(show: OlfShow): OlfEntry[] {
-  const fits = (shot: string) => takesOf(show, shot).some((take) => take.kind !== "audio" && !take.stale && take.status !== "rejected");
-  const people = undrawn(show).concat(show.bible.character.filter((row) => row.draw === "again" && !onlyHeard(row) && !row.used_in.some(fits)));
-  return [...people, ...(show.bible.prop || []).filter((row) => row.draw === "new" && row.used_in.length)];
+  return show.bible.character.filter((row) => row.draw === "new" && (row.used_in.length || (show.start && !onlyHeard(row))));
 }
 
 /** The engine's words for a character of a shot with no picture (`validate.NO_PICTURE`). */
 const NO_PICTURE = "a character needs a sheet or another reference image";
 
-/** The errors to tell the person. In a draft a character with no picture is no fault: its plan offers to draw it (COREPRODUC-1013). */
+/** The errors to tell the person. A character with no picture (`undrawn`) is no fault where it is drawn: in World of the local Studio, and by the agent of a draft (COREPRODUC-1013). */
 export function openErrors(show: OlfShow): number {
-  return show.issues.filter((issue) => issue.level === "error" && !(show.start && issue.message === NO_PICTURE)).length;
+  return show.issues.filter((issue) => issue.level === "error" && !((show.start || directOn()) && issue.message === NO_PICTURE)).length;
 }
 
 /**
@@ -979,8 +970,11 @@ export function updatedText(iso: string | null | undefined, now = new Date()): s
   return at.toLocaleDateString("en-US", { month: "short", day: "numeric", year });
 }
 
-/** The frame of the cards of a show (`data-frame`): its tall or square one; undefined: wide. */
-export const cardFrame = (show: Pick<OlfShow, "frame">): string | undefined => (["9:16", "1:1"].includes(show.frame || "") ? show.frame : undefined);
+/** The frame of the cards of a show, or of one of its episodes (`data-frame`): a tall or square one; undefined: wide. */
+export function cardFrame(show: Pick<OlfShow, "frame">, episode?: Pick<OlfEpisode, "frame">): string | undefined {
+  const frame = episode?.frame || show.frame || "";
+  return ["9:16", "1:1"].includes(frame) ? frame : undefined;
+}
 
 /** The facts of a show's card: `2 seasons · 5 episodes · Yesterday`, `5 films · Yesterday`, `12 scenes · Yesterday`, `12 shots · 5 min ago`, or `Plan · Just now` for a draft. */
 export function showFacts(row: OlfShowRow): string {
@@ -1140,9 +1134,46 @@ export function shotRoute(shot: string): ShowRoute {
 /** In the place of a thread's ID: the page where the person writes the first note of a thread about the whole show (COREPRODUC-1021). */
 export const NEW_THREAD = "new";
 
-/** The page of a thread. A thread is in no episode, so its address names none. */
-export function threadRoute(thread: string): Extract<ShowRoute, { view: "direct" }> {
-  return { view: "direct", episode: "", at: "thread", thread };
+/**
+ * The page of a thread. A thread is in no episode, so its address names none; one that brings a film, a scene or a shot to
+ * its end (`of`) has that in its panel.
+ */
+export function threadRoute(thread: string, of: readonly string[] = []): Extract<ShowRoute, { view: "direct" }> {
+  // The one film, scene or shot that has all its parts.
+  const [film, scene, shot] = [1, 2, 3].map((depth) => {
+    const parts = new Set(of.map((id) => id.split("/").slice(0, depth).join("/")));
+    const [one] = parts;
+    return parts.size === 1 && /^e\d/.test(one) && one.split("/").length === depth ? one : "";
+  });
+  if (!film) return { view: "direct", episode: "", at: "thread", thread };
+  return { view: "direct", episode: film, at: shot, ...(scene && !shot ? { scene } : {}), thread };
+}
+
+/** The thread in the middle of the page of a route; "" for a page with none, and for a new one that is not sent yet. */
+export const talkOf = (route: ShowRoute): string => (route.view === "direct" && route.thread && route.thread !== NEW_THREAD ? route.thread : "");
+
+/**
+ * A place of the show with the talk of the page that is open now: the panel goes there, and the talk stays
+ * (COREPRODUC-1060). A route that names its own thread keeps it. The grids of the seasons and the episodes are the first
+ * page of the project. The field of a new talk stays beside the project; beside a shot, the film or World the person
+ * writes about that place, so those pages have a field of their own.
+ */
+export function withTalk(route: ShowRoute, from: ShowRoute): ShowRoute {
+  const thread = (from.view === "direct" && from.thread) || "";
+  if (!thread) return route;
+  if (route.view === "seasons" || route.view === "season") return threadRoute(thread);
+  return route.view !== "direct" || route.thread || (thread === NEW_THREAD && route.at) ? route : { ...route, thread };
+}
+
+/**
+ * A link of an agent to a place of this show (`#shows/1789f090/direct/e01/s01/sh040`), with the talk that has it: the panel
+ * goes there, and the talk stays. A link to another show, and one that names its own talk, stay as they are.
+ */
+export function linkWithTalk(link: string, { path, title }: Pick<OlfShow, "path" | "title">, thread: string): string {
+  const [, slug = "", part = ""] = /^#shows\/([^/]+)\/(.+)$/.exec(link) || [];
+  const route = slugKey(slug) === showKey(path) ? partRoute(part) : null;
+  // The address as the page writes it: a second press on the same link is no step in the history.
+  return route ? `#shows/${showSlug(path, title || folderName(path))}/${routePart(withTalk(route, threadRoute(thread)))}` : link;
 }
 
 /** The page of an episode's shots: the director's grid, or its Storyboard on a website (`directOn`). */
@@ -1181,7 +1212,7 @@ export function routePart(route: ShowRoute): string {
   if (route.view === "direct" && route.at === "thread") return `direct/thread/${route.thread}`;
   if (route.view === "direct" && route.at === "world") return ["world", route.entry, route.talk && "talk", route.thread].filter(Boolean).join("/");
   // A shot ID starts with its episode, so `direct/e01/s01/sh010` names the episode and the shot.
-  if (route.view === "direct" && route.scene) return `direct/${route.scene}`;
+  if (route.view === "direct" && route.scene) return ["direct", route.scene, route.thread].filter(Boolean).join("/");
   if (route.view === "direct") return ["direct", ...(route.at.includes("/") ? [route.at] : [route.episode, route.at]), route.stage && "stage", route.thread].filter(Boolean).join("/");
   return `${route.view}/${route.episode}`;
 }
@@ -1197,6 +1228,7 @@ export function partRoute(part: string): ShowRoute | null {
   if (view === "direct") {
     const thread = /^th-[0-9a-f]{12}$/.test(rest[rest.length - 1] || "") ? rest.pop() : undefined; // `direct/e01/cut/th-3f9a1c2b7d10`
     if (rest.join("/") === `thread/${NEW_THREAD}`) return threadRoute(NEW_THREAD);
+    if (rest.length === 2 && rest[1] === NEW_THREAD) return { view, episode: rest[0], at: "", thread: NEW_THREAD }; // `direct/e01/new`
     if (rest[0] === "thread") return { view, episode: "", at: thread ? "thread" : "", ...(thread ? { thread } : {}) }; // `direct/thread/th-3f9a1c2b7d10`
     if (rest.length === 2 && /^s\d+$/.test(rest[1])) return { view, episode: rest[0], at: "", scene: rest.join("/"), ...(thread ? { thread } : {}) }; // `direct/e01/s04`
     const stage = rest.length > 3 && rest[rest.length - 1] === "stage" && Boolean(rest.pop()); // `direct/e01/s01/sh010/stage`
@@ -1218,7 +1250,7 @@ export function partRoute(part: string): ShowRoute | null {
 /**
  * A step of the Shows guide: the card text and what it points at (a `data-testid`, or a `data-guide`
  * hook where a test ID is shared by kinds, such as Approve), first match wins.
- * `chapter`: the part of Shows the step teaches (Show, World, Shots, Shot, Film; Bible, Storyboard and Cut on a website).
+ * `chapter`: the part of Shows the step teaches (Show, Bible, Storyboard, Shot, Cut).
  * `dim`: darken the page around the target; off for a step that works in a whole area (the wizard, the stage).
  * `tip`: one line that goes past the step (what an expert knows). `mark`: a step that only teaches;
  * its Got it button saves this mark, and the guide goes on.
@@ -1226,97 +1258,64 @@ export function partRoute(part: string): ShowRoute | null {
 export type GuideStep = { n: number; total: number; chapter: string; title: string; copy: string; targets: string[]; dim: boolean; tip?: string; mark?: string };
 
 /**
- * The Shows guide's next step, read from the show itself (not from clicks), so a reload, a detour
- * or another path still lands on the right card. The course: make a show, see its world, take one
- * shot from the grid of shots (a website: from the Storyboard) through the 3D stage, a keyframe and a
- * video, then watch the film (a website: put it in the Cut).
+ * The next step of the Shows guide of a website, read from the show itself (not from clicks), so a reload, a detour
+ * or another path still lands on the right card. The course: make a show, open its bible, take one
+ * shot from the Storyboard through the 3D stage, a keyframe and a video, then put it in the Cut.
  *
  * Args:
  *   show: The open show, or null on the open screen.
  *   route: Where the Shows page is.
- *   creating: The New show form is open (a website).
+ *   creating: The New show form is open.
  *   stage: The engine has the 3D scene lab (`/olf/scene`): the guide stages the shot in 3D before
  *     its keyframe, so the keyframe follows a 3D pin frame, not the flat 2D pills.
- *   marks: The teaching steps done in this browser ("bible", also for World).
+ *   marks: The teaching steps done in this browser ("bible").
  *
  * Returns:
- *   The step for the guide card, or "done" when the show has an approved video and the full cut (or the Cut) is open.
- *   Null: no card, the talk with the agent leads (the local app's start page, a draft, and the page of a thread,
- *   COREPRODUC-1013).
+ *   The step for the guide card, or "done" when the show has an approved video and the Cut is open.
+ *   Null: the local app has no guide, its agent leads in the talk (COREPRODUC-1060).
  */
 export function guideStep(show: OlfShow | null, route: ShowRoute, creating: boolean, stage = false, marks: string[] = []): GuideStep | "done" | null {
-  const grids = directOn();
-  if (grids && (show ? show.start || (route.view === "direct" && route.at === "thread") : creating)) return null;
-  const x = stage && !grids ? 1 : 0; // the shot editor has a Stage step before the keyframe
-  const board = grids ? "Shots" : "Storyboard";
-  const director = route.view === "direct" || route.view === "seasons" || route.view === "season";
-  const back = grids && !director ? "Go back to Direct. " : "";
-  const way = route.view === "seasons" ? `Open a ${small(level(show, "season").one)}, then ${thing(show, true)}. ` : route.view === "season" ? `Open ${thing(show, true)}. ` : show && route.view === "direct" && !route.at && !route.scene && movieScenes(show).length ? "Open a scene. " : back; // to the grid of shots
-  // "Set up the show" (2) is the form of a website: the local app has a talk there.
-  const step = (n: number, chapter: string, title: string, copy: string, targets: string[], more: Partial<GuideStep> = {}): GuideStep => ({ n: grids && n > 2 ? n - 1 : n, total: (grids ? 9 : 10) + x, chapter, title, copy, targets, dim: true, ...more });
+  if (directOn()) return null;
+  const x = stage ? 1 : 0; // the shot editor has a Stage step before the keyframe
+  const step = (n: number, chapter: string, title: string, copy: string, targets: string[], more: Partial<GuideStep> = {}): GuideStep => ({ n, total: 10 + x, chapter, title, copy, targets, dim: true, ...more });
   if (!show) {
     return creating
       ? step(2, "Show", "Set up the show", "Give it a name, add your first character with a character sheet, and paste a script.", ["setup-create", "setup-next"], { dim: false, tip: "You can add more characters, places and sheets later in the bible." })
       : step(1, "Show", "Start a show", "A show turns a script into shots. Click New show to start.", ["shows-start"], { tip: "To look around first, open the sample show: it is in the ⋯ menu." });
   }
-  if (grids && issueCounts(show.issues).errors) {
-    return step(3, "Show", "Put it right first", `Render stays off while something is wrong. ${route.view === "direct" && route.at === "world" ? "Draw what has no picture, and open a card with an amber dot." : "Click World: it shows what is missing."}`, ["world-draw", "world-door", "world-grid", "grid-card"]);
-  }
   if (issueCounts(show.issues).errors) {
     return step(3, "Show", "Fix the issues first", "Render stays off while the show has errors. A new character often needs a sheet: open it in the Bible and add one.", ["shows-banner", "shows-section-bible", "shows-tab-bible"]);
-  }
-  if (grids && !marks.includes("bible")) {
-    return route.view === "direct" && route.at === "world"
-      ? step(4, "World", "Everyone and everything", "Each card is a person, a place or a thing, and each render uses its picture. Open one, and say what must be different.", ["world-grid", "world-frame"], { dim: false, mark: "bible", tip: "A new look shows you one new picture first. Then you decide if the shots get it." })
-      : step(3, "World", "Open the world", "World has the people, places and things of your show. Their pictures keep a face the same in every shot.", ["world-door", "grid-card", "crumb-show"]);
   }
   if (!marks.includes("bible")) {
     return route.view === "bible"
       ? step(4, "Bible", "The character sheet", "The sheet is the face that each keyframe copies. Add a form or an outfit here when the look changes.", ["sheet-view", "shows-entry"], { mark: "bible", tip: "When you change an entry, only the takes that used it go stale. Re-render them from the storyboard." })
       : step(3, "Bible", "Open the bible", "The bible is the memory of your show: characters, places, props, voices and the style. Each render reads it, so a face stays the same in every shot.", ["shows-section-bible", "shows-tab-bible", "show-more"]);
   }
-  const watched = route.view === "direct" && show.shots[route.at] ? route.at : ""; // the director's page of a shot
-  const shot = watched || (route.view === "shot" ? route.shot : "");
-  const staged = route.view === "direct" && Boolean(route.stage); // the 3D stage of that shot
-  const approve = ["direct-approve", "takes-toggle", "direct-approve-menu", "viewer-more"]; // on a phone the picture opens first
+  const shot = route.view === "shot" ? route.shot : "";
   if (Object.values(show.takes).some((take) => take.kind === "video" && take.status === "approved")) {
-    if (route.view === "cut" || (route.view === "direct" && route.at === "cut")) return "done";
-    return grids
-      ? step(10, "Film", "Watch the film", `${watched ? "Go back to all shots. " : way}Click Play cut. An approved shot is in the film, at its place in the story.`, ["direct-play-cut", "direct-back", "grid-card", "shows-section-direct", "shows-tab-direct", "crumb-episode", "crumb-show"])
-      : step(10 + x, "Cut", "Open the Cut", "Go back to the storyboard and click Cut. The Cut plays your approved shots in order, with dialogue and sound.", ["shows-section-cut", "shot-back"]);
-  }
-  if (grids && !show.episodes.length) {
-    return step(5, board, `Add ${thing(show, true)}`, `${back}${words(thing(show, true))} holds the shots of one story. Click New ${small(level(show, "episode").one)}.`, ["new-episode", "shows-section-direct", "shows-tab-direct"]);
+    if (route.view === "cut") return "done";
+    return step(10 + x, "Cut", "Open the Cut", "Go back to the storyboard and click Cut. The Cut plays your approved shots in order, with dialogue and sound.", ["shows-section-cut", "shot-back"]);
   }
   const here = "episode" in route ? show.episodes.find((ep) => ep.id === route.episode) : undefined;
   if (!Object.keys(show.shots).length || (here && !shot && !episodeShots(here).length)) { // no shot, or none in the episode on screen
-    // The ring is on Add shot: the card then covers no way to add (on a phone it hid Add shot under the script's button).
-    return grids
-      ? step(5, board, "Add your first shot", `${way}Click Add shot, or paste a script with Shot list from script.`, ["add-shot", "grid-card", "new-episode", "shows-section-direct", "shows-tab-direct"])
-      : step(5, board, "Add your first shot", "Paste a script with Shot list from script, or add a scene and a shot by hand.", ["script-open", "add-shot", "add-scene", "new-episode"]);
+    return step(5, "Storyboard", "Add your first shot", "Paste a script with Shot list from script, or add a scene and a shot by hand.", ["script-open", "add-shot", "add-scene", "new-episode"]);
   }
   if (!shot || !show.shots[shot]) {
-    return step(5, board, "Open a shot", `${way}Each card is one shot of your script. Click a card to open its page.`, grids ? ["direct-card", "scene-card", "grid-card", "shows-section-direct", "shows-tab-direct", "crumb-episode"] : ["shot-card", "shots-row", "shows-section-storyboard", "shows-tab-storyboard"], { tip: "Get the still right on each card first: a still costs much less than a video." });
+    return step(5, "Storyboard", "Open a shot", "Each card is one shot of your script. Click a card to open its page.", ["shot-card", "shots-row", "shows-section-storyboard", "shows-tab-storyboard"], { tip: "Get the still right on each card first: a still costs much less than a video." });
   }
   if (!takesOf(show, shot, "keyframe").length) {
-    if (staged) {
-      return step(6, "Shot", "Stage the shot in 3D", "Click Auto-stage this shot. When the try is there, click Use as keyframe layout: the next keyframe follows it.", ["scene-lab-use-try", "scene-lab-empty"], { dim: false, tip: "You do not need the stage: go back to draw the keyframe from the plan." });
-    }
-    if (watched) {
-      return step(6, "Shot", "Draw a keyframe", "A keyframe is the still that gives the video its look. The price is beside the button.", ["render-keyframe", "next-way"], { tip: `To change the camera, the cast or the words, write a note: an agent proposes the picture.${stage ? " You can also place the people and the camera in ⋯, Stage in 3D." : ""}` });
-    }
     if (stage && !show.shots[shot].storyboard) {
       return step(6, "Shot", "Stage the shot in 3D", "Click Auto-stage this shot (or copy the prompt to your own agent and drop its HTML file). To adjust pins, drag them, click Save as try, wait for the new try, then click Use as keyframe layout.", ["scene-lab-use-try", "scene-lab-empty", "shot-step-stage"], { dim: false, tip: "Each character appears as a striped pin in a 3D set seen through this shot's camera." });
     }
     return step(6 + x, "Shot", "Draw a keyframe", `A keyframe is the still that gives the video its look${stage ? ". It follows your 3D layout" : ""}. The price is on the button.`, ["render-keyframe", "shot-step-keyframe"], { tip: "Set Keyframes per draw to 2 or more to compare takes side by side." });
   }
   if (!chosenKeyframe(show, shot)) {
-    return step(7 + x, "Shot", "Approve a keyframe", `${watched ? "Look at the still, then Approve it: the button is with the picture, or in ⋯" : "Click the best take in the strip, then Approve"}. The video starts from it.`, watched ? approve : ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
+    return step(7 + x, "Shot", "Approve a keyframe", "Click the best take in the strip, then Approve. The video starts from it.", ["approve-keyframe", "strip-keyframe", "shot-step-keyframe"]);
   }
   if (!takesOf(show, shot, "video").length) {
-    return step(8 + x, "Shot", "Render the video", watched ? "The video starts from your keyframe. The price is beside the button." : "Click Continue to Video, then render. The price is on the button.", watched ? ["render-video", "next-way", "takes-close"] : ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
+    return step(8 + x, "Shot", "Render the video", "Click Continue to Video, then render. The price is on the button.", ["render-video", "shot-next-video", "shot-step-video"], { tip: "A video costs more than a still. If the keyframe is wrong, fix it first." });
   }
-  return step(9 + x, "Shot", "Approve the video", `Play the take. ${watched ? "Approve it (the button is with the picture, or in ⋯), or write a note about what to change" : "Approve it, or render again for a new take"}. The Cut uses approved takes only.`, watched ? approve : ["approve-video", "strip-video", "shot-step-video"]);
+  return step(9 + x, "Shot", "Approve the video", "Play the take. Approve it, or render again for a new take. The Cut uses approved takes only.", ["approve-video", "strip-video", "shot-step-video"]);
 }
 
 /** A shot's review state in the director view (COREPRODUC-850): the take that waits for a decision. */
@@ -1372,7 +1371,7 @@ export function nextRender(show: OlfShow, shotId: string): { kind: RenderKind; a
 
 /**
  * The take of a shot that waits for a decision with no choice in it: it is fresh, its file is there, and no other fresh
- * take of its kind is approved or chosen. One press approves these for a whole film (`usePlanStep`), so the card of the shot
+ * take of its kind is approved or chosen. A press approves it with others (a new look of an entry), so the card of the shot
  * shows this take. With another good take (a newer draft, or a withdrawn approval) the page of the shot asks which one.
  *
  * Bugs fixed before release (found in two reviews, 0 reports, COREPRODUC-1044): after a new look or new words the old
@@ -1384,20 +1383,6 @@ export function undecidedTake(show: OlfShow, shotId: string): OlfTake | undefine
   if (state !== "unapproved" || !take || take.stale) return undefined;
   const good = (one: OlfTake) => one.status === "approved" || (one.status !== "rejected" && takeName(one.id) === show.shots[shotId]?.select?.[one.kind]);
   return takesOf(show, shotId, take.kind).some((one) => one !== take && !one.stale && good(one)) ? undefined : take;
-}
-
-/**
- * The shots that a batch gives a video now, from their approved picture: `animate` in vinci_olf/batch.py
- * (tests/test_shows_next_step.py compares the two).
- */
-export function unanimatedShots(show: OlfShow, shots: string[]): string[] {
-  return shots.filter((id) => {
-    const [shot, keyframe] = [show.shots[id], chosenKeyframe(show, id)];
-    if (!shot || shot.error || !fromKeyframe(shot) || keyframe?.status !== "approved" || keyframe.stale) return false;
-    const videos = takesOf(show, id, "video").filter((take) => !take.stale);
-    // With another good video, a rejected one counts too: the person keeps the good one.
-    return !videos.some((take) => take.status !== "rejected") || !videos.some((take) => take.inputs?.first_frame === keyframe.id);
-  });
 }
 
 /**
@@ -1560,6 +1545,8 @@ export type OlfThread = {
   entry?: string;
   /** This thread started the show (COREPRODUC-1013): its page has the plan. */
   start?: boolean;
+  /** The parts of the show that it brings to their end: scenes, an episode, shots (COREPRODUC-1060). */
+  of?: string[];
   settled_at: string | null;
   /** The director wrote last. */
   waiting: boolean;
@@ -1576,8 +1563,9 @@ export type OlfThread = {
  * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
  * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
  * `interim`: other agents still worked for its writer, so it is not the last answer (COREPRODUC-902).
+ * `answers`: Vinci tells how the step of that message ended (`OlfStep`); `started`: the threads that the director started then.
  */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; started?: string[]; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
 
 /**
  * A color grade that an agent proposes for one clip of a cut (`vinci_olf.proposal`, COREPRODUC-906).
@@ -1689,10 +1677,28 @@ export type OlfFilmProposal = {
   run?: string;
 };
 
-export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal | OlfFilmProposal | OlfWorldProposal;
+/**
+ * The next step of the show, as an agent offers it in its thread (`vinci_olf.steps`): make pictures, videos or voices,
+ * approve takes, or start threads. `of`: the entries (`makes` is `picture`) or the shots, each with what it had then.
+ * `made`: what each one got since; of an approval, the approved takes; of threads, the ID of each one that started, by its
+ * place in `threads`. `left`: what a press would still make, approve or start. `work`: how far it is. `over`: it is
+ * answered, and something is left. `current`: no newer step is in the thread.
+ */
+export type OlfStep = { state: "open" | "rendering" | "done" | "over" | "stale"; current: boolean; left: string[]; work?: { n: number; of: number; now: string; stop?: boolean } } & (
+  | { kind: "make"; makes: "picture" | RenderKind; of: Record<string, string>; /** Other directions for some of its shots: each one gets them with its new take. */ changes?: Record<string, Pick<OlfTakeProposal, "changes" | "before" | "new_keyframe">>; made: Record<string, string> }
+  | { kind: "approve"; takes: string[]; made: string[] }
+  | { kind: "start"; threads: ProposedThread[]; made: Record<string, string> }
+);
+
+/** A thread that an agent proposes (`vinci.olf_propose`): its whole task, and the parts of the show that it brings to their end. */
+export type ProposedThread = { title: string; text: string; of: string[] };
+
+export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal | OlfFilmProposal | OlfWorldProposal | OlfStep;
 
 /** True for a proposal that makes no take. */
 export const isWorldProposal = (one: OlfProposal | undefined): one is OlfWorldProposal => one?.kind === "picture" || one?.kind === "new";
+/** True for the next step of the show. */
+export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve" || one?.kind === "start";
 
 /**
  * A file of a message (`vinci_olf.attachments`, COREPRODUC-865): `id` is `asset/<sha256>`. `file` is its
@@ -1768,6 +1774,14 @@ export function threadsAbove(tree: ThreadTree, id: string): OlfThread[] {
   return rows;
 }
 
+/** These threads and all that agents started below them, in the order of the list. */
+export function threadFamily(threads: readonly OlfThread[], tree: ThreadTree, ids: readonly string[]): OlfThread[] {
+  const own = new Set<string>();
+  const add = (id: string) => void (own.has(id) || (own.add(id), tree.kids.get(id)?.forEach((kid) => add(kid.id))));
+  ids.forEach(add);
+  return threads.filter((thread) => own.has(thread.id));
+}
+
 /**
  * True when a thread is settled, or one above it: the list folds a thread that an agent started below the one that started
  * it. The director's words from after that open it again, as they open a settled thread ("No, this one is too dark").
@@ -1820,7 +1834,7 @@ export type WorkFold = { id: string; hidden: ReadonlySet<string>; label: string 
  * The work to fold in a thread (COREPRODUC-902), as T3 Code does ("Worked for 14s"): for each note, what
  * its agent said while others worked for it, and their good ends, once it says something newer. A long
  * message stays when the newest words are only a short sign-off (T3 Code's sizes): it is the answer.
- * A proposed color stays too: its card is what the director decides on.
+ * A proposed color stays too: its card is what the director decides on. So does the end of a step, which says what was paid.
  *
  * Args:
  *   rows: The messages in order, each correction in the place of its first version.
@@ -1835,7 +1849,7 @@ export function workFolds(rows: readonly OlfMessage[]): WorkFold[] {
     const end = part.map(ownWords).lastIndexOf(true);
     const last = part[end]?.text.length;
     const stays = (row: OlfMessage) => last <= 260 && row.text.length >= Math.max(180, 1.5 * last);
-    const hidden = part.slice(0, Math.max(end, 0)).filter((row) => (row.interim ? !row.proposal && !stays(row) : row.event === "done"));
+    const hidden = part.slice(0, Math.max(end, 0)).filter((row) => (row.interim ? !row.proposal && !stays(row) : row.event === "done" && !row.answers));
     if (!hidden.some((row) => row.interim)) return [];
     // The time at work, without the wait from an agent's words to the result that wakes it.
     const time = (row: OlfMessage) => Date.parse(row.created) / 1000;
@@ -1880,11 +1894,6 @@ export function threadShot(show: OlfShow, tree: ThreadTree, thread: OlfThread): 
     if (shot) return shot;
   }
   return undefined;
-}
-
-/** True for the thread that started the show, and for one about the whole show: their agents have `vinci.olf_plan`. */
-export function canPlan(show: OlfShow, tree: ThreadTree, thread: OlfThread): boolean {
-  return Boolean(thread.start || (!thread.shot && !thread.episode && !thread.entry && !thread.started_by && !threadShot(show, tree, thread)));
 }
 
 /** An npm spec in two parts: "@scope/name@1.2.3" gives ["@scope/name", "1.2.3"]. */

@@ -482,13 +482,13 @@ def test_the_agent_knows_the_shot_of_a_note_with_no_picture(
 
 def test_a_thread_about_the_whole_show(show: Show, note: Callable[..., str]) -> None:
     """COREPRODUC-1021: no shot, no citation and no episode in the first note. Its agent knows it,
-    and it can write the plan. Every other thread keeps the tools it had."""
+    and it can write the plan, as the agent of each other thread."""
     client, path, home = show
     wheres: tuple[dict[str, str], ...] = ({}, {"shot": SHOT}, {"episode": "e02"})
     for where in wheres:
         thread = note("Please refuse this", **where)
         names = json.loads(wait(show, thread)[0][1]["text"])[0]
-        assert set(names) == (olf_agents.SHOW_TOOLS if where else olf_agents.PLAN_TOOLS)
+        assert set(names) == olf_agents.SHOW_TOOLS
         assert (olf_agents.ABOUT_SHOW in prompts(home, thread)["s1"][0]) is not bool(where)
     thread = note("One more episode, please")
     rows, turn = wait(show, thread)

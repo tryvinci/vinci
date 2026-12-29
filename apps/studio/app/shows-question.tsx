@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { type OlfThread, offeredAgent } from "../lib/shows";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import { type OlfThread, offeredAgent, threadFamily } from "../lib/shows";
 import { answerText, openQuestion } from "../lib/shows-activity";
 import { message } from "./shows-api";
-import { type Threads, useKeptFocus } from "./shows-threads";
+import { TemplateCards, askedTemplates } from "./shows-templates";
+import { type Threads, byTouch, useKeptFocus } from "./shows-threads";
+import { useKept } from "./ui/kept";
 import "./shows-activity.css";
 
 /** A new message ID: the same answer sent twice (a retry) writes one message. */
@@ -14,24 +16,62 @@ const newId = () => `m-${[...crypto.getRandomValues(new Uint8Array(6))].map((byt
  * The question card of an agent (`vinci.olf_ask`, COREPRODUC-913), directly above the composer, as the
  * pending-input card of T3 Code: pick an option, write words, or both ("On the sign" and the name of the shop), then Submit
  * answers. The answer is the director's message and starts the agent's next turn, as a reply does. It never
- * approves a take, confirms a price or starts a render. It folds to "1 question".
+ * approves a take, confirms a price or starts a render. It folds to "1 question". The question which template a new show
+ * has (`askedTemplates`) shows their pictures, with the agent's own choice on (COREPRODUC-1060).
  *
  * Args:
  *   threads: the page's threads.
  *   ids: the open threads of this page; their helpers' questions count too. A folded one says "Needs you" on its row.
  */
 export function QuestionCard({ threads, ids }: { threads: Threads; ids: readonly string[] }) {
-  const mine = new Set<string>();
-  const add = (id: string) => void (mine.has(id) || (mine.add(id), threads.tree.kids.get(id)?.forEach((kid) => add(kid.id))));
-  ids.forEach(add);
-  const open = openQuestion(threads.threads.filter((thread) => mine.has(thread.id)));
+  const open = openQuestion(threadFamily(threads.threads, threads.tree, ids));
+  return <Popup>{open ? <Card key={open.row.id} threads={threads} thread={open.thread} row={open.row} /> : null}</Popup>;
+}
+
+/** The place of a popup above the composer. It goes with its answer: the focus goes to the composer, but a touch does not open the keyboard. */
+export function Popup({ children }: { children: ReactNode }) {
   const root = useRef<HTMLDivElement>(null);
-  // The card goes with its answer: the focus goes to the composer, but a touch does not open the keyboard.
-  useKeptFocus(root, () => (window.matchMedia("(pointer: coarse)").matches ? null : document.querySelector<HTMLElement>('[data-testid="composer-text"]')));
+  useKeptFocus(root, () => (byTouch() ? null : document.querySelector<HTMLElement>('[data-testid="composer-text"]')));
   return (
     <div style={{ display: "contents" }} ref={root}>
-      {open ? <Card key={open.row.id} threads={threads} thread={open.thread} row={open.row} /> : null}
+      {children}
     </div>
+  );
+}
+
+/**
+ * The frame of a popup: what it asks, who asks, and ⌄, which folds it to a pill with the same words, so the person can read
+ * the talk. What was chosen in it stays.
+ *
+ * Args:
+ *   id: The message that asks. label: Its name for a screen reader. kind: For the tests and the styles.
+ *   foot: Its buttons.
+ */
+export function PopupFrame({ root, id, title, from, label, kind, foot, children }: { root?: RefObject<HTMLElement | null>; id: string; title: string; from: ReactNode; label: string; kind: "question" | "step" | "template"; foot: ReactNode; children: ReactNode }) {
+  const [folded, setFolded] = useKept(`folded:${id}`, false);
+  const turn = useRef<HTMLButtonElement>(null); // Fold, or the pill: one takes the place and the focus of the other
+  const fold = (next: boolean) => {
+    setFolded(next);
+    window.requestAnimationFrame(() => turn.current?.focus());
+  };
+  if (folded)
+    return (
+      <button type="button" className="olf-question-pill" ref={turn} aria-expanded={false} onClick={() => fold(false)} data-testid={`${kind}-pill`}>
+        {title}
+      </button>
+    );
+  return (
+    <section ref={root} className="olf-question" data-kind={kind} aria-label={label} data-testid={`${kind}-card`}>
+      <header>
+        <b>{title}</b>
+        <span className="muted">{from}</span>
+        <button type="button" className="olf-x" aria-label={`Fold the ${kind}`} ref={turn} aria-expanded onClick={() => fold(true)} data-testid={`${kind}-fold`}>
+          <span aria-hidden>⌄</span>
+        </button>
+      </header>
+      {children}
+      <footer>{foot}</footer>
+    </section>
   );
 }
 
@@ -57,19 +97,15 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
       // no storage: the answers live while the card does
     }
   }, [row.id, picked, typed]);
-  const [folded, setFolded] = useState(false);
-  const turn = useRef<HTMLButtonElement>(null); // Fold, or the pill: one takes the place and the focus of the other
-  const fold = (next: boolean) => {
-    setFolded(next);
-    window.requestAnimationFrame(() => turn.current?.focus());
-  };
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState("");
   const [id] = useState(newId);
   // Both count. Bug fixed (since COREPRODUC-913, found in the first real test, 0 reports): words took the option away, and an
   // agent writes options that need words: "On the sign: write the name here".
   const answers = questions.map((_, n) => [picked[n], typed[n]?.trim()].filter(Boolean).join(": "));
-  const text = answerText(questions, answers);
+  const templates = askedTemplates(questions);
+  const template = templates.find((one) => one.name === picked[0]) || templates[0];
+  const text = answerText(questions, template ? [template.name] : answers);
   const count = `${questions.length} question${questions.length === 1 ? "" : "s"}`;
   const set = (list: string[], n: number, value: string) => Object.assign([...list], { [n]: value });
   const submit = async () => {
@@ -90,21 +126,47 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
       setBusy(false);
     }
   };
-  if (folded)
+  if (template)
     return (
-      <button type="button" className="olf-question-pill" ref={turn} aria-expanded={false} onClick={() => fold(false)} data-testid="question-pill">
-        {count}
-      </button>
+      <PopupFrame
+        id={row.id}
+        kind="template"
+        title={questions[0].question}
+        from={row.by.name}
+        label={`${row.by.name} asks`}
+        foot={
+          <>
+            <span className="muted olf-small-text">Or write it in your words below.</span>
+            <button type="button" className="run olf-small" aria-disabled={busy} onClick={() => void submit()} data-testid="template-submit">
+              {busy ? "Sending…" : `Make ${template.thing}`}
+            </button>
+          </>
+        }
+      >
+        <TemplateCards list={templates} chosen={template.id} onChoose={(id) => busy || setAnswers({ picked: [templates.find((one) => one.id === id)?.name || template.name], typed })} />
+        {failed ? (
+          <p className="olf-error" role="alert" data-testid="question-error">
+            {failed}
+          </p>
+        ) : null}
+      </PopupFrame>
     );
   return (
-    <section className="olf-question" aria-label={`${row.by.name} asks`} data-testid="question-card">
-      <header>
-        <b>{count}</b>
-        <span className="muted">{row.by.name}</span>
-        <button type="button" className="olf-x" aria-label="Fold the question" ref={turn} aria-expanded onClick={() => fold(true)} data-testid="question-fold">
-          <span aria-hidden>⌄</span>
-        </button>
-      </header>
+    <PopupFrame
+      id={row.id}
+      kind="question"
+      title={count}
+      from={row.by.name}
+      label={`${row.by.name} asks`}
+      foot={
+        <>
+          <span className="muted olf-small-text">It approves nothing and spends nothing.</span>
+          <button type="button" className="run olf-small" disabled={!text} aria-disabled={busy} onClick={() => void submit()} data-testid="question-submit">
+            {busy ? "Sending…" : "Submit answers"}
+          </button>
+        </>
+      }
+    >
       {questions.map((one, n) => (
         <fieldset key={n}>
           <legend>{one.question}</legend>
@@ -145,12 +207,6 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
           {failed}
         </p>
       ) : null}
-      <footer>
-        <span className="muted olf-small-text">It approves nothing and spends nothing.</span>
-        <button type="button" className="run olf-small" disabled={!text} aria-disabled={busy} onClick={() => void submit()} data-testid="question-submit">
-          {busy ? "Sending…" : "Submit answers"}
-        </button>
-      </footer>
-    </section>
+    </PopupFrame>
   );
 }

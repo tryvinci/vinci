@@ -4,6 +4,7 @@
  * only there an episode is known by its code (`E02`). IDs, addresses and the arguments of the engine never change.
  */
 import type { OlfEpisode, OlfShow } from "./shows";
+import { filmsOf, variantOf } from "./shows-films";
 
 export type Level = { one: string; many: string };
 export type Levels = { season: Level; episode: Level };
@@ -21,8 +22,8 @@ export const coded = (show: Named | null | undefined): boolean => level(show, "e
 /** True when a season has a number on the screen (`S1`). */
 export const numbered = (show: Named | null | undefined): boolean => level(show, "season").one === USUAL.season.one;
 
-/** True for a movie: its scenes are its first page, and its one episode has no name of its own. */
-export const isMovie = (show: (Named & Pick<OlfShow, "episodes">) | null | undefined): boolean => show?.template === "movie" && show.episodes.length < 2;
+/** True for a movie: its scenes are its first page, and its one film has no name of its own. */
+export const isMovie = (show: (Named & Pick<OlfShow, "episodes">) | null | undefined): boolean => show?.template === "movie" && filmsOf(show).length < 2;
 
 /** A name inside a sentence: `film`, `TV spot`. */
 export const small = (name: string): string => name.replace(/(^|[ -])(\p{Lu})(?=\p{Ll})/gu, (all) => all.toLowerCase());
@@ -37,25 +38,44 @@ export function thing(show: (Named & Pick<OlfShow, "episodes">) | null | undefin
 }
 
 /** What the episode functions read of a show. */
-type Its = Named & Pick<OlfShow, "title" | "episodes">;
+type Its = Named & Pick<OlfShow, "title" | "episodes" | "frame">;
+/** What they read of an episode. */
+type Ep = Pick<OlfEpisode, "id" | "title" | "of" | "frame">;
 
-/** The name of an episode: its title, else `Episode`, `Film 2`. The one episode of a movie has the name of the movie. */
-export function episodeName(show: Its, episode: Pick<OlfEpisode, "id" | "title"> | undefined): string {
+/** The title of an episode, else `Episode`, `Film 2`. The one film of a movie has the name of the movie. */
+export function episodeTitle(show: Its, episode: Pick<OlfEpisode, "id" | "title"> | undefined): string {
   if (isMovie(show)) return show.title;
   return episode?.title || (coded(show) || !episode?.id ? level(show, "episode").one : `${level(show, "episode").one} ${Number(episode.id.slice(1))}`);
 }
 
-/** How a sentence calls an episode: `E02`, `First rain`, or the name of the movie. */
-export const episodeCall = (show: Its, id: string): string => (coded(show) ? id.toUpperCase() : episodeName(show, show.episodes.find((one) => one.id === id) || { id }));
+/** The name of an episode: its title, and its format or version when it is not the first one of its film: `First rain · Tall`. */
+export const episodeName = (show: Its, episode: Ep | undefined): string => placed(episodeTitle(show, episode), variantOf(show, episode));
+
+/** The code of an episode, `E02`. Another format or version has the one of its film. */
+export const codeOf = (episode: Pick<OlfEpisode, "id" | "of">): string => (episode.of || episode.id).toUpperCase();
+
+/** How a sentence calls an episode: `E02`, `First rain`, `First rain · Tall`, or the name of the movie. */
+export function episodeCall(show: Its, id: string): string {
+  const episode: Ep = show.episodes.find((one) => one.id === id) || { id };
+  return coded(show) ? placed(codeOf(episode), variantOf(show, episode)) : episodeName(show, episode);
+}
 
 /** The same after `to` or `for`, where the movie is `the movie`. */
-export const inWords = (show: Its, id: string): string => (isMovie(show) ? "the movie" : episodeCall(show, id));
+export const inWords = (show: Its, id: string): string => (isMovie(show) ? placed("the movie", variantOf(show, show.episodes.find((one) => one.id === id))) : episodeCall(show, id));
 
 /** An episode in a list: `E02 · Low Tide`, or its name alone. */
-export const episodeLine = (show: Its, episode: Pick<OlfEpisode, "id" | "title">): string => (coded(show) ? `${episode.id.toUpperCase()} · ${episodeName(show, episode)}` : episodeName(show, episode));
+export const episodeLine = (show: Its, episode: Ep): string => placed(coded(show) ? codeOf(episode) : "", episodeName(show, episode));
 
-/** The scenes on the first page of a movie, as cards. None for another show, and for a movie of one scene: it opens at its shots. */
-export const movieScenes = (show: (Named & Pick<OlfShow, "episodes">) | null | undefined): OlfEpisode["scenes"] => (isMovie(show) && (show?.episodes[0]?.scenes.length || 0) > 1 ? show?.episodes[0].scenes || [] : []);
+/**
+ * The scenes on the page of a movie, as cards. None for another show, and for a movie of one scene: it opens at its shots.
+ *
+ * Args:
+ *   film: Another format or version of the movie; "": the first one, which has the first page.
+ */
+export function movieScenes(show: (Named & Pick<OlfShow, "episodes">) | null | undefined, film = ""): OlfEpisode["scenes"] {
+  const own = isMovie(show) ? show?.episodes.find((one) => !film || one.id === film) : undefined;
+  return own && own.scenes.length > 1 ? own.scenes : [];
+}
 
 /** The place of a scene in its episode, from 1; 0 for a scene that the show does not have. */
 const sceneNumber = (show: Pick<OlfShow, "episodes">, scene: string): number => (show.episodes.find((one) => scene.startsWith(`${one.id}/`))?.scenes.findIndex((one) => one.id === scene) ?? -1) + 1;
@@ -64,8 +84,8 @@ const sceneNumber = (show: Pick<OlfShow, "episodes">, scene: string): number => 
 export const sceneCall = (show: Pick<OlfShow, "episodes">, scene: string): string => `Scene ${sceneNumber(show, scene) || "?"}`;
 
 /**
- * Where something is in its show, before its own words: `E02`, `First rain`, in a movie `Scene 4`, and "" for a place
- * that needs none (the full cut of a movie, a movie of one scene).
+ * Where something is in its show, before its own words: `E02`, `First rain`, in a movie `Scene 4` or `Tall · Scene 4`, and ""
+ * for a place that needs none (the full cut of a movie, a movie of one scene).
  *
  * Args:
  *   shot: The shot that it is about, if it is about one.
@@ -73,7 +93,7 @@ export const sceneCall = (show: Pick<OlfShow, "episodes">, scene: string): strin
 export function homeOf(show: Its, episode: string, shot = ""): string {
   if (!isMovie(show)) return episodeCall(show, episode);
   const scene = shot.slice(0, shot.lastIndexOf("/"));
-  return shot && movieScenes(show).some((one) => one.id === scene) ? sceneCall(show, scene) : "";
+  return placed(variantOf(show, show.episodes.find((one) => one.id === episode)), shot && movieScenes(show, episode).some((one) => one.id === scene) ? sceneCall(show, scene) : "");
 }
 
 /** `E02 · Shot 03`, `First rain · Full cut`, `Scene 4 · Shot 12`, `Full cut`. */

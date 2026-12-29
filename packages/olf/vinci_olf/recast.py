@@ -847,7 +847,8 @@ def _picture(
     if shape := _shape(p, asset, engine, model):
         params["aspect_ratio"] = shape
     made = _output_of(engine, model, params) if offer["id"] else None
-    row = {"model": model, "amount": 0.0 if made else plan["total"]}
+    row = {"model": model, "label": plan["plan"][0]["label"]}
+    row["amount"] = 0.0 if made else plan["total"]
     row |= {"unpriced": bool(plan["unpriced"])} | ({"made": True} if made else {})
     return {"params": params, "model": model, "total": plan["total"], "row": row}
 

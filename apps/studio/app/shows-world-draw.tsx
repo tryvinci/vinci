@@ -1,17 +1,20 @@
 "use client";
 
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type OlfShow, costText } from "../lib/shows";
+import { type OlfPlan, type OlfShow, costText } from "../lib/shows";
 import { agedShots, agedWords } from "../lib/shows-world";
 import { message, olf, send } from "./shows-api";
-import type { OlfCast, PlanState, PlanWork } from "./shows-plan";
 import { ARM_MS } from "./shows-proposal";
 import { justMoved, pressedAt } from "./shows-view";
 import { plainError } from "./ui/plain-text";
 import { topWindow } from "./url-part";
 
-/** What the page needs to draw: the work of now (`PlanState`), and the press that starts one at the price on the button. */
-export type Drawing = { show: OlfShow; work?: PlanState; onDraw: (work: PlanWork, total: number) => void };
+/** `POST /olf/cast`: the characters and things to draw, each with its price or why it cannot. */
+export type OlfCast = OlfPlan & { characters: { character: string; name: string; model: string; amount: number; made: boolean; error: string }[]; running: boolean; /** The entries that are drawn now, also by another window. */ drawing?: string[] };
+/** The pictures that this page draws now (`words`), or why a part of them failed (`error`). */
+export type DrawState = { words: string; error: string; entries: string[] };
+/** What the page needs to draw: the work of now, and the press that starts one at the price on the button. */
+export type Drawing = { show: OlfShow; work?: DrawState; onDraw: (entries: string[], total: number) => void };
 
 /** The pictures that wait to be drawn, their price, and the press that pays it (`useDraw`). */
 export type Draw = {
@@ -44,7 +47,7 @@ export function useDraw({ show, work, onDraw }: Drawing, ids: readonly string[])
   const armed = useRef(0);
   const asked = useRef(0);
   const used = useRef("");
-  const mine = work?.words ? work.entries || [] : [];
+  const mine = work?.words ? work.entries : [];
   const drawing = Boolean(work?.words);
   const key = [show.path, show.stamp, drawing, ...ids].join(" ");
   const ask = async () => {
@@ -74,7 +77,7 @@ export function useDraw({ show, work, onDraw }: Drawing, ids: readonly string[])
   const ready = cast?.characters.filter((row) => !row.error) || [];
   const error = price?.key === key ? price.error : "";
   const connect = /connected model|routed model|providers are connected/i.test(error) || Boolean(cast?.unpriced?.length);
-  const before = !drawing && work?.error && work.entries?.some((id) => ids.includes(id)) ? work.error : "";
+  const before = !drawing && work?.error && work.entries.some((id) => ids.includes(id)) ? work.error : "";
   const why = connect ? (cast?.unpriced?.length ? "The model for pictures has no flat price." : "No connected model can draw a picture.") : error ? plainError(error) : before;
   const can = ready.length > 0 && !connect && !running && !drawing;
   const aged = useMemo(() => agedWords(agedShots(show, ids), ids.length > 1), [show, ids.join()]); // eslint-disable-line react-hooks/exhaustive-deps -- the list by its IDs
@@ -82,7 +85,7 @@ export function useDraw({ show, work, onDraw }: Drawing, ids: readonly string[])
     if (!can || !cast || pressedAt() < armed.current || justMoved() || used.current === key) return;
     used.current = key;
     console.info("[shows] draw entries of the world", { entries: ready.length, total: cast.total });
-    onDraw({ kind: "cast", cast, entries: ready.map((row) => row.character) }, cast.total || 0);
+    onDraw(ready.map((row) => row.character), cast.total || 0);
   };
   return { now, count: ready.length || ids.length, total: cast?.total, aged, why, connect, ready: can, press };
 }

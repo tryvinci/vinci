@@ -186,6 +186,31 @@ def _wake(turn: agents.Turn, told: bool) -> tuple[agents.Turn | None, str, str]:
     return now, state, error
 
 
+def wake(seat: agents.Turn) -> None:
+    """Let the agent of a thread read what the daemon wrote there: how a step ended (``olf_steps``).
+
+    Args:
+        seat: The turn to start when nobody works there. It gets the agent that worked there last.
+    """
+    with agents._CHANGED:
+        agents._CHANGED.wait_for(lambda: not agents.ending(seat.key), 10)
+        now = agents._TURNS.get(seat.key)
+        if now and now.live:
+            now.again = True
+            return
+        turn = _again(now) if now and now.state == "waiting" else seat
+        turn.agent = now.agent if now else agents.last_agent(seat.home, *seat.key) or seat.agent
+        if not turn.agent:
+            log.info("agent turn: no agent worked in %s, so none wakes", seat.thread)
+            return
+        try:
+            agents.launch(turn)
+        except HTTPException as exc:  # uninstalled since: the person sees why
+            log.warning("agent turn: cannot wake %s: %s", seat.thread, exc.detail)
+            turn.state, turn.error = "failed", str(exc.detail)
+            agents._TURNS[turn.key] = turn
+
+
 def halt(find: Callable[[], list[agents.Turn]], *, quiet: bool) -> list[agents.Turn]:
     """Stop turns.
 

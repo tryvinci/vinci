@@ -3,6 +3,7 @@
 import { type RefObject, createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type OlfShow, episodeShots, reviewTakes } from "../lib/shows";
 import { message, olf, send, useOlfRoute } from "./shows-api";
+import { openPanel } from "./shows-review";
 
 /**
  * An agent shows the director a place in the open director view, and reads what is on the screen
@@ -25,6 +26,8 @@ export type Place = {
   time?: number;
   play?: boolean;
   thread?: string;
+  /** The talk beside it ("": none), for the way back; unset: the talk on screen stays. */
+  talk?: string;
 };
 
 /** What a viewer page shows (`Screen` in olf_view.py); `work`: what the director does in it, else "". */
@@ -99,6 +102,7 @@ export function useOnScreen(at: string, read: () => Screen, show: (place: Place)
  * The page's side: one `open` for every way to go to a place, the reports to the daemon, and the line.
  *
  * Args:
+ *   stays: This page goes on with a place in that episode; else a new page opens for it.
  *   here: The episode and the place that this page shows; on a thread's own page also the thread.
  *   route: Go to another page of the show.
  *   toThread: Open a thread, on the page of a shot ("": on this page).
@@ -108,6 +112,7 @@ export function useOnScreen(at: string, read: () => Screen, show: (place: Place)
  */
 export function useAgentView({
   show,
+  stays,
   here,
   route,
   toThread,
@@ -116,7 +121,8 @@ export function useAgentView({
   onRefresh,
 }: {
   show: OlfShow;
-  here: { episode: string; at: string; entry?: string; thread?: string; scene?: string; /** The 3D stage of the shot is in the place of its page. */ stage?: true };
+  stays: (episode: string) => boolean;
+  here: { episode: string; at: string; talk: string; entry?: string; thread?: string; scene?: string; /** The 3D stage of the shot is in the place of its page. */ stage?: true };
   route: (place: Place) => void;
   toThread: (thread: string, at: string) => void;
   busy: string;
@@ -129,7 +135,7 @@ export function useAgentView({
   const [seek, setSeek] = useState(() => landing);
   const [line, setShown] = useState<Line | null>(null);
   const setLine = (next: Line | null) => setShown((kept = next));
-  const same = (place: Place) => place.at === here.at && place.scene === here.scene && !here.stage && (here.at === "thread" ? place.thread === here.thread : here.at === "world" ? place.entry === here.entry : place.episode === here.episode);
+  const same = (place: Place) => (place.talk ?? here.talk) === here.talk && place.at === here.at && place.scene === here.scene && !here.stage && (here.at === "thread" ? place.thread === here.thread : here.at === "world" ? place.entry === here.entry : place.episode === here.episode);
   useEffect(() => {
     landing = null;
     // After the first paint, so that a screen reader reads the words of a line that came with the page.
@@ -146,13 +152,13 @@ export function useAgentView({
   const open = (place: Place) => {
     if (place.thread) return toThread(place.thread, same(place) ? "" : place.at);
     const next = place.take || place.time !== undefined ? place : null;
-    if (place.episode === here.episode && here.at !== "thread") setSeek(next);
+    if (stays(place.episode) && (place.talk ?? here.talk) === here.talk) setSeek(next);
     else landing = next;
     if (!same(place)) route(place);
   };
   const screen = () => {
     const seen = read.current?.() || {};
-    const { stage: _stage, scene: _scene, ...at } = here; // the daemon knows the shot and the grid; `work` says that a shot is staged
+    const { stage: _stage, scene: _scene, talk: _talk, ...at } = here; // the daemon knows the shot and the grid; `work` says that a shot is staged
     return { ...at, ...seen, work: seen.work || busy || working() };
   };
   /** Move the view for an agent, and keep the way back; moves one after the other keep the director's own place. */
@@ -161,6 +167,7 @@ export function useAgentView({
     const back = !own && kept && !kept.offer && kept.back && acted < kept.at ? kept.back : { ...here, take: here.at === "cut" ? undefined : take, time };
     movedAt = performance.now();
     setLine({ path, by, place, name: name(place), offer: false, back, at: Date.now() });
+    openPanel();
     open(place);
   };
   const take = async (asked: Move) => {

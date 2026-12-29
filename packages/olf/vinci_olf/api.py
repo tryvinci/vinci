@@ -156,7 +156,8 @@ def _scene_looks(p: Project, scene: dict[str, Any], episode_id: str) -> dict[str
 
 def summary(p: Project) -> dict[str, Any]:
     """Return the whole project as one JSON document: issues, bible, episodes, shots and takes."""
-    from vinci_olf.cast import wants  # it draws, and its own imports come back here
+    from vinci_olf import films  # their own imports come back here
+    from vinci_olf.cast import wants
     from vinci_olf.world import KINDS, faults, four_views, heard, uses
 
     found = validate(p)
@@ -276,7 +277,7 @@ def summary(p: Project) -> dict[str, Any]:
         }
         for key, doc in sorted(p.of_kind("season").items())
     ]
-    episodes = []
+    episodes, same = [], films.table(p)
     for episode_id, doc in sorted(p.of_kind("episode").items()):
         listed = [s for s in _list(doc.data.get("scenes")) if isinstance(s, str) and s in p.docs]
         others = sorted(
@@ -296,6 +297,7 @@ def summary(p: Project) -> dict[str, Any]:
         meta["file"] = p.rel(doc.path)
         season = p.season_of(episode_id)
         meta["season"] = season.data.get("id") if season else None
+        meta |= {"frame": films.aspect_of(p, episode_id), "of": same.get(episode_id)}
         episodes.append({"id": episode_id, **meta, "scenes": scenes})
     return {
         "path": str(p.root),
@@ -331,6 +333,8 @@ def show_card(p: Project) -> dict[str, Any]:
     the newest picture take (a video, else a keyframe; not rejected) of each of its shots is
     approved, ``unapproved`` when one waits for approval, and ``empty`` with no takes at all.
 
+    A film with other formats and versions (``films``) counts one time, with the state of all.
+
     Returns:
         ``seasons``, ``episodes`` and ``shots`` counts; ``still``: the file of the first approved
         keyframe of the first episode, in story order, else its first picture that is not rejected
@@ -338,14 +342,17 @@ def show_card(p: Project) -> dict[str, Any]:
         ``steps``: the state of each episode in story order; ``numbers``: the number of each shot
         in its episode, as the Studio counts them (**Shot 03**). With words of its own
         (``templates``) also ``template`` and ``levels``, and ``homes``: the name of each episode
-        that has no code (``First rain``), and in a movie of each scene (``Scene 4``). A movie
-        has a step for each scene, and their number in ``scenes``.
+        that has no code (``First rain``, ``First rain · Tall``, ``E01 · Tall``), and in a movie of
+        each scene (``Scene 4``). A movie has a step for each scene, and their number in ``scenes``.
     """
+    from vinci_olf import films  # its own imports come back here
+
     listed = [e for s in sorted(p.of_kind("season")) for e in _list(p.docs[s].data.get("episodes"))]
     order = [e for e in dict.fromkeys(listed) if p.kind(e) == "episode" and e in p.docs]
     episodes = order + sorted(e for e in p.of_kind("episode") if e not in order)
-    given, homes = templates.words(p), {}
-    movie = given.get("template") == "movie" and len(episodes) == 1  # its scenes are its first page
+    given, homes, same = templates.words(p), {}, films.table(p)
+    first_ones = [e for e in episodes if e not in same]
+    movie = given.get("template") == "movie" and len(first_ones) == 1  # one film: its scenes
     takes: dict[str, list[tuple[str, dict[str, Any]]]] = {}  # shot -> its takes, newest first
     for take_id in sorted(p.of_kind("take"), key=_number, reverse=True):
         takes.setdefault(take_id.rsplit("/", 1)[0], []).append((take_id, p.docs[take_id].data))
@@ -353,6 +360,7 @@ def show_card(p: Project) -> dict[str, Any]:
     for shot_id in sorted(p.of_kind("shot")):
         shots.setdefault(shot_id.rsplit("/", 1)[0], []).append(shot_id)
     still, spare, steps = None, None, []
+    parts: dict[str, list[str]] = {e: [] for e in first_ones}  # film -> the states of its shots
 
     def card(take: dict[str, Any]) -> str | None:
         rel = file_of(p, str(take.get("output") or ""))
@@ -363,11 +371,16 @@ def show_card(p: Project) -> dict[str, Any]:
         scenes = [s for s in _list(p.docs[episode].data.get("scenes")) if isinstance(s, str)]
         loose = (s for s in p.of_kind("scene") if s.startswith(f"{episode}/") and s not in scenes)
         scenes += sorted(loose)
+        film, kind = same.get(episode, episode), films.variant(p, episode)
         if given and not templates.coded(given):
             title = str(p.docs[episode].data.get("title") or "")
-            homes[episode] = "" if movie else title or templates.usual_title(given, episode)
+            name = "" if movie else title or templates.usual_title(given, episode)
+            homes[episode] = " · ".join(filter(None, (name, kind)))
+        elif kind:
+            homes[episode] = f"{film.upper()} · {kind}"
         if movie and len(scenes) > 1:
-            homes |= {scene: f"Scene {n}" for n, scene in enumerate(scenes, 1)}
+            rows = enumerate(scenes, 1)
+            homes |= {one: " · ".join(filter(None, (kind, f"Scene {n}"))) for n, one in rows}
         states = []
         for shot in (s for scene in scenes for s in shots.get(scene, ())):
             own = [(t, d) for t, d in takes.get(shot, ()) if d.get("status") != "rejected"]
@@ -392,20 +405,19 @@ def show_card(p: Project) -> dict[str, Any]:
                 elif spare is None and kinds[1]:
                     spare = card(kinds[1][0])
             numbers[shot] = len(states)
-        if movie:
+        parts[film] += states
+        if movie and film == episode:
             at = 0
             for size in (len(shots.get(scene, ())) for scene in scenes):
                 steps.append(_step(states[at : at + size]))
                 at += size
             given |= {"scenes": len(scenes)}
-        else:
-            steps.append(_step(states))
     return {
         "seasons": len(p.of_kind("season")),
-        "episodes": len(episodes),
-        "shots": len(numbers),
+        "episodes": len(first_ones),
+        "shots": sum(shot.split("/")[0] not in same for shot in numbers),
         "still": still or spare,
-        "steps": steps,
+        "steps": steps if movie else [_step(rows) for rows in parts.values()],
         "numbers": numbers,
         **given,
         **({"homes": homes} if homes else {}),

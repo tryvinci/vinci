@@ -9,8 +9,9 @@ import { useFileDrop } from "./shows-files";
 import { GridCard } from "./shows-grids";
 import { copyText } from "./shows-no-agent";
 import { LookBack } from "./shows-recast-proposal";
-import { BackButton, PanelHead, ReviewPage, StageBar, useStage } from "./shows-review";
+import { BackButton, PanelHead, PanelButtons, ReviewPage, Split, type Stage, StageBar, useStage } from "./shows-review";
 import { useOneSound, useSounds } from "./shows-sounds";
+import { type MainTalk, TalkHead } from "./shows-thread-page";
 import { ComposerBox, type Composer, More, ThreadPanel, type Threads, threadStand, useDraft } from "./shows-threads";
 import { useOnScreen } from "./shows-view";
 import { useVoice } from "./shows-voice";
@@ -237,15 +238,16 @@ function Frame({ row, picture, onTalk }: { row: WorldRow; picture: WorldPicture;
  * the talk (`talk`), which has an address of its own, so Back works.
  *
  * Args:
+ *   main: The talk in the middle; null: the threads about the world, or about the entry, are there, and the field of a new one.
  *   trail: The places on the way here (`stepTrail`): Back of an entry goes to the shot that opened it.
  *   last: The entry that was on screen before: its card has the focus.
  *   busy: The renders that run now, by shot.
  */
-export function WorldPage({ show, agent, entry = "", talk = false, trail, last, busy, work, onDraw, copying, onCopy, onRoute, onUp }: Drawing & { agent: Threads; entry?: string; talk?: boolean; trail: readonly ShowRoute[]; last: string; busy: Record<string, string>; copying: boolean; onCopy?: () => void; onRoute: (route: ShowRoute, replace?: boolean) => void; onUp: () => void }) {
+export function WorldPage({ show, agent, main, entry = "", talk = false, trail, last, busy, work, onDraw, copying, onCopy, onRoute, onUp }: Drawing & { agent: Threads; main: MainTalk | null; entry?: string; talk?: boolean; trail: readonly ShowRoute[]; last: string; busy: Record<string, string>; copying: boolean; onCopy?: () => void; onRoute: (route: ShowRoute, replace?: boolean) => void; onUp: () => void }) {
   const rows = useMemo(() => worldRows(show), [show]);
   const row = rows.find((one) => one.id === entry);
-  const stage = useStage();
-  const composer = useDraft(show.path, `world:${entry || WORLD}`, agent.threads);
+  const stage = useStage(Boolean(main));
+  const composer = useDraft(show.path, main ? `thread:${main.id}` : `world:${entry || WORLD}`, agent.threads, main?.id);
   const { draft } = composer;
   const voice = useVoice(composer, () => ({ cites: [], used: () => undefined }));
   useOneSound(voice.on, voice.stop);
@@ -258,6 +260,7 @@ export function WorldPage({ show, agent, entry = "", talk = false, trail, last, 
   const write = () => window.setTimeout(() => composer.box.current?.focus({ preventScroll: true }), 0);
   /** Put an entry, or a part of it, in the note. On a phone World stays: the bar at its foot counts them. */
   const point = (one: WorldPoint) => {
+    stage.grow(false); // the talk comes back for it
     composer.point(one);
     setSaid(`${pointWords(show, one)} is in your note`);
     if (!stage.narrow) return write();
@@ -286,7 +289,7 @@ export function WorldPage({ show, agent, entry = "", talk = false, trail, last, 
   useEffect(() => {
     const now = document.activeElement;
     if (now && now !== document.body && !now.closest(".olf-direct")) return;
-    if (going?.thread) return; // the thread takes it
+    if (going?.talk) return; // the talk has the page of a phone
     const card = !entry && last ? document.querySelector<HTMLElement>(`.w-card[data-id="${CSS.escape(last)}"] .olf-gcard`) : null;
     (card || document.querySelector<HTMLElement>(".w-stage h2"))?.focus({ preventScroll: !card });
     console.info("[shows] world", { entry: entry || "all", entries: rows.length });
@@ -298,7 +301,14 @@ export function WorldPage({ show, agent, entry = "", talk = false, trail, last, 
   const [on, setOn] = useState("");
   const pictures = row && !row.gone ? lookPictures(show, row, drawn?.look) : [];
   const asset = drawn?.look.drawn[0].asset;
-  useEffect(() => setOn(""), [asset]); // a new picture shows at once
+  const had = useRef(asset);
+  useEffect(() => {
+    // Bug fixed (since the new looks of COREPRODUC-1024, 1 of 6 runs of a test, 0 reports): a read in the middle of a write
+    // has no look for a moment, and the page then forgot the picture that the person chose.
+    if (!asset || had.current === asset) return;
+    had.current = asset;
+    setOn(""); // a new picture shows at once
+  }, [asset]);
   // The show has the file of the new picture, so the entry had it before. Bug fixed before release (first occurrence, found in a review, 0 reports): it asked if a take is ready.
   const isBack = drawn?.look.worn === "old" && Boolean(drawn.look.drawn[0].file);
   const picture = pictures.find((one) => one.file === on) || pictures[isBack ? 1 : 0];
@@ -311,7 +321,7 @@ export function WorldPage({ show, agent, entry = "", talk = false, trail, last, 
     await offerPicture(show, sent.thread, row.id, picture.id).catch((err) => console.warn("[shows] the picture was not offered", { entry: row.id, error: String(err) }));
     await agent.reload();
   };
-  const openEntry = (id: string, thread = "") => (thread ? onRoute(worldRoute(id, thread)) : grow(() => onRoute(worldRoute(id)), id, ""));
+  const openEntry = (id: string, thread = "") => (thread ? onRoute({ ...worldRoute(id, thread), talk: true }) : grow(() => onRoute(worldRoute(id)), id, ""));
   const back = trailBack(trail, "shot");
   const up = () => (talking ? onRoute(here) : !entry ? onUp() : back ? onRoute(back) : grow(() => onRoute(worldRoute()), "", entry));
   const backTo = !entry ? show.title : back && "at" in back ? shotCall(show, back.at) : "World";
@@ -345,34 +355,36 @@ export function WorldPage({ show, agent, entry = "", talk = false, trail, last, 
       <p className="sr-only" role="status">
         {said}
       </p>
-      <div className="olf-marked">
-        {talking ? null : row ? (
-          <EntryStage show={show} rows={rows} row={row} drawn={drawn} pictures={pictures} picture={picture} onPicture={setOn} draw={draw} fix={writable ? fix : undefined} back={arrow} backTo={backTo} busy={busy} narrow={stage.narrow} drop={drop} voices={voices} onVoices={setVoices} onChanged={agent.reload} onTalk={talkOf?.(row.id)} onEntry={(id) => onRoute(worldRoute(id))} onShot={(shot) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || "", at: shot, into: true })} />
+      <Split
+        stage={stage}
+        talk={
+          stage.narrow && !talking ? (
+            <div className="w-foot">
+              <button type="button" className="w-say" onClick={() => (toTalk(), writable && write())} data-testid="world-say">
+                <span>{points ? `${plural(points, "thing")} to talk about` : row ? `Talk about ${row.kind === "Look" ? "the look" : row.name}` : "Someone new, or a change"}</span>
+                {stand && (stand.tone === "wait" || stand.tone === "live" || stand.tone === "bad") ? <span className="olf-stand" data-tone={stand.tone}>{stand.words}</span> : list.length ? <span className="olf-stand" data-tone="off">{plural(list.length, "thread")}</span> : null}
+                <i>
+                  <DockIcon d={DOCK_ICON.up} />
+                </i>
+              </button>
+            </div>
+          ) : (
+            <WorldTalk show={show} agent={agent} main={main} stage={stage} rows={rows} row={row} picture={picture} list={main ? [main.thread || []].flat() : list} composer={composer} voice={voice} writable={writable} copying={copying} onCopy={onCopy} onFiles={attach} onVoices={() => (setVoices(true), talking && up())} onSend={() => void submit()} ask={refused ? <p className="olf-warn" role="alert" data-testid="world-refused">{refused}</p> : sample && row ? <VoiceQuestion key={`${sample.name} ${sample.lastModified}`} show={show} row={row} file={sample} onClose={() => setSample(null)} onChanged={agent.reload} /> : null} onEntry={openEntry} onShot={(shot, thread) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || "", at: shot, thread })} />
+          )
+        }
+      >
+        {talking || !(stage.narrow || stage.open) ? null : row ? (
+          <EntryStage stage={stage} closes={Boolean(main) && !stage.narrow} menu={main ? <EntryMenu show={show} row={row} picture={picture} words={draft.text} onVoices={() => setVoices(true)} /> : null} show={show} rows={rows} row={row} drawn={drawn} pictures={pictures} picture={picture} onPicture={setOn} draw={draw} fix={writable ? fix : undefined} back={arrow} backTo={backTo} busy={busy} narrow={stage.narrow} drop={drop} voices={voices} onVoices={setVoices} onChanged={agent.reload} onTalk={talkOf?.(row.id)} onEntry={(id) => onRoute(worldRoute(id))} onShot={(shot) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || "", at: shot, into: true })} />
         ) : (
-          <GridStage show={show} rows={rows} draw={draw} next={bareIds.length > 0 && !asks && !rows.some((one) => one.gone)} back={arrow} drop={drop} onTalk={talkOf} onEntry={openEntry} />
+          <GridStage stage={stage} closes={Boolean(main) && !stage.narrow} show={show} rows={rows} draw={draw} next={bareIds.length > 0 && !asks && !rows.some((one) => one.gone)} back={arrow} drop={drop} onTalk={talkOf} onEntry={openEntry} />
         )}
-        {stage.narrow && !talking ? (
-          <div className="w-foot">
-            <button type="button" className="w-say" onClick={() => (toTalk(), writable && write())} data-testid="world-say">
-              <span>{points ? `${plural(points, "thing")} to talk about` : row ? `Talk about ${row.kind === "Look" ? "the look" : row.name}` : "Someone new, or a change"}</span>
-              {stand && (stand.tone === "wait" || stand.tone === "live" || stand.tone === "bad") ? <span className="olf-stand" data-tone={stand.tone}>{stand.words}</span> : list.length ? <span className="olf-stand" data-tone="off">{plural(list.length, "thread")}</span> : null}
-              <i>
-                <DockIcon d={DOCK_ICON.up} />
-              </i>
-            </button>
-          </div>
-        ) : (
-          <div className="olf-marked-side">
-            <WorldTalk show={show} agent={agent} rows={rows} row={row} picture={picture} list={list} composer={composer} voice={voice} writable={writable} copying={copying} onCopy={onCopy} onFiles={attach} onVoices={() => (setVoices(true), talking && up())} onSend={() => void submit()} ask={refused ? <p className="olf-warn" role="alert" data-testid="world-refused">{refused}</p> : sample && row ? <VoiceQuestion key={`${sample.name} ${sample.lastModified}`} show={show} row={row} file={sample} onClose={() => setSample(null)} onChanged={agent.reload} /> : null} onEntry={openEntry} onShot={(shot, thread) => onRoute({ view: "direct", episode: episodeOf(show, shot)?.id || "", at: shot, thread })} />
-          </div>
-        )}
-      </div>
+      </Split>
     </ReviewPage>
   );
 }
 
 /** The grid of all entries: equal cards, or four groups with a search when there are many. */
-function GridStage({ show, rows, draw, next, back, drop, onTalk, onEntry }: { show: OlfShow; rows: readonly WorldRow[]; draw: Draw; next: boolean; back: ReactNode; drop: ReturnType<typeof useFileDrop>; onTalk?: (id: string) => (part: string) => void; onEntry: (id: string) => void }) {
+function GridStage({ stage, closes, show, rows, draw, next, back, drop, onTalk, onEntry }: { stage: Stage; closes: boolean; show: OlfShow; rows: readonly WorldRow[]; draw: Draw; next: boolean; back: ReactNode; drop: ReturnType<typeof useFileDrop>; onTalk?: (id: string) => (part: string) => void; onEntry: (id: string) => void }) {
   if (kept.path !== show.path) Object.assign(kept, { path: show.path, find: null, open: new Set() });
   const [find, setFind] = useState(kept.find);
   const [open, setOpen] = useState<ReadonlySet<string>>(kept.open);
@@ -403,11 +415,7 @@ function GridStage({ show, rows, draw, next, back, drop, onTalk, onEntry }: { sh
           </p>
           <h2 tabIndex={-1}>World</h2>
         </div>
-        {!many ? null : find === null ? (
-          <button ref={opener} type="button" className="olf-x w-find" aria-label="Find" title="Find" onClick={() => (setFind(""), window.setTimeout(() => field.current?.focus(), 0))} data-testid="world-find">
-            <DockIcon d={DOCK_ICON.zoom} />
-          </button>
-        ) : (
+        {!many || find === null ? null : (
           <span className="w-finder">
             <DockIcon d={DOCK_ICON.zoom} />
             <input
@@ -431,6 +439,14 @@ function GridStage({ show, rows, draw, next, back, drop, onTalk, onEntry }: { sh
           </span>
         )}
         {next && !show.read_only ? <DrawButton draw={draw} busy={draw.now.size > 0} words={`Draw ${plural(draw.count, "picture")}`} head /> : null}
+        <span className="olf-stage-tools">
+          {many && find === null ? (
+            <button ref={opener} type="button" className="olf-x w-find" aria-label="Find" title="Find" onClick={() => (setFind(""), window.setTimeout(() => field.current?.focus(), 0))} data-testid="world-find">
+              <DockIcon d={DOCK_ICON.zoom} />
+            </button>
+          ) : null}
+          <PanelButtons stage={stage} closes={closes} />
+        </span>
       </header>
       {loose.length ? (
         <div className="w-loose" role="status" data-testid="world-loose">
@@ -477,7 +493,7 @@ function GridStage({ show, rows, draw, next, back, drop, onTalk, onEntry }: { sh
 }
 
 /** One entry: its picture, its words, its voice and its shots. */
-function EntryStage({ show, rows, row, drawn, pictures, picture, onPicture, draw, fix, back, backTo, busy, narrow, drop, voices, onVoices, onChanged, onTalk, onEntry, onShot }: { show: OlfShow; rows: readonly WorldRow[]; row: WorldRow; /** Its new look, when the picture is drawn. */ drawn: ReturnType<typeof drawnLook>; pictures: readonly WorldPicture[]; /** The one on screen. */ picture?: WorldPicture; onPicture: (file: string) => void; draw: Draw; fix?: Fix; back: ReactNode; backTo: string; busy: Record<string, string>; narrow: boolean; drop: ReturnType<typeof useFileDrop>; /** The menu of voices is open. */ voices: boolean; onVoices: (open: boolean) => void; onChanged: () => Promise<unknown>; onTalk?: (part: string) => void; onEntry: (id: string) => void; onShot: (shot: string) => void }) {
+function EntryStage({ stage, closes, menu, show, rows, row, drawn, pictures, picture, onPicture, draw, fix, back, backTo, busy, narrow, drop, voices, onVoices, onChanged, onTalk, onEntry, onShot }: { stage: Stage; closes: boolean; /** Its ⋯, beside a talk about something else. */ menu: ReactNode; show: OlfShow; rows: readonly WorldRow[]; row: WorldRow; /** Its new look, when the picture is drawn. */ drawn: ReturnType<typeof drawnLook>; pictures: readonly WorldPicture[]; /** The one on screen. */ picture?: WorldPicture; onPicture: (file: string) => void; draw: Draw; fix?: Fix; back: ReactNode; backTo: string; busy: Record<string, string>; narrow: boolean; drop: ReturnType<typeof useFileDrop>; /** The menu of voices is open. */ voices: boolean; onVoices: (open: boolean) => void; onChanged: () => Promise<unknown>; onTalk?: (part: string) => void; onEntry: (id: string) => void; onShot: (shot: string) => void }) {
   const file = useRef<HTMLInputElement>(null);
   const look = drawn?.look;
   const other = look ? otherLook(look) : ""; // the button is beside the picture of that look
@@ -519,9 +535,13 @@ function EntryStage({ show, rows, row, drawn, pictures, picture, onPicture, draw
           <h2 tabIndex={-1}>{row.name}</h2>
         </div>
         {narrow ? null : looks}
-        <span className="olf-direct-steps">
-          {step(rows[at - 1], "‹", "Before")}
-          {step(rows[at + 1], "›", "Next")}
+        <span className="olf-stage-tools">
+          <span className="olf-direct-steps">
+            {step(rows[at - 1], "‹", "Before")}
+            {step(rows[at + 1], "›", "Next")}
+          </span>
+          {menu}
+          <PanelButtons stage={stage} closes={closes} />
         </span>
       </header>
       {picture ? (
@@ -593,49 +613,57 @@ function EntryStage({ show, rows, row, drawn, pictures, picture, onPicture, draw
   );
 }
 
-/** The talk about the world, or about one entry (`row`). */
-function WorldTalk({ show, agent, rows, row, picture, list, composer, voice, writable, copying, onCopy, onFiles, onVoices, onSend, ask, onEntry, onShot }: { show: OlfShow; agent: Threads; rows: readonly WorldRow[]; row?: WorldRow; /** The one on screen. */ picture?: WorldPicture; list: OlfThread[]; composer: Composer; voice: ReturnType<typeof useVoice>; writable: boolean; copying: boolean; onCopy?: () => void; onFiles: (files: File[]) => void; onVoices: () => void; onSend: () => void; /** A question above the composer. */ ask: ReactNode; onEntry: (id: string, thread?: string) => void; onShot: (shot: string, thread: string) => void }) {
+/** The ⋯ of an entry: its picture as a file, its voice, and the words for the person's own agent. `words`: of the note that are written already. */
+function EntryMenu({ show, row, picture, words, onVoices }: { show: OlfShow; row: WorldRow; picture?: WorldPicture; words: string; onVoices: () => void }) {
+  if (!picture) return null;
+  const prompt = `Use the Vinci MCP tools on the show at ${show.path}. This is about ${row.id} (${row.name}). A new look is vinci.olf_recast; other words, a picture or something new is vinci.olf_world. Propose it only: I confirm each price in the Studio.\n\nWhat I want: ${words.trim()}`;
+  return (
+    <More label={`More for ${row.name}`} testId="world-more">
+      {(close) => (
+        <>
+          <a role="menuitem" href={picture.src} download={`${row.name}.${picture.file.split(".").pop()}`} onClick={close} data-testid="world-save">
+            Save the picture
+          </a>
+          {row.kind === "Character" && !show.read_only ? (
+            <button type="button" role="menuitem" onClick={() => (close(), onVoices())} data-testid="world-voices">
+              Choose a voice
+            </button>
+          ) : null}
+          <button type="button" role="menuitem" onClick={() => (close(), void copyText(prompt))} data-testid="world-prompt">
+            Copy a prompt for your own agent
+          </button>
+        </>
+      )}
+    </More>
+  );
+}
+
+/** The talk of the page: about the world, about one entry (`row`), or the one that was open before (`main`). */
+function WorldTalk({ show, agent, main, stage, rows, row, picture, list, composer, voice, writable, copying, onCopy, onFiles, onVoices, onSend, ask, onEntry, onShot }: { show: OlfShow; agent: Threads; main: MainTalk | null; stage: Stage; rows: readonly WorldRow[]; row?: WorldRow; /** The one on screen. */ picture?: WorldPicture; list: OlfThread[]; composer: Composer; voice: ReturnType<typeof useVoice>; writable: boolean; copying: boolean; onCopy?: () => void; onFiles: (files: File[]) => void; onVoices: () => void; onSend: () => void; /** A question above the composer. */ ask: ReactNode; onEntry: (id: string, thread?: string) => void; onShot: (shot: string, thread: string) => void }) {
   const cut = (note: OlfNote) => (show.takes[note.take] ? takeCut(show, show.takes[note.take]) : null);
   const ids = new Set(list.map((thread) => thread.id));
   const { draft } = composer;
-  /** What the person's own agent needs, with the words of the note that are written already. */
-  const onPrompt = () => {
-    const words = `Use the Vinci MCP tools on the show at ${show.path}. This is about ${row?.id} (${row?.name}). A new look is vinci.olf_recast; other words, a picture or something new is vinci.olf_world. Propose it only: I confirm each price in the Studio.\n\nWhat I want: ${draft.text.trim()}`;
-    void copyText(words);
-  };
   return (
     <ThreadPanel
       show={show}
       threads={agent}
       list={list}
-      notes={agent.notes.filter((note) => ids.has(note.thread))}
-      cut={cut}
+      home={main?.id}
+      notes={main ? main.notes : agent.notes.filter((note) => ids.has(note.thread))}
+      cut={main ? main.cut : cut}
       span={(note, shown) => noteSpan(shown, note)}
       picked={null}
-      heading={(shot) => shotCall(show, shot)}
+      heading={main ? main.heading : (shot) => shotCall(show, shot)}
+      intro={main?.said}
       quiet
       head={
+        main ? (
+          <TalkHead agent={agent} show={show} talk={main} stage={stage} shown={stage.narrow || stage.open} />
+        ) : (
         <PanelHead title={row?.name || "World"} place={row ? worldFacts(row) : worldTally(rows)}>
-          {row && picture ? (
-            <More label={`More for ${row.name}`} testId="world-more">
-              {(close) => (
-                <>
-                  <a role="menuitem" href={picture.src} download={`${row.name}.${picture.file.split(".").pop()}`} onClick={close} data-testid="world-save">
-                    Save the picture
-                  </a>
-                  {row.kind === "Character" && !show.read_only ? (
-                    <button type="button" role="menuitem" onClick={() => (close(), onVoices())} data-testid="world-voices">
-                      Choose a voice
-                    </button>
-                  ) : null}
-                  <button type="button" role="menuitem" onClick={() => (close(), onPrompt())} data-testid="world-prompt">
-                    Copy a prompt for your own agent
-                  </button>
-                </>
-              )}
-            </More>
-          ) : null}
+          {row ? <EntryMenu show={show} row={row} picture={picture} words={draft.text} onVoices={onVoices} /> : null}
         </PanelHead>
+        )
       }
       away={(thread) => {
         const id = threadEntry(show, thread);
@@ -649,9 +677,10 @@ function WorldTalk({ show, agent, rows, row, picture, list, composer, voice, wri
             show={show}
             composer={composer}
             threads={agent}
-            first={row || draft.thread || draft.replaces ? undefined : "Someone new, or a change…"}
-            about={draft.thread ? "" : row?.kind === "Look" ? "the look" : row?.name || ""}
-            chip={(cite) => cite.take}
+            first={main || row || draft.thread || draft.replaces ? undefined : "Someone new, or a change…"}
+            about={main ? main.about : draft.thread ? "" : row?.kind === "Look" ? "the look" : row?.name || ""}
+            chip={main ? main.chip : (cite) => cite.take}
+            onCite={main ? (cite) => main.go(cite as unknown as OlfNote) : undefined}
             pointed={(one) => pointWords(show, one)}
             voice={voice}
             onFiles={onFiles}
@@ -659,16 +688,18 @@ function WorldTalk({ show, agent, rows, row, picture, list, composer, voice, wri
           />
           </>
         ) : show.read_only && onCopy ? (
-          <button type="button" className="run olf-thread-copy" disabled={copying} onClick={onCopy} data-testid="world-copy">
-            {copying ? "Copying…" : "Make a copy to change it"}
-          </button>
+          main?.foot || (
+            <button type="button" className="run olf-thread-copy" disabled={copying} onClick={onCopy} data-testid="world-copy">
+              {copying ? "Copying…" : "Make a copy to change it"}
+            </button>
+          )
         ) : null
       }
       onReply={writable ? composer.answer : undefined}
       onFiles={writable ? onFiles : undefined}
       editing={draft.replaces}
       onEdit={writable ? composer.edit : undefined}
-      onMark={(note) => onShot(note.take.slice(0, note.take.lastIndexOf("/")), note.thread)}
+      onMark={(note) => (main ? main.go(note) : onShot(note.take.slice(0, note.take.lastIndexOf("/")), note.thread))}
     />
   );
 }

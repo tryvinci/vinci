@@ -373,6 +373,39 @@ def test_a_snooze_holds_until_its_time_or_a_new_message(client: TestClient, tmp_
     assert patch().status_code == 400  # nothing to change
 
 
+def test_a_show_opens_on_the_talk_that_was_written_in_last(
+    client: TestClient, tmp_path: Path
+) -> None:
+    """COREPRODUC-1060: not on a thread of a helper, nor on one that is settled or snoozed."""
+    lamp = new_show(tmp_path, "lamp")
+
+    def talk() -> str:
+        return str(client.get("/olf/project", params={"path": str(lamp.root)}).json()["talk"])
+
+    def at(day: int, thread: str) -> str:
+        """The last message of the thread came on this day of January."""
+        row = {"created": f"2026-01-{day:02}T08:00:00Z"}
+        threads._change(lamp.root, thread, lambda data: data["messages"][-1].update(row))
+        return thread
+
+    assert talk() == ""
+    warm, coat, sea = (at(n + 1, say(lamp, text)) for n, text in enumerate(("Warm", "Coat", "Sea")))
+    at(4, say(lamp, "Time it", by=AGENT, started_by={"thread": warm, "agent": "cursor_agent"}))
+    assert talk() == sea
+    say(lamp, "I made it warmer.", warm, AGENT)
+    assert talk() == warm
+    threads.settle(lamp.root, warm, True)
+    threads.snooze(lamp.root, sea, True)
+    assert talk() == coat
+    over = {"at": "2026-01-03T08:00:00Z", "until": "2026-01-03T09:00:00Z"}  # its time ended
+    threads._change(lamp.root, sea, lambda data: data.update(snoozed=over))
+    assert talk() == sea
+    threads.settle(lamp.root, sea, True)
+    assert talk() == coat
+    threads.settle(lamp.root, coat, True)
+    assert talk() == ""
+
+
 def test_a_helpers_question_shows_its_snoozed_parent(client: TestClient, tmp_path: Path) -> None:
     """The question wakes only the helper's thread, so the row of the parent shows it too."""
     lamp = new_show(tmp_path, "lamp")
@@ -425,6 +458,21 @@ def test_a_thread_about_the_whole_show_has_the_picture_of_the_show(tmp_path: Pat
             row["title"]: row for row in olf_activity.rows([card | {"still": still}])["threads"]
         }
         assert (rows["The film"]["picture"], rows["One shot"]["picture"]) == (expected, "")
+
+
+def test_a_thread_of_a_scene_has_the_first_picture_of_that_scene(tmp_path: Path) -> None:
+    """COREPRODUC-1060. Three threads of three scenes do not all show the picture of the show."""
+    lamp = new_show(tmp_path, "lamp")
+    shots = ("e01/s01/sh010", "e01/s02/sh010", "e01/s02/sh020", "e01/s020/sh010")
+    for shot in shots[2:]:
+        (lamp.root / "takes" / shot).mkdir(parents=True)
+        (lamp.root / "takes" / shot / "kf1.png").write_bytes(b"x")
+    for title, of in (("Gate", ["e01/s02"]), ("Path", ["e01/s01"]), ("Mira", ["char/mira"])):
+        say(lamp, title, of=of)
+    numbers = {shot: n for n, shot in enumerate(shots, 1)}
+    card = {"path": str(lamp.root), "title": "Lamp", "still": "main.png", "numbers": numbers}
+    rows = {row["title"]: row["picture"] for row in olf_activity.rows([card])["threads"]}
+    assert rows == {"Gate": "takes/e01/s02/sh020/kf1.png", "Path": "main.png", "Mira": "main.png"}
 
 
 def test_a_note_on_a_shot_with_no_picture_has_its_place(client: TestClient) -> None:

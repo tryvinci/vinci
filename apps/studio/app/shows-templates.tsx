@@ -1,13 +1,15 @@
 "use client";
 
 import type { ReactNode } from "react";
+import type { OlfQuestion } from "../lib/shows-activity";
 import { effectTile, showTile, templateTile } from "../lib/tiles";
 import { arrowFocus } from "./shows-direct";
 import "./shows-templates.css";
 
 /**
- * The templates of a new show (COREPRODUC-1013): three cards below the message field of the start page. What a template
- * does (its words, what the agent asks and how it plans) is in the engine (`vinci_olf/templates.py`).
+ * The templates of a new show (COREPRODUC-1013): three cards below the message field of the start page, and in the popup of
+ * an agent that asks which one it is. What a template does (its words, what the agent asks and how it plans) is in the
+ * engine (`vinci_olf/templates.py`).
  */
 
 type Template = {
@@ -17,8 +19,8 @@ type Template = {
   line: string;
   /** The words of the empty message field while it is chosen. */
   hint: string;
-  /** The message when the person sends only the choice. */
-  says: string;
+  /** What the person makes with it, with its article. */
+  thing: string;
   view: () => ReactNode;
 };
 
@@ -45,33 +47,41 @@ export const TEMPLATES: readonly Template[] = [
     name: "Ad campaign",
     line: "One film or more for a brand",
     hint: "Tell me about the brand and the film",
-    says: "I want to make an ad campaign.",
+    thing: "an ad campaign",
     view: () => FILMS.map((film, n) => <span key={n}><Pic {...film} /><Steps n={3 + (n % 3)} /></span>),
   },
-  { id: "movie", name: "Movie", line: "One story, scene by scene", hint: "Tell me the story in a few sentences", says: "I want to make a movie.", view: () => SCENES.map((src, n) => <Pic key={n} src={src} />) },
+  { id: "movie", name: "Movie", line: "One story, scene by scene", hint: "Tell me the story in a few sentences", thing: "a movie", view: () => SCENES.map((src, n) => <Pic key={n} src={src} />) },
   {
     id: "series",
     name: "Series",
     line: "Seasons and episodes",
     hint: "Tell me about the world and the people in it",
-    says: "I want to make a series.",
+    thing: "a series",
     view: () => EPISODES.map((name, n) => <span key={name}><Pic src={showTile(name)} /><Steps n={8} on={n === 0 ? { 0: "is-work", 1: "is-work" } : n === 2 ? { 4: "is-decide" } : {}} /></span>),
   },
 ];
+
+/** The templates that a question of an agent offers, its own choice first: each option has the name of one. None for another question. */
+export function askedTemplates(questions: readonly OlfQuestion[]): readonly Template[] {
+  if (questions.length !== 1) return [];
+  const found = questions[0].options.map(({ label }) => TEMPLATES.find((one) => one.name.toLowerCase() === label.toLowerCase()));
+  return found.flatMap((one) => one || []).length === found.length ? (found as Template[]) : [];
+}
 
 /**
  * The cards: a choice of one. A press chooses, and a press on the chosen one takes the choice back. The arrow keys move
  * in the group and choose nothing, because a choice sends the focus to the message field.
  *
  * Args:
+ *   list: The templates to choose from.
  *   chosen: The ID of the chosen template, or "".
  *   onChoose: Gets the new choice, or "".
  */
-export function TemplateCards({ chosen, onChoose }: { chosen: string; onChoose: (id: string) => void }) {
-  const stop = TEMPLATES.some((one) => one.id === chosen) ? chosen : TEMPLATES[0].id; // Tab comes to one card
+export function TemplateCards({ list = TEMPLATES, chosen, onChoose }: { list?: readonly Template[]; chosen: string; onChoose: (id: string) => void }) {
+  const stop = list.some((one) => one.id === chosen) ? chosen : list[0].id; // Tab comes to one card
   return (
     <div className="olf-tpls" role="radiogroup" aria-label="Template" onKeyDown={(event) => arrowFocus(event, ".olf-tpl")} data-testid="templates">
-      {TEMPLATES.map(({ id, name, line, view }) => (
+      {list.map(({ id, name, line, view }) => (
         <button key={id} type="button" role="radio" className="olf-gcard olf-tpl" aria-checked={id === chosen} tabIndex={id === stop ? 0 : -1} onClick={() => onChoose(id === chosen ? "" : id)} data-testid="template" data-template={id}>
           <span className={`olf-gcard-still olf-mini is-${id}`} aria-hidden>
             {view()}

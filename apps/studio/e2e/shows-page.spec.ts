@@ -898,7 +898,9 @@ test.describe("Shows (OLF movie engine)", () => {
     await expect(page.getByTestId("shows-notice")).toContainText("Created Lamp Oil and drew 10 keyframes · $0");
     await expect(page.getByTestId("direct-card")).toHaveCount(5);
     await page.screenshot({ path: path.join(shots, "shows_new_show_grid.png") });
-    // On the grid, Shot list from script adds a scene and its shots to the episode.
+    // On the page of the project, Shot list from script adds a scene and its shots to the episode.
+    await page.getByTestId("panel-grow").click();
+    await expect(page).toHaveURL(/\/direct\/e01$/);
     await showAction(page, "Shot list from script");
     const panel = page.getByTestId("script-import");
     await panel.getByTestId("script-text").fill("INT. HALL - DAY\n\nRain falls on the glass.\n");
@@ -1556,6 +1558,8 @@ with zipfile.ZipFile(${JSON.stringify(file)}, "w", zipfile.ZIP_STORED) as z:
     for (const name of ["first", "second"]) {
       await openFolder(page, path.join(home, name));
       await expect(crumb).toContainText(`${name} show`);
+      await expect(page).toHaveURL(/#shows\/.+\/direct\/thread\/new/); // a show with no talk yet
+      await page.getByTestId("panel-grow").click();
       await expect(page).toHaveURL(/#shows\/.+\/direct\/e02/);
       links.push(new URL(page.url()).hash);
       if (name === "first") await showAction(page, "Close show");
