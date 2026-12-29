@@ -88,7 +88,7 @@ test("from the note to the film: propose, price, render, compare, use, undo (COR
   await expect(button(page, "render")).toHaveText("Render for $0.34");
   await expect(state(page)).toHaveText("The price is $0.34. Nothing is spent yet.");
   await expect(page.getByTestId("take-price")).toBeFocused(); // not the button that spends
-  await expect(page.getByTestId("take-step")).toContainText("mock:mp4:v1");
+  await expect(page.getByTestId("take-step")).toContainText("Mock MP4");
   await expect(page.getByTestId("take-stale")).toContainText("After it, kf4 and v2 show as stale");
   await card(page).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(shots, "take_price.png") });
@@ -376,6 +376,7 @@ test("a new take with a new picture: the drawer, the card of the shot and the ne
   const still = async (at: Locator, name: string) => expect(at.locator("img")).toHaveAttribute("src", new RegExp(`sh020%2F${name}\\.`));
   // Before the decision: the row of v3 shows its own picture, and so does the card, because one press on the page approves what its cards show.
   await goTo(page, slug, `thread/${thread}`);
+  await page.getByTestId("takes-count").click();
   await still(page.locator(`[data-testid="takes-row"][data-take="${V3}"]`), "kf5");
   const shot = page.locator(`[data-testid="direct-card"][data-shot="${SHOT}"]`);
   await goTo(page, slug, "e01");
@@ -487,7 +488,7 @@ test("another episode: the card goes there first; a read-only sample offers a co
   await expect(card(page)).toContainText("E01 · Shot 02 · clip 2");
   await expect(button(page, "price")).toHaveCount(0);
   await button(page, "go").click();
-  await expect(page).toHaveURL(new RegExp(`${SHOT}$`));
+  await expect(page).toHaveURL(new RegExp(`${SHOT}/${thread}$`));
   await expect(button(page, "price")).toBeVisible();
 
   let asked = 0;

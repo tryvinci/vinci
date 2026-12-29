@@ -7,7 +7,8 @@ bible entry with new takes of each shot that uses it (``kind: entry``, COREPRODU
 picture of an entry, and ``kind: new``, something new that is in no shot yet. Or for the whole film
 of an episode: another cut and other sounds (``kind: film``, COREPRODUC-1023, ``vinci_olf.film``).
 Or the next step of the show (``STEPS``, ``vinci_olf.steps``): ``kind: make``, pictures, videos or
-voices, and ``kind: approve``, takes for the director to approve.
+voices, ``kind: approve``, takes for the director to approve, and ``kind: start``, threads for the
+director to start (COREPRODUC-1060).
 
 A proposal is a field of a message in a review thread (``vinci_olf.threads``). It changes no cut:
 the director accepts it with ``PATCH /olf/cut``. Its state is never stored: the cut, the take files,
@@ -29,12 +30,14 @@ from vinci_olf.project import KINDS, find, first_picture, own_fields, pictures_o
 
 # The directions that a proposed take can change. The cut reads `duration` and `dialogue` (a clip's
 # length, the subtitles), so the older takes keep theirs (`edit.keep`) and the film stays as it is.
-# Not here: `template`, `canvas` and `render`, which choose how a shot is made.
-MOVE = ("move", "direction", "amount", "ease", "hold_start", "hold_end", "center")
+# Not here: `template` and `canvas`, which choose how a shot is made. `render` is: a video model, or
+# a free camera move over the picture (COREPRODUC-1064).
+MOVE = ("move", "direction", "amount", "ease", "hold_start", "hold_end", "center", "render")
 CAMERA = ("framing", "angle", "lens", *MOVE)
 FIELDS = ("description", *CAMERA, "characters", "props", *KEPT)
 WORLD = ("picture", "new")  # the kinds that make no take
-STEPS = ("make", "approve")  # the kinds of a step of the show
+STEPS = ("make", "approve", "start")  # the kinds of a step of the show
+PARTS = ("character", "location", "prop", "episode", "scene", "shot")  # what a thread can be about
 CONFIRMING: set[tuple[str, str]] = set()  # (show, message) of each confirm that runs now
 # The same for a step: which one is in work (``now``), its number (``n``) and how many (``of``).
 WORKING: dict[tuple[str, str], dict[str, Any]] = {}
@@ -190,18 +193,34 @@ def _whole_film(row: dict[str, Any]) -> bool:
     )
 
 
+def part(key: Any) -> bool:
+    """True for the ID of a part of a show that a thread can bring to its end (``of``)."""
+    return isinstance(key, str) and any(re.fullmatch(KINDS[kind], key) for kind in PARTS)
+
+
 def _whole_step(row: dict[str, Any]) -> bool:
+    if row["kind"] == "start":
+        words = (one[key] for one in row["threads"] for key in ("title", "text"))
+        return bool(
+            row["threads"]
+            and all(isinstance(word, str) and word for word in words)
+            and all(part(key) for one in row["threads"] for key in one["of"])
+        )
     if row["kind"] == "approve":
         given = row["takes"]
         return bool(given) and all(re.fullmatch(KINDS["take"], take) for take in given)
     kinds = [KINDS["shot"]]
     if row["makes"] == "picture":
         kinds = [KINDS["character"], KINDS["location"], KINDS["prop"]]
+    new = row.get("changes", {})  # other directions, by shot
     return bool(
         row["makes"] in ("picture", *PREFIX)
         and row["of"]
         and all(any(re.fullmatch(kind, one) for kind in kinds) for one in row["of"])
         and all(isinstance(was, str) for was in row["of"].values())
+        and isinstance(row.get("model", ""), str)
+        and (not new or (row["makes"] in PREFIX and set(new) <= set(row["of"])))
+        and all(one["changes"] and _whole_take({"kind": "take", **one}) for one in new.values())
     )
 
 
@@ -221,7 +240,7 @@ def add_state(root: Path, messages: list[dict[str, Any]], engine: Any = None) ->
     changed. ``engine`` has the runs of the renders; without one, a render shows only when it ended.
     """
     newer = set()
-    answered = {message.get("answers") for message in messages}
+    ends = {message.get("answers"): message for message in messages}
     for message in reversed(messages):
         if not (row := message.get("proposal")):
             continue
@@ -245,7 +264,7 @@ def add_state(root: Path, messages: list[dict[str, Any]], engine: Any = None) ->
             _film_state(root, message["id"], row, engine)
             continue
         if row.get("kind") in STEPS:
-            _step_state(root, message["id"], row, message["id"] in answered)
+            _step_state(root, message["id"], row, ends.get(message["id"]))
             continue
         if row.get("kind") in WORLD:
             _world_state(root, row)
@@ -317,8 +336,8 @@ def _take_state(
     return index
 
 
-def _step_state(root: Path, message: str, row: dict[str, Any], answered: bool) -> None:
-    """Put ``state``, ``made`` and ``left`` on an offered step.
+def _step_state(root: Path, message: str, row: dict[str, Any], end: dict[str, Any] | None) -> None:
+    """Put ``state``, ``made`` and ``left`` on an offered step. ``end`` is the message that ends it.
 
     - ``open``: it waits for the director. After a restart in the middle it waits for the rest.
     - ``rendering``: it is at work, and ``work`` says how far (``WORKING``). It is ``current`` then,
@@ -329,8 +348,16 @@ def _step_state(root: Path, message: str, row: dict[str, Any], answered: bool) -
     - ``stale``: nothing that it names is in the show, or waits, any more.
 
     ``made``: the new take (or picture) by the shot (or entry) that it names; of an approval, the
-    approved takes. ``left``: what a press would still make or approve.
+    approved takes; of threads, the ID of each one that the director started, by its place in
+    ``threads``. ``left``: what a press would still make or approve, or the places of the threads
+    that it would start.
     """
+    if row["kind"] == "start":
+        begun = (end or {}).get("started", [])
+        row["made"] = {str(n): thread for n, thread in enumerate(begun) if thread}
+        row["left"] = [str(n) for n in range(len(row["threads"])) if str(n) not in row["made"]]
+        row["state"] = "done" if row["made"] else "over" if end else "open"
+        return
     if row["kind"] == "approve":
         files = {take: _file(root / "takes" / take) for take in row["takes"]}
         row["made"] = [take for take, data in files.items() if data.get("status") == "approved"]
@@ -350,7 +377,7 @@ def _step_state(root: Path, message: str, row: dict[str, Any], answered: bool) -
     if work := WORKING.get((str(root), message)):
         row["state"], row["work"], row["current"] = "rendering", dict(work), True
     elif row["left"]:
-        row["state"] = "over" if answered else "open"
+        row["state"] = "over" if end else "open"
     else:
         row["state"] = "done" if row["made"] else "stale"
 

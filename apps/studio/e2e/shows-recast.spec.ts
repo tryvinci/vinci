@@ -171,6 +171,7 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   // first picture beside their old video (COREPRODUC-981), and Compare goes from there to the shot (COREPRODUC-874).
   const id = await page.locator("[data-thread]").first().getAttribute("data-thread");
   await page.goto(`/#shows/${slug}/direct/thread/${id}`);
+  await page.getByTestId("takes-count").click();
   await expect(page.getByTestId("takes-row")).toHaveCount(8);
   await shoot(page, "thread_page", card(page));
   await list(page);
@@ -185,7 +186,7 @@ test("from the note to the film: nine shots in two episodes, one left out, rende
   await expect(page.getByTestId("compare")).toContainText("v3 new");
   await page.getByTestId("compare-close").click();
   await row(page, DAY).getByTestId("recast-compare").click();
-  await expect(page).toHaveURL(new RegExp(`${DAY}$`));
+  await expect(page).toHaveURL(new RegExp(`${DAY}/${id}$`)); // the talk came along
   await expect(page.getByTestId("compare")).toContainText("v2 new");
   await page.getByTestId("compare-other").click();
   await expect(page.getByTestId("compare")).toContainText("v1 old · in the film");

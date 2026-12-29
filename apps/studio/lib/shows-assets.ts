@@ -6,6 +6,7 @@ import {
   REVIEW_LABELS,
   type ReviewState,
   type ThreadTree,
+  andList,
   cutTake,
   entryName,
   episodeOf,
@@ -20,7 +21,7 @@ import {
   takeName,
 } from "./shows";
 import { madeShots, proposalShots } from "./shows-take";
-import { coded, counted, homeOf, isMovie, placed } from "./shows-words";
+import { coded, counted, episodeCall, homeOf, isMovie, placed, sceneCall } from "./shows-words";
 import { pointWords } from "./shows-world";
 
 /** What waits for the director: the decision of one shot, and the shots that a review thread touched (COREPRODUC-874). */
@@ -48,15 +49,28 @@ export function stillOf(show: OlfShow, id: string | undefined, takeId?: string):
   return still?.file && !mediaMissing(show, still) ? fileUrl(show.path, still.file) : "";
 }
 
-/** The place of a thread by the shots that it touched: `E01 · Shot 07`, `E01 · Shots 03, 07 and 12`, `4 shots in 2 episodes`, or "". `bare`: only the shots, where the page names their episode. */
+/** What the director calls a part of the show that a thread brings to its end: `Scene 2`, `First rain`, `E02 · Shot 03`, `Mira`. */
+export function partName(show: OlfShow, id: string): string {
+  const own = show.episodes.find((one) => id === one.id || id.startsWith(`${one.id}/`));
+  if (!own) return entryName(findEntry(show, id), id);
+  if (id === own.id) return episodeCall(show, id);
+  if (id.split("/").length === 2) return placed(homeOf(show, own.id), sceneCall(show, id));
+  return placed(homeOf(show, own.id, id), shotNumber(episodeShots(own), id));
+}
+
+/** The place of a thread by the shots that it touched: `E01 · Shot 07`, `E01 · Shots 03, 07 and 12`, `4 shots in 2 episodes`, `First rain · 10 shots` (in two formats), or "". `bare`: only the shots, where the page names their episode. */
 export function threadPlace(show: OlfShow, tree: ThreadTree, thread: OlfThread, bare = false): string {
   if (thread.entry) return thread.entry === "world" ? "World" : pointWords(show, { entry: thread.entry, part: "" }); // where the director wrote it
+  if (thread.of?.length) return andList(thread.of.map((id) => partName(show, id)));
   const touched = threadShots(tree, thread);
   const homes = show.episodes.flatMap((episode) => {
     const ids = episodeShots(episode).filter((id) => touched.has(id));
     return ids.length ? [{ episode, ids }] : [];
   });
-  if (homes.length > 1) return `${homes.reduce((n, home) => n + home.ids.length, 0)} shots in ${counted(show, "episode", homes.length)}`;
+  if (homes.length > 1) {
+    const [all, films] = [`${homes.reduce((n, home) => n + home.ids.length, 0)} shots`, [...new Set(homes.map(({ episode }) => episode.of || episode.id))]];
+    return films.length > 1 ? `${all} in ${counted(show, "episode", films.length)}` : placed(isMovie(show) ? "" : episodeCall(show, films[0]), all);
+  }
   if (!homes.length) return "";
   const names = homes[0].ids.map((id) => shotNumber(episodeShots(homes[0].episode), id).slice(5));
   const words = names.length === 1 ? `Shot ${names[0]}` : names.length > 4 ? `${names.length} shots` : `Shots ${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;

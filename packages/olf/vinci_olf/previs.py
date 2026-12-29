@@ -356,8 +356,7 @@ def write_sheet(
     """
     from vinci_media.letters import depth, wrap, write
 
-    defaults = p.manifest.get("defaults") or {}
-    w, _, h = str(defaults.get("resolution") or "1920x1080").partition("x")
+    w, _, h = str(p.defaults(episode_id).get("resolution") or "1920x1080").partition("x")
     frame = (int(w), int(h)) if w.isdigit() and h.isdigit() and int(w) and int(h) else (1920, 1080)
     small, body, head = _font(20), _font(22), _font(30)
     shots = list(views)
@@ -437,7 +436,7 @@ def write_animatic(
     from vinci_media import camera_move, join_clips, normalize_clip
     from vinci_media.camera import MOVES, check, encode
 
-    frame, fps = _review_frame(p)
+    frame, fps = _review_frame(p, next(iter(views), "").split("/")[0])
     with tempfile.TemporaryDirectory(prefix="olf-animatic-") as raw:
         tmp, parts = Path(raw), []
         for i, (shot, view) in enumerate(views.items()):
@@ -469,9 +468,9 @@ def write_animatic(
     return dst
 
 
-def _review_frame(p: Project) -> tuple[tuple[int, int], int]:
-    """The frame of a review video (960 px wide, the project shape, even sides) and its fps."""
-    defaults = p.manifest.get("defaults") or {}
+def _review_frame(p: Project, episode_id: str) -> tuple[tuple[int, int], int]:
+    """The frame of a review video (960 px wide, the shape of the film, even sides) and its fps."""
+    defaults = p.defaults(episode_id)
     w, _, h = str(defaults.get("resolution") or "1920x1080").partition("x")
     shape = int(h) / int(w) if w.isdigit() and h.isdigit() and int(w) and int(h) else 9 / 16
     return (WIDTH, round(WIDTH * shape / 2) * 2), int(defaults.get("fps") or 24)
@@ -490,7 +489,7 @@ def write_mock(
     from vinci_media.camera import check, encode
     from vinci_media.episode import burn_cues
 
-    frame, fps = _review_frame(p)
+    frame, fps = _review_frame(p, next(iter(views), "").split("/")[0])
     plan: list[tuple[str, int]] = []  # (shot, frames), from whole-frame boundaries: no drift
     cues: list[tuple[float, float, str]] = []
     at = 0.0

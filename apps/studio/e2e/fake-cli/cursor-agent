@@ -13,7 +13,8 @@ some seconds first; "Markdown" answers in Markdown. "evening" proposes a warm gr
 "Put Shot 05 before Shot 02" and "Slow piano" another film. "yellow coat", "add a grumpy cat", "take him out", "get it back"
 and "Repair it" change the world of the show (`world`). In the thread that starts a new show it writes
 the plan (`plan`): an ad campaign or a movie when the card or the words say so, and "make it a movie" changes the template.
-"Draw it" and "go on" there, and in a thread about the whole show, offer the next step, and so does the end of a step (`offer`). A file `wide-mode` in its folder makes it refuse its limited mode.
+"Draw it" and "go on" there, and in a thread about the whole show or a part of it, offer the next step, and so does the end of a step
+(`offer`); "with threads" proposes a thread for each scene. A file `wide-mode` in its folder makes it refuse its limited mode.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
@@ -258,7 +259,8 @@ def drama(session: str, note: str) -> bool:
     prompt = sessions[session][0]
     kind, picked = template(note, prompt), "The director chose the template" in prompt
     if "make something" in note and not kind:
-        tool("ask", questions=[choice("Which of these is nearest?", ("Ad campaign", "One film or more for a brand"), ("Movie", "One story, scene by scene"), ("Series", "Seasons and episodes"))])
+        tool("reply", text="It can be two things, and each one gives your project another shape. With what you said I would take the campaign: a short film first, then the same film for phones.")
+        tool("ask", questions=[choice("What do we make?", ("Ad campaign", "One film or more for a brand"), ("Movie", "One story, scene by scene"), ("Series", "Seasons and episodes"))])
         return True
     if kind not in ("ad", "movie"):
         return False
@@ -285,7 +287,8 @@ def drama(session: str, note: str) -> bool:
 def offer(session: str, note: str) -> str:
     """What the show needs next (`vinci_olf.steps.following`): offered to the director, who answers with a press. After
     the result of a step it offers the next one, until the film is ready: not when the director's last note says "only"
-    ("draw only the characters"), or was a step to do ("!{...}")."""
+    ("draw only the characters"), or was a step to do ("!{...}"). It makes a long film in this talk, or in threads when
+    that note says "threads"."""
     if "The director ended it" in note or "Not made" in note:
         say(session, "What should I change first?" if "The director ended it" in note else "Not all of it came. Say when I shall try again.")
         return "end_turn"
@@ -294,17 +297,27 @@ def offer(session: str, note: str) -> str:
     if woken in note and re.search(r"\bonly\b|!\{", asked):
         say(session, "It is here. Is it right?")
         return "end_turn"
-    coming = json.loads(tool("plan")["result"]["content"][0]["text"])["next"]
+    coming = json.loads(tool("plan")["result"]["content"][0]["text"])["next"].removeprefix("write what is missing, then ")
     takes, world = re.findall(r"e\d+/s\d+/sh\d+/\w+", coming), re.findall(r"(?:char|loc|prop)/[\w-]+", coming)
-    films = re.findall(r"\be\d+\b(?!/)", coming)
+    parts = re.findall(r"\be\d+(?:/s\d+)?\b(?!/)", coming)
     if takes:
         words = "The videos are here. Do they work?" if "/v" in takes[0] else "The pictures are here. Are they right?"
         done = tool("approve", takes=takes, text=words)["result"]
     elif world:
         done = tool("make", kind="pictures", of=world, text="First I draw them, so each shot can use their faces.")["result"]
-    elif films:
+    elif coming.startswith("leave "):
+        say(session, "Each scene is in its own thread now.")
+        return "end_turn"
+    elif coming.startswith("propose ") and "threads" in asked:
+        each = [{"title": f"Scene {n}", "text": "Draw this scene, then make its videos.", "of": [part]} for n, part in enumerate(parts, 1)]
+        done = tool("propose", threads=each, text="Each scene can go on in a thread of its own, all at the same time.")["result"]
+    elif parts:
         kind = "videos" if "videos" in coming else "pictures"
-        done = tool("make", kind=kind, of=films, text="Now the shots move." if kind == "videos" else "Now I draw the first picture of each shot.")["result"]
+        of = sorted({part.split("/")[0] for part in parts}) if coming.startswith("propose ") else parts
+        done = tool("make", kind=kind, of=of, text="Now the shots move." if kind == "videos" else "Now I draw the first picture of each shot.")["result"]
+    elif "a part of the show" in sessions[session][0]:
+        say(session, "This scene is ready.")
+        return "end_turn"
     else:
         say(session, "The film is ready. Play it, and tell me what to change.")
         return "end_turn"
@@ -427,7 +440,7 @@ def turn(session: str, text: str) -> str:
         return plan(session, re.split(r"^Director:", text, flags=re.M)[-1])  # not one in a file
     if "This thread is about the whole show" in sessions[session][0] and turned(session, note):
         return "end_turn"
-    if "This thread is about the whole show" in sessions[session][0] and re.search(r"\b(?:draw|go on)\b", note, re.I):
+    if re.search("This thread is about the whole show|to bring a part of the show to its end", sessions[session][0]) and re.search(r"\b(?:draw|go on)\b", note, re.I):
         return offer(session, note)
     if "This thread is about the whole show" in sessions[session][0] and "episode" in note:
         have = json.loads(tool("plan")["result"]["content"][0]["text"])["episodes"]

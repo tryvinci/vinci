@@ -1,10 +1,11 @@
 import { type OlfMessage, type OlfShow, type OlfStep, type OlfThread, type OlfTurn, type ThreadTree, andList, entryName, episodeOf, episodeShots, findEntry, isSettled, isStep } from "./shows";
 import { shotNumber } from "./shows-assets";
+import { type TakeChange, newWords, takeChanges } from "./shows-take";
 import { homeOf, isMovie, placed } from "./shows-words";
 
 /**
  * The next step of a show, as an agent offers it in the talk (`vinci_olf.steps`): which one waits for the director, and the
- * words of its popup and of its card (`app/shows-step.tsx`).
+ * words of its popup and of its card (`app/shows-step.tsx`, `app/shows-propose.tsx`).
  */
 
 const NOUN = { picture: "picture", keyframe: "picture", video: "video", audio: "voice" };
@@ -28,8 +29,8 @@ export function openSteps(threads: readonly OlfThread[], tree: ThreadTree, turns
 /** True while a step of a thread is at work. */
 export const stepWorks = (thread: OlfThread): boolean => thread.messages.some(({ proposal }) => isStep(proposal) && proposal.state === "rendering");
 
-/** The entries, the shots or the takes that a step names. */
-export const stepIds = (step: OlfStep): string[] => (step.kind === "make" ? Object.keys(step.of) : step.takes);
+/** The entries, the shots or the takes that a step names, or the places of its threads. */
+export const stepIds = (step: OlfStep): string[] => (step.kind === "make" ? Object.keys(step.of) : step.kind === "start" ? step.threads.map((_, n) => String(n)) : step.takes);
 
 const shotOf = (take: string): string => take.slice(0, take.lastIndexOf("/"));
 
@@ -41,15 +42,16 @@ function takesWords(show: OlfShow, ids: readonly string[]): string {
   return andList([...new Set(kinds)].map((kind) => counted(kinds.filter((one) => one === kind).length, kind)));
 }
 
-/** What a press on a step does: `Draw 3 pictures`, `Draw Mira`, `Render 6 videos`, `Approve 6 pictures`. */
+/** What a press on a step does: `Draw 3 pictures`, `Draw Mira`, `Render 6 videos`, `Approve 6 pictures`, `Start 3 threads`. */
 export function stepTitle(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): string {
   if (step.kind === "approve") return `Approve ${takesWords(show, ids)}`;
+  if (step.kind === "start") return `Start ${counted(ids.length, "thread")}`;
   const one = step.makes === "picture" && ids.length === 1;
   return `${VERB[step.makes][0]} ${one ? stepName(show, ids[0]) : counted(ids.length, NOUN[step.makes])}`;
 }
 
 /** The verb of the button with the price. */
-export const stepVerb = (step: OlfStep): string => (step.kind === "make" ? VERB[step.makes][0] : "Approve");
+export const stepVerb = (step: OlfStep): string => (step.kind === "make" ? VERB[step.makes][0] : step.kind === "start" ? "Start" : "Approve");
 
 /** `Shot 03`, `Shots 01–04 and 07`: the numbers of some shots of an episode. */
 function numbers(all: readonly string[], ids: readonly string[]): string {
@@ -85,18 +87,54 @@ export function stepName(show: OlfShow, id: string): string {
   return entry ? entryName(entry) : shotNames(show, [show.takes[id] ? shotOf(id) : id]) || entryName(undefined, id);
 }
 
+/** Some of these shots by their numbers, `Shot 03`: with their film when the shots are of more films. */
+function among(show: OlfShow, some: readonly string[], shots: readonly string[]): string {
+  const all = episodeShots(episodeOf(show, some[0] || ""));
+  return some.length && shots.every((one) => all.includes(one)) ? numbers(all, some) : shotNames(show, some);
+}
+
 /** The words below the picture of one of these takes: `Shot 03`. The line above has its film, so only takes of more films say theirs. */
 export function pictureWords(show: OlfShow, take: string, takes: readonly string[]): string {
-  const all = episodeShots(episodeOf(show, shotOf(take)));
-  if (all.length && takes.every((one) => all.includes(shotOf(one)))) return shotNumber(all, shotOf(take));
-  return stepName(show, take).replace(/ (?=\d+$)/, "\u00a0"); // two lines: the film, and the shot with its number
+  const words = among(show, [shotOf(take)], takes.map(shotOf)) || stepName(show, take);
+  return words.includes(" · ") ? words.replace(/ (?=\d+$)/, "\u00a0") : words; // two lines: the film, and the shot with its number
 }
 
 /** What a step names, in words: `Mira, Jon and Lamp`, `Shots 01–08`. "" when its title says that already (one character). */
 export function stepNames(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): string {
+  if (step.kind === "start") return "";
   if (step.kind === "approve") return shotNames(show, ids.map(shotOf));
   if (step.makes !== "picture") return shotNames(show, ids);
   return ids.length === 1 ? "" : andList(ids.map((id) => stepName(show, id)));
+}
+
+/** A shot that gets other directions with its new take: `text` in one line, `changes` one by one. `picture`: a new first picture comes with its video. `more`: the line leaves the old description out. */
+export type ChangedShot = { shot: string; name: string; text: string; changes: TakeChange[]; picture: boolean; more: boolean };
+
+/** The other directions that a step has for its shots, by shot. */
+const given = (step: OlfStep) => (step.kind === "make" && step.changes) || {};
+
+/** The shots of a step that get other directions (COREPRODUC-1061). In one line the short ones come first: a description is long. */
+export function changedShots(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): ChangedShot[] {
+  return ids.filter((shot) => given(step)[shot]).map((shot) => {
+    const changes = takeChanges(show, { shot, ...given(step)[shot] });
+    const long = changes.filter((one) => one.field === "description");
+    const line = changes.filter((one) => !long.includes(one)).map(({ label, before, after }) => `${label}: ${before} → ${after}`);
+    const picture = Boolean(given(step)[shot].new_keyframe);
+    if (picture) line.push("A new first picture");
+    return { shot, name: among(show, [shot], ids), text: [...line, ...long.map(({ before, after }) => newWords(before, after))].join(" · "), changes, picture, more: long.length > 0 };
+  });
+}
+
+/** The shots of a step that keep their directions, beside others that change: `Shots 06 and 07 as they are written.` "" for none. */
+export function sameShots(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): string {
+  const same = ids.filter((shot) => !given(step)[shot]);
+  return same.length ? `${among(show, same, ids)} as ${same.length === 1 ? "it is" : "they are"} written.` : "";
+}
+
+/** The film above its shots that get other directions: `The Dawn Cup · Tall`. "" when the show has one film, or the shots are of more films: then each row says its own. */
+export function changedFilm(show: OlfShow, ids: readonly string[]): string {
+  const films = new Set(ids.map((id) => homeOf(show, episodeOf(show, id)?.id || "", id)));
+  return show.episodes.length > 1 && films.size === 1 ? [...films][0] : "";
 }
 
 /** `Shot 03 has an open note.`: the shots of these takes, where somebody waits for a change (`heldBy`). "" for none. */
@@ -110,15 +148,15 @@ export function stepStand(show: OlfShow, step: OlfStep): string {
   const { state, work, left } = step;
   const all = stepIds(step).length;
   const made = Array.isArray(step.made) ? step.made.length : Object.keys(step.made).length;
-  const done = step.kind === "make" ? "ready" : "approved";
+  const done = { make: "ready", approve: "approved", start: "started" }[step.kind];
   if (state === "rendering" && step.kind === "make") {
     if (work?.stop) return "Stopping after this one…";
     return `${VERB[step.makes][1]}${work && work.of > 1 ? ` ${work.n} of ${work.of} · ${stepName(show, work.now)}` : "…"}`;
   }
   if (state === "open") return step.current ? "Waits for you" : "A newer step is in this thread";
-  if (state === "stale") return `Nothing of this is left to ${step.kind === "make" ? "make" : "approve"}`;
+  if (state === "stale") return `Nothing of this is left to ${step.kind}`;
   if (made && left.length) return `${made} of ${all} ${done}`;
-  return made ? (step.kind === "make" ? "Ready" : "Approved") : step.kind === "make" ? "Not made" : "Not approved";
+  return made ? { make: "Ready", approve: "Approved", start: "Started" }[step.kind] : { make: "Not made", approve: "Not approved", start: "Not started" }[step.kind];
 }
 
 /** The amounts to choose from for a budget: the first ones that pay for this step too. */

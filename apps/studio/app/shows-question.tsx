@@ -4,7 +4,9 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { type OlfThread, offeredAgent, threadFamily } from "../lib/shows";
 import { answerText, openQuestion } from "../lib/shows-activity";
 import { message } from "./shows-api";
+import { TemplateCards, askedTemplates } from "./shows-templates";
 import { type Threads, byTouch, useKeptFocus } from "./shows-threads";
+import { useKept } from "./ui/kept";
 import "./shows-activity.css";
 
 /** A new message ID: the same answer sent twice (a retry) writes one message. */
@@ -14,7 +16,8 @@ const newId = () => `m-${[...crypto.getRandomValues(new Uint8Array(6))].map((byt
  * The question card of an agent (`vinci.olf_ask`, COREPRODUC-913), directly above the composer, as the
  * pending-input card of T3 Code: pick an option, write words, or both ("On the sign" and the name of the shop), then Submit
  * answers. The answer is the director's message and starts the agent's next turn, as a reply does. It never
- * approves a take, confirms a price or starts a render. It folds to "1 question".
+ * approves a take, confirms a price or starts a render. It folds to "1 question". The question which template a new show
+ * has (`askedTemplates`) shows their pictures, with the agent's own choice on (COREPRODUC-1060).
  *
  * Args:
  *   threads: the page's threads.
@@ -41,11 +44,11 @@ export function Popup({ children }: { children: ReactNode }) {
  * the talk. What was chosen in it stays.
  *
  * Args:
- *   label: Its name for a screen reader. kind: `question` or `step`, for the tests and the styles.
+ *   id: The message that asks. label: Its name for a screen reader. kind: For the tests and the styles.
  *   foot: Its buttons.
  */
-export function PopupFrame({ root, title, from, label, kind, foot, children }: { root?: RefObject<HTMLElement | null>; title: string; from: ReactNode; label: string; kind: "question" | "step"; foot: ReactNode; children: ReactNode }) {
-  const [folded, setFolded] = useState(false);
+export function PopupFrame({ root, id, title, from, label, kind, foot, children }: { root?: RefObject<HTMLElement | null>; id: string; title: string; from: ReactNode; label: string; kind: "question" | "step" | "template"; foot: ReactNode; children: ReactNode }) {
+  const [folded, setFolded] = useKept(`folded:${id}`, false);
   const turn = useRef<HTMLButtonElement>(null); // Fold, or the pill: one takes the place and the focus of the other
   const fold = (next: boolean) => {
     setFolded(next);
@@ -100,7 +103,9 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
   // Both count. Bug fixed (since COREPRODUC-913, found in the first real test, 0 reports): words took the option away, and an
   // agent writes options that need words: "On the sign: write the name here".
   const answers = questions.map((_, n) => [picked[n], typed[n]?.trim()].filter(Boolean).join(": "));
-  const text = answerText(questions, answers);
+  const templates = askedTemplates(questions);
+  const template = templates.find((one) => one.name === picked[0]) || templates[0];
+  const text = answerText(questions, template ? [template.name] : answers);
   const count = `${questions.length} question${questions.length === 1 ? "" : "s"}`;
   const set = (list: string[], n: number, value: string) => Object.assign([...list], { [n]: value });
   const submit = async () => {
@@ -121,8 +126,34 @@ function Card({ threads, thread, row }: { threads: Threads; thread: OlfThread; r
       setBusy(false);
     }
   };
+  if (template)
+    return (
+      <PopupFrame
+        id={row.id}
+        kind="template"
+        title={questions[0].question}
+        from={row.by.name}
+        label={`${row.by.name} asks`}
+        foot={
+          <>
+            <span className="muted olf-small-text">Or write it in your words below.</span>
+            <button type="button" className="run olf-small" aria-disabled={busy} onClick={() => void submit()} data-testid="template-submit">
+              {busy ? "Sending…" : `Make ${template.thing}`}
+            </button>
+          </>
+        }
+      >
+        <TemplateCards list={templates} chosen={template.id} onChoose={(id) => busy || setAnswers({ picked: [templates.find((one) => one.id === id)?.name || template.name], typed })} />
+        {failed ? (
+          <p className="olf-error" role="alert" data-testid="question-error">
+            {failed}
+          </p>
+        ) : null}
+      </PopupFrame>
+    );
   return (
     <PopupFrame
+      id={row.id}
       kind="question"
       title={count}
       from={row.by.name}

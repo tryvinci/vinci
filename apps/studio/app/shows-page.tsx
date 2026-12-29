@@ -54,15 +54,18 @@ import {
   runtimeText,
   takeName,
   takesOf,
+  talkOf,
   threadRoute,
+  withTalk,
   undrawn,
   updatedText,
 } from "../lib/shows";
+import { filmsOf } from "../lib/shows-films";
 import { coded, inWords, level, movieScenes, small, thing } from "../lib/shows-words";
 import { StartPage, draftOf } from "./shows-start";
 import { ShowPicker } from "./shows-pick";
 import { type PickRow, type ThreadKey, onMac, pickRows, threadKey } from "../lib/shows-new-thread";
-import { More, moveDraft } from "./shows-threads";
+import { More, moveDraft, wish } from "./shows-threads";
 import { type ExportJob, ExportUnreachable, OlfRoutes, message, olf, planBatch, polling, runJobs, send, waitExport, waitRun } from "./shows-api";
 import { plainError } from "./ui/plain-text";
 import { setUrlPart, topWindow, urlParts } from "./url-part";
@@ -105,18 +108,17 @@ function markClosed(closed: boolean): void {
 }
 
 /**
- * Where a show opens: on its top grid (`directTop`), with Activity beside it, as in the prototype (COREPRODUC-953,
- * and since COREPRODUC-971 also a show with no video). On a website, on the Storyboard of its first episode. A
+ * Where a show opens: on the talk that was written in last, with the project beside it, as in T3 Code (COREPRODUC-1060);
+ * one with no talk, on the field of a new one. On a website, on the Storyboard of its first episode. A
  * show whose files have errors and no episode opens on World (a website: the issues page). A `direct` link that the show cannot
  * open opens the grid of its episode, else of the first one.
  */
 function firstRoute(show: OlfShow, link: Route | null = null): Route {
   const episode = episodeGroups(show)[0]?.episodes[0]?.id;
   if (!directOn()) return episode ? episodeRoute(episode) : { view: "issues" };
-  if (show.start) return threadRoute(show.start); // a draft: its talk and its plan (COREPRODUC-1013)
   if (!episode && issueCounts(show.issues).errors) return worldRoute();
   if (link?.view === "direct" && episode) return episodeRoute(show.episodes.some((ep) => ep.id === link.episode) ? link.episode : episode);
-  return directTop(show);
+  return threadRoute(show.start || show.talk || NEW_THREAD);
 }
 
 /**
@@ -140,18 +142,20 @@ function knownRoute(show: OlfShow, route: Route | null, active = ""): Route | nu
   if (route.view === "direct" && route.scene) {
     const { scene, ...film } = route;
     if (!show.episodes.some((ep) => ep.scenes.some((one) => one.id === scene))) return null;
-    if (!movieScenes(show).some((one) => one.id === scene)) return knownRoute(show, film, active);
+    if (!movieScenes(show, scene.split("/")[0]).some((one) => one.id === scene)) return knownRoute(show, film, active);
   }
-  if (route.view === "direct" && route.thread === NEW_THREAD && directOn()) return route;
+  if (route.view === "direct" && route.thread === NEW_THREAD && directOn()) return !route.episode || show.episodes.some((ep) => ep.id === route.episode) ? route : threadRoute(NEW_THREAD);
   if (route.view === "direct") {
     const has = (id: string) => show.episodes.some((ep) => ep.id === id);
     const first = has(active) ? active : episodeGroups(show)[0]?.episodes[0]?.id;
-    // A thread is not tied to its place: when that is gone, the page looks for the thread.
-    const episode = route.thread && !has(route.episode) ? first : route.episode || first;
+    // A thread is not tied to its place: when that is gone, its talk has the project beside it.
+    const lost = Boolean(route.thread) && !has(route.episode);
+    const episode = lost ? first : route.episode || first;
     if (route.at === "world" && directOn()) return !route.entry || worldEntry(show, route.entry) ? { ...route, episode: episode || "" } : route.thread ? { ...threadRoute(route.thread), episode: episode || "" } : null;
     if (route.at === "thread" && !show.episodes.length && directOn()) return { ...route, episode: "" }; // a new show, before its first episode
     if (!episode || !has(episode)) return null;
     if (!directOn()) return episodeRoute(episode); // a website: the episode's Storyboard
+    if (lost && route.thread) return { ...threadRoute(route.thread), episode };
     // A shot the show does not have is an unknown place (the notice says so).
     if (!route.at || route.at === "cut" || route.at === "thread" || show.shots[route.at]) return { ...route, episode };
     return route.thread ? { ...route, episode, at: "" } : null;
@@ -539,6 +543,10 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const lookups = useRef(0);
   const quiet = useRef(false); // the page opened a show by itself: its place replaces the bare `#shows`
   const restoring = useRef(false); // Back or Forward set the place: a place fixed up replaces its entry
+  // A place that a page corrected replaces its entry. Bug fixed (since the page of a thread, COREPRODUC-872; found by a test, 0
+  // reports): this was `restoring` too, and a page corrects its place before the address of the step to it is written. So that
+  // step replaced the page before it, and Back went one page too far.
+  const corrected = useRef<Route | null>(null);
   const held = useRef(false); // the show list failed: the URL keeps the link, so a reload can try again
   // A link, a reload, Back or Forward to a show: its lookup and its load run. Bug fixed (since the first link to a show, each
   // reload, found in a recording, COREPRODUC-1021): the list of all shows was on screen for about a second before the show.
@@ -637,7 +645,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     held.current = false;
     const mine = showSlug(show.path, show.title || folderName(show.path));
     // The same place under a new title (an agent gives a draft its name) is no Back step.
-    const bare = (slugKey(slug) === showKey(show.path) && (!part || part === routePart(route))) || (quiet.current && !slug) || restoring.current;
+    const bare = (slugKey(slug) === showKey(show.path) && (!part || part === routePart(route))) || (quiet.current && !slug) || restoring.current || corrected.current === route;
     quiet.current = false;
     restoring.current = false;
     setUrlPart("shows", `${mine}/${routePart(route)}`, bare);
@@ -656,11 +664,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   if (shown.current !== route) [before.current, shown.current] = [shown.current, route];
   const trail = useRef<{ path?: string; at: Route; places: Route[] }>({ at: route, places: [] }); // the way to this place (`stepTrail`)
   if (trail.current.at !== route || trail.current.path !== show?.path) trail.current = { path: show?.path, at: route, places: stepTrail(trail.current.path === show?.path ? trail.current.places : [], route) };
-  // The page that a thread's own page goes back to (COREPRODUC-872): the last one of this show that is no thread page.
-  const from = useRef<{ path?: string; route: Route }>({ route });
+  // The talk that was open last in this show: a page of the project with no talk goes back to it.
+  const talked = useRef({ path: "", thread: "" });
   useEffect(() => {
     routeRef.current = route;
-    if (route.view !== "direct" || route.at !== "thread") from.current = { path: show?.path, route };
+    if (talkOf(route)) talked.current = { path: show?.path || "", thread: talkOf(route) };
   }, [route, show?.path]);
   useEffect(() => {
     const onPop = () => {
@@ -769,7 +777,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     // Until the plans of the show of now are here, the buttons wait (`old`). Bug fixed before release (found in a review, 0
     // reports, COREPRODUC-1044): after the last approval the button had the number from before it, so a quick press left a scene out.
     // A show with errors renders nothing, so it gets no batch plans (they would only repeat the errors).
-    if (!show || !boardEpisode || issueCounts(show.issues).errors) return;
+    if (!show || !boardEpisode || (route.view === "direct" && route.thread) || issueCounts(show.issues).errors) return; // beside a talk the agent offers them
     let live = true;
     let again = 0;
     Promise.all([planBatch(show.path, boardEpisode, "stale"), planBatch(show.path, boardEpisode, "animate")])
@@ -785,7 +793,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       live = false;
       window.clearTimeout(again);
     };
-  }, [show, boardEpisode, planTry]);
+  }, [show, boardEpisode, planTry]); // eslint-disable-line react-hooks/exhaustive-deps -- a talk has a page of its own
 
   /** Load the cut again after a failure. */
   function retryCut() {
@@ -1425,27 +1433,28 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   // Clear transient action notices when the user navigates between show views (COREPRODUC-836). A page that corrects
   // its own address (`replace`) keeps them.
   const navigate = (next: Route, replace = false) => {
-    if (replace) restoring.current = true;
+    // World belongs to the whole show: the episode on screen stays, so its cut and its notes do not load again.
+    const to = next.view === "direct" && next.at === "world" && !next.episode ? { ...next, episode: routeEpRef.current } : next;
+    if (replace) corrected.current = to;
     else setNotice("");
     setSlip(noSlip);
-    // World belongs to the whole show: the episode on screen stays, so its cut and its notes do not load again.
-    setRoute(next.view === "direct" && next.at === "world" && !next.episode ? { ...next, episode: routeEpRef.current } : next);
+    setRoute(to);
   };
   // The show's header goes into the Studio top bar (as Canvas puts its view switch there).
   const has = (path: string) => !routes || routes.has(path);
   // Another show opens: neither the top bar nor the page keeps the previous one under the new link. Bug fixed (first
   // occurrence 2026-12-21, review of #894, COREPRODUC-879): its Storyboard, Cut and Shot page stayed, and took clicks.
   const switchingShow = switching || (loading && opening.current);
-  // Activity (COREPRODUC-864) is a column beside the open screen and each director page. A thread's own page and the
-  // start page have it unless it is on a phone, where it would cover the words; a shot and the full cut when the window is wide,
-  // so their picture stays in view. A page keeps its layout while another show opens.
+  // The list of threads (COREPRODUC-864) is a column at the left of each page, as in T3 Code. A page with a talk and the
+  // start page have it unless it is on a phone, where it would cover the words; a shot and the full cut with no talk when the
+  // window is wide, so their picture stays in view. A page keeps its layout while another show opens.
   const activityOn = directOn() && Boolean(routes?.has("/olf/activity"));
   const column = useRef(true);
   const phone = usePhone();
   const wide = useWide();
   const grid = route.view === "seasons" || route.view === "season";
   const { errors } = show ? { errors: openErrors(show) } : { errors: 0 };
-  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && (!route.at || (route.at === "thread" ? !phone : wide && !route.stage))) : creating === "talk" ? !phone : !creating;
+  if (!switchingShow) column.current = show ? grid || (route.view === "direct" && !route.stage && (route.thread ? !phone : !route.at || wide)) : creating === "talk" ? !phone : !creating;
   // New thread: the shows of its open picker, its list that loads, a message that is on its way, and its shortcuts.
   const [picking, setPicking] = useState<PickRow[] | null>(null);
   const asking = useRef(false);
@@ -1466,7 +1475,6 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
   const opens = useCallback(() => opening.current || linking.current > 0, []);
   const activity = useActivity(activityOn, show?.path || "", column.current, show ? routePart(route) : creating ? "new" : "list", opens);
   const others = hosted ? [] : recent.filter((path) => !shows.some((row) => row.path === path)); // shows in other folders
-  const drafting = directOn() && shows.some((row) => row.start); // the talk of a draft leads, not "Start a show"
   const empty = directOn() && !(listed === "yes" && shows.length + others.length); // no show, or not known yet
   const home = () => (setNotice(""), setError(""), setCreating("")); // from the New show page to the list
   leave.current = () => (show || switching ? closeShow() : creating && home());
@@ -1517,7 +1525,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
     asking.current = false;
     if (!mounted.current) return;
     const now = showRef.current;
-    const rows = pickRows(listed, now && { path: now.path, title: now.title, seasons: now.seasons?.length, episodes: now.episodes.length, shots: Object.keys(now.shots).length, scenes: movieScenes(now).length, template: now.template, levels: now.levels, start: now.start }, recent);
+    const rows = pickRows(listed, now && { path: now.path, title: now.title, seasons: now.seasons?.length, episodes: filmsOf(now).length, shots: filmsOf(now).flatMap(({ first }) => episodeShots(first)).length, scenes: movieScenes(now).length, template: now.template, levels: now.levels, start: now.start }, recent);
     if (!rows.length || (rows.length === 1 && !ask)) return startIn(rows[0]?.path || "", rows[0]?.title);
     setPicking(rows);
   };
@@ -1530,11 +1538,11 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               show={switchingShow ? null : show}
               route={route}
               place={"thread" in route && placed.thread === route.thread ? placed.episode : ""}
-              onRoute={navigate}
+              onRoute={(next) => navigate(withTalk(next, route))}
               onReload={() => show && void open(show.path, true)}
               onClose={closeShow}
               onAdd={show && !show.read_only ? setAdding : undefined}
-              onGuide={show && !show.read_only && !show.start ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
+              onGuide={show && !show.read_only ? () => window.dispatchEvent(new Event(GUIDE_EVENT)) : undefined}
               onExport={hosted && !show?.read_only ? () => void exportPackage() : undefined}
               film={show && route.view === "direct" ? { off: cut ? "" : "The film is not here yet", run: () => setFilming(true) } : undefined}
               exporting={packing}
@@ -1549,14 +1557,14 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
         : null}
       {activityOn ? (
         <div className="olf-activity-wrap">
-          {node}
           <ActivityPanel activity={activity} show={switchingShow ? null : show} onOpen={openThread} onNew={(here) => void newThread(here)} />
+          {node}
           {picking ? <ShowPicker rows={picking} onPick={(row) => startIn(row.path, row.title)} onClose={() => setPicking(null)} /> : null}
         </div>
       ) : (
         node
       )}
-      {available ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={Boolean(creating) || empty || drafting} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
+      {available && !directOn() ? <ShowsGuide show={switchingShow ? null : show} route={route} creating={Boolean(creating)} loading={loading || switchingShow} stage={has("/olf/scene")} /> : null}
     </OlfRoutes.Provider>
   );
 
@@ -1613,15 +1621,15 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
       />,
     );
   }
-  if (threadPage) {
-    return top(
-      <div className="shows-page shows-solo olf-start-page">
-        <StartPage key={show.path} show={show} sending={starting} opening={switchingShow} onOpen={(_path, thread) => (setNotice(""), navigate(threadRoute(thread), true))} onPick={() => void newThread(false, true)} onCopy={() => void copySample()} copying={copying}>
-          {notice ? <p className="muted" role="status">{notice}</p> : null}
-        </StartPage>
-      </div>,
-    );
-  }
+  const fresh = threadPage ? (
+    <StartPage key={show.path} show={show} sending={starting} opening={switchingShow} onOpen={(_path, thread) => (setNotice(""), navigate(threadRoute(thread), true))} onPick={() => void newThread(false, true)} onCopy={() => void copySample()} copying={copying} />
+  ) : null;
+  /** From a page of the project to the talk, with that place in the panel. `words`: a wish for its message field. */
+  const toTalk = (words?: string) => {
+    const thread = (talked.current.path === show.path && talked.current.thread) || show.start || show.talk || "";
+    if (words) wish(show.path, thread, words);
+    navigate(!thread ? threadRoute(NEW_THREAD) : route.view === "direct" && !route.at && show.episodes.length > 1 ? { view: "direct", episode: route.episode, at: "", thread } : threadRoute(thread));
+  };
   const locked = issueCounts(show.issues).errors > 0;
   const faceless = errors ? [] : undrawn(show);
   const episodeId = routeEpisode(show, route);
@@ -1764,17 +1772,18 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             onRoute={navigate}
             onRefresh={async () => approving.current.size === 0 && open(show.path, true, null, true)}
             onAdd={show.read_only ? undefined : () => setAdding("episode")}
+            onTalk={toTalk}
           />
         ) : null}
         {route.view === "direct" && episode ? (
           <DirectView
-            key={`${show.path}\n${route.at === "thread" ? route.thread : episode.id}`} // another show, episode or thread page starts with its own focus and takes
+            key={`${show.path}\n${route.thread || episode.id}`} // another show, talk or episode with no talk starts with its own focus and takes
             show={show}
             episode={episode}
             tools={tools}
             at={route.at}
             going={route}
-            from={from.current.path === show.path ? from.current.route : undefined}
+            start={fresh}
             cut={cut?.episode === episode.id ? cut : null}
             cutError={cutError}
             busy={busy}
@@ -1804,6 +1813,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             work={works[show.path]}
             onDraw={(entries, total) => void drawEntries(entries, total)}
             onHome={closeShow}
+            onTalk={toTalk}
             trail={trail.current.places}
           />
         ) : null}
@@ -1831,7 +1841,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
             show={show}
             episode={boardEpisode ? episode : undefined}
             season={newSeason}
-            scene={route.view !== "direct" || !movieScenes(show).length ? undefined : route.scene || NEW_SCENE}
+            scene={route.view !== "direct" || !movieScenes(show, route.episode).length ? undefined : route.scene || NEW_SCENE}
             onClose={() => setAdding("")}
             onScene={async (heading) => (await ofDialog("shot", () => write<{ scene: string }>("POST", "/scene", { episode: boardEpisode, heading }))).scene}
             onCast={(scene, characters) => ofDialog("shot", () => write("PATCH", "/scene", { scene, characters }))}
@@ -2033,7 +2043,7 @@ function OpenShow({
               <OlfOnly path="/olf/import">{row("Import show", "shows-import", () => picker.current?.click(), { title: "Open a .volf file as a new show" })}</OlfOnly>
               {folders ? row("Open folder", "shows-open-folder", () => setFolder(true)) : null}
               {/* Opens the Shows guide again from step 1, also after Skip guide or Finish. */}
-              {directOn() && shows.some((one) => one.start) ? null : row("Guide", "shows-guide-open", () => window.dispatchEvent(new Event(GUIDE_EVENT)), { title: "Show the step-by-step Shows guide again" })}
+              {directOn() ? null : row("Guide", "shows-guide-open", () => window.dispatchEvent(new Event(GUIDE_EVENT)), { title: "Show the step-by-step Shows guide again" })}
             </>
           );
         }}

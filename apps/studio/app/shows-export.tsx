@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { type OlfClip, type OlfCut, type OlfEpisode, type OlfShow, andList, clockText, episodeShots, fileUrl, silentClips } from "../lib/shows";
-import { episodeCall, homeOf, placed } from "../lib/shows-words";
+import { episodeCall, homeOf, isMovie, placed } from "../lib/shows-words";
 import { agoText } from "../lib/shows-activity";
 import { plainShots, shotNumber } from "../lib/shows-assets";
 import { AddDialog } from "./shows-add";
@@ -10,10 +10,8 @@ import { type Previs, type PrevisKind, useExportLabel } from "./shows-cut";
 import { useSounds } from "./shows-sounds";
 import "./shows-export.css";
 
-/** What each file of an export is, by the end of its name (`exported` in vinci_olf/export.py). */
+/** What each file of an export is, by the end of its name (`exported` in vinci_olf/export.py); each other video is the film. */
 const KINDS: [string, string][] = [
-  ["-16x9.mp4", "Film"],
-  ["-9x16.mp4", "Tall copy"],
   [".srt", "Subtitles"],
   [".otio", "Timeline"],
   ["-dialogue.wav", "Dialogue"],
@@ -143,7 +141,7 @@ export function ExportDialog({
   const fresh = !job && Boolean(rows.length) && !rows[0].old; // the film of now is here: the next step is to save it
   /** The name of a saved copy: `Lamp Oil E01.mp4`, `Lamp Oil E01 tall copy.mp4`. */
   const named = (file: string, kind: string) =>
-    [show.title, show.episodes.length > 1 ? episodeCall(show, episode.id) : "", kind === "Film" ? "" : kind.toLowerCase()].filter(Boolean).join(" ").replace(/[\\/:*?"<>|]/g, "-") + file.slice(file.lastIndexOf("."));
+    [show.title, show.episodes.length > 1 ? (isMovie(show) ? homeOf(show, episode.id) : episodeCall(show, episode.id)) : "", kind === "Film" ? "" : kind.toLowerCase()].filter(Boolean).join(" ").replace(/ · /g, " ").replace(/[\\/:*?"<>|]/g, "-") + file.slice(file.lastIndexOf("."));
   const names = (shots: string[]) =>
     shots.map((id, n) => (
       <Fragment key={id}>
@@ -226,7 +224,7 @@ export function ExportDialog({
       {rows.length ? (
         <ul className="olf-export-list" aria-label="Files of the last export" data-testid="export-files">
           {rows.map(({ file, at, old: before }, n) => {
-            const kind = KINDS.find(([end]) => file.endsWith(end))?.[1] || file;
+            const kind = KINDS.find(([end]) => file.endsWith(end))?.[1] || (wide && file.endsWith("-9x16.mp4") ? "Tall copy" : file.endsWith(".mp4") ? "Film" : file);
             return (
               <li key={file}>
                 <span>

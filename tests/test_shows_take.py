@@ -28,6 +28,7 @@ eq(say({ framing: "close_up", lens: null, amount: 0.2, hold_start: 1 }, { framin
   ["Framing: Wide > Close up", "Lens: 50mm > Not set", "Amount: Not set > 0.2", "Hold at start: 0 > 1"], "camera");
 eq(say({ characters: ["char/mira", "char/gone"], props: [], center: [0.5, 0.4] }, { characters: null, props: ["prop/oil-can"], center: null }),
   ["Characters: Not set > Mira and Gone", "Props: Oil can > None", "Center: Not set > 0.5, 0.4"], "lists");
+eq(say({ render: "engine" }, { render: null }), ["Made by: A video model > A camera move over the picture"], "a free move (COREPRODUC-1064)");
 const shot = "e01/s01/sh010";
 const film = { episodes: [{ scenes: [{ shots: [shot], characters: ["char/ira"] }] }], bible: { character: [{ id: "char/ira", data: {}, files: {}, used_in: [] }, { id: "char/mira", data: {}, files: {}, used_in: [shot] }] } };
 const lines = (changes, before) => takeChanges(film, { shot, changes, before }).filter((row) => row.field === "dialogue").map((row) => [row.before, row.after])[0];
@@ -117,6 +118,7 @@ const by = { d: "director", a: "agent" };
 // "d 20 here": the director writes at 10:00:20 and cites the shot; "there": another shot; "hidden": the marks are.
 const message = (text, proposal) => { const [who, at, ...words] = text.split(" "), cite = { here: "e01/s01/sh010", there: "e01/s01/sh020" }; return { by: { role: by[who] }, created: `2026-12-28T10:00:${at}Z`, text: "Darker", hidden: words.includes("hidden"), ...(words.includes("old") && { replaced_by: "m-2" }), cites: words.flatMap((word) => (cite[word] ? [{ shot: cite[word] }] : [])), proposal }; };
 const held = (rows, more, proposal, one = take) => { const threads = [{ id: "th-1", created: "1", settled_at: null, messages: rows.map((row) => message(row, proposal)), ...more }, { id: "top", created: "0", settled_at: "2026-12-28T10:00:40Z", messages: [] }]; return Boolean(heldBy(threads, threadTree(threads), one)); };
+const step = (changes) => ({ kind: "make", makes: "keyframe", current: true, state: "open", left: ["e01/s01/sh010", "e01/s01/sh020"], changes });
 const on = { shot: "e01/s01/sh010" }, below = { started_by: { thread: "top", agent: "A" } }; // the talk above is settled at 10:00:40
 for (const [what, want, ...given] of [
   ["a frame of it, after the take", true, ["d 31 here"]],
@@ -144,6 +146,11 @@ for (const [what, want, ...given] of [
   ...["ready", "approved", "rejected", "stale", "in_film"].map((state) => [`that offer is ${state}`, false, ["d 20 here", "a 25"], {}, { kind: "take", shot: on.shot, current: true, state }]),
   ["a newer offer took its place", false, ["d 20 here"], {}, { kind: "take", shot: on.shot, current: false, state: "open" }],
   ["an offer for another shot", false, ["d 20 here"], {}, { kind: "take", shot: "e01/s01/sh020", current: true, state: "open" }],
+  // A step with other directions for some shots (COREPRODUC-1061).
+  ["a step gives it other directions", true, ["a 25"], {}, step({ [on.shot]: {} })],
+  ["the step gives them to another shot, and this one is a new try", false, ["a 25"], {}, step({ "e01/s01/sh020": {} })],
+  ["the step made this shot, and the others are left", false, ["a 25"], {}, { ...step({ [on.shot]: {} }), left: [] }],
+  ["the director said not now", false, ["a 25"], {}, { ...step({ [on.shot]: {} }), state: "over" }],
 ]) eq(held(...given), want, what);
 """
     )

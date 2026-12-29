@@ -1,26 +1,28 @@
 "use client";
 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { type OlfPlan, type OlfShow, type OlfStep, type OlfThread, cardFrame, fileUrl, mediaMissing, price, threadFamily } from "../lib/shows";
+import { type OlfPlan, type OlfShow, type OlfStep, type OlfThread, andList, cardFrame, episodeOf, fileUrl, linkWithTalk, mediaMissing, price, threadFamily } from "../lib/shows";
 import { openQuestion } from "../lib/shows-activity";
 import { stillOf } from "../lib/shows-assets";
 import { titleOf } from "../lib/shows-markdown";
-import { type OpenStep, budgetAmount, budgetChoices, heldWords, openSteps, pictureWords, stepName, stepNames, stepStand, stepTitle, stepVerb } from "../lib/shows-step";
+import { type ChangedShot, type OpenStep, budgetAmount, changedFilm, changedShots, heldWords, openSteps, pictureWords, sameShots, stepName, stepNames, stepStand, stepTitle, stepVerb } from "../lib/shows-step";
 import { heldBy } from "../lib/shows-take";
 import { threadFace } from "../lib/shows-world";
 import { message, olf, send } from "./shows-api";
 import { Markdown } from "./shows-markdown";
+import { BudgetFields, Folded, ProposeCard, Started } from "./shows-propose";
 import { Popup, PopupFrame } from "./shows-question";
-import { PriceBox, SpendButtons, press, useSpend } from "./shows-spend";
+import { ChangeList, PriceBox, SpendButtons, press, useSpend } from "./shows-spend";
 import { More, type Threads, useKeptFocus } from "./shows-threads";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
+import { keep, kept, useKept } from "./ui/kept";
 import { plainError } from "./ui/plain-text";
 import { RefView } from "./ui/ref-thumb";
 import "./shows-step.css";
 
 /**
- * The next step of a show, in the talk (`vinci.olf_make`, `vinci.olf_approve`): the agent offers it, and the director answers.
- * No page has a button for the whole film: the person talks with the agent.
+ * The next step of a show, in the talk (`vinci.olf_make`, `vinci.olf_approve`; `vinci.olf_propose` in `shows-propose.tsx`):
+ * the agent offers it, and the director answers. No page has a button for the whole film: the person talks with the agent.
  *
  * Money: `shows-spend.tsx`. The price comes by itself, for exactly what is left of the step. The button that pays waits a
  * moment after it, and never gets the focus by itself. The engine makes nothing at a higher price.
@@ -38,12 +40,15 @@ function seen(show: OlfShow, step: OlfStep): Seen[] {
       return face ? [{ id, name, words: name, still: face.src, src: face.src, kind: "image" as const, views: face.views }] : [];
     });
   const takes = step.kind === "approve" ? step.left : Object.values(step.made).filter((id) => show.takes[id]); // the talk can be one read before the show
-  return takes.map((id) => {
-    const take = show.takes[id];
-    const src = take?.file && !mediaMissing(show, take) ? fileUrl(show.path, take.file) : "";
-    const kind = take?.kind === "video" || take?.kind === "audio" ? take.kind : "image";
-    return { id, name: stepName(show, id), words: pictureWords(show, id, takes), still: stillOf(show, id.slice(0, id.lastIndexOf("/")), id), src, kind, views: false };
-  });
+  return takes.map((id) => seenTake(show, id, takes));
+}
+
+/** One of these `takes` to look at. */
+function seenTake(show: OlfShow, id: string, takes: readonly string[] = [id]): Seen {
+  const take = show.takes[id];
+  const src = take?.file && !mediaMissing(show, take) ? fileUrl(show.path, take.file) : "";
+  const kind = take?.kind === "video" || take?.kind === "audio" ? take.kind : "image";
+  return { id, name: stepName(show, id), words: pictureWords(show, id, takes), still: stillOf(show, id.slice(0, id.lastIndexOf("/")), id), src, kind, views: false };
 }
 
 /** Small pictures; a press opens one large, and ← and → go to the others. */
@@ -54,9 +59,10 @@ function Pictures({ show, rows, named = false }: { show: OlfShow; rows: Seen[]; 
   const at = large.findIndex((row) => row.id === open);
   const step = useCallback((by: 1 | -1) => setOpen((id) => large[(large.findIndex((row) => row.id === id) + by + large.length) % large.length]?.id || ""), [large.map((row) => row.id).join()]); // eslint-disable-line react-hooks/exhaustive-deps -- the list by its IDs
   const close = useCallback(() => (setOpen(""), opener.current?.focus()), []);
+  const frames = new Set(rows.map(({ id }) => cardFrame(show, episodeOf(show, id.slice(0, id.lastIndexOf("/")))))); // each film has its own
   return (
     <>
-      <div className={`olf-seen${named ? " is-named" : ""}`} data-frame={cardFrame(show)} data-testid="step-pictures">
+      <div className={`olf-seen${named ? " is-named" : ""}`} data-frame={frames.size === 1 ? [...frames][0] : undefined} data-testid="step-pictures">
         {rows.map((row) => (
           <button key={row.id} type="button" disabled={!row.src} aria-label={`Open ${row.name}`} title={row.name} onClick={(event) => ((opener.current = event.currentTarget), setOpen(row.id))} data-testid="step-picture" data-id={row.id}>
             <span className={`olf-seen-still${row.views ? " w-four" : ""}`}>
@@ -73,6 +79,28 @@ function Pictures({ show, rows, named = false }: { show: OlfShow; rows: Seen[]; 
 }
 
 /**
+ * The shots that get other directions with their new takes (COREPRODUC-1061): the take from before, and what changes in two
+ * lines. **More** has each change, with the old words.
+ *
+ * Args:
+ *   id: The message with the step. of: The take of each shot from then ("": none).
+ */
+function Changed({ show, id, of, rows }: { show: OlfShow; id: string; of: Record<string, string>; rows: readonly ChangedShot[] }) {
+  const [open, setOpen] = useKept<readonly string[]>(`changes:${id}`, []);
+  return (
+    <ul className="olf-changed" data-testid="step-changes">
+      {rows.map(({ shot, name, text, changes, picture, more }) => (
+        <li key={shot} data-testid="step-change" data-id={shot}>
+          {of[shot] ? <Pictures show={show} rows={[seenTake(show, of[shot])]} /> : null}
+          <b>{name}</b>
+          <Folded title={name} text={text} whole={<ChangeList changes={changes}>{picture ? <li>A new first picture</li> : null}</ChangeList>} more={more} open={open.includes(shot)} onFold={() => setOpen(open.includes(shot) ? open.filter((one) => one !== shot) : [...open, shot])} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * The popup above the composer: the step that waits for the director in these threads, with its price or its pictures. A
  * question of an agent comes first, so there is one popup at a time.
  *
@@ -84,34 +112,24 @@ export function StepPopup({ show, threads, ids, placeOf }: { show: OlfShow; thre
   const mine = threadFamily(threads.threads, threads.tree, ids);
   const open = openQuestion(mine) ? [] : openSteps(mine, threads.tree, threads.turns);
   const [one] = open;
-  const away = one && !ids.includes(one.thread.id);
-  return (
-    <Popup>
-      {one ? (
-        <Card
-          key={one.row.id}
-          show={show}
-          threads={threads}
-          one={one}
-          away={away}
-          from={
-            <>
-              {one.row.by.name}
-              {away ? (
-                <>
-                  {" in "}
-                  <button type="button" className="olf-link" onClick={() => threads.goTo(one.thread.id, placeOf(one.thread))} data-testid="step-thread">
-                    {titleOf(one.thread)}
-                  </button>
-                </>
-              ) : null}
-              {open.length > 1 ? ` · 1 of ${open.length}` : ""}
-            </>
-          }
-        />
+  if (!one) return <Popup>{null}</Popup>;
+  const away = !ids.includes(one.thread.id);
+  const from = (
+    <>
+      {one.row.by.name}
+      {away ? (
+        <>
+          {" in "}
+          <button type="button" className="olf-link" onClick={() => threads.goTo(one.thread.id, placeOf(one.thread))} data-testid="step-thread">
+            {titleOf(one.thread)}
+          </button>
+        </>
       ) : null}
-    </Popup>
+      {open.length > 1 ? ` · 1 of ${open.length}` : ""}
+    </>
   );
+  const { step } = one;
+  return <Popup>{step.kind === "start" ? <ProposeCard key={one.row.id} show={show} threads={threads} one={one} step={step} from={from} /> : <Card key={one.row.id} show={show} threads={threads} one={one} away={away} from={from} />}</Popup>;
 }
 
 function Card({ show, threads, one: { thread, row, step: now }, away, from }: { show: OlfShow; threads: Threads; one: OpenStep; /** Its words are not on this page. */ away: boolean; from: ReactNode }) {
@@ -119,8 +137,8 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
   const [pressed, setPressed] = useState<OlfStep | null>(null);
   const step = pressed || now;
   const makes = step.kind === "make";
-  const [budgeting, setBudgeting] = useState(false);
-  const [limit, setLimit] = useState("");
+  const [budgeting, setBudgeting] = useKept(`budgeting:${row.id}`, false);
+  const [limit, setLimit] = useKept(`limit:${row.id}`, "");
   const [answering, setAnswering] = useState<"" | "no" | "yes">("");
   const amount = budgetAmount(limit);
   const answer = (body: object) => olf<OlfPlan>("/step", send("POST", { path: show.path, thread: thread.id, message: row.id, ...body }));
@@ -139,12 +157,14 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     onReload: threads.reload,
   });
   const { offer, priced, total, busy } = spend;
+  const offered = useRef(kept<string>(`asked:${row.id}`)); // what is left of the step at the price that is here
+  useEffect(() => keep(`asked:${row.id}`, state), [row.id, state]);
   const root = useRef<HTMLElement>(null);
   // A button goes with its press, or with the price: never to the one that pays or approves.
   useKeptFocus(root, () => root.current?.querySelector<HTMLElement>('[data-testid="budget-form"] input, [data-testid="step-budget"]') || root.current?.querySelector<HTMLElement>('[data-testid="step-no"]'));
   useEffect(() => {
-    if (makes) void spend.ask();
-    else spend.arm(); // the pictures come first
+    if (makes && !(offer?.plan && offered.current === state)) void spend.ask();
+    else spend.arm(); // the pictures come first, or the price is here from the page before
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each state
   /** Not now, or the approval. */
   const say = async (body: object, which: "no" | "yes") => {
@@ -158,7 +178,9 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     if (refused) spend.say(refused);
   };
   const small = amount !== null && amount < (total || 0);
-  const names = stepNames(show, step, step.left);
+  const changed = changedShots(show, step, step.left);
+  const names = changed.length ? sameShots(show, step, step.left) : stepNames(show, step, step.left);
+  const film = changed.length ? changedFilm(show, step.left) : "";
   const left = threads.budget && threads.budget.limit - threads.budget.used;
   const others = threads.threads.filter((one) => one.id !== thread.id); // the notes of this talk are answered with this step
   const held = makes ? "" : heldWords(show, step.left.filter((id) => show.takes[id] && heldBy(others, threads.tree, show.takes[id])));
@@ -166,6 +188,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
   return (
     <PopupFrame
       root={root}
+      id={row.id}
       kind="step"
       title={stepTitle(show, step, step.left)}
       from={from}
@@ -203,23 +226,17 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     >
       {away ? (
         <div className="olf-offer-said">
-          <Markdown parts={row.parts} chip={(n) => `[${n}]`} />
+          <Markdown parts={row.parts} chip={(n) => `[${n}]`} link={(to) => linkWithTalk(to, show, thread.id)} />
         </div>
       ) : null}
       {budgeting ? (
-        <fieldset data-testid="budget-form">
-          <legend>How much may the agents spend on this project?</legend>
-          {budgetChoices(total || 0).map((one) => (
-            <label key={one} className="olf-question-option" data-testid="budget-option">
-              <input type="radio" name={`budget-${row.id}`} checked={limit === String(one)} onChange={() => setLimit(String(one))} />
-              <b>{price(one)}</b>
-            </label>
-          ))}
-          <input className="olf-input" inputMode="decimal" value={budgetChoices(total || 0).includes(Number(limit)) ? "" : limit} onChange={(event) => setLimit(event.target.value)} onKeyDown={(event) => event.key === "Enter" && event.preventDefault()} placeholder="Or another amount" aria-label="Another amount in dollars" data-testid="budget-other" />
-          <span className="muted olf-small-text">{small ? `This step costs ${price(total)} already.` : `They then make things without a question, until it is used up. This step is the first ${price(total)}.`}</span>
-        </fieldset>
+        <BudgetFields id={row.id} least={total || 0} limit={limit} onLimit={setLimit}>
+          {small ? `This step costs ${price(total)} already.` : `They then make things without a question, until it is used up. This step is the first ${price(total)}.`}
+        </BudgetFields>
       ) : (
         <div className="olf-offer-box">
+          {film ? <p>{film}</p> : null}
+          {makes && changed.length ? <Changed show={show} id={row.id} of={step.of} rows={changed} /> : null}
           {names ? <p>{names}</p> : null}
           {makes ? <PriceBox spend={spend} /> : <Pictures show={show} rows={seen(show, step)} named />}
           {held ? (
@@ -248,7 +265,7 @@ export function StepCard({ show, threads, step, thread, id }: { show: OlfShow; t
   if (step.state === "open" && step.current) return null;
   const live = step.state === "rendering";
   const told = !live && threads.threads.some((row) => row.id === thread && row.messages.some((one) => one.answers === id)); // the line below says how it ended
-  const names = stepNames(show, step);
+  const names = step.kind === "start" && step.state === "over" ? andList(step.threads.map((one) => one.title)) : stepNames(show, step);
   const rows = step.kind === "make" ? seen(show, step) : [];
   const stop = async () => {
     setFailed("");
@@ -274,6 +291,13 @@ export function StepCard({ show, threads, step, thread, id }: { show: OlfShow; t
         {stepStand(show, step)}
       </p>
       {rows.length ? <Pictures show={show} rows={rows} /> : null}
+      {step.kind === "make" && step.changes ? (
+        <details className="olf-details" data-testid="step-changed">
+          <summary>What {live ? "changes" : "changed"}</summary>
+          <Changed show={show} id={id} of={step.of} rows={changedShots(show, step)} />
+        </details>
+      ) : null}
+      {step.kind === "start" && step.state === "done" ? <Started threads={threads} step={step} /> : null}
       {failed ? (
         <p className="olf-error" role="alert">
           {failed}

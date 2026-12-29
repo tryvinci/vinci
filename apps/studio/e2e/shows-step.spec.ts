@@ -6,8 +6,8 @@ import { pageErrors } from "./page-errors";
 
 /**
  * The popup of a step that an agent offers in the talk (`vinci.olf_make`, `vinci.olf_approve`, COREPRODUC-1059): its price and
- * one press, a budget, Not now, Stop, an approval, and each case where nothing runs. The whole way from the first word to the
- * film is in shows-start.spec.ts.
+ * one press, a budget, Not now, Stop, an approval, and each case where nothing runs; and the threads that an agent proposes
+ * (`vinci.olf_propose`, COREPRODUC-1060). The whole way from the first word to the film is in shows-start.spec.ts.
  *
  * The fake provider works for $0, and a step that costs nothing starts without a question. So a test writes the offer in the
  * file of the thread, as the engine does (`offer`), and `priced` puts a price on it. No real agent and no paid model runs.
@@ -19,6 +19,8 @@ const PEOPLE = "{kind: make, makes: picture, of: {char/mira: '', char/tom: ''}}"
 const SHOTS = ["e01/s01/sh010", "e01/s01/sh020", "e01/s01/sh030"];
 
 type World = { dir: string; thread: string; at: string; errors: string[] };
+
+const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 
 async function post(page: Page, route: string, data: Record<string, unknown>) {
   const res = await page.request.post(`/vinci-api${route}`, { data });
@@ -96,10 +98,11 @@ test("a step with a price: what it makes, what it costs, and a double press that
   const world = await boot(page);
   const spend = await priced(page);
   await field(page).fill("And a warm light");
+  say(world, "", "A line about the light.\n\n".repeat(60));
   offer(world);
   await expect(popup(page)).toContainText(/Draw 2 pictures\s*Cursor Agent/);
   await expect(popup(page)).toContainText("Mira and Tom");
-  await expect(popup(page).getByTestId("take-step")).toHaveText(/^Pictures × 2.*\$0\.08$/);
+  await expect(popup(page).getByTestId("take-step")).toHaveText("Pictures × 2Mock PNG$0.08"); // the name of the model, not its ID
   await expect(pay(page)).toHaveText("Draw for $0.08");
   await expect(popup(page).getByRole("button")).toHaveText(["⌄", "Set a budget", "Not now", "Draw for $0.08"]);
   await expect(field(page)).toBeFocused(); // a popup takes no focus from a person who writes
@@ -117,6 +120,8 @@ test("a step with a price: what it makes, what it costs, and a double press that
   await expect(page.getByTestId("step").getByTestId("step-picture")).toHaveCount(2);
   await expect(field(page)).toHaveValue("And a warm light");
   await expect(page.getByTestId("thread-message").last()).toContainText("It is here. Is it right?", { timeout: 30_000 }); // the agent heard it
+  // The long talk scrolls in its own column. The page around it has nothing to scroll.
+  expect(await page.locator(".shows-main").evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
   expect(world.errors).toEqual([]);
 });
 
@@ -254,6 +259,166 @@ test("one popup at a time: a question first, then the older step; a helper's ste
   await expect(popup(page)).not.toContainText("in Draw the tower");
   await expect(popup(page)).not.toContainText("Tom needs a picture"); // its words are in the talk above
   expect(world.errors).toEqual([]);
+});
+
+test("new takes with other directions: each shot says what changes, and one press makes them all (COREPRODUC-1061)", async ({ page }) => {
+  const world = await boot(page);
+  const spend = await priced(page);
+  await post(page, "/olf/cast", { path: world.dir, yes: true, max_total: 0 });
+  for (const shot of SHOTS) await post(page, "/olf/render", { path: world.dir, shot, kind: "keyframe" });
+  const [first, second, third] = SHOTS;
+  const old = "Mira climbs the last step with a can of oil.", low = "The camera is low, behind her boots.";
+  const changes = { [first]: { changes: { framing: "close_up" }, before: { framing: "wide" } }, [second]: { changes: { description: `${old} ${low}`, lens: "24mm" }, before: { description: old, lens: "35mm" } } };
+  offer(world, JSON.stringify({ kind: "make", makes: "keyframe", of: Object.fromEntries(SHOTS.map((shot) => [shot, `${shot}/kf1`])), changes, model: "mock png" }), "Two of them have a fault.");
+  const rows = popup(page).getByTestId("step-change");
+  await expect(popup(page)).toContainText("Draw 3 pictures");
+  await expect(rows).toHaveText(["Shot 01Framing: Wide → Close up", `Shot 02Lens: 35mm → 24mm · … ${low}More`]);
+  await expect(popup(page)).toContainText("Shot 03 as it is written.");
+  await expect(popup(page).getByTestId("take-step")).toHaveText("Pictures × 3Mock PNG$0.12"); // the model that the director named (COREPRODUC-1064)
+  // The picture from now opens large, and More has the old words. What is open stays after a look at another page.
+  await rows.last().getByTestId("step-picture").click();
+  await expect(page.getByRole("dialog").locator("img")).toHaveAttribute("src", /sh020/);
+  await page.keyboard.press("Escape");
+  await rows.last().getByRole("button", { name: "More of Shot 02" }).click();
+  await rows.last().getByText("Whole text and the old one").click();
+  await expect(rows.last().getByText(`Before: ${old}`)).toBeVisible();
+  await expect(rows.last().getByRole("button", { name: "Less of Shot 02" })).toBeVisible();
+  await settle(page);
+  await pay(page).click();
+  await expect(ends(page)).toHaveText(/^3 pictures are ready\./, { timeout: 30_000 });
+  expect(spend.paid).toEqual([0.12]);
+  // Each shot has its new directions together with its new picture.
+  const show = await read(page, world);
+  expect([show.shots[first].camera.framing, show.shots[second].description, show.shots[third].takes.length]).toEqual(["close_up", `${old} ${low}`, 2]);
+  const card = page.getByTestId("step");
+  await expect(card).toContainText("Draw 3 pictures · Shots 01–03");
+  await expect(card.getByTestId("step-change")).toHaveCount(2);
+  await expect(card.getByTestId("step-change").first()).toBeHidden();
+  await card.getByText("What changed").click();
+  await expect(card.getByTestId("step-change").first()).toHaveText("Shot 01Framing: Wide → Close up");
+  expect(world.errors).toEqual([]);
+});
+
+test.describe("threads that an agent proposes", () => {
+  const TASK = "Make the second scene: the pictures of its shots, then their videos. It is dawn, and the fog is thick at the start and gone at the end. Tom waves with his red cap, and nobody looks at the camera. Keep the boat small in each shot, because it is far away.";
+  const PARTS = `{kind: start, threads: [{title: 'Scene 1: the lamp room', text: Make the first scene., of: [e01/s01]}, {title: 'Scene 2: the cliff path', text: '${TASK}', of: [e01/s02]}, {title: The music, text: A quiet piano under the end., of: []}]}`;
+  const [rows, start, started] = [(page: Page) => page.getByTestId("propose-row"), (page: Page) => page.getByTestId("step-start"), (page: Page) => page.getByTestId("step-threads").getByRole("listitem")];
+  /** About what each one costs: the fake provider works for $0. */
+  const about = (page: Page) => page.route("**/olf/step", (route) => (route.request().postDataJSON().dry_run ? route.fulfill({ json: { about: [1.4, 0.9, null] } }) : route.continue()));
+
+  test("one stays out; each other one is a talk of its own, at its part of the film", async ({ page }) => {
+    const world = await boot(page);
+    await about(page);
+    await field(page).fill("Make it a movie, only that");
+    await page.getByTestId("composer-send").click();
+    await expect(page.getByTestId("thread-message").last()).toContainText("This is a movie now.", { timeout: 30_000 });
+    offer(world, PARTS, "I would do the rest in three threads.");
+    await expect(popup(page)).toContainText(/Start 3 threads\s*Cursor Agent/);
+    await expect(rows(page)).toHaveText([/^Scene 1: the lamp room\s*about \$1\.40\s*Make the first scene\.$/, /^Scene 2: the cliff path\s*about \$0\.90\s*Make the second scene/, /^The music\s*A quiet piano under the end\.$/]);
+    await expect(page.getByTestId("propose-money")).toHaveText("Each thread asks you before it spends.");
+    await expect(popup(page).getByRole("button")).toHaveText(["⌄", "More", "Set a budget", "Not now", "Start 3"]);
+    // A long task shows two lines of it.
+    const task = rows(page).nth(1).locator("p");
+    const short = (await task.boundingBox())!.height;
+    await page.getByTestId("propose-more").click();
+    await expect(page.getByTestId("propose-more")).toHaveText("Less");
+    expect((await task.boundingBox())!.height).toBeGreaterThan(short * 1.4);
+    await page.getByTestId("propose-more").click();
+    // The boxes: with none on, nothing starts.
+    const boxes = popup(page).getByRole("checkbox");
+    for (const box of await boxes.all()) await box.uncheck();
+    await expect(start(page)).toHaveAttribute("aria-disabled", "true");
+    await boxes.first().check();
+    await rows(page).nth(1).getByText("Scene 2: the cliff path").click(); // its name is a part of the box
+    await expect(start(page)).toHaveText("Start 2");
+    await page.screenshot({ path: path.join(shots, "step_threads.png") });
+    await settle(page);
+    await start(page).dblclick();
+    await expect(ends(page)).toHaveText(/^Started 2 threads\./, { timeout: 30_000 });
+    await expect(popup(page)).toHaveCount(0);
+    await expect(started(page)).toHaveText([/^Scene 1: the lamp room\s*Done$/, /^Scene 2: the cliff path\s*Done$/, /^The music\s*Not started$/], { timeout: 30_000 });
+    const all = (await threads(page, world)).threads;
+    expect(all.length).toBe(3); // a double press started each one once
+    const second = all.find((one: { title: string }) => one.title === "Scene 2: the cliff path");
+    expect([second.of, second.messages[0].by.role, second.messages[0].text]).toEqual([["e01/s02"], "director", TASK]);
+    // Its step waits: the talk above says so, and a press opens it at its scene.
+    offer({ dir: world.dir, thread: second.id }, "{kind: make, makes: keyframe, of: {e01/s02/sh010: ''}}", "Now its first shot.");
+    await expect(started(page).nth(1)).toHaveText(/Needs you$/, { timeout: 30_000 });
+    await page.screenshot({ path: path.join(shots, "step_threads_started.png") });
+    await page.getByTestId("step-thread-open").nth(1).click();
+    await expect(page).toHaveURL(new RegExp(`/direct/e01/s02/${second.id}$`));
+    for (const reload of [false, true]) {
+      if (reload) await page.reload();
+      await expect(page.getByTestId("talk")).toContainText(TASK);
+      await expect(page.locator(".olf-panel-head")).toContainText("Scene 2: the cliff path");
+      await expect(page.getByTestId("crumb-scene")).toHaveText("Scene 2");
+      await expect(page.locator('[data-scene="e01/s02"]')).toBeInViewport();
+      await expect(popup(page)).toContainText("Draw 1 picture");
+    }
+    // The list of the threads came by itself. It opens the thread at the same place.
+    await page.goBack();
+    await expect(started(page)).toHaveCount(3);
+    await page.getByTestId("activity-row").filter({ hasText: "Scene 2: the cliff path" }).click();
+    await expect(page).toHaveURL(new RegExp(`/direct/e01/s02/${second.id}$`));
+    expect(world.errors).toEqual([]);
+  });
+
+  test("a budget for all of them, Not now, and a refusal that starts none", async ({ page }) => {
+    const world = await boot(page);
+    await about(page);
+    offer(world, PARTS);
+    await popup(page).getByRole("button", { name: "Set a budget" }).click();
+    await expect(popup(page)).toContainText("These threads need about $2.30.");
+    await expect(page.getByTestId("budget-option")).toHaveText(["$5.00", "$10.00", "$25.00"]);
+    await page.getByTestId("budget-option").nth(1).click();
+    await expect(page.getByTestId("budget-set")).toHaveText("Set $10.00 and start 3");
+    await page.getByTestId("budget-back").click(); // nothing is set
+    expect((await threads(page, world)).budget).toBeNull();
+    const refuse = { status: 400, json: { detail: "Cursor Agent is not installed on this computer" } };
+    await page.route("**/olf/step", (route) => route.fulfill(refuse), { times: 1 });
+    await settle(page);
+    await start(page).click();
+    await expect(popup(page).getByRole("alert")).toHaveText("Cursor Agent is not installed on this computer");
+    expect((await threads(page, world)).threads.length).toBe(1);
+    await popup(page).getByRole("button", { name: "Set a budget" }).click();
+    await page.getByTestId("budget-set").click();
+    await expect(ends(page)).toHaveText(/^Started 3 threads\./, { timeout: 30_000 });
+    expect((await threads(page, world)).budget.limit).toBe(10);
+    await expect(page.getByTestId("budget-pill")).toHaveText("Budget$0 of $10.00");
+    // The next ones say what is left. Not now starts none, and the agent asks what to change.
+    offer(world, PARTS);
+    await expect(page.getByTestId("propose-money")).toHaveText("Your budget pays for them: $10.00 left of $10.00.");
+    await expect(page.getByTestId("step-budget")).toHaveText("Change the budget");
+    await settle(page);
+    await popup(page).getByRole("button", { name: "Not now" }).click();
+    await expect(ends(page).last()).toHaveText(/^Not now\./);
+    await expect(page.getByTestId("step").last()).toContainText("Start 3 threads · Scene 1: the lamp room, Scene 2: the cliff path and The music");
+    await expect(page.getByTestId("thread-message").last()).toContainText("What should I change first?", { timeout: 30_000 });
+    expect((await threads(page, world)).threads.length).toBe(4);
+    expect(world.errors).toEqual([]);
+  });
+
+  test.describe("on a phone", () => {
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+    test("the buttons stay in view with room for a thumb, and nothing goes sideways", async ({ page }) => {
+      const world = await boot(page);
+      await about(page);
+      offer(world, PARTS);
+      await expect(rows(page)).toHaveCount(3);
+      for (const button of [page.getByTestId("step-budget"), page.getByTestId("step-no"), start(page), rows(page).first().locator("label")]) {
+        const box = (await button.boundingBox())!;
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.y + box.height).toBeLessThanOrEqual(844);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+      await page.screenshot({ path: path.join(shots, "step_threads_phone.png") });
+      await settle(page);
+      await start(page).tap();
+      await expect(started(page)).toHaveCount(3);
+      expect(world.errors).toEqual([]);
+    });
+  });
 });
 
 test.describe("an approval", () => {

@@ -1,6 +1,7 @@
 import { type OlfEpisode, type OlfScene, type OlfSeason, type OlfShow, type OlfTake, type ReviewState, type ShowRoute, durationSeconds, entryName, episodeGroups, episodeShots, filmKeyframe, findEntry, mediaMissing, runtimeText } from "./shows";
 import { shotDecision } from "./shows-assets";
-import { type Named, coded, episodeName, level, numbered, sceneCall, small } from "./shows-words";
+import { filmsOf } from "./shows-films";
+import { type Named, codeOf, coded, episodeName, level, numbered, sceneCall, small } from "./shows-words";
 
 /**
  * One grid at every level (docs/VINCI_SHOWS_DIRECTOR_PLAN.md, "One grid at every level"): a show, a
@@ -34,6 +35,9 @@ export function groupTone(tones: readonly Tone[]): Tone {
   return first || (tones.length && tones.every((tone) => tone === "approved") ? "approved" : "quiet");
 }
 
+/** The mark on a picture: something waits, renders or has an open note. */
+export const dotOf = (tone: Tone): Tone | "" => (tone === "approved" || tone === "quiet" ? "" : tone);
+
 /** A home card's step from the daemon's episode state (`vinci_olf.api.show_card`). */
 export function reviewTone(state: ReviewState): Tone {
   return state === "approved" ? "approved" : state === "empty" ? "quiet" : "decide";
@@ -50,6 +54,19 @@ export function tally(tones: readonly Tone[]): string {
 
 /** The state of a film or a scene on its card: `tally`, and `Not started` while no shot has a take. */
 export const stateOf = (tones: readonly Tone[]): string => (tones.length && tones.every((tone) => tone === "quiet") ? "Not started" : tally(tones));
+
+/** The state of a film on the board of a campaign: `3 to decide`, `Approved`, and how far it is while nothing waits: `2 of 5 approved`. */
+export function boardState(tones: readonly Tone[]): string {
+  const done = tones.filter((tone) => tone === "approved").length;
+  if (done && done === tones.length) return "Approved";
+  return done && tones.every((tone) => tone === "approved" || tone === "quiet") ? `${done} of ${tones.length} approved` : stateOf(tones);
+}
+
+/** `1 stale`: the approved shots whose plan changed after the take, as their cards say; "" for none. */
+export function staleText(show: OlfShow, ids: readonly string[], ctx: GridContext): string {
+  const stale = ids.filter((id) => shotTone(show, id, ctx) === "approved" && shotDecision(show, id, null, false).take?.stale);
+  return stale.length ? `${stale.length} stale` : "";
+}
 
 /** The steps of an episode: one for each shot, as long as the shot. */
 export function episodeSteps(show: OlfShow, episode: OlfEpisode, ctx: GridContext): Step[] {
@@ -112,7 +129,7 @@ export function findEpisodes(show: OlfShow, query: string) {
       season,
       episodes: episodes.filter((ep) => {
         if (!want) return true;
-        if (code) return (!code[1] || bare(seasonShort(season)) === `s${code[1]}`) && (!code[2] || bare(ep.id) === `e${code[2]}`);
+        if (code) return (!code[1] || bare(seasonShort(season)) === `s${code[1]}`) && (!code[2] || bare(codeOf(ep)) === `e${code[2]}`);
         return [episodeName(show, ep), season?.title || ""].some((words) => bare(words).includes(want));
       }),
     }))
@@ -151,12 +168,13 @@ export function sceneWords(show: OlfShow, scene: OlfScene): { name: string; fact
 /**
  * Where `#shows/<slug>/direct` opens: the season grid for two or more seasons (episodes in no season
  * count as one more), else the episode grid when the one season has two or more episodes, else the
- * shot grid of the one episode (a movie: its grid of scenes, at the same address). A show with no episodes opens on an empty episode grid, to add the first one.
+ * shot grid of the one episode (a movie: its grid of scenes, at the same address). A campaign opens on its board, also with one
+ * film. A show with no episodes opens on an empty episode grid, to add the first one.
  */
 export function directTop(show: OlfShow): ShowRoute {
   const groups = episodeGroups(show);
   if (groups.length > 1) return { view: "seasons" };
   const [one] = groups;
-  if (one?.episodes.length === 1) return { view: "direct", episode: one.episodes[0].id, at: "" };
+  if (show.template !== "ad" && one && filmsOf(show, one.episodes).length === 1) return { view: "direct", episode: one.episodes[0].id, at: "" };
   return { view: "season", season: one?.season?.id || "" };
 }

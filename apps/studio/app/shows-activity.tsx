@@ -14,8 +14,8 @@ import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-activity.css";
 
 /**
- * Activity (COREPRODUC-864): the review threads of every show in one list beside the pages of the
- * director view, as the sidebar of T3 Code. The first note opens it, and it stays open until the person
+ * Activity (COREPRODUC-864): the threads of every show in one list at the left of the pages of the
+ * director view, as the sidebar of T3 Code (COREPRODUC-1060; it was at the right before the talk was in the middle). The first note opens it, and it stays open until the person
  * closes it (COREPRODUC-999); it covers a phone.
  * In a small window a shot and the full cut have no room for it, so there it opens over the page.
  */
@@ -172,10 +172,16 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
   useEffect(() => {
     if (!on) return;
     const tick = () => void (document.hidden || load());
+    let wait = 0;
     const noted = (event: Event) => {
+      const { detail } = event as CustomEvent<boolean | null>;
       // A new note, and the first read still runs: a cross before it was on an empty panel.
-      if ((event as CustomEvent).detail && !known.current && kept() === null) setLook((old) => old || null);
-      tick();
+      if (detail && !known.current && kept() === null) setLook((old) => old || null);
+      if (typeof detail !== "boolean") return tick();
+      // The agent of a note starts a moment later and sends this event too. Bug fixed (at each message to an agent since
+      // COREPRODUC-864, 0 reports, found in a recording): a read before that said "No answer" for about a second.
+      window.clearTimeout(wait);
+      wait = window.setTimeout(tick, 250);
     };
     tick();
     const timer = window.setInterval(tick, shown ? POLL_MS : QUIET_MS);
@@ -184,6 +190,7 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
     return () => {
       run.current += 1; // drop the read that still runs
       window.clearInterval(timer);
+      window.clearTimeout(wait);
       document.removeEventListener("visibilitychange", tick);
       window.removeEventListener(NOTE_EVENT, noted);
     };
@@ -251,7 +258,7 @@ export function ActivityButton({ activity }: { activity: Activity }) {
       onClick={activity.toggle}
       data-testid="activity-button"
     >
-      <DockIcon d={activity.shown ? DOCK_ICON.closeRight : DOCK_ICON.openRight} />
+      <DockIcon d={activity.shown ? DOCK_ICON.closeLeft : DOCK_ICON.openLeft} />
       {waits ? <span className="olf-activity-amber">{waits}</span> : null}
     </button>
   );

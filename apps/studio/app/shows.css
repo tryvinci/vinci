@@ -377,7 +377,7 @@ img + .olf-pills-tag {
 .hash-list dd { margin: 0; color: var(--dim); font: 12px var(--font-mono); }
 .plan-row { display: grid; grid-template-columns: 72px 1fr auto; gap: 8px; align-items: baseline; font-size: 12px; }
 .plan-row span { color: var(--mute); }
-.plan-row code { font: 11.5px var(--font-mono); color: var(--dim); }
+.plan-row .olf-plan-model { color: var(--dim); overflow-wrap: anywhere; }
 .olf-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
 
 /* Shot page: full width, no left panel (design) */

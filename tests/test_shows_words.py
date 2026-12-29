@@ -12,11 +12,13 @@ NAMES = (
 ).split()
 HELPERS = """
 const { activityPlace, activityScopes } = await import("./apps/studio/lib/shows-activity.ts");
-const { firstWords, findEpisodes, headingPlace, lengthText, sceneWords, seasonCode, seasonShort, seasonTitle } =
+const { filmsOf, formatOf, frameOf } = await import("./apps/studio/lib/shows-films.ts");
+const { shotTag } = await import("./apps/studio/lib/shows-world.ts");
+const { boardState, directTop, firstWords, findEpisodes, headingPlace, lengthText, sceneWords, seasonCode, seasonShort, seasonTitle } =
   await import("./apps/studio/lib/shows-grids.ts");
 const { threadPlace } = await import("./apps/studio/lib/shows-assets.ts");
 const { longPlace, shotsText } = await import("./apps/studio/lib/shows-recast.ts");
-const { partRoute, routePart, seasonLabel, showFacts } = await import("./apps/studio/lib/shows.ts");
+const { cardFrame, partRoute, routePart, seasonLabel, showFacts } = await import("./apps/studio/lib/shows.ts");
 const eq = (got, want, what) => {
   const [a, b] = [JSON.stringify(got), JSON.stringify(want)];
   if (a !== b) throw new Error(`${what}: got ${a}, want ${b}`);
@@ -68,6 +70,32 @@ const row = { show: "/show", show_title: "Pellow", id: "th-1", episode: "e01", s
 eq([activityPlace({ ...row, home: "First rain" }), activityPlace({ ...row, home: null }), activityPlace({ ...row, home: "", cut: true })], ["First rain \\u00b7 Shot 01", "E01 \\u00b7 Shot 01", "Full cut"], "Activity");
 eq(activityScopes([row], ad, "").map((one) => one.name), ["All shows", "Pellow", "Campaign 1", "First rain", "Film 2"], "the scope menu");
 eq(activityScopes([{ ...row, home: "First rain" }, { ...row, id: "th-2", episode: "e02", home: "Rooftops" }], null, "/show").map((one) => one.name), ["All shows", "Pellow", "First rain", "Rooftops"], "of another show");
+""")
+
+
+def test_a_film_in_more_formats_and_versions_is_one_film() -> None:
+    _run("""
+const tall = (id, title, more = {}) => ({ ...ep(id, title), of: "e01", frame: "9:16", ...more });
+const cup = show([...ad.episodes, { ...ep("e03", "Slow"), of: "e01" }, tall("e04", "First rain"), tall("e05", "First rain", { frame: "1:1" })], { template: "ad", levels: ad.levels, frame: "16:9" });
+eq(filmsOf(cup).map(({ first, all }) => [first.id, all.map((one) => one.id)]), [["e01", ["e01", "e03", "e04", "e05"]], ["e02", ["e02"]]], "films");
+eq(filmsOf({ ...cup, episodes: [...cup.episodes].reverse() })[1].all.map((one) => one.id), ["e01", "e03", "e04", "e05"], "in the order of the board");
+eq(cup.episodes.map((one) => formatOf(cup, one)), ["Wide A", "", "Wide B", "Tall", "Square"], "on its button");
+eq(cup.episodes.map((one) => episodeName(cup, one)), ["First rain", "Film 2", "Slow \\u00b7 Wide B", "First rain \\u00b7 Tall", "First rain \\u00b7 Square"], "names");
+eq([frameOf(cup, cup.episodes[0]), frameOf(cup, cup.episodes[3]), cardFrame(cup), cardFrame(cup, cup.episodes[3])], ["16:9", "9:16", undefined, "9:16"], "frames");
+eq(homeOf(cup, "e04", "e04/s01/sh010"), "First rain \\u00b7 Tall", "a place");
+const [tree, by] = [{ kids: new Map() }, { role: "director", name: "" }];
+const note = (...shots) => ({ id: "th-1", messages: [{ id: "m", by, text: "", cites: shots.map((shot) => ({ shot })) }] });
+eq([threadPlace(cup, tree, note("e01/s01/sh010", "e04/s01/sh010")), threadPlace(cup, tree, note("e01/s01/sh010", "e02/s01/sh010")), threadPlace(cup, tree, { ...note(), of: ["e04"] })],
+   ["First rain \\u00b7 2 shots", "2 shots in 2 films", "First rain \\u00b7 Tall"], "a thread");
+eq([directTop(cup), directTop({ ...cup, episodes: [cup.episodes[0]] })].map((one) => one.view), ["season", "season"], "a campaign opens on its board, also with one film");
+eq([["approved", "approved"], ["approved", "quiet"], ["approved", "decide"], ["quiet"]].map(boardState), ["Approved", "1 of 2 approved", "1 to decide", "Not started"], "states");
+// In a series a tall copy has the code of its episode, and a movie with one is still one movie.
+const two = { ...cup, template: "series", levels: undefined };
+eq([episodeLine(two, two.episodes[3]), episodeCall(two, "e04"), shotTag(two, "e04/s01/sh020"), findEpisodes(two, "e1").flatMap((one) => one.episodes.map((row) => row.id)).length], ["E01 \\u00b7 First rain \\u00b7 Tall", "E01 \\u00b7 Tall", "E01 \\u00b7 Tall 02", 4], "codes");
+const both = { ...movie, frame: "16:9", episodes: [...movie.episodes, tall("e02", "Part 1", { scenes: movie.episodes[0].scenes.map((one) => scene(one.id.replace("e01", "e02"), [1])) })] };
+eq([isMovie(both), episodeName(both, both.episodes[1]), inWords(both, "e02"), homeOf(both, "e02", "e02/s02/sh010"), homeOf(both, "e01", "e01/s02/sh010")], [true, "Pellow \\u00b7 Tall", "the movie \\u00b7 Tall", "Tall \\u00b7 Scene 2", "Scene 2"], "a movie");
+eq([movieScenes(both).map((one) => one.id), movieScenes(both, "e02").map((one) => one.id)], [["e01/s01", "e01/s02"], ["e02/s01", "e02/s02"]], "its scenes");
+eq(directTop({ ...both, seasons: [{ id: "season/01", episodes: ["e01", "e02"] }] }), { view: "direct", episode: "e01", at: "" }, "its first page");
 """)
 
 

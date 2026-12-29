@@ -379,7 +379,7 @@ shots:
 | `blocking` | No | Position and action per character |
 | `dialogue` | No | List of `speaker`, `line`, `delivery`. See Dialogue |
 | `props` | No | Prop IDs |
-| `control` | No | Previs inputs: `first_frame`, `last_frame`, `depth`, `pose`, `storyboard` (asset IDs, relative paths or `keyframe`) |
+| `control` | No | Previs inputs: `first_frame`, `last_frame`, `depth`, `pose`, `storyboard` (asset IDs, relative paths or `keyframe`). A `storyboard` whose file is a take of another shot is that moment, finished, in another picture format: an engine draws it again for the format of this shot |
 | `audio` | No | `sfx` and `music` cue references |
 | `select` | No | The chosen keyframe, video and dialogue audio take |
 

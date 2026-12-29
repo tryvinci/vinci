@@ -12,6 +12,7 @@ import os
 import threading
 import time
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,30 @@ def summaries(
         left = sum(map(len, late.values()))
         log.info("activity: read %d changed threads, %d wait", len(todo) - left, left)
     return done, late
+
+
+def last_talk(root: Path | str) -> str:
+    """The thread that a show opens on: of the open ones that the director started, the one that was
+    written in last. "" for none."""
+    rows, now = summaries([root])[0][str(root)], datetime.now(UTC)
+    talks = [
+        row
+        for row in rows.values()
+        if not row["settled"] and not snoozed(row["snoozed"], now) and row["above"] not in rows
+    ]
+    last = max(talks, key=lambda row: (row["updated"], row["id"]), default=None)
+    return str(last["id"]) if last else ""
+
+
+def snoozed(value: Any, now: datetime) -> dict[str, Any] | None:
+    """The snooze of a thread while it holds: a new message removed it from the file already."""
+    if not value:
+        return None
+    try:
+        over = value["until"] is not None and datetime.fromisoformat(value["until"]) <= now
+    except (TypeError, ValueError):
+        return None  # a hand-edited time: the row shows
+    return None if over else {"at": value["at"], "until": value["until"]}
 
 
 def proposal(root: Path | str, row: dict[str, Any], engine: Any = None) -> str:
@@ -159,6 +184,7 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
         "cut": bool(cut),
         "entry": data.get("entry", ""),  # what it is about in the show's world, or "world"
         "start": bool(data.get("start")),  # the talk that started the show
+        "of": data.get("of", []),  # the parts of the show that it brings to their end
         # Every shot that it names: its own, a citation, the clip of a proposal, or each shot of a
         # proposed look (Studio: `threadShots`).
         "shots": sorted(
@@ -174,7 +200,7 @@ def _short(data: dict[str, Any]) -> dict[str, Any]:
         # With the messages that end a step, which have no proposal of their own.
         "proposals": [
             {key: m.get(key) or "" for key in ("id", "replaced_by", "answers")}
-            | {"proposal": m.get("proposal") or {}}
+            | {"proposal": m.get("proposal") or {}, "started": m.get("started", [])}
             for m in messages
             if m.get("proposal") or m.get("answers")
         ],

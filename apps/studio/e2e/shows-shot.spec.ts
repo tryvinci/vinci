@@ -458,7 +458,7 @@ test("a note before the first picture belongs to its shot: the agent answers, an
   await expect(row).toContainText("Shot 01");
   await row.click();
   await expect(page.getByTestId("direct-page")).toHaveAttribute("data-at", SHOT);
-  await expect(thread).toHaveCount(1);
+  await expect(page.locator('[data-testid="threads"][data-thread]')).toContainText("Make the lamp room colder than the sea"); // its talk, beside the shot
   await page.screenshot({ path: path.join(shots, "shot_first_note_activity.png") });
   expect(errors).toEqual([]);
 });

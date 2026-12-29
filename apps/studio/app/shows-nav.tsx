@@ -354,7 +354,7 @@ export function ShowTop({
   onClose: () => void;
   /** Ask for a script's shot list or a new episode, from the ⋯ menu of a grid; unset on a read-only show. */
   onAdd?: (what: Adding) => void;
-  /** Reopens the Shows guide from inside an open editable show (omitted on read-only samples). */
+  /** Reopens the Shows guide of a website from inside an open editable show (omitted on read-only samples). */
   onGuide?: () => void;
   /** A host packs the show in a worker job, then downloads it (COREPRODUC-699); local Export is a link. */
   onExport?: () => void;
@@ -366,7 +366,7 @@ export function ShowTop({
   copying?: boolean;
   /** The project switcher (COREPRODUC-702): on the open screen only, so a switch never leaves a show of another project open. */
   switcher?: ReactNode;
-  /** The Activity button (COREPRODUC-864), on every page, also with no show open. */
+  /** The button of the list of threads (COREPRODUC-864), at the side where the list is, on every page, also with no show open. */
   activity?: ReactNode;
   /** On the start page of a new show: the way back to the list. */
   onHome?: () => void;
@@ -374,6 +374,7 @@ export function ShowTop({
   if (!show) {
     return (
       <>
+        {activity}
         <span className="top-open">
           {switcher}
           {onHome ? (
@@ -388,7 +389,6 @@ export function ShowTop({
             <span className="top-crumb">Shows</span>
           )}
         </span>
-        {activity ? <span className="top-actions">{activity}</span> : null}
       </>
     );
   }
@@ -421,6 +421,7 @@ export function ShowTop({
     const shown = shownKeyframe(show, id);
     return (
       <>
+        {activity}
         <span className="top-crumb">
           <button type="button" className="olf-back" onClick={() => onRoute({ view: "storyboard", episode: id.split("/")[0] })} data-testid="shot-back">
             ‹ Storyboard
@@ -435,7 +436,6 @@ export function ShowTop({
           {staleTakes(show, id).length ? <StalePill /> : null}
         </span>
         <span className="top-actions">
-          {activity}
           {copy}
           {guide}
           <button type="button" className="olf-x" disabled={!prev} onClick={() => prev && onRoute({ view: "shot", shot: prev })} aria-label="Previous shot">
@@ -506,6 +506,7 @@ export function ShowTop({
     );
   return (
     <>
+      {activity}
       {director ? (
         <Crumbs show={show} route={route} place={place} onRoute={onRoute} />
       ) : (
@@ -544,7 +545,6 @@ export function ShowTop({
             {errors ? checks : null}
             {copy}
             <FindEpisode show={show} here={route.view === "direct" ? episodeId : ""} onRoute={onRoute} />
-            {activity}
             <More label="More" menu="Show menu" testId="show-more">
               {(close) => (
                 <>
@@ -583,11 +583,6 @@ export function ShowTop({
                   ) : null}
                   {copy ? null : share("menuitem")}
                   <hr />
-                  {onGuide ? (
-                    <button type="button" role="menuitem" title="Show the step-by-step Shows guide again" onClick={() => (close(), onGuide())} data-testid="shows-guide-open">
-                      Guide
-                    </button>
-                  ) : null}
                   <button type="button" role="menuitem" onClick={() => (close(), onClose())} data-testid="all-shows">
                     All shows
                   </button>
@@ -597,7 +592,6 @@ export function ShowTop({
           </>
         ) : (
           <>
-            {activity}
             <code className="top-file">{route.view === "cut" && ep?.file ? `${ep.file} · cut` : entry?.file || `spec: ${show.spec}`}</code>
             {checks}
             <button type="button" className="olf-x" title="Reload from disk" aria-label="Reload" onClick={onReload}>

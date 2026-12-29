@@ -315,7 +315,6 @@ summary.olf-handoff-line:hover { color: var(--ink); }
 .olf-notes .olf-take-changes li { display: block; padding: 0; border: 0; }
 .olf-take-changes details p { margin: 4px 0 0; }
 .olf-take-price { display: grid; gap: 6px; }
-.olf-take-price .plan-row code { overflow-wrap: anywhere; }
 /* The shots of a changed bible entry (shows-recast-proposal.tsx, COREPRODUC-912). */
 .olf-recast > div { display: grid; gap: 6px; margin-top: 8px; }
 .olf-recast ~ .olf-take-price .plan-row { grid-template-columns: 104px 1fr auto; } /* Reference picture, Keyframe × 9 */

@@ -110,14 +110,14 @@ def test_a_new_session_after_the_pictures_reads_another_text(
     assert olf_agents.STARTED in prompt and olf_agents.START not in prompt
 
 
-def test_the_plan_is_only_in_the_thread_that_starts_a_show(
+def test_the_plan_is_only_for_an_agent_in_a_thread(
     show: Show,  # noqa: F811
     note: Callable[..., str],  # noqa: F811
     start: Any,
 ) -> None:
     client, _path, _home = show
     names, *_ = json.loads(wait(show, note("Please refuse this", episode="e02"))[0][1]["text"])
-    assert PLAN not in names and set(names) == olf_agents.SHOW_TOOLS
+    assert PLAN in names and set(names) == olf_agents.SHOW_TOOLS
     assert PLAN not in TOOL_NAMES
     made = start("Go, no questions").json()
     done(show, made)

@@ -787,7 +787,8 @@ def delete_item(p: Project, item_id: str) -> dict[str, Any]:
     previs; a scene its shots and theirs; a shot its takes, plans and storyboards. Their lock
     entries go, clips of their takes leave every cut, and the parent's ``scenes`` (or each
     season's ``episodes``) list drops the ID. Any other use (another shot's ``control`` naming
-    one of its files, a cue of the episode) stops the delete before anything changes.
+    one of its files, a cue of the episode, a take of another version of the film that has the same
+    file) stops the delete before anything changes.
 
     Args:
         p: The loaded project.
@@ -799,6 +800,8 @@ def delete_item(p: Project, item_id: str) -> dict[str, Any]:
     Raises:
         OlfError: The ID is not an episode, scene or shot of the show, or something else uses it.
     """
+    from vinci_olf import films  # it imports this module
+
     kind = p.kind(item_id)
     if kind not in DELETE_KINDS or item_id not in p.docs:
         raise OlfError(f"{item_id}: no such episode, scene or shot")
@@ -818,15 +821,28 @@ def delete_item(p: Project, item_id: str) -> dict[str, Any]:
         "episodes",
         "cut",
     )  # lists this delete fixes (inline shots: own docs)
+    same = films.table(p)  # and this one, in bible/show.yaml
+    versions = {*same, *same.values()}
     for key, doc in p.docs.items():
-        if key in gone or p.kind(key) == "take":  # a take's inputs are its history
+        if key in gone:
+            continue
+        if p.kind(key) == "take":  # its inputs are its history
+            if doc.data.get("output") in assets:  # another version of this film (vinci_olf.films)
+                raise OlfError(
+                    f"{key} has the same file as a take of {item_id}: delete "
+                    f"{key.split('/')[0]} first; nothing was deleted"
+                )
             continue
         for text in _strings({k: v for k, v in doc.data.items() if k not in fixed}):
+            if key == "show" and text in versions:
+                continue
             if text == item_id or text.startswith(f"{item_id}/") or text in assets:
                 raise OlfError(
                     f"{key} uses {text}, which goes with {item_id}: change {key} first; "
                     "nothing was deleted"
                 )
+    if item_id in versions:
+        films.link(p, films.without(p, item_id))
     cut = 0
     for eid, episode in p.of_kind("episode").items():
         rows = episode.data.get("cut")

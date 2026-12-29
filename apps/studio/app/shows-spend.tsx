@@ -6,6 +6,7 @@ import { type TakeChange, newWords } from "../lib/shows-take";
 import { message, olf } from "./shows-api";
 import { ARM_MS } from "./shows-proposal";
 import { justMoved, pressedAt } from "./shows-view";
+import { useKept } from "./ui/kept";
 import { plainError } from "./ui/plain-text";
 import { topWindow } from "./url-part";
 
@@ -43,17 +44,20 @@ export type Spend<Plan extends OlfPlan = OlfPlan> = ReturnType<typeof useSpend<P
  */
 export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, read, shown = (plan) => plan, confirm, onReload }: { show: OlfShow; id: string; state: string; shot: string; kind: string; read: (models: Record<string, string>) => Promise<Plan>; shown?: (plan: Plan) => OlfPlan; confirm: (models: Record<string, string>, total: number, plan: Plan) => Promise<unknown>; onReload: () => Promise<void> }) {
   const [busy, setBusy] = useState<"" | "price" | "render" | "cut">("");
-  const [offer, setOffer] = useState<Offer<Plan> | null>(null);
-  const [picked, setPicked] = useState<Record<string, string>>({}); // the director's models, by step
+  const [offer, setOffer] = useKept<Offer<Plan> | null>(`offer:${id}`, null);
+  const [picked, setPicked] = useKept<Record<string, string>>(`models:${id}`, {}); // the director's models, by step
   const [failed, setFailed] = useState({ state, text: "" }); // a refusal is over when the state changes
   const armed = useRef(0);
   const asked = useRef(0);
   const held = useRef(false); // one render or one change of the cut at a time
   const cost = useRef<HTMLDivElement>(null);
+  const [stated, setStated] = useKept(`state:${id}`, state);
   useEffect(() => {
+    if (stated === state) return; // the first look, or the same card beside another place of the show
+    setStated(state);
     setOffer(null);
     setFailed((old) => ({ ...old, text: "" })); // also when it comes back to a state: failed, rendering, failed
-  }, [state]);
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each state
   const plan = offer?.plan && shown(offer.plan);
   const total = plan?.total;
   const picks = Object.values(offer?.menus || {}).some((rows) => rows.length); // a model to pick
@@ -80,7 +84,8 @@ export function useSpend<Plan extends OlfPlan>({ show, id, state, shot, kind, re
           const step = plans[row.node] ? row.node : kind; // a voice has a step for each line, and one menu
           if (none.includes(row.model)) seen.menus[step] = fixed(plans[step]?.choices);
         }
-        seen.error = `${andList(none)} ${none.length === 1 ? "has" : "have"} no flat price, so there is no price to confirm.${Object.values(seen.menus).some((rows) => rows.length) ? " Pick another model." : ""}`;
+        const called = none.map((id) => answer.plan?.find((row) => row.model === id)?.label || id);
+        seen.error = `${andList(called)} ${none.length === 1 ? "has" : "have"} no flat price, so there is no price to confirm.${Object.values(seen.menus).some((rows) => rows.length) ? " Pick another model." : ""}`;
       }
     } catch (err) {
       const text = message(err);
@@ -198,7 +203,9 @@ export function PriceBox<Plan extends OlfPlan>({ spend, children }: { spend: Spe
             {words(row.node)}
             {(row.count || 1) > 1 ? ` × ${row.count}` : ""}
           </span>
-          <code>{row.model}</code>
+          <span className="olf-plan-model" title={row.model}>
+            {row.label || row.model}
+          </span>
           <span>{plan?.unpriced?.includes(row.model) ? "No flat price" : money(row.amount)}</span>
         </div>
       ))}

@@ -685,6 +685,7 @@ test("a thread's own page: the frame in its panel is cited, and with the panel c
   writeFileSync(take, readFileSync(take, "utf8").replace("status: approved", "status: draft"));
   const thread = await ask(page, dir, `${S1}/v1`, "Warmer");
   await page.goto(`/#shows/${slug}/direct/thread/${thread}`);
+  await page.getByTestId("takes-count").click();
   await expect(page.getByTestId("takes-row")).toHaveCount(1);
   await framed(page);
   await picture(page).focus();
@@ -699,8 +700,9 @@ test("a thread's own page: the frame in its panel is cited, and with the panel c
   await expect(cites(page)).toHaveCount(0);
   await field(page).fill("");
 
-  await page.getByTestId("takes-toggle").click();
+  await page.getByTestId("takes-close").click();
   await expect(picture(page)).toHaveCount(0);
+  await expect(page.getByTestId("panel-open")).toBeFocused(); // the button that opens it again
   await mic(page).focus();
   await page.keyboard.press("Enter"); // hands-free
   await listening(page);

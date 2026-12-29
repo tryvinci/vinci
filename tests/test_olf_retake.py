@@ -100,7 +100,8 @@ def test_look_shows_the_directions_and_writes_nothing(
     assert "prop/bell" in seen["directions"]["props"]["one_of"]
     assert now["duration"] == 4 and now["dialogue"][0]["line"] == "You kept the key?"
     assert seen["fixed"] == {"trim": {"in": "0.5s", "out": "1.5s"}} and "price" not in seen
-    assert not {"render", "template"} & set(seen["directions"])
+    assert seen["directions"]["render"]["now"] == "model"
+    assert not {"canvas", "template"} & set(seen["directions"])
     # Changes without propose: what they are in the file, and the price.
     tried = call("retake", take=V2, changes={"description": TURN, "move": "push_in"})
     assert tried["changes"] == {"description": TURN} and tried["before"] == {"description": WAS}
@@ -670,7 +671,7 @@ def test_the_model_of_the_take_in_the_film_makes_the_new_one(
         ({"take": "", "shot": SHOT, "kind": "audio"}, "a kind: keyframe, video, voice"),
         ({"take": "", "shot": "../../x", "kind": "video"}, "give a shot of this show"),
         ({"take": "", "shot": SHOT, "kind": "voice"}, "description cannot change for a new voice"),
-        ({"changes": {"render": "engine"}}, "render cannot change"),
+        ({"changes": {"canvas": "9:16"}}, "canvas cannot change"),
         ({"changes": {"description": WAS}}, "has these directions now"),
         ({"changes": {"description": " "}}, "needs a description"),
         ({"changes": {"framing": "huge"}}, "camera.framing must be one of"),

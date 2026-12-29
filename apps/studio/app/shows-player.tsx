@@ -8,6 +8,7 @@ import {
   type OlfCut,
   type OlfDraftCite,
   type OlfShow,
+  cardFrame,
   clipAt,
   clipLabel,
   clockText,
@@ -376,7 +377,7 @@ export function Player({
   const frameNo = Math.min(Math.floor(time / frame + 1e-6), Math.max(Math.round(duration / frame) - 1, 0)) + 1;
   return (
     <div className="olf-player" onKeyDown={onKey} data-testid="player">
-      <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} ref={clock.stage}>
+      <div className={tall ? "olf-cut-previews" : "olf-cut-previews is-one"} data-frame={cardFrame(show, show.episodes.find((one) => one.id === cut.episode))} ref={clock.stage}>
         {/* Only the wide preview plays the take's own sound, so it is heard once. A click plays or pauses (or pins a point: `onPin`). */}
         <div className="olf-player-pic" ref={pic} tabIndex={0} role="group" aria-label={label || "Viewer"} data-viewer="1"
           {...draw}

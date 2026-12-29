@@ -69,7 +69,7 @@ export function StartPage({ show, sending, opening, error = "", onOpen, onByHand
       if (show) {
         const { thread } = await olf<{ thread: string }>("/threads", send("POST", { path: show.path, thread: "", parts, cites: [], files, episode: "", id }));
         made.current = { path: show.path, thread };
-      } else made.current = await olf<{ path: string; thread: string }>("/start", send("POST", runBody({ agent: agent?.id, text: parts.join("").trim() || (!files.length && template?.says) || "", template: template?.id, files, id })));
+      } else made.current = await olf<{ path: string; thread: string }>("/start", send("POST", runBody({ agent: agent?.id, text: parts.join("").trim() || (!files.length && template && `I want to make ${template.thing}.`) || "", template: template?.id, files, id })));
       console.info("[shows] a talk started", { in: show ? "a show" : "a new show", template: template?.id || "none", agent: agent?.id || "none", files: files.length, thread: made.current.thread });
       return { thread: made.current.thread, message: { id, cites: [] } };
     };

@@ -49,13 +49,15 @@ async function changeBox(page: Page, slug: string, dir: string, touch: boolean) 
 const sent = async (page: Page, dir: string) => (await (await page.request.get(`${API}/threads`, { params: { path: dir } })).json()).threads[0].messages[0].cites.map((cite: any) => cite.mark);
 
 test.describe("Small faults of the Studio", () => {
-  test("a show with videos opens on its shots with Activity beside them, and a long note never pushes the page wide (COREPRODUC-953)", async ({ page }) => {
+  test("a show opens on its last talk with the project and Activity beside it, and a long note never pushes the page wide (COREPRODUC-953, 1060)", async ({ page }) => {
     const { dir, slug, errors } = await lampOil(page);
     await page.addInitScript(() => localStorage.removeItem("vinci-shows-activity-open-v2")); // as on a first visit: open
     await page.setViewportSize({ width: 1440, height: 900 });
     const thread = await ask(page, dir, "e01/s01/sh020/v2", "Mira walks on top of the stone wall in this shot, and she must walk on the dirt path beside it, up to the gate where Tomas waits");
     await page.goto(`/?first#shows/${slug}`); // a new query: one full load of the page, so the script above runs
-    await expect(page.getByTestId("direct-grid")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/direct/thread/${thread}$`));
+    await expect(page.getByTestId("talk")).toContainText("Mira walks on top of the stone wall");
+    await expect(page.getByTestId("plan").getByTestId("direct-card").first()).toBeVisible(); // its shots, in the panel
     const panel = page.getByTestId("activity");
     await expect(panel).toBeVisible();
     await expect(panel.locator(".olf-activity-glow img")).toHaveCount(1); // the light behind the glass
@@ -64,9 +66,10 @@ test.describe("Small faults of the Studio", () => {
     await page.goto(`/#shows/${slug}/direct/e01/s01/sh020/${thread}`);
     await expect(page.getByTestId("composer-text")).toBeVisible();
     await expect(panel).toBeVisible();
-    const edge = (await panel.boundingBox())!.x;
+    const [list, viewer] = [(await panel.boundingBox())!, (await page.getByTestId("takes").boundingBox())!];
     const field = (await page.locator(".olf-composer").boundingBox())!;
-    expect(field.x + field.width).toBeLessThanOrEqual(edge + 1);
+    expect(field.x).toBeGreaterThanOrEqual(list.x + list.width);
+    expect(field.x + field.width).toBeLessThanOrEqual(viewer.x);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
     await page.screenshot({ path: path.join(shots, "small_long_note.png") });
     expect(errors).toEqual([]);
@@ -84,14 +87,16 @@ test.describe("Small faults of the Studio", () => {
     await expect(said).toBeVisible();
     await page.screenshot({ path: path.join(shots, "small_link.png") });
     await said.click();
-    await expect(page).toHaveURL(/direct\/e01\/s01\/sh040$/);
+    await expect(page).toHaveURL(/direct\/e01\/s01\/sh040\/th-/); // in the panel, and the talk stays
     await expect(page.locator(".olf-direct")).toContainText("Shot 04");
+    await expect(said).toBeVisible();
     const [send, activity, toggle] = ["composer-send", "activity", "activity-button"].map((id) => page.getByTestId(id));
     // Before, it opened at its first words, so the buttons of a proposal were below the view.
     await ask(page, dir, "e01/s01/sh040/v1", Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of a long note.`).join("\n\n"));
     await toggle.click();
     await activity.getByTestId("activity-row").filter({ hasText: "Line 1 of" }).click();
-    await expect(page.getByTestId("thread").getByRole("button", { name: "Reply", exact: true })).toBeInViewport();
+    await expect(page.getByTestId("talk")).toContainText("Line 30 of a long note.");
+    await expect.poll(() => page.getByTestId("talk").evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight))).toBe(0);
     await page.screenshot({ path: path.join(shots, "small_long_thread.png") });
     await toggle.click();
     await page.goto("/#shows/new");
@@ -99,8 +104,8 @@ test.describe("Small faults of the Studio", () => {
     await toggle.click();
     await expect(activity).toBeVisible();
     await page.waitForTimeout(400); // it slides in
-    const [button, panel] = [(await send.boundingBox())!, (await activity.boundingBox())!];
-    expect(button.x + button.width).toBeLessThan(panel.x);
+    const [field, list] = [(await page.locator(".olf-start .olf-composer").boundingBox())!, (await activity.boundingBox())!];
+    expect(list.x + list.width).toBeLessThan(field.x);
     await page.screenshot({ path: path.join(shots, "small_start_activity.png") });
     expect(errors).toEqual([]);
   });

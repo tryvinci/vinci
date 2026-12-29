@@ -11,9 +11,14 @@
 .olf-mini b { flex: 1; border-radius: 1px; background: color-mix(in srgb, var(--ink) 34%, transparent); }
 .olf-mini b.is-work { background: var(--teal); }
 .olf-mini b.is-decide { background: var(--stale); }
+/* In the popup of an agent that asks which one it is. */
+.olf-question .olf-tpls { gap: 10px; margin: 0; }
+.olf-question .olf-tpl .olf-mini { gap: 5px; padding: 8px; }
 @media (max-width: 760px) {
   /* One row that scrolls sideways, to both edges of the screen: a cut card says that there is more. */
   .olf-tpls { display: flex; gap: 12px; width: calc(100% + 32px); margin: 0 -16px; padding: 3px 16px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding: 16px; scrollbar-width: none; }
   .olf-tpl { flex: 0 0 min(56vw, 240px); scroll-snap-align: start; }
+  .olf-question .olf-tpls { width: calc(100% + 24px); margin: 0 -12px; padding: 3px 12px; scroll-padding: 12px; }
+  .olf-question .olf-tpl { display: flex; flex: 0 0 min(42vw, 200px); } /* the picture above the words, as on the start page */
 }
 @media (forced-colors: active) { .olf-tpl[aria-checked="true"] .olf-gcard-still { outline: 3px solid Highlight; } }

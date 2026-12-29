@@ -366,7 +366,7 @@ export function LookBack({ show, look, thread, message, onChanged }: { show: Olf
 
 /** The first step as a price: only the pictures, drawn with the model for pictures. */
 function picturePlan(price: RecastPrice): RecastPlan {
-  const rows = price.pictures.map((row) => ({ node: "keyframe", model: row.model, amount: row.amount }));
+  const rows = price.pictures.map((row) => ({ node: "keyframe", model: row.model, label: row.label, amount: row.amount }));
   return { plan: rows, total: rows.reduce((sum, row) => sum + row.amount, 0), unpriced: price.unpriced };
 }
 

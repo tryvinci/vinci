@@ -62,6 +62,11 @@ async function hold(page: Page, url: string | ((url: URL) => boolean)) {
   return go;
 }
 const loads = (dir: string) => (url: URL) => url.pathname.endsWith("/olf/project") && url.searchParams.get("path") === dir;
+/** To a page with no field of a talk: the project on a page of its own. */
+async function away(page: Page) {
+  await page.getByTestId("panel-grow").click();
+  await expect(field(page)).toHaveCount(0);
+}
 const threads = async (page: Page, dir: string) => (await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).threads;
 
 test("no show: the start page. One show: an empty thread in it, with an address of its own for a reload and Back", async ({ page }) => {
@@ -220,8 +225,7 @@ for (const [name, platform, mod] of [["Windows", WINDOWS, "Control"], ["a Mac", 
     }
     await expect(field(page)).toHaveValue("Half a sentence");
     await field(page).fill("");
-    await page.getByTestId("crumb-show").click();
-    await expect(field(page)).toHaveCount(0);
+    await away(page);
     await page.keyboard.press(`${mod}+Shift+KeyN`);
     await expect(show(page)).toHaveText("Salt and Iron");
     /** A key as the keyboard sends it: `key` is what Option or AltGr types. */
@@ -263,8 +267,7 @@ test("the words and files are kept for each show, and go along to the show that 
   await page.getByTestId("composer-files").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Blue, not green.") });
   await expect(page.getByText("notes.txt")).toBeVisible();
   // To another page and back: a draft of this show.
-  await page.getByTestId("crumb-show").click();
-  await expect(field(page)).toHaveCount(0);
+  await away(page);
   await pen(page).click({ modifiers: ["Shift"] });
   await expect(field(page)).toHaveValue("Make it colder");
   await expect(page.getByText("notes.txt")).toBeVisible();
@@ -296,8 +299,7 @@ test("a file goes on to upload when the person leaves the page, and goes along t
   await rows(page).filter({ hasText: "Low Tide" }).click();
   await page.getByTestId("composer-files").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Blue, not green.") });
   await expect(coming).toContainText("notes.txt");
-  await page.getByTestId("crumb-show").click();
-  await expect(field(page)).toHaveCount(0);
+  await away(page);
   await pen(page).click({ modifiers: ["Shift"] });
   await expect(coming).toContainText("notes.txt");
   await show(page).click();
@@ -305,8 +307,7 @@ test("a file goes on to upload when the person leaves the page, and goes along t
   await expect(show(page)).toHaveText("Salt and Iron");
   await expect(coming).toContainText("notes.txt");
   // It is there while no draft is on the screen.
-  await page.getByTestId("crumb-show").click();
-  await expect(field(page)).toHaveCount(0);
+  await away(page);
   const there = page.waitForResponse("**/vinci-api/assets");
   go();
   await there;
@@ -330,8 +331,7 @@ test("files that do not come while the person is away say so when they are back,
   await field(page).fill("Which blue is it?");
   await page.getByTestId("composer-files").setInputFiles(["notes.txt", "blues.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("Blue, not green.") })));
   await expect(page.getByTestId("file-upload")).toContainText(["notes.txt", "blues.txt"]);
-  await page.getByTestId("crumb-show").click();
-  await expect(field(page)).toHaveCount(0);
+  await away(page);
   const there = page.waitForResponse("**/vinci-api/assets");
   end();
   await there;
@@ -340,8 +340,7 @@ test("files that do not come while the person is away say so when they are back,
   await expect(said).toBeVisible();
   await expect(field(page)).toHaveValue("Which blue is it?");
   // One time only.
-  await page.getByTestId("crumb-show").click();
-  await expect(field(page)).toHaveCount(0);
+  await away(page);
   await pen(page).click();
   await expect(field(page)).toHaveValue("Which blue is it?");
   await expect(said).toHaveCount(0);
@@ -419,8 +418,8 @@ test("Send makes a thread about the whole show, its agent can add an episode, an
   const talk = page.url();
   const [thread] = await threads(page, world.paths[0]);
   expect([thread.episode, thread.shot || "", thread.messages[0].cites]).toEqual(["", "", []]);
-  await expect(page.getByTestId("thread-page")).toContainText("The whole show");
-  await expect(page.getByTestId("takes-why")).toHaveCount(0);
+  await expect(page.getByTestId("thread-state")).toHaveText("Done"); // and no place: it is about the whole show
+  await expect(page.getByTestId("takes-count")).toHaveCount(0);
   const row = page.getByTestId("activity-row");
   await expect(row.locator(".olf-activity-place")).toHaveText("Salt and Iron"); // and no shot
   await expect(row.locator(".olf-activity-pic svg")).toBeVisible(); // its show has no picture yet

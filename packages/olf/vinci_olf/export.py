@@ -23,7 +23,8 @@ from vinci_olf.project import OlfError, Project, swapped
 from vinci_olf.sounds import line_times
 
 log = logging.getLogger(__name__)
-# 9:16 is a center crop of the episode frame (vinci_media.reframe_9x16), at 1080 x 1920 for X.
+# 16:9 is the film in its own format, wide or not. 9:16 is a center crop of it
+# (vinci_media.reframe_9x16), at 1080 x 1920 for X: a film that is tall already needs none.
 ASPECTS: dict[str, tuple[int, int] | None] = {"16:9": None, "9:16": (1080, 1920)}
 MADE = "made.json"  # in exports/<episode>/: what each file was made from (``exported``)
 LEAD, SHORTEST = 0.1, 1.0  # a subtitle: seconds before its voice, and the least time on screen
@@ -166,7 +167,9 @@ def exported(p: Project, view: dict[str, Any]) -> list[dict[str, Any]]:
     """
     episode_id = view["episode"]
     out = p.root / "exports" / episode_id
-    names = [f"{episode_id}-{aspect.replace(':', 'x')}.mp4" for aspect in ASPECTS]
+    names = [_named(p, episode_id, aspect) for aspect in ASPECTS]
+    names += [f"{episode_id}-16x9.mp4"]  # until 0.6.1 also a tall film had this name
+    names = list(dict.fromkeys(names))
     names += [f"{episode_id}.srt", f"{episode_id}.otio"]
     names += [f"stems/{episode_id}-{kind}.wav" for kind in ("dialogue", "music", "sfx")]
     changed, made = p.docs[episode_id].path.stat().st_mtime, _made(out)
@@ -189,6 +192,12 @@ def exported(p: Project, view: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _named(p: Project, episode_id: str, aspect: str) -> str:
+    """The file of a film: ``e01-16x9.mp4``, a tall one ``e04-9x16.mp4``."""
+    own = str(p.defaults(episode_id).get("aspect") or "16:9") if ASPECTS[aspect] is None else aspect
+    return f"{episode_id}-{own.replace(':', 'x')}.mp4"
+
+
 def export(
     p: Project,
     episode_id: str,
@@ -202,7 +211,7 @@ def export(
 ) -> dict[str, Any]:
     """Export the episode's cut.
 
-    Each clip is trimmed and brought to the project format (``defaults.resolution`` and
+    Each clip is trimmed and brought to the format of the film (``defaults.resolution`` and
     ``defaults.fps``), with its sound: the take's own, or (``audio: separate``) the shot's
     chosen dialogue take from the start of the clip, and with its color grade. The clips are
     joined (a cut, or a fade), and each aspect gets its file with the subtitles burned in. The
@@ -212,7 +221,8 @@ def export(
     Args:
         p: The loaded project.
         episode_id: The episode to export.
-        aspects: ``16:9`` (the project frame) and/or ``9:16`` (a center crop, 1080 x 1920).
+        aspects: ``16:9`` (the film in its own format) and/or ``9:16`` (a center crop of it,
+            1080 x 1920).
         subtitles: Burn subtitles from shot dialogue in, and write the ``.srt``.
         c2pa: Sign each MP4 with a C2PA manifest of its takes (``vinci_olf.provenance``).
         otio: Also write ``<episode>.otio`` (OpenTimelineIO) and WAV stems: the dialogue (the
@@ -275,7 +285,7 @@ def export(
     if problems := check_licenses(p, view):
         more = f" (and {len(problems) - 3} more)" if len(problems) > 3 else ""
         raise OlfError(f"export stopped by licenses: {'; '.join(problems[:3])}{more}")
-    defaults = p.manifest.get("defaults") or {}
+    defaults = p.defaults(episode_id)
     width, height = (
         int(n) for n in str(defaults.get("resolution") or "1920x1080").lower().split("x")
     )
@@ -335,14 +345,14 @@ def export(
         if cue_list:
             (out / f"{episode_id}.srt").write_text(srt(cue_list), encoding="utf-8")
             files.append(p.rel(out / f"{episode_id}.srt"))
-        for aspect in aspects:
+        for aspect in ["16:9"] if width < height else aspects:  # tall already: the film alone
             size = ASPECTS[aspect] or (width, height)
             frame = (
                 joined
                 if ASPECTS[aspect] is None
                 else reframe_9x16(joined, tmp / "vertical.mp4", *size)
             )
-            target = out / f"{episode_id}-{aspect.replace(':', 'x')}.mp4"
+            target = out / _named(p, episode_id, aspect)
             with swapped(target) as draft:
                 burn_cues(frame, draft, cue_list, width=size[0], height=size[1], sound=sound)
                 if c2pa:  # last: the manifest hashes the finished file

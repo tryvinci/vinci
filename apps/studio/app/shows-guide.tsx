@@ -81,7 +81,7 @@ function placeCard({ clear, card, inside, away }: Box): { place: CSSProperties; 
 }
 
 /**
- * The Shows guide: a small card beside the control to use next, with a ring around it, from the open
+ * The Shows guide of a website: a small card beside the control to use next, with a ring around it, from the open
  * screen through the bible, one shot (stage, keyframe, video) and the Cut. A step with `dim` darkens
  * the page around the ring (the ring's own shadow): the card and its target stay in focus, and clicks
  * still reach the page. Reaching the done card saves it as done; Skip closes it for good
@@ -117,8 +117,7 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
   const step = finished ? "done" : guideStep(show, route, creating, stage, marks);
   const done = step === "done";
   const off = closed || !step || !!show?.read_only; // a host's read-only sample: no card, and nothing saved
-  const film = route.view === "direct"; // the director's page of the full cut, not the Cut of a website
-  const targets = done ? "direct-export cut-export-button cut-use-approved" : step?.targets.join(" ") || "";
+  const targets = done ? "cut-export-button cut-use-approved" : step?.targets.join(" ") || "";
   const title = done ? "Your first shot is done" : step?.title;
   const hasVideo = !!show && Object.values(show.takes).some((take) => take.kind === "video");
 
@@ -192,18 +191,14 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
       {/* An open menu and a phone's top bar are above the ring: a target in them gets one of its own. */}
       {box?.inside && !box.away ? <div className="shows-guide-ring is-over" style={ring} /> : null}
       <aside className="shows-guide" aria-live="polite" aria-label="Shows guide" data-testid="shows-guide" data-step={done ? "done" : step.n} style={place} ref={card}>
-        <p className="eyebrow">{done ? `${film ? "Film" : "Cut"} · done` : `${step.chapter} · ${step.n} of ${step.total}`}</p>
+        <p className="eyebrow">{done ? "Cut · done" : `${step.chapter} · ${step.n} of ${step.total}`}</p>
         <span className="shows-guide-bar" aria-hidden="true">
           <i style={{ width: done ? "100%" : `${(step.n / step.total) * 100}%` }} />
         </span>
         <h3>{title}</h3>
-        <p className="muted">
-          {!done ? step.copy : film ? "The film plays your approved shots in order. Click Export film for the MP4." : "The Cut plays your approved takes in order. Click Use approved takes, then Export episode for the MP4."}
-        </p>
+        <p className="muted">{done ? "The Cut plays your approved takes in order. Click Use approved takes, then Export episode for the MP4." : step.copy}</p>
         {done || step.tip ? (
-          <p className="shows-guide-tip">
-            {!done ? step.tip : film ? "Next: approve the pictures of the other shots. Then one button on the page of the film renders all their videos. Guide, in the ⋯ menu, opens this again." : "Next: approve a keyframe for each shot, then Animate approved renders all the videos in one batch. Click Guide in the top bar anytime to revisit."}
-          </p>
+          <p className="shows-guide-tip">{done ? "Next: approve a keyframe for each shot, then Animate approved renders all the videos in one batch. Click Guide in the top bar anytime to revisit." : step.tip}</p>
         ) : null}
         <div className="shows-guide-actions">
           {!done && step.mark ? (
@@ -223,7 +218,7 @@ export function ShowsGuide({ show, route, creating, loading, stage }: { show: Ol
             type="button"
             className={done ? "run olf-small" : "ghost olf-small"}
             onClick={close}
-            title="Guide, in the top bar or in ⋯, opens this again."
+            title="Guide, in the top bar, opens this again."
             data-testid="shows-guide-close"
           >
             {done ? "Finish" : "Skip guide"}

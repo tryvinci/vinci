@@ -1,4 +1,4 @@
-import { type OlfMessage, type OlfShow, type OlfThread, type OlfTurn, type ShowRoute, episodeGroups, seasonLabel, shotLabel } from "./shows";
+import { type OlfMessage, type OlfShow, type OlfThread, type OlfTurn, type ShowRoute, episodeGroups, seasonLabel, shotLabel, threadRoute } from "./shows";
 import { titleOf } from "./shows-markdown";
 import { episodeCall, placed } from "./shows-words";
 import { worldRoute } from "./shows-world";
@@ -65,6 +65,8 @@ export type ActivityRow = {
   views?: boolean;
   /** The thread that started the show: it has a page of its own, with the plan. */
   start?: boolean;
+  /** The parts of the show that it brings to their end (`OlfThread.of`). Unset: an older daemon. */
+  of?: string[];
   /** Why it needs the director, else "". `question`: an agent asks (`vinci.olf_ask`). `approval`: it offers the next step of the show. */
   why: "" | "question" | "approval" | "failed" | "stopped" | "proposal" | "no_answer";
   turn: OlfTurn | null;
@@ -114,16 +116,18 @@ export function activityTitle(row: Pick<ActivityRow, "title" | "agent_title">): 
 }
 
 /** The place of a row in its show: `E02 · Shot 07`, as the cards count it, `First rain · Full cut`, `4 shots`, or "". */
-export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots" | "number" | "home" | "entry" | "entry_name">): string {
+export function activityPlace(row: Pick<ActivityRow, "episode" | "shot" | "cut" | "shots" | "number" | "home" | "entry" | "entry_name" | "of">): string {
   if (row.entry) return row.entry_name || "World";
+  if (row.of?.length) return ""; // its title says it
   if ((row.shots ?? 1) > 1) return `${row.shots} shots`;
   const shot = row.number ? `Shot ${String(row.number).padStart(2, "0")}` : shotLabel(row.shot);
   return row.episode ? placed(row.home ?? row.episode.toUpperCase(), row.cut ? "Full cut" : shot) : "";
 }
 
 /** Where a row opens: a thread that names one shot at that shot (or its place in the cut), each other one on its own page (COREPRODUC-872). */
-export function activityRoute(row: Pick<ActivityRow, "id" | "episode" | "shot" | "cut" | "shots" | "start" | "entry">): Extract<ShowRoute, { view: "direct" }> {
-  if (row.entry) return worldRoute(row.entry, row.id);
+export function activityRoute(row: Pick<ActivityRow, "id" | "episode" | "shot" | "cut" | "shots" | "start" | "entry" | "of">): Extract<ShowRoute, { view: "direct" }> {
+  if (row.entry) return { ...worldRoute(row.entry, row.id), talk: true }; // a phone shows its words, not the pictures
+  if (row.of?.length) return threadRoute(row.id, row.of);
   const own = row.start || (row.shots ?? 1) !== 1;
   return { view: "direct", episode: own ? "" : row.episode, at: own ? "thread" : row.cut ? "cut" : row.shot, thread: row.id };
 }

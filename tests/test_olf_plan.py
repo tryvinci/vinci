@@ -36,7 +36,7 @@ from vinci_olf.package import pack
 from vinci_olf.project import read, stamp
 from vinci_olf.render import at_work, render, renders_now
 from vinci_olf.resolve import stale
-from vinci_olf.threads import check_files, folder, post, threads
+from vinci_olf.threads import check_files, folder, post
 from vinci_provider_sdk.mock import MockProvider
 from vinci_runtime.engine import Engine
 
@@ -299,7 +299,8 @@ def test_no_words_go_when_the_disk_stays_full(
     assert not any("/.plan-" in name for name in ZipFile(tmp_path / "show.volf").namelist())
 
 
-def test_it_works_only_in_a_thread_that_can_plan(root: Path, thread: str) -> None:
+def test_each_thread_can_plan(root: Path, thread: str) -> None:
+    """A thread can do anything (COREPRODUC-1060)."""
     p = load(root)
     director, agent = {"role": "director", "name": ""}, {"role": "agent", "name": "Codex"}
     old = post(p, by=director, text="A note of an older app", episode="e01")["thread"]
@@ -307,13 +308,12 @@ def test_it_works_only_in_a_thread_that_can_plan(root: Path, thread: str) -> Non
     helper = post(p, by=agent, text="A task", started_by=by)["thread"]
     first = post(p, by=agent, text="An agent wrote first")["thread"]
     post(p, by=director, text="And I answered", thread=first)
-    for wrong in (old, helper, first, "", "th-000000000000", "../x", None):
-        with pytest.raises(OlfError, match="only in the thread that started"):
+    for wrong in ("", "th-000000000000", "../x", None):
+        with pytest.raises(OlfError, match="only for an agent in a thread of this show"):
             plan.change(p, thread=wrong, title="X")
-    assert [t.get("start") for t in threads(root) if t["id"] == thread] == [True]
-    # The director's note about the whole show: no shot, no episode, no citation (COREPRODUC-1021).
     about = post(p, by=director, text="A better title, please")["thread"]
-    assert plan.change(p, thread=about, title="Low Tide")["title"] == "Low Tide"
+    for one in (thread, old, helper, first, about):
+        assert plan.change(load(root), thread=one, title=f"In {one}")["title"] == f"In {one}"
 
 
 def test_comments_and_other_lines_stay(root: Path, change: Change) -> None:

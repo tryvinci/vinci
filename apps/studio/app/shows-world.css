@@ -119,6 +119,7 @@
 
 /* A narrow page: the pictures are the page, and the talk is one bar at the foot. */
 .w-foot { flex: none; }
+.olf-review[data-view="page"] > .olf-marked > .olf-marked-side { flex: none; min-height: auto; }
 .olf-review[data-view="page"] > .olf-marked { flex-direction: column; justify-content: flex-start; gap: 10px; }
 .olf-review[data-view="page"] .w-stage { position: static; flex: 1 1 0; margin: -4px; padding: 4px; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; max-height: none; }
 .olf-review[data-view="page"] .w-stage h2 { font-size: 22px; }

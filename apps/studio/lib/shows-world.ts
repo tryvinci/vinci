@@ -1,6 +1,6 @@
 import { assetMediaSrc } from "./asset-urls";
-import { type OlfData, type OlfEntry, type OlfEntryProposal, type OlfFault, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, entryName, episodeOf, episodeShots, filmKeyframe, mediaMissing, mediaUrl, fileUrl, findEntry, shotState, takeName, takesOf } from "./shows";
-import { coded, homeOf, isMovie, placed } from "./shows-words";
+import { NEW_THREAD, type OlfData, type OlfEntry, type OlfEntryProposal, type OlfFault, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, entryName, episodeOf, episodeShots, filmKeyframe, mediaMissing, mediaUrl, fileUrl, findEntry, shotState, takeName, takesOf } from "./shows";
+import { coded, episodeCall, homeOf, isMovie, placed } from "./shows-words";
 
 /**
  * World (COREPRODUC-1024): the characters, places, things and the look of a show as one list of cards. The
@@ -202,7 +202,7 @@ export function shotCall(show: OlfShow, shot: string): string {
 export function shotTag(show: OlfShow, shot: string): string {
   const episode = episodeOf(show, shot);
   const n = String(episodeShots(episode).indexOf(shot) + 1).padStart(2, "0");
-  return show.episodes.length > 1 && episode && coded(show) ? `${episode.id.toUpperCase()} ${n}` : n;
+  return show.episodes.length > 1 && episode && coded(show) ? `${episodeCall(show, episode.id)} ${n}` : n;
 }
 
 /** The threads of an entry's page (`id`), or of World (every one that is about the world). */
@@ -236,8 +236,8 @@ export function voiceTake(show: OlfShow, id: string, shots: readonly string[]): 
 
 /* ---------- the way back ---------- */
 
-/** What kind of page a place is. A step inside one kind (the next shot, the next entry) is no step in. */
-const level = (route: ShowRoute): string => (route.view === "season" || route.view === "seasons" ? "grid" : route.view !== "direct" ? route.view : route.at === "world" ? (route.entry ? "entry" : "world") : route.at.includes("/") ? "shot" : route.at || "grid");
+/** What kind of page a place is. A step inside one kind (the next shot, the next entry) is no step in. The page of a new talk has the project. */
+const level = (route: ShowRoute): string => (route.view === "season" || route.view === "seasons" || (route.view === "direct" && route.thread === NEW_THREAD) ? "grid" : route.view !== "direct" ? route.view : route.at === "world" ? (route.entry ? "entry" : "world") : route.at.includes("/") ? "shot" : route.at || "grid");
 const same = (a: ShowRoute, b: ShowRoute): boolean =>
   level(a) === level(b) && (a.view === "direct" && b.view === "direct" ? a.at === b.at && a.scene === b.scene && a.entry === b.entry && (a.at === "world" || a.episode === b.episode) : JSON.stringify(a) === JSON.stringify(b));
 

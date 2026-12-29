@@ -280,7 +280,7 @@ test("a note on a shot or about the whole show: Preview opens the page Full cut,
   await expect(previewing(page)).toBeVisible();
   await expect(card(page)).toBeVisible(); // the conversation came along
   await page.getByTestId("direct-back").click();
-  await page.getByTestId("direct-play-cut").click();
+  await page.getByTestId("plan-play").click();
   await expect(page.getByTestId("cut-clip")).toHaveCount(10);
   await expect(previewing(page)).toHaveCount(0);
 

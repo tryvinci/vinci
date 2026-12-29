@@ -1,7 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { approveTake, expectDecision, openShot, openStage, showAction } from "./cite";
+import { approveTake, expectDecision, openShot, showAction } from "./cite";
 import { API, lampOil, shots, showKey } from "./lamp-oil";
 import { pageErrors } from "./page-errors";
 
@@ -16,13 +16,12 @@ const S03 = "episodes/e02/scenes/s03.yaml";
 type World = { dir: string; slug: string; errors: string[] };
 
 /** The Studio on a fresh Tidewatch (E02 with 3 shots, no takes), its console watched. `guide`: the marks of the Shows guide. */
-async function tide(page: Page, guide = "done"): Promise<World> {
+async function tide(page: Page): Promise<World> {
   const errors = pageErrors(page);
-  await page.addInitScript((marks) => {
+  await page.addInitScript(() => {
     localStorage.setItem("vinci-onboard-v1", "done");
     localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
-    if (marks && !localStorage.getItem("vinci-shows-guide-v1")) localStorage.setItem("vinci-shows-guide-v1", marks);
-  }, guide);
+  });
   await page.goto("/");
   await expect(page).toHaveURL(/[?&]project=/); // the boot is done: it writes the URL
   const dir = String((await (await page.request.post(`${API}/sample`)).json()).path);
@@ -189,11 +188,13 @@ test("⋯ adds the shot list of a script and an episode; an empty episode and an
   await page.goBack();
   await expect(page.getByTestId("grid-card")).toHaveCount(3);
 
-  // A show with no episode opens on its empty grid.
+  // A show with no episode opens on a new talk, as each show with none. The project on a page of its own has the way by hand.
   rmSync(path.join(dir, "episodes"), { recursive: true });
   writeFileSync(path.join(dir, "seasons/01.yaml"), "id: season/01\ntitle: First Light\nepisodes: []\n");
   await page.goto(`/#shows/${slug}`);
   await page.reload();
+  await expect(page.getByRole("heading", { name: /What do you want to do in/ })).toBeVisible();
+  await page.getByTestId("panel-grow").click();
   await expect(page.getByTestId("shows-page")).toContainText("No episodes yet");
   await expect(page.getByTestId("grid-card")).toHaveCount(0);
   await page.getByTestId("new-episode").click();
@@ -746,94 +747,16 @@ test("a shot staged in 3D shows its layout on the card; the grid has no preview 
   expect(errors).toEqual([]);
 });
 
-/** The guide's ring is 4 px around its target, and its card covers no part of it. */
-async function ringOn(page: Page, target: Locator) {
-  await expect
-    .poll(async () => {
-      const [ring, el, card] = [await page.getByTestId("shows-guide-ring").boundingBox(), await target.boundingBox(), await page.getByTestId("shows-guide").boundingBox()];
-      if (!ring || !el || !card) return "not on the page";
-      if (Math.abs(ring.x + 4 - el.x) > 1 || Math.abs(ring.y + 4 - el.y) > 1) return `the ring is at ${Math.round(ring.x)}, ${Math.round(ring.y)}, the target at ${Math.round(el.x)}, ${Math.round(el.y)}`;
-      return card.x < el.x + el.width && el.x < card.x + card.width && card.y < el.y + el.height && el.y < card.y + card.height ? "the card covers it" : "ok";
-    })
-    .toBe("ok");
-}
-
-test("the Shows guide goes from the grid through one shot, up to the film", async ({ page }) => {
-  test.setTimeout(120_000);
-  const { slug, errors } = await tide(page, "");
-  const guide = page.getByTestId("shows-guide");
-  const step = async (n: string, title: string) => {
-    await expect(guide).toHaveAttribute("data-step", n);
-    await expect(guide.locator("h3")).toHaveText(title);
-  };
-  // The open screen: the ring is around both ways to start (the card covered the second one, COREPRODUC-970).
-  await page.goto("/#shows");
-  await step("1", "Start a show");
-  await ringOn(page, page.locator('[data-guide="shows-start"]'));
-  await page.goto(`/#shows/${slug}/direct/e02`);
-  // World is beside Play cut (COREPRODUC-1024).
-  await step("2", "Open the world");
-  await ringOn(page, page.getByTestId("world-door"));
-  await page.screenshot({ path: path.join(shots, "guide_world.png") });
-  await page.getByTestId("world-door").click();
-  await step("3", "Everyone and everything");
-  await page.getByTestId("shows-guide-next").click();
-  await step("4", "Open a shot");
-  await page.getByTestId("direct-back").first().click();
-  await ringOn(page, cards(page).first());
-  await cards(page).first().click();
-  // The page of the shot: the ring is on the one next step. The stage is a side way with words of its own.
-  await step("5", "Draw a keyframe");
-  await ringOn(page, page.getByTestId("render-keyframe"));
-  await openStage(page);
-  await step("5", "Stage the shot in 3D");
-  await page.getByTestId("direct-back").click();
-  await step("5", "Draw a keyframe");
-  await page.getByTestId("render-keyframe").click();
-  // Approve is in ⋯ of the picture. The approved still renders from the grid too.
-  await step("6", "Approve a keyframe");
-  await approveTake(page);
-  await step("7", "Render the video");
-  await ringOn(page, page.getByTestId("render-video"));
-  await page.getByTestId("crumb-episode").click();
-  await page.getByTestId("batch-animate").click();
-  await expect(notice(page)).toHaveText("Rendered 1 take for E02 · $0", { timeout: 60_000 });
-  await cards(page).first().click();
-  await step("8", "Approve the video");
-  await approveTake(page);
-  // The approved shot is in the film: from its page the ring goes to the way back, then to Play cut, then to Export film.
-  await step("9", "Watch the film");
-  await ringOn(page, page.getByTestId("direct-back"));
-  await page.getByTestId("direct-back").click();
-  await ringOn(page, page.getByTestId("direct-play-cut"));
-  await page.getByTestId("direct-play-cut").click();
-  await step("done", "Your first shot is done");
-  await ringOn(page, page.getByTestId("direct-export"));
-  await page.getByTestId("shows-guide-close").click();
-  await expect(guide).toHaveCount(0);
-  // ⋯ of a grid opens it again.
-  await page.getByTestId("direct-back").click();
-  await showAction(page, "Guide");
-  await step("2", "Open the world");
-  expect(errors).toEqual([]);
-});
-
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("the dialogs fit the screen, a shot list shows its words, and the guide covers no way to add", async ({ page }) => {
-    const { slug, errors } = await tide(page, "show bible");
+  test("the dialogs fit the screen, and a shot list shows its words", async ({ page }) => {
+    const { slug, errors } = await tide(page);
     await page.goto(`/#shows/${slug}/direct/e02`);
     const sideways = () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     await showAction(page, "New episode");
     await page.getByTestId("new-episode-title").fill("The Third Light");
     await page.getByTestId("new-episode-add").tap();
-    // The first shot: the ring is on Add shot, and the card is neither on it nor under the top bar.
-    await expect(page.getByTestId("shows-guide").locator("h3")).toHaveText("Add your first shot");
-    await ringOn(page, page.getByTestId("add-shot"));
-    const bar = (await page.locator(".top").boundingBox())!;
-    expect((await page.getByTestId("shows-guide").boundingBox())!.y).toBeGreaterThanOrEqual(bar.y + bar.height);
-    await page.screenshot({ path: path.join(shots, "add_phone_guide.png") });
 
     await page.getByTestId("add-shot").tap();
     const box = page.getByTestId("add-shot-dialog");
@@ -877,79 +800,6 @@ test.describe("on a phone", () => {
     await expect(facts.getByText("Stale")).toBeVisible();
     expect(await facts.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1); // all of it: no line is cut
     await page.screenshot({ path: path.join(shots, "batch_phone_stale.png") });
-    expect(errors).toEqual([]);
-  });
-
-  test("the guide's card leaves its control free: the door of World, and the stage on each size of phone", async ({ page }) => {
-    const { slug, errors } = await tide(page, "show");
-    const card = page.getByTestId("shows-guide");
-    /** The page has scrolled to the target: the ring stands still. */
-    const settled = async () => {
-      let last = "";
-      await expect.poll(async () => last === (last = JSON.stringify(await page.getByTestId("shows-guide-ring").boundingBox())) && last !== "null", { intervals: [150] }).toBe(true);
-    };
-    /** A press in the middle of a control reaches it: it is on the screen, with nothing over it. */
-    const free = (control: Locator) =>
-      control.evaluate((el) => {
-        const r = el.getBoundingClientRect();
-        return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
-      });
-
-    // World and back: the card covers neither the door nor the first card.
-    await page.goto(`/#shows/${slug}/direct/e02`);
-    await ringOn(page, page.getByTestId("world-door"));
-    await settled();
-    expect(await free(page.getByTestId("world-door"))).toBe(true);
-    await page.getByTestId("world-door").tap();
-    await page.getByTestId("shows-guide-next").tap();
-    await page.getByTestId("direct-back").first().tap();
-
-    // The build card of the stage is too tall for a place beside the card: the page scrolls it, or its button, to the top.
-    await openShot(page);
-    await openStage(page);
-    for (const [width, height] of [[390, 844], [390, 664], [375, 553], [320, 568], [667, 375]]) {
-      await page.setViewportSize({ width, height });
-      await page.reload();
-      await expect(card.locator("h3")).toHaveText("Stage the shot in 3D");
-      await expect(page.getByTestId("scene-lab-empty")).toBeVisible();
-      await settled();
-      const build = page.getByRole("button", { name: "Auto-stage this shot" });
-      expect([await free(build), await free(page.getByTestId("shows-guide-close"))], `${width} × ${height}`).toEqual([true, true]);
-      await page.screenshot({ path: path.join(shots, `guide_stage_${width}x${height}.png`) });
-      if (height === 664) {
-        // The person scrolls back up: the card has no room under the stage now, and stays at the bottom of the window.
-        await page.locator(".shows-main").evaluate((el) => el.scrollBy(0, -120));
-        await settled();
-        expect(await free(build)).toBe(true);
-      }
-      if (height === 375) {
-        // The person scrolls far past the stage: the card stays on the screen, with its buttons.
-        await page.mouse.move(200, 118); // over the page, not over the card
-        await page.mouse.wheel(0, 3000);
-        await expect(page.getByTestId("scene-lab-empty")).not.toBeInViewport();
-        await settled();
-        const [bar, box] = [(await page.locator(".top").boundingBox())!, (await card.boundingBox())!];
-        expect(box.y).toBeGreaterThanOrEqual(bar.y + bar.height);
-        expect(box.y + box.height).toBeLessThanOrEqual(height);
-      }
-    }
-
-    // The list of shows does not scroll far. A low window has no tip in the card, so the card fits there. With no show
-    // the page has the field for the first message, and no card.
-    const { id } = await (await page.request.post("/vinci-api/projects", { data: { name: "e2e guide" } })).json();
-    await page.goto(`/?project=${id}#shows`);
-    await expect(page.getByTestId("composer-text")).toBeVisible();
-    await expect(card).toHaveCount(0);
-    await write(page, "post", "/new", { title: "Harbor", project_id: id });
-    for (const [width, height] of [[320, 568], [667, 375]]) {
-      await page.setViewportSize({ width, height });
-      await page.goto("/");
-      await page.goto(`/?project=${id}#shows`);
-      await expect(card.locator("h3")).toHaveText("Start a show");
-      await settled();
-      expect([await free(page.getByTestId("shows-new")), await free(page.getByTestId("shows-more"))], `${width} × ${height}`).toEqual([true, true]);
-      await page.screenshot({ path: path.join(shots, `guide_open_${width}x${height}.png`) });
-    }
     expect(errors).toEqual([]);
   });
 });

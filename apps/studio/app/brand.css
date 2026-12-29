@@ -452,6 +452,7 @@ input[type="file"]::-webkit-file-upload-button {
 .project-menu-actions { display: grid; border-top: 1px solid var(--line); padding-top: 4px; }
 .project-menu .muted { margin: 4px 10px; font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .project-menu { animation: none; } }
+@media (max-width: 600px) { .project-switch:has(.project-menu) { position: static; } .project-menu { left: auto; right: 16px; } } /* it keeps to the bar: the button can be in the middle of it */
 /* On a phone the page title was cut to "I…" beside the switcher; the rail names the page, so hide it (not from screen readers). */
 @media (max-width: 600px) {
   .top-lead:has(.project-switch) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

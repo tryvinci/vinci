@@ -65,7 +65,13 @@ TEMPLATES = {
         "wide. Add up the seconds of the shots: they are the length of the film. The product is a "
         "prop with exact words, the picture that the director attached is its picture, and it is "
         "in shots for each shot that shows it. The last shot shows the product or what it changed. "
-        "Say nothing about the product that the director did not tell you.",
+        "Say nothing about the product that the director did not tell you. The first page is a "
+        "board: a row for each film, a column for each format. The same film tall for phones or "
+        "square for a feed, or with another end, is not a new script: write episode with of, and "
+        "with frame for another format. First bring the pictures of the film to their approval, "
+        "because each picture of the other format starts from the approved one. A tall cut out of "
+        "the middle of a wide film costs nothing: the director makes it with Export film. Say so "
+        "when that can be enough.",
     ),
     "movie": Template(
         "Movie",
@@ -216,7 +222,10 @@ def brief(template: str = "") -> str:
     return (
         "The director chose no template. Choose it from their words and write it with your first "
         "change (template). Say it in one short sentence, for example: I set this up as an ad "
-        "campaign. Do not ask when their words say it already. When no template fits, or two fit, "
-        "ask only that first, with one question and the nearest template as its first option.\n"
+        "campaign. Do not ask when their words say it already. When it can be two of them, or the "
+        "director is not sure or wants to know what you think, do not decide it alone: first say "
+        "in two sentences what you understood and what you would take (vinci.olf_reply), then ask "
+        "only that (vinci.olf_ask): one question, for example What do we make?, and the names of "
+        "the templates as its options, yours first. The director sees them as pictures.\n"
         f"{rows}"
     )

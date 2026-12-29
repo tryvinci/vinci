@@ -176,6 +176,8 @@ trail = stepTrail(trail, worldRoute("char/tomas"));
 eq(trailBack(trail, "shot")?.at, "e01/s01/sh010", "the next entry is no step in");
 trail = stepTrail(trail, shot("e01/s01/sh010"));
 eq([trail.length, trailBack(trail, "grid")?.at], [2, ""], "back is no new step");
+const fresh = { ...grid, thread: "new" };
+eq(trailBack([fresh, shot("e01/s01/sh010"), shot("e01/s01/sh020")].reduce(stepTrail, []), "grid"), fresh, "the field of a new talk has the project beside it");
 """
     )
 

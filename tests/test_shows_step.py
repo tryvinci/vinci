@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ts_module import run_ts
 
-NAMES = "budgetAmount budgetChoices heldWords openSteps pictureWords stepName stepNames stepStand stepTitle stepWorks"
+NAMES = "budgetAmount budgetChoices changedFilm changedShots heldWords openSteps pictureWords sameShots stepName stepNames stepStand stepTitle stepWorks"
 HELPERS = """
 const { threadFamily, threadTree, workFolds } = await import("./apps/studio/lib/shows.ts");
 const { threadAssets, threadShots } = await import("./apps/studio/lib/shows-assets.ts");
@@ -56,6 +56,26 @@ eq(below(two, ["e02/s01/sh010/kf1", "e02/s01/sh020/kf1"]), ["Shot 01", "Shot 02"
 eq(below(movie, all(movie).slice(2, 4).map((id) => `${id}/kf1`)), ["Shot 03", "Shot 04"], "two scenes of a movie: its numbers go on");
 eq(below(two, ["e01/s01/sh010/kf1", "e02/s01/sh010/kf1"]), ["E01 · Shot\u00a001", "E02 · Shot\u00a001"], "two episodes");
 eq([[], [kf[2]], [kf[2], v[2], kf[4]]].map((ids) => heldWords(one, ids)), ["", "Shot 03 has an open note.", "Shots 03 and 05 have an open note."], "who waits for a change");
+"""
+    )
+
+
+def test_the_shots_that_get_other_directions() -> None:
+    """New takes with other directions in one step (COREPRODUC-1061): what changes in each shot, and the ones that stay."""
+    _run(
+        """
+const [a, b, c, d] = all(one), far = "e02/s01/sh010";
+const words = { [a]: { changes: { description: "She waits. The lamp is behind her.", framing: "close_up" }, before: { description: "She waits.", framing: "wide" } }, [c]: { changes: { lens: "85mm" }, before: { lens: null }, new_keyframe: true } };
+const rows = (of, step) => changedShots(of, step, step.left).map(({ name, text, more, picture }) => [name, text, more, picture]);
+const three = step("video", [a, b, c, d], { changes: words });
+eq(rows(one, three), [["Shot 01", "Framing: Wide → Close up · … The lamp is behind her.", true, false], ["Shot 03", "Lens: Not set → 85mm · A new first picture", false, true]], "the short ones first, and what is new of a description");
+eq(changedShots(one, three)[0].changes.map((row) => [row.label, row.before]), [["Description", "She waits."], ["Framing", "Wide"]], "each one with its old words");
+eq([sameShots(one, three), sameShots(one, three, [a, b])], ["Shots 02 and 04 as they are written.", "Shot 02 as it is written."], "the others");
+eq([sameShots(one, three, [a, c]), rows(one, { ...three, left: [b, c] }).map(([name]) => name)], ["", ["Shot 03"]], "only what is left");
+const both = step("keyframe", [a, far], { changes: { [a]: words[a] } });
+eq([changedShots(two, both)[0].name, sameShots(two, both)], ["E01 · Shot 01", "E02 · Shot 01 as it is written."], "shots of two episodes");
+eq([changedFilm(two, [far, "e02/s01/sh020"]), changedFilm(two, [a, far]), changedFilm(one, [a, b])], ["E02", "", ""], "the film of the shots, when the show has more");
+eq([changedShots(one, step("keyframe", [a])), changedShots(one, step("picture", ["char/mira"])), changedShots(one, ask([`${a}/kf1`]))], [[], [], []], "none");
 """
     )
 

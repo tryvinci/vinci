@@ -375,6 +375,13 @@ class Project:
             None,
         )
 
+    def defaults(self, episode_id: str) -> dict[str, Any]:
+        """The ``defaults`` of an episode (aspect, resolution, fps): its own, over the ones of its
+        season and of the project (SPEC.md, Layering and overrides)."""
+        docs = (self.docs["project"], self.season_of(episode_id), self.docs.get(episode_id))
+        rows = [doc.data.get("defaults") for doc in docs if doc]
+        return {key: one for row in rows if isinstance(row, dict) for key, one in row.items()}
+
     def sha256(self, path: Path) -> str:
         if path not in self._hashes:
             if known := self.known.get(self.rel(path)):  # a hosted show: the bytes live elsewhere

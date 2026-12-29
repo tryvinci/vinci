@@ -359,6 +359,7 @@ def _price(p: Project, message: str, audio: Rows, engine: Any) -> dict[str, Any]
         made = bool(message and _output_of(engine, model, params))  # it ran, and was not written
         unpriced |= set() if made else set(plan["unpriced"])
         row = {"sound": n, "description": sound["description"], "model": model}
+        row["label"] = plan["plan"][0]["label"]
         rows.append(row | {"price": 0.0 if made else plan["total"]})
     total = sum(row["price"] for row in rows)
     return {"total": total, "sounds": rows, "unpriced": sorted(unpriced)}

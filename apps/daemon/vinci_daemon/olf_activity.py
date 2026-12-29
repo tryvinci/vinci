@@ -22,7 +22,7 @@ _STILLS: dict[
 ] = {}  # a shot's takes folder: its stamp, pictures (oldest first)
 # What a row keeps of vinci_olf.activity's summary.
 FIELDS = "id title agent_title created updated count last by agent words".split()
-FIELDS += "episode shot cut entry start".split()
+FIELDS += "episode shot cut entry start of".split()
 
 
 def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
@@ -45,7 +45,8 @@ def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
           ``home``: what the director calls that episode or scene (``First rain``), None when
           that is its code (``E02``). ``shots``: how many shots the thread and its helpers name
           (not one: it opens on its own page). ``entry``: what it is about in the show's world
-          (``world``: all of it), or "". ``start``: the talk that started the show.
+          (``world``: all of it), or "". ``start``: the talk that started the show. ``of``: the
+          parts of the show that it brings to their end, or none.
         * ``state``: ``working`` (its agent or a helper works, or a step or a proposed take is in
           work), ``settled``, ``done`` (the agent's last answer waits for the director) or
           ``needs_you``, with ``why``: ``question`` (an agent of it asks, ``vinci.olf_ask``),
@@ -55,8 +56,9 @@ def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
         * ``snoozed``: ``{at, until}`` while the director snoozed it (``until`` None: until a new
           message), else None. ``entry_name``: the name of its entry, whose picture is then
           ``picture`` (``views``: it shows four views, side by side). ``picture``: a picture of its
-          first citation in the show (the cited keyframe, else the newest keyframe of that shot);
-          of a thread that names no shot, the ``still`` of its show; else "".
+          first citation in the show (the cited keyframe, else the newest keyframe of that shot),
+          else of the first shot that it brings to its end; of a thread that names no shot, the
+          ``still`` of its show; else "".
     """
     from vinci_olf import activity  # not at daemon start, as olf_routes._load_olf
 
@@ -85,7 +87,7 @@ def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
             asks, offers = _asks(kids, row), _offers(kids, turns, row)
             stands = partial(activity.proposal, path, engine=engine)
             state, why = _state(row, turn, live, bool(asks), offers, stands)
-            snoozed = _snoozed(row["snoozed"], now)
+            snoozed = activity.snoozed(row["snoozed"], now)
             if snoozed and max([asks, *(one["offers"] for one in offers)]) >= snoozed["at"]:
                 snoozed = None  # a helper asked after the snooze: only its own thread woke
             shots = _shots(kids, row)
@@ -97,7 +99,8 @@ def rows(shows: Iterable[dict[str, Any]], engine: Any = None) -> dict[str, Any]:
                 | {"agents": [len(team) - live, len(team)] if live and len(team) > 1 else None}
                 | {
                     "snoozed": snoozed,
-                    "picture": _picture(path, row) or ("" if shots else stills[path]),
+                    "picture": _picture(path, row, numbers[path])
+                    or ("" if shots else stills[path]),
                 }
                 | _face(path, row["entry"])
             )
@@ -154,21 +157,21 @@ def _offers(
     return [row, *below] if row["offers"] and not row["settled"] and not works else below
 
 
-def _snoozed(value: Any, now: datetime) -> dict[str, Any] | None:
-    """The snooze of a thread while it holds: a new message removed it from the file already."""
-    if not value:
-        return None
-    try:
-        over = value["until"] is not None and datetime.fromisoformat(value["until"]) <= now
-    except (TypeError, ValueError):
-        return None  # a hand-edited time: the row shows
-    return None if over else {"at": value["at"], "until": value["until"]}
-
-
-def _picture(root: str, row: dict[str, Any]) -> str:
-    """A picture for the row, as a path in the show: the cited keyframe's file, else the newest
-    keyframe of the cited shot, else "". It lists one folder only when that folder changed."""
+def _picture(root: str, row: dict[str, Any], shots: Iterable[str]) -> str:
+    """A picture for the row, as a path in the show: the one of its first citation. A thread that
+    cites nothing and brings parts of the show to their end (a scene) gets the first one of these
+    parts. ``shots``: all the shots of the show, in story order."""
     shot, _, name = row["take"].rpartition("/")
+    if shot or not row["of"]:
+        return _keyframe(root, shot, name if row["kind"] == "keyframe" else "")
+    parts = tuple(f"{part}/" for part in row["of"])
+    own = (_keyframe(root, one) for one in shots if f"{one}/".startswith(parts))
+    return next(filter(None, own), "")
+
+
+def _keyframe(root: str, shot: str, name: str = "") -> str:
+    """The file of this keyframe of a shot, else of the newest one, else "". It lists one folder
+    only when that folder changed."""
     # A thread file can be edited by hand: a path never leaves the show.
     if not shot or shot.startswith("/") or ".." in shot.split("/"):
         return ""
@@ -185,7 +188,7 @@ def _picture(root: str, row: dict[str, Any]) -> str:
             kept = _STILLS[folder] = (stamp, [entry.name for entry in found])
     except OSError:
         return ""  # no takes of this shot on this computer
-    own = [one for one in kept[1] if one.rpartition(".")[0] == name and row["kind"] == "keyframe"]
+    own = [one for one in kept[1] if name and one.rpartition(".")[0] == name]
     pick = own[-1] if own else kept[1][-1] if kept[1] else ""
     return f"takes/{shot}/{pick}" if pick else ""
 

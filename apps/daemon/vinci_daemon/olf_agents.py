@@ -11,6 +11,7 @@ What the agent may do is set here and not by the agent:
   thread and the agent's name come from the token. Only ``SHOW_TOOLS`` are there: none of them can
   approve or settle, or confirm a price. It offers the next step of the show, and the director
   answers (``olf_steps``); only one that costs nothing, or fits in the director's budget, starts.
+  Each thread of a show has the same ones: a thread can do anything (COREPRODUC-1060).
 - Its built-in tools are off, or in their read-only mode (``AGENTS``), and every permission request
   for something else is refused (``_allow``).
 - It starts in an empty folder of the daemon and gets no ``VINCI_*`` variable (the bridge token).
@@ -53,11 +54,7 @@ SHOW_TOOLS = frozenset(
     f"vinci.olf_{name}"
     for name in ("validate", "resolve", "status", "frame", "threads")
     + ("annotate", "grade", "cut", "retake", "recast", "world", "reply", "ask", "view")
-) | frozenset((*TEAM, *STEP))
-# The tools of the thread that started the show (COREPRODUC-1013), and of one about the whole show
-# (COREPRODUC-1021). _allow reads this list: in every other thread the address itself does not have
-# the plan.
-PLAN_TOOLS = SHOW_TOOLS | {PLAN}
+) | frozenset((PLAN, *TEAM, *STEP))
 # The MCP server's name for the agent. Not "vinci": a person can have that one in their own agent
 # (Connect an agent), it can render, and the Codex adapter keeps it in place of ours.
 SERVER = "vinci_thread"
@@ -131,10 +128,21 @@ INSTRUCTIONS = (
     "price or approves: never ask for that in words, and when the director says yes in words, "
     "name the button. A price is in US dollars. Offer one step at a time, and only what the "
     "director asked for or what comes next. When the director says not now, ask in one sentence "
-    "what to change. When other directions are needed (a shot with another framing, action or "
-    "words), use vinci.olf_retake: for a shot that is not in the film, give shot and kind in place "
-    "of a clip. When a character has no voice, say that the director chooses one on the "
-    "character's page in World.\n"
+    "what to change. When pictures or videos have a fault, or the director wants another framing, "
+    "action or words, offer new takes with vinci.olf_make and changes: all such shots in one step, "
+    "so there is one question with one price. For one clip of the film you can use "
+    "vinci.olf_retake: there the director compares the new take with the old one. When a character "
+    "has no voice, say that the director chooses one on the character's page in World.\n"
+    "The connected model with the lowest price makes each step. When the director names another "
+    "one or wants better quality, give its name in vinci.olf_make (model): when the name is not "
+    "clear, the answer has the names and prices that there are. A video can also be a camera move "
+    "over the approved picture (changes: render engine, with move, direction and amount). It is "
+    "free, and nothing in the picture moves by itself. Offer it for a thing or a place that stands "
+    "still, and when the director wants to spend less.\n"
+    "Work that can go on at the same time goes into threads: when the characters and things have "
+    "their pictures and much is left to make, propose one thread for each scene, film or episode "
+    "with vinci.olf_propose. The director starts them, and each one offers its own steps. A small "
+    "film goes on in one thread. When the director asks for threads, propose them.\n"
     "A model whose name starts with mock is Vinci's free demo mode: its pictures and videos are "
     "stand-ins, a colored background with a circle. That is no fault of the show. Say it one time, "
     "and that real ones need a provider on the page Connect, in the menu at the left. Then go on "
@@ -216,8 +224,9 @@ START = (
     "vinci.olf_ask, three at most, the best choice first. Never ask what the director's words or "
     "files say already, nor what they can correct in one sentence.\n"
     "When the plan is whole, offer the first step with vinci.olf_make: the pictures that next "
-    "names, first the ones of characters and props, and in the step after that the first pictures "
-    "of the shots. Its text is your answer: say in two or three sentences what you planned, how "
+    "names, first the ones of characters and props, and after that what next says then: the first "
+    "pictures of the shots, or for a longer film a thread for each part (vinci.olf_propose). Its "
+    "text is your answer: say in two or three sentences what you planned, how "
     "many shots it has, what you guessed, and what you would draw first. When the director only "
     "wants an empty show, write its title and stop.\n"
     "When the director wants a change, change the plan and say what changed. A character that "
@@ -235,7 +244,16 @@ MADE = (
 )
 STARTED = (
     "This thread started the show, and its first pictures are made. You still bring it to the end "
-    f"with the director, step by step: next in vinci.olf_plan says what comes now. {MADE}"
+    "with the director, step by step: next in vinci.olf_plan says what comes now. A part that has "
+    f"a thread of its own is made there: vinci.olf_threads says how it stands. {MADE}"
+)
+ABOUT_PART = (
+    "The director started this thread to bring a part of the show to its end: {of}. The first note "
+    "is its task. Look at the part first: vinci.olf_plan has its shots, and next in it says what "
+    "this part needs now. Offer that, and go on step by step until each shot is approved and in "
+    "the film. Then say it in one sentence. Other threads make the other parts at the same time: "
+    "leave those to them. The characters, the places and the look belong to all parts, so change "
+    "them only when the director asks for it."
 )
 ABOUT_SHOW = (
     "This thread is about the whole show, so its first note cites nothing. vinci.olf_status says "
@@ -672,7 +690,7 @@ def _thread_rpc(engine: Any, turn: Turn, message: dict[str, Any]) -> dict[str, A
         params = message.get("params")
         params = params if isinstance(params, dict) else {}
         name, given = params.get("name"), params.get("arguments")
-        if name not in _tools(turn):
+        if name not in SHOW_TOOLS:
             log.warning("agent turn: %s asked for %s: refused", turn.agent, str(name)[:80])
             error = {"code": -32602, "message": f"Unknown tool: {name}. Call tools/list."}
             return {"jsonrpc": "2.0", "id": rpc_id, "error": error}
@@ -702,11 +720,10 @@ def _thread_rpc(engine: Any, turn: Turn, message: dict[str, Any]) -> dict[str, A
     if method == "initialize":
         reply["result"] |= {"capabilities": {"tools": {}}, "instructions": INSTRUCTIONS}
     elif method == "tools/list":
-        own = _tools(turn)
         reply["result"]["tools"] = [
             tool | {"inputSchema": _open_schema(tool["inputSchema"], _forced(tool["name"]))}
             for tool in tool_schemas(NAMES)
-            if tool["name"] in own
+            if tool["name"] in SHOW_TOOLS
         ]
     return reply
 
@@ -720,13 +737,6 @@ def _says(name: Any, arguments: dict[str, Any]) -> bool:
         written = do == "file" and arguments.get("source") and arguments.get("text")
         return do in ("add", "picture") or bool(written)
     return name in ANSWERS
-
-
-def _tools(turn: Turn) -> frozenset[str]:
-    """The tools of a turn: the plan of the show is only in a thread that can write it."""
-    from vinci_olf.threads import can_plan
-
-    return PLAN_TOOLS if can_plan(turn.root, turn.thread) else SHOW_TOOLS
 
 
 def _forced(name: str) -> tuple[str, ...]:
@@ -973,6 +983,7 @@ def _prompt(turn: Turn, sent: str) -> tuple[str, str]:
     # The director wrote on the page of a shot with no picture to cite (COREPRODUC-1012).
     about = f"{ABOUT.format(shot=json.dumps(row['shot']))}\n" if row.get("shot") else ""
     about = f"{ABOUT_SHOW}\n" if about_show(row) else about
+    about = f"{ABOUT_PART.format(of=', '.join(row['of']))}\n" if row.get("of") else about
     if entry := row.get("entry"):
         text = ABOUT_WORLD if entry == WORLD else ABOUT_ENTRY.format(entry=json.dumps(entry))
         about = f"{text}\n"
@@ -990,34 +1001,43 @@ def _prompt(turn: Turn, sent: str) -> tuple[str, str]:
     notes = [_note(m, root=turn.root) for m in old]
     notes += [_note(m, rows, turn.root, m["id"] == task, m["id"] in fixes) for m in new]
     ends = [m for m in new if m.get("answers") in steps]
-    notes += [_after(turn, steps[m["answers"]], m["event"]) for m in ends[-1:]]  # of the last step
+    notes += [_after(turn, row, steps[m["answers"]], m["event"]) for m in ends[-1:]]  # the last
     return head + "\n\n".join(notes), ids[-1]
 
 
-def _after(turn: Turn, step: dict[str, Any], event: str) -> str:
-    """What the agent needs after a step of its thread ended: what is made or approved, what is
-    not, what the show needs next (in a thread that brings the whole film on), and the budget."""
+def _after(turn: Turn, row: dict[str, Any], step: dict[str, Any], event: str) -> str:
+    """What the agent needs after a step of its thread (``row``) ended: what is made, approved or
+    started, what is not, what comes next in the part of the show that the thread brings to its end
+    (``threads.brings``), and the budget."""
     from vinci_olf import OlfError, load
     from vinci_olf.steps import dollars, following
-    from vinci_olf.threads import can_plan
+    from vinci_olf.threads import brings
 
     from vinci_daemon.olf_steps import budget
 
-    made = step["made"]
-    if isinstance(made, dict):  # an entry has a file, a shot has a take
-        made = [one if step["makes"] == "picture" else take for one, take in made.items()]
-    word = "Approved" if step["kind"] == "approve" else "Made"
-    field = "entry" if step.get("makes") == "picture" else "take"
+    made, left = step["made"], step["left"]
+    word = {"approve": "Approved", "start": "Started"}.get(step["kind"], "Made")
+    look = " (vinci.olf_frame, take)"
+    if step["kind"] == "start":
+        names, look = [one["title"] for one in step["threads"]], ""
+        made = [f"{names[int(n)]} in {thread}" for n, thread in made.items()]
+        left = [names[int(n)] for n in left]
+    elif step.get("makes") == "picture":  # an entry has a file, a shot has a take
+        made, look = list(made), " (vinci.olf_frame, entry)"
+    elif isinstance(made, dict):
+        made = list(made.values())
     lines = ["The director ended it."] if event == "stopped" else []
-    lines += [f"{word}: {', '.join(made)} (vinci.olf_frame, {field})."] if made else []
-    lines += [f"Not {word.lower()}: {', '.join(step['left'])}."] if step["left"] else []
-    if can_plan(turn.root, turn.thread):
+    lines += [f"{word}: {', '.join(made)}{look}."] if made else []
+    lines += [f"Not {word.lower()}: {', '.join(left)}."] if left else []
+    part = brings(row)
+    if part is not None:
         try:
-            step_next = following(load(Path(turn.root)))
+            step_next = following(load(Path(turn.root)), part)
         except OlfError as exc:  # a file that does not read: the agent can still answer
             log.warning("agent turn: cannot say what comes next in %s: %s", turn.thread, exc)
             step_next = ""
-        lines += [f"Next in the show: {step_next}."] if step_next else []
+        where = "this part" if part else "the show"
+        lines += [f"Next in {where}: {step_next}."] if step_next else []
     if money := budget(turn.home, turn.root):
         left = dollars(max(0.0, money["limit"] - money["used"]))
         lines.append(f"The director's budget has {left} left of {dollars(money['limit'])}.")
@@ -1092,6 +1112,9 @@ def _note(
     if plan := message.get("proposal"):
         state = plan["state"] if plan["current"] else "replaced by a newer proposal"
         entry = plan.get("kind") == "entry"
+        if plan.get("kind") == "start":
+            names = ", ".join(one["title"] for one in plan["threads"])
+            return "\n".join([*lines, f"Proposed the threads {names}: {state}"])
         if plan.get("kind") in ("make", "approve"):  # a step
             names = ", ".join(plan.get("of") or plan["takes"])
             what = f"make the {plan['makes']} of" if "of" in plan else "approve"
@@ -1187,8 +1210,8 @@ def _allow(call: dict[str, Any]) -> bool:
     raw = raw if isinstance(raw, dict) else {}
     server = raw.get("server") or raw.get("providerIdentifier")
     if server is not None:
-        return server == SERVER and (raw.get("tool") or raw.get("toolName")) in PLAN_TOOLS
-    tools = "|".join(name.rpartition("_")[2] for name in PLAN_TOOLS)
+        return server == SERVER and (raw.get("tool") or raw.get("toolName")) in SHOW_TOOLS
+    tools = "|".join(name.rpartition("_")[2] for name in SHOW_TOOLS)
     pattern = rf"(mcp__)?{SERVER}_+vinci[._]olf_({tools})"
     return re.fullmatch(pattern, str(call.get("name") or "")) is not None
 
@@ -1211,6 +1234,7 @@ def _step(row: dict[str, Any]) -> str:
         ("olf_ask", "Asking you"),
         ("olf_make", "Offering the next step"),
         ("olf_approve", "Asking for your approval"),
+        ("olf_propose", "Proposing threads"),
         ("olf_start", "Starting another agent"),
         ("olf_send", "Writing in another thread"),
         ("olf_wait", "Waiting for another thread"),
@@ -1359,8 +1383,9 @@ def _knows(turn: Turn) -> str:
     2026-12-28, 0 reports, COREPRODUC-1042): Claude Code keeps the tool texts of a session's first
     request, so in an older talk it said "I can't" to all that Vinci had learned since.
     """
-    tools = [tool for tool in tool_schemas(NAMES) if tool["name"] in _tools(turn)]
-    rules = [INSTRUCTIONS, ABOUT, ABOUT_ENTRY, ABOUT_WORLD, ABOUT_SHOW, START, STARTED, CHILD]
+    tools = [tool for tool in tool_schemas(NAMES) if tool["name"] in SHOW_TOOLS]
+    rules = [INSTRUCTIONS, ABOUT, ABOUT_ENTRY, ABOUT_WORLD, ABOUT_SHOW, ABOUT_PART]
+    rules += [START, STARTED, CHILD]
     return hashlib.sha256(json.dumps([tools, rules], sort_keys=True).encode()).hexdigest()[:16]
 
 

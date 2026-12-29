@@ -55,10 +55,11 @@ def _load_olf() -> None:
     global rename_thread, delete_thread, check_files, read_file, confirm_take, confirm_entry
     global snooze_thread, confirm_film, preview_film
     global use_entry, stamp, sound_view, draw_cast, is_start, running, join_cut, exported
-    global offer_picture, restore, use_picture, put_back, render_job
+    global offer_picture, restore, use_picture, put_back, render_job, last_talk
     if _olf_loaded:
         return
     from vinci_olf import OlfError, Project, load
+    from vinci_olf.activity import last_talk
     from vinci_olf.api import library, sample_path, shot_detail, summary
     from vinci_olf.author import (
         add_character,
@@ -250,8 +251,8 @@ class TakeBody(BaseModel):
 
 class StepBody(BaseModel):
     """The director's answer to a step that an agent offers (``olf_steps``): its price
-    (``dry_run``), the press that makes or approves, ``decline`` for "Not now", or ``stop`` for one
-    at work."""
+    (``dry_run``), the press that makes, approves or starts, ``decline`` for "Not now", or ``stop``
+    for one at work."""
 
     path: str
     thread: str
@@ -261,6 +262,7 @@ class StepBody(BaseModel):
     max_total: float | None = Field(None, ge=0, allow_inf_nan=False)
     decline: bool = False
     stop: bool = False
+    threads: list[int] | None = None  # the places of the proposed threads to start; None: all
 
 
 class BudgetBody(BaseModel):
@@ -995,7 +997,8 @@ def project(path: str, request: Request) -> dict[str, Any]:
 
     ``stamp`` says which files this is, and ``renders`` which renders run (``vinci_olf.render``,
     ``running``); ``GET /olf/threads`` has the ones of now. ``start`` is the thread that started
-    the show, while the show has no take: a draft opens on its talk. Bug fixed (found in the
+    the show, while the show has no take: a draft opens on its talk. ``talk`` is the open thread
+    that was written in last: a show opens on that one. Bug fixed (found in the
     review of COREPRODUC-1012, 0 reports): a page that loaded again during a slow render did not
     know of it, and offered the paid render of the same shot again.
     """
@@ -1013,6 +1016,7 @@ def project(path: str, request: Request) -> dict[str, Any]:
         "stamp": now,
         "renders": renders,
         "start": _start_thread(p.root),
+        "talk": last_talk(p.root),
     }
 
 

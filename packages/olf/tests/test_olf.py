@@ -272,6 +272,7 @@ def test_paid_render_stops_without_yes(show: Path, monkeypatch: Any) -> None:
 
     price = SimpleNamespace(amount=0.42)
     priced = SimpleNamespace(id="paid:model", provider="wavespeed", pricing=price)
+    priced.display_name = "Paid"
     row = {"node_id": "video", "model": priced, "estimate": SimpleNamespace(amount=0.42)}
     monkeypatch.setattr(vinci_core.cost, "plan_workflow", lambda *a, **k: [row])
     engine = SimpleNamespace(
@@ -296,6 +297,7 @@ def test_paid_render_stops_without_yes(show: Path, monkeypatch: Any) -> None:
     # A live model at $0 bills per token: it needs --yes too (CodeRabbit on #517). Mock stays free.
     free = SimpleNamespace(amount=0)
     row["model"] = SimpleNamespace(id="openai:img", provider="openai", pricing=free)
+    row["model"].display_name = "Image"
     row["estimate"] = SimpleNamespace(amount=0)
     with pytest.raises(OlfError, match=r"openai:img with no flat price.*--yes"):
         render(load(show), "e02/s03/sh014", engine=engine)
@@ -1743,7 +1745,8 @@ def test_engine_move_makes_a_video_with_no_model(
     assert bare.routing_providers() == set() and validate(load(show)) == []
     edit(show / "project.yaml", "640x360", "1920x1080")
     plan = render(load(show), shot, engine=bare, dry_run=True)
-    row = {"node": "video", "model": "local:ffmpeg:v1", "amount": 0.0, "capability": None}
+    row = {"node": "video", "model": "local:ffmpeg:v1", "label": "Camera move"}
+    row |= {"amount": 0.0, "capability": None}
     assert plan["plan"] == [row] and plan["total"] == 0 and plan["takes"] == []
     assert "enlarges it" in plan["notes"][0]  # the sample keyframe is small for a push
     edit(show / "project.yaml", "1920x1080", "640x360")

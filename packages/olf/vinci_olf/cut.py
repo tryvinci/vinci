@@ -362,11 +362,11 @@ def cut_view(
             }
         )
         at += max(end - start, 0.0)
-    defaults = p.manifest.get("defaults") or {}
+    defaults = p.defaults(episode_id)
     return {
         "episode": episode_id,
         "file": p.rel(episode.path),
-        # The export frame: 16:9 files use it, 9:16 files crop it (vinci_olf.export).
+        # The frame of the film. A tall copy of a wide film crops it (vinci_olf.export).
         "format": {
             "resolution": str(defaults.get("resolution") or "1920x1080"),
             "fps": defaults.get("fps") or 24,
