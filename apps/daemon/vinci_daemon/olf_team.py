@@ -32,7 +32,7 @@ from vinci_mcp import olf_tools
 from vinci_provider_sdk.agent_cli import AGENT_CLIS
 
 from vinci_daemon import olf_agents as agents
-from vinci_daemon import olf_view
+from vinci_daemon import olf_alone, olf_view
 
 log = logging.getLogger("vinci.olf.team")
 
@@ -112,6 +112,7 @@ def close(turn: agents.Turn | None, state: str, error: str = "") -> None:
     When a parent waits and nothing can wake it (its thread is settled or deleted, no CLI),
     it ends here too, and so on up. So no thread waits for something that cannot come.
     """
+    root = turn.root if turn else ""
     while turn is not None:
         told = _tell(turn, state)
         if state == "stopped" and turn.quiet:
@@ -125,6 +126,7 @@ def close(turn: agents.Turn | None, state: str, error: str = "") -> None:
             turn, state, error = _wake(turn, told)
             keep(home)
             agents._CHANGED.notify_all()
+    olf_alone.ended(root)
 
 
 def _tell(turn: agents.Turn, state: str) -> bool:
@@ -186,17 +188,19 @@ def _wake(turn: agents.Turn, told: bool) -> tuple[agents.Turn | None, str, str]:
     return now, state, error
 
 
-def wake(seat: agents.Turn) -> None:
+def wake(seat: agents.Turn, news: str) -> None:
     """Let the agent of a thread read what the daemon wrote there: how a step ended (``olf_steps``).
 
     Args:
         seat: The turn to start when nobody works there. It gets the agent that worked there last.
+        news: The message.
     """
     with agents._CHANGED:
         agents._CHANGED.wait_for(lambda: not agents.ending(seat.key), 10)
         now = agents._TURNS.get(seat.key)
         if now and now.live:
             now.again = True
+            now.news.append(news)
             return
         turn = _again(now) if now and now.state == "waiting" else seat
         turn.agent = now.agent if now else agents.last_agent(seat.home, *seat.key) or seat.agent
@@ -552,4 +556,4 @@ def answer(row: dict[str, Any]) -> str:
     return f"{early}{last['text']}"
 
 
-olf_tools.HOST = SimpleNamespace(call=call, turns=turns, view=olf_view.view, plan=plan)
+olf_tools.host(call=call, turns=turns, view=olf_view.view, plan=plan)

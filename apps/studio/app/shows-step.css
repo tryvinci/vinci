@@ -8,6 +8,14 @@
 .olf-offer-said { max-height: 96px; overflow-y: auto; color: var(--dim); scrollbar-width: thin; }
 .olf-offer-budget { margin-right: auto; font-size: 13px; }
 
+/* The amounts are one row, also on a phone: the border says which one is chosen, so there is no circle. */
+.olf-amounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(60px, 1fr)); gap: 4px; }
+.olf-amounts > .olf-question-option { position: relative; grid-template-columns: auto; justify-content: center; padding-inline: 4px; }
+.olf-amounts input { position: absolute; opacity: 0; }
+.olf-amounts > :has(:focus-visible) { outline: 2px solid var(--teal); outline-offset: 2px; }
+@media (forced-colors: active) { .olf-amounts > :has(:checked) { outline: 2px solid Highlight; } }
+.olf-question p { margin: 0; }
+
 .olf-offer { display: grid; gap: 6px; margin-top: 4px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; line-height: 1.45; }
 .olf-offer p { margin: 0; }
 .olf-offer-line { display: flex; align-items: center; gap: 8px; }

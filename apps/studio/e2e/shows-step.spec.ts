@@ -1,8 +1,7 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import path from "node:path";
-import { showKey } from "./lamp-oil";
-import { pageErrors } from "./page-errors";
+import { PEOPLE, SHOTS, type World, boot, offer, post, read, say, settle, threads } from "./planned-show";
 
 /**
  * The popup of a step that an agent offers in the talk (`vinci.olf_make`, `vinci.olf_approve`, COREPRODUC-1059): its price and
@@ -13,51 +12,7 @@ import { pageErrors } from "./page-errors";
  * file of the thread, as the engine does (`offer`), and `priced` puts a price on it. No real agent and no paid model runs.
  */
 
-// The fake agent does not go on by itself after a note with the word "only".
-const IDEA = "A lighthouse keeper finds that the lamp burns only something older than oil. no questions";
-const PEOPLE = "{kind: make, makes: picture, of: {char/mira: '', char/tom: ''}}";
-const SHOTS = ["e01/s01/sh010", "e01/s01/sh020", "e01/s01/sh030"];
-
-type World = { dir: string; thread: string; at: string; errors: string[] };
-
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
-
-async function post(page: Page, route: string, data: Record<string, unknown>) {
-  const res = await page.request.post(`/vinci-api${route}`, { data });
-  expect(res.ok(), `${route}: ${await res.text()}`).toBe(true);
-  return res.json();
-}
-const read = async (page: Page, { dir }: World) => (await page.request.get(`/vinci-api/olf/project?path=${encodeURIComponent(dir)}`)).json();
-const threads = async (page: Page, { dir }: World) => (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json();
-
-/** A new show of 8 shots that the fake agent planned, open on the page of its talk, with the console watched. */
-async function boot(page: Page): Promise<World> {
-  const errors = pageErrors(page, /Failed to load resource/);
-  const project = String((await post(page, "/projects", { name: `Steps ${Date.now()}` })).id);
-  await page.addInitScript(() => {
-    for (const done of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(done, "done");
-    localStorage.setItem("vinci-shows-activity-open-v2", "0"); // its own spec: shows-activity
-  });
-  const { path: dir, thread } = await post(page, "/olf/start", { agent: "cursor_agent", text: IDEA, project_id: project });
-  const world = { dir, thread, at: `/x-${showKey(dir)}/direct/thread/`, errors };
-  // Its plan is there, and its turn is over.
-  await expect.poll(async () => { const now = await threads(page, world); return now.threads[0].messages.length - Object.keys(now.turns).length; }, { timeout: 30_000 }).toBe(2);
-  await page.goto(`/?project=${project}`);
-  await expect(page).toHaveURL(/[?&]project=/);
-  await page.goto(`/?project=${project}#shows${world.at}${thread}`);
-  await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode");
-  return world;
-}
-
-let last = 0;
-/** Put a message of the agent in a thread, as the engine stores it (`vinci_olf/threads.py`): `row` is its step or its question. */
-function say({ dir, thread }: Pick<World, "dir" | "thread">, row: string, text: string): void {
-  const file = path.join(dir, "threads", `${thread}.yaml`);
-  const id = `m-${(Date.now() + (last += 1)).toString(16).padStart(12, "0")}`;
-  const lines = [`- id: ${id}`, "  by: {role: agent, name: Cursor Agent}", `  created: '${new Date().toISOString().slice(0, 19)}Z'`, "  hidden: false", `  ${row}`, `  parts: [${JSON.stringify(text)}]`, "  cites: []", ""];
-  writeFileSync(file, readFileSync(file, "utf8").replace(/^messages:\n(?:[- ].*\n)*/m, (all) => all + lines.join("\n"))); // the last one
-}
-const offer = (world: Pick<World, "dir" | "thread">, step = PEOPLE, text = "First I draw them.") => say(world, `offer: ${step}`, text);
 
 /**
  * Put a price on the fake provider: each picture costs this much. A press below the price of now gets the engine's refusal.
@@ -87,8 +42,6 @@ const popup = (page: Page) => page.getByTestId("step-card");
 const pay = (page: Page) => page.getByTestId("proposal-render");
 const field = (page: Page) => page.getByTestId("composer-text");
 const ends = (page: Page) => page.getByTestId("step-end");
-/** Wait until the buttons take a press: in the first moment they take none, so a double click is one press (`ARM_MS`). */
-const settle = (page: Page) => page.waitForTimeout(450);
 /** Its pictures of Mira and Tom are in the show. */
 const drawn = async (page: Page, world: World) => (await read(page, world)).bible.character.filter((row: { draw?: string }) => row.draw !== "new").length;
 
@@ -163,7 +116,7 @@ test("a higher price makes nothing and says so; with no model the popup opens Co
   expect(world.errors).toEqual([]);
 });
 
-test("a budget: choose or type an amount, the pill says what is used, and it ends", async ({ page }) => {
+test("a budget: choose or type an amount, the chip says what is used, and it ends", async ({ page }) => {
   const world = await boot(page);
   const spend = await priced(page);
   offer(world);
@@ -191,7 +144,7 @@ test("a budget: choose or type an amount, the pill says what is used, and it end
   await expect(ends(page)).toHaveText(/^2 pictures are ready\./, { timeout: 30_000 });
   expect(spend.paid).toEqual([0.08]);
   expect((await threads(page, world)).budget.limit).toBe(5);
-  await expect(page.getByTestId("budget-pill")).toHaveText("Budget$0 of $5.00"); // the fake provider took nothing
+  await expect(page.getByTestId("mode-menu")).toHaveText("$0 of $5"); // the fake provider took nothing
   // A step that costs more than what is left asks again.
   spend.each = 9;
   offer(world, "{kind: make, makes: keyframe, of: {e01/s01/sh010: ''}}", "Now the first shot.");
@@ -200,9 +153,9 @@ test("a budget: choose or type an amount, the pill says what is used, and it end
   await popup(page).getByRole("button", { name: "Change the budget" }).click();
   await expect(choices).toHaveText(["$10.00", "$25.00", "$50.00"]);
   await page.getByTestId("budget-back").click();
-  await page.getByTestId("budget-pill").click();
-  await page.getByRole("menuitem", { name: /End the budget/ }).click();
-  await expect(page.getByTestId("budget-pill")).toHaveCount(0);
+  await page.getByTestId("mode-menu").click();
+  await page.getByRole("menuitemradio", { name: /Ask me/ }).click();
+  await expect(page.getByTestId("mode-menu")).toHaveText("Ask me");
   await expect(popup(page).getByRole("button", { name: "Set a budget" })).toBeVisible();
   expect((await threads(page, world)).budget).toBeNull();
   expect(world.errors).toEqual([]);
@@ -296,6 +249,7 @@ test("new takes with other directions: each shot says what changes, and one pres
   await expect(card.getByTestId("step-change").first()).toBeHidden();
   await card.getByText("What changed").click();
   await expect(card.getByTestId("step-change").first()).toHaveText("Shot 01Framing: Wide → Close up");
+  await expect(card.getByText("What changed")).toBeInViewport(); // the talk stays where it is, also at its end (COREPRODUC-1073)
   expect(world.errors).toEqual([]);
 });
 
@@ -384,7 +338,7 @@ test.describe("threads that an agent proposes", () => {
     await page.getByTestId("budget-set").click();
     await expect(ends(page)).toHaveText(/^Started 3 threads\./, { timeout: 30_000 });
     expect((await threads(page, world)).budget.limit).toBe(10);
-    await expect(page.getByTestId("budget-pill")).toHaveText("Budget$0 of $10.00");
+    await expect(page.getByTestId("mode-menu")).toHaveText("$0 of $10");
     // The next ones say what is left. Not now starts none, and the agent asks what to change.
     offer(world, PARTS);
     await expect(page.getByTestId("propose-money")).toHaveText("Your budget pays for them: $10.00 left of $10.00.");
@@ -437,8 +391,7 @@ test.describe("an approval", () => {
     const world = await asked(page);
     const pictures = popup(page).getByTestId("step-picture");
     await expect(pictures).toHaveText(["Shot 01", "Shot 02", "Shot 03"]);
-    await expect(popup(page).getByRole("button")).toHaveText(["⌄", "Shot 01", "Shot 02", "Shot 03", "Not now", "Approve 3"]);
-    await expect(popup(page).getByTestId("step-budget")).toHaveCount(0); // it costs nothing
+    await expect(popup(page).getByRole("button")).toHaveText(["⌄", "Shot 01", "Shot 02", "Shot 03", "Go on without me", "Not now", "Approve 3"]);
     await pictures.last().click();
     const large = page.getByRole("dialog");
     await expect(large.locator("img")).toHaveAttribute("src", /sh030/);

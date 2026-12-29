@@ -999,6 +999,7 @@ function DirectShot({
     (shell.current?.querySelector<HTMLElement>('.olf-next .run') || shell.current?.querySelector<HTMLElement>("[data-viewer]"))?.focus({ preventScroll: true });
   }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each change
   const lost = Boolean(shown && mediaMissing(show, shown)); // nobody can see it, so nobody approves it
+  const approver = state.words === "Approved" ? state.take?.extensions?.["x-vinci"]?.approved_by : ""; // the director was away
   const off = !shown ? "This shot has no take yet." : working ? "A take of this shot is in work." : lost ? "This take has no file. Ask for a new one in a note." : readOnly ? "This sample is read-only." : "";
   const opened = useRef(0);
   useEffect(() => {
@@ -1141,6 +1142,7 @@ function DirectShot({
     <span title={state.words.endsWith("cut unchanged") ? `The film still plays ${takeName(cutTake(cut, id) || "")}. Use in film, in ⋯, changes that.` : undefined}>
       <StateText state={state.state} testId="direct-shot-state">
         {state.words}
+        {approver ? ` by ${approver}` : ""}
       </StateText>
     </span>
   );

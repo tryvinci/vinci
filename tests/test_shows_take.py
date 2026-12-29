@@ -22,7 +22,7 @@ def _run(body: str) -> None:
 def test_the_changes_in_words() -> None:
     _run(
         """
-const show = { bible: { prop: [{ id: "prop/oil-can", data: {}, files: {} }], character: [{ id: "char/mira", data: { name: "Mira" }, files: {} }] } };
+const show = { shots: {}, bible: { prop: [{ id: "prop/oil-can", data: {}, files: {} }], character: [{ id: "char/mira", data: { name: "Mira" }, files: {} }] } };
 const say = (changes, before) => takeChanges(show, { changes, before }).map(({ label, before, after }) => `${label}: ${before} > ${after}`);
 eq(say({ framing: "close_up", lens: null, amount: 0.2, hold_start: 1 }, { framing: "wide", lens: "50mm", amount: null, hold_start: 0 }),
   ["Framing: Wide > Close up", "Lens: 50mm > Not set", "Amount: Not set > 0.2", "Hold at start: 0 > 1"], "camera");
@@ -30,6 +30,8 @@ eq(say({ characters: ["char/mira", "char/gone"], props: [], center: [0.5, 0.4] }
   ["Characters: Not set > Mira and Gone", "Props: Oil can > None", "Center: Not set > 0.5, 0.4"], "lists");
 eq(say({ render: "engine" }, { render: null }), ["Made by: A video model > A camera move over the picture"], "a free move (COREPRODUC-1064)");
 const shot = "e01/s01/sh010";
+const pillow = { shots: { [shot]: { camera: { template: { id: "cam/pillow-shot" } } } }, bible: { camerawork: [{ id: "cam/pillow-shot", data: { camera: { render: "engine" } } }] } };
+eq(takeChanges(pillow, { shot, changes: { render: "model" }, before: { render: null } }).map((row) => [row.before, row.after]), [["A camera move over the picture", "A video model"]], "its camera template moves the picture");
 const film = { episodes: [{ scenes: [{ shots: [shot], characters: ["char/ira"] }] }], bible: { character: [{ id: "char/ira", data: {}, files: {}, used_in: [] }, { id: "char/mira", data: {}, files: {}, used_in: [shot] }] } };
 const lines = (changes, before) => takeChanges(film, { shot, changes, before }).filter((row) => row.field === "dialogue").map((row) => [row.before, row.after])[0];
 const said = [{ speaker: "char/ira", line: "Go." }];

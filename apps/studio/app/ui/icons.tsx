@@ -50,5 +50,9 @@ export const DOCK_ICON = {
   back: "M13 8H3.2M7 4L3 8l4 4",
   down: "M4 6l4 4 4-4",
   up: "M4 10l4-4 4 4",
+  // What an agent may do with no question (as T3 Code): it asks, some of it, all of it.
+  lock: "M4.8 7h6.4a1 1 0 0 1 1 1v4.2a1 1 0 0 1-1 1H4.8a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM5.5 7V5.1a2.5 2.5 0 0 1 5 0V7",
+  shield: "M8 2.4l4.8 1.7v3.6c0 2.9-1.9 4.9-4.8 5.9-2.9-1-4.8-3-4.8-5.9V4.1zM5.9 8l1.5 1.5 2.8-2.9",
+  shieldOff: "M5.4 3.3L8 2.4l4.8 1.7v3.6c0 1.2-.3 2.2-.9 3.1M10.6 12.3a8 8 0 0 1-2.6 1.3c-2.9-1-4.8-3-4.8-5.9V4.4M2.8 2.8l10.4 10.4",
   sound: "M6 11.5V4l6.5-1.5V10M6 11.5a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0zM12.5 10a1.7 1.7 0 1 1-3.4 0 1.7 1.7 0 0 1 3.4 0z",
 } as const;

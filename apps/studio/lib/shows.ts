@@ -117,6 +117,8 @@ export type OlfTake = {
   audio_source?: string;
   /** Checks on the render (the palette check: does it keep the forms' colors?). */
   qa?: { check: string; score?: number; pass?: boolean }[];
+  /** `approved_by`: the agent that approved it while the director was away (COREPRODUC-1090). */
+  extensions?: { "x-vinci"?: { approved_by?: string } };
 };
 export type OlfLicense = { owner: string; terms: string; attribution?: string; ai_training?: string };
 // Bible data is free-form YAML, so its fields are read loosely.

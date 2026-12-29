@@ -136,6 +136,7 @@ def set_take(
     status: str | None = None,
     notes: str | None = None,
     renew: bool = False,
+    by: str = "",
 ) -> dict[str, Any]:
     """Change a take's ``status`` and/or ``notes`` (an empty note removes it).
 
@@ -150,6 +151,9 @@ def set_take(
         notes: The new note ("" removes it), or None to keep it.
         renew: With ``approved``: write a new ``approved_at`` even when the take is already
             approved. The Studio sends it for a new decision of the director (Use v1 / Keep v1).
+        by: With ``approved``: the agent that decides in the director's place (COREPRODUC-1090). It
+            stays in the take as ``approved_by`` (``extensions.x-vinci``, so that an older version
+            reads the file) until the next decision. "" is the director.
 
     Raises:
         OlfError: The take is missing or the status is not an OLF status.
@@ -171,12 +175,20 @@ def set_take(
         _put(lines, 0, len(lines), "", "status", status)
     if at != "":
         _put(lines, 0, len(lines), "", "approved_at", json.dumps(at) if at else None)
+    kept = doc.data.get("extensions")
+    more: dict[str, Any] = dict(kept) if isinstance(kept, dict) else {}
+    ours = {key: value for key, value in own_fields(doc.data).items() if key != "approved_by"}
+    ours |= {"approved_by": by} if by else {}
+    if other := at != "" and ours != own_fields(doc.data):  # another one decided
+        more |= {"x-vinci": ours}
+        _put(lines, 0, len(lines), "", "extensions", json.dumps(more, ensure_ascii=False))
     if note is not None:
         _put(lines, 0, len(lines), "", "notes", json.dumps(note) if note else None)
 
     def ok(data: Any) -> bool:
         good = status is None or data.get("status") == status
         good = good and (at == "" or data.get("approved_at") == at)
+        good = good and (not other or _says(more, data))
         return good and (note is None or data.get("notes", "") == note)
 
     _save(doc.path, lines, ok)

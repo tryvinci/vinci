@@ -286,9 +286,13 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
     await post(page, "/olf/render", { path: dir, shot: "e04/s01/sh010", kind: "video" });
     expect((await page.request.patch("/vinci-api/olf/take", { data: { path: dir, take: "e04/s01/sh010/v1", status: "approved", cut: true } })).ok()).toBe(true);
     await visit(page, project, `${at}/e04/cut`);
-    // The viewer has the shape of the film: a wide one is 0.56 times as high as it is wide.
-    const picture = (await page.getByTestId("player-picture").boundingBox())!;
-    expect(picture.height / picture.width).toBeGreaterThan(0.7);
+    // The viewer has the shape of the film (COREPRODUC-1072), and fits in the page. On a phone it is behind its bar.
+    const picture = page.getByTestId("player-picture");
+    for (const [width, height] of [[1024, 600], [390, 844], [1280, 800]]) {
+      await page.setViewportSize({ width, height });
+      if (width === 390) await page.getByTestId("takes-toggle").click();
+      await expect.poll(async () => { const box = await picture.boundingBox(); return box ? Math.round((box.width / box.height) * 100) : 0; }, `${width}x${height}`).toBe(56);
+    }
     await showAction(page, "Export film");
     const dialog = page.getByTestId("export-dialog");
     await expect(dialog).toContainText(/First rain · Tall.*Film\s*1080 × 1920/s);

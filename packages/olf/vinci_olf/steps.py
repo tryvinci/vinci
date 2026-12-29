@@ -55,6 +55,7 @@ def offer(
     thread: str,
     engine: Any,
     reopen: bool = True,
+    most: float | None = None,
 ) -> dict[str, Any]:
     """Offer the director to make something (``vinci.olf_make``). Nothing runs.
 
@@ -71,6 +72,8 @@ def offer(
         text: What the agent says to the director.
         by, thread, reopen: As ``threads.post`` takes them.
         engine: The runtime, for the price.
+        most: What may still be spent, when nobody is there to confirm a price (COREPRODUC-1090). A
+            step that costs more is refused as long as a part of it fits. None: no limit here.
 
     Returns:
         ``post``'s answer with ``price`` (``price``), and ``cannot``: why some are not in the step.
@@ -115,12 +118,29 @@ def offer(
         same = [(why, [one for one in cannot if cannot[one] == why]) for why in whys]
         reasons = "; ".join(f"{', '.join(ones[:5])}: {why}" for why, ones in same)
         raise OlfError(f"nothing to make: {reasons or _all_there(p, kind, ids)}")
+    if most is not None and (part := _fitting(costs["each"], most)):
+        raise OlfError(
+            f"this costs {dollars(costs['total'])}, and the budget has {dollars(most)} left. That "
+            f"is enough for {len(part)} of {len(now)}: {', '.join(part)}. Make these, or the ones "
+            "that the film needs most"
+        )
     log.info("step in %s: %d %s offered, $%.2f", thread, len(now), kind, costs["total"])
     row = {"kind": "make", "makes": makes, "of": now}
     row |= {"changes": there} if (there := {one: new[one] for one in now if one in new}) else {}
     row |= {"model": model} if model else {}
     sent = post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
     return sent | {"price": costs, "cannot": cannot}
+
+
+def _fitting(each: dict[str, float], most: float) -> list[str]:
+    """The ones that ``most`` still pays for, in their order. None when it pays for all of them, or
+    for no one."""
+    part, left = [], most + 1e-9
+    for one, amount in each.items():
+        if amount <= left:
+            part.append(one)
+            left -= amount
+    return part if len(part) < len(each) else []
 
 
 def ask(
@@ -416,9 +436,9 @@ def make(
     return made, failed
 
 
-def approve(root: Path, given: list[str]) -> tuple[list[str], list[str]]:
+def approve(root: Path, given: list[str], by: str = "") -> tuple[list[str], list[str]]:
     """Approve takes as the director does on the page of a shot: the take is the chosen one, it is
-    approved, and it goes in the film.
+    approved, and it goes in the film. ``by``: the agent that decides in the director's place.
 
     Returns:
         The takes that are approved now, and a sentence for each thing that the director may have to
@@ -434,7 +454,7 @@ def approve(root: Path, given: list[str]) -> tuple[list[str], list[str]]:
                 raise OlfError("the take is gone")
             # The choice goes first: when the second write fails, the shot is not approved.
             set_select(p, shot, **{str(doc.data.get("kind")): name})
-            set_take(p, take, status="approved", renew=True)
+            set_take(p, take, status="approved", renew=True, by=by)
             done.append(take)
             notes += join(p, take)
         except OlfError as exc:
@@ -496,7 +516,10 @@ def following(p: Project, of: Collection[str] = ()) -> str:
         drafts = [take for shot in shots if (take := _undecided(p, shot))]
         if drafts:
             return f"when they are good, ask for the approval of {', '.join(drafts)}"
-        if set(_shots(p, "videos", where)) & mine:
+        # Bug fixed (in 0.7.0, found in a test, 0 reports, COREPRODUC-1090): a thread about one shot
+        # was told to offer its video for ever, because a shot by its own ID is made again.
+        scenes = dict.fromkeys(shot.rsplit("/", 1)[0] for shot in shots)
+        if set(_shots(p, "videos", list(scenes))) & mine:
             return f"offer the videos of {', '.join(where)} (vinci.olf_make)"
     left = [f"{key} to {thread}" for key, thread in taken.items()]
     return f"leave {', '.join(left)}: these threads bring them to the end" if left else ""
@@ -574,9 +597,19 @@ def _shots(p: Project, kind: str, ids: list[str]) -> list[str]:
         else:
             mode = {"pictures": "keyframes", "videos": "animate"}[kind]
             needs |= {job["shot"] for job in jobs(p, episode, mode) if job["kind"]}
+        if kind == "videos":  # "animate" has only the shots that start from their picture
+            needs |= {s for s in order if _no_picture(p, s) and not usable_takes(p, s, "video")}
         inside = {shot for shot in needs for place in places if shot.startswith(f"{place}/")}
         out += [shot for shot in order if shot in named or shot in inside]
     return out
+
+
+def _no_picture(p: Project, shot: str) -> bool:
+    """True when the video of a shot does not start from its picture. A broken one: the errors name
+    it."""
+    with suppress(OlfError):
+        return not from_keyframe(resolve(p, shot))
+    return False
 
 
 def _speaks(p: Project, shot: str) -> bool:

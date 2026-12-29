@@ -8,12 +8,13 @@ import { titleOf } from "../lib/shows-markdown";
 import { type ChangedShot, type OpenStep, budgetAmount, changedFilm, changedShots, heldWords, openSteps, pictureWords, sameShots, stepName, stepNames, stepStand, stepTitle, stepVerb } from "../lib/shows-step";
 import { heldBy } from "../lib/shows-take";
 import { threadFace } from "../lib/shows-world";
+import { BudgetFields } from "./shows-alone";
 import { message, olf, send } from "./shows-api";
 import { Markdown } from "./shows-markdown";
-import { BudgetFields, Folded, ProposeCard, Started } from "./shows-propose";
+import { Folded, ProposeCard, Started } from "./shows-propose";
 import { Popup, PopupFrame } from "./shows-question";
 import { ChangeList, PriceBox, SpendButtons, press, useSpend } from "./shows-spend";
-import { More, type Threads, useKeptFocus } from "./shows-threads";
+import { type Threads, useKeptFocus } from "./shows-threads";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import { keep, kept, useKept } from "./ui/kept";
 import { plainError } from "./ui/plain-text";
@@ -138,9 +139,11 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
   const step = pressed || now;
   const makes = step.kind === "make";
   const [budgeting, setBudgeting] = useKept(`budgeting:${row.id}`, false);
+  const [alone, setAlone] = useKept(`alone:${row.id}`, !makes); // an approval has no other reason for the form
   const [limit, setLimit] = useKept(`limit:${row.id}`, "");
   const [answering, setAnswering] = useState<"" | "no" | "yes">("");
-  const amount = budgetAmount(limit);
+  const amount = budgetAmount(limit, alone);
+  const { budget } = threads.allowed;
   const answer = (body: object) => olf<OlfPlan>("/step", send("POST", { path: show.path, thread: thread.id, message: row.id, ...body }));
   const state = [row.id, ...step.left].join(" ");
   const spend = useSpend<OlfPlan>({
@@ -151,7 +154,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     kind: "",
     read: () => answer({ dry_run: true }),
     confirm: async (_models, total) => {
-      if (budgeting) await olf("/budget", send("PUT", { path: show.path, limit: amount })); // first: this step is a part of it
+      if (budgeting) await threads.allowed.set(amount); // first: this step is a part of it
       return answer({ max_total: total });
     },
     onReload: threads.reload,
@@ -166,22 +169,22 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     if (makes && !(offer?.plan && offered.current === state)) void spend.ask();
     else spend.arm(); // the pictures come first, or the price is here from the page before
   }, [state]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each state
-  /** Not now, or the approval. */
-  const say = async (body: object, which: "no" | "yes") => {
+  /** Not now, the approval, or Go on without me: the press says yes to what is offered here, and the agent looks at takes itself. */
+  const say = async (body: object | null, which: "no" | "yes") => {
     setAnswering(which);
     setPressed(now);
-    const refused = await spend.save(() => answer(body).then(() => "", (err) => plainError(message(err))));
+    const refused = await spend.save(() => (body ? answer(body) : threads.allowed.set(amount, true, thread.id)).then(() => "", (err) => plainError(message(err))));
     if (refused) console.warn("[shows] a step was not answered", { message: row.id, error: refused });
     await threads.reload(); // it goes, also when another window answered it
     setAnswering("");
     setPressed(null);
     if (refused) spend.say(refused);
   };
-  const small = amount !== null && amount < (total || 0);
+  const small = !alone && amount !== null && amount < (total || 0);
   const changed = changedShots(show, step, step.left);
   const names = changed.length ? sameShots(show, step, step.left) : stepNames(show, step, step.left);
   const film = changed.length ? changedFilm(show, step.left) : "";
-  const left = threads.budget && threads.budget.limit - threads.budget.used;
+  const left = budget && budget.limit - budget.used;
   const others = threads.threads.filter((one) => one.id !== thread.id); // the notes of this talk are answered with this step
   const held = makes ? "" : heldWords(show, step.left.filter((id) => show.takes[id] && heldBy(others, threads.tree, show.takes[id])));
   const connect = Boolean(offer?.connect);
@@ -199,15 +202,15 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
             <button type="button" className="ghost olf-small" onClick={() => setBudgeting(false)} data-testid="budget-back">
               Back
             </button>
-            <button type="button" className="run olf-small" aria-disabled={!amount || small || Boolean(busy)} onClick={() => void (busy || !amount || small || spend.render().then(() => setBudgeting(false)))} {...press} data-testid="budget-set">
-              {busy ? "Starting…" : amount ? `Set ${price(amount)} and ${stepVerb(step).toLowerCase()}` : "Set the budget"}
+            <button type="button" className="run olf-small" aria-disabled={amount === null || small || Boolean(busy)} onClick={() => void (busy || amount === null || small || (alone ? say(null, "yes") : spend.render()).then(() => setBudgeting(false)))} {...press} data-testid="budget-set">
+              {busy ? "Starting…" : alone ? "Go on without me" : amount ? `Set ${price(amount)} and ${stepVerb(step).toLowerCase()}` : "Set the budget"}
             </button>
           </>
         ) : (
           <>
-            {priced && total ? (
+            {(priced && total) || !makes ? (
               <button type="button" className="olf-link olf-offer-budget" onClick={() => setBudgeting(true)} data-testid="step-budget">
-                {threads.budget ? "Change the budget" : "Set a budget"}
+                {!makes ? "Go on without me" : budget ? "Change the budget" : "Set a budget"}
               </button>
             ) : null}
             <button type="button" className="ghost olf-small" aria-disabled={Boolean(busy)} onClick={() => void (busy || say({ decline: true }, "no"))} {...press} data-testid="step-no">
@@ -230,8 +233,8 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
         </div>
       ) : null}
       {budgeting ? (
-        <BudgetFields id={row.id} least={total || 0} limit={limit} onLimit={setLimit}>
-          {small ? `This step costs ${price(total)} already.` : `They then make things without a question, until it is used up. This step is the first ${price(total)}.`}
+        <BudgetFields id={row.id} least={total || 0} limit={limit} onLimit={setLimit} alone={alone} onAlone={setAlone}>
+          {!makes ? "They then make things without a question, until it is used up. You approve each take." : small ? `This step costs ${price(total)} already.` : `They then make things without a question, until it is used up. This step is the first ${price(total)}.`}
         </BudgetFields>
       ) : (
         <div className="olf-offer-box">
@@ -244,7 +247,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
               {held}
             </p>
           ) : null}
-          {left !== null && priced && total ? <p className="muted olf-small-text">{`Your budget has ${price(Math.max(0, left))} left of ${price(threads.budget?.limit)}.`}</p> : null}
+          {left !== null && priced && total ? <p className="muted olf-small-text">{`Your budget has ${price(Math.max(0, left))} left of ${price(budget?.limit)}.`}</p> : null}
         </div>
       )}
       {spend.error || offer?.error ? (
@@ -304,38 +307,5 @@ export function StepCard({ show, threads, step, thread, id }: { show: OlfShow; t
         </p>
       ) : null}
     </div>
-  );
-}
-
-/** What the agents used of the budget, while there is one: `Budget $3.20 of $10.00`. Its menu ends it. */
-export function BudgetPill({ show, threads }: { show: OlfShow; threads: Threads }) {
-  const { budget } = threads;
-  if (!budget) return null;
-  const words = `${price(budget.used)} of ${price(budget.limit)}`;
-  const end = async () => {
-    await olf("/budget", send("PUT", { path: show.path, limit: null })).catch((err) => console.warn("[shows] the budget did not end", { error: message(err) })); // the pill stays
-    await threads.reload();
-  };
-  return (
-    <More
-      label={`Budget of the agents: ${words} used`}
-      menu="Budget of the agents"
-      testId="budget-pill"
-      className="ghost olf-small olf-agents-btn"
-      pop="olf-budget-pick"
-      trigger={
-        <>
-          <span className="muted">Budget</span>
-          <span>{words}</span>
-        </>
-      }
-    >
-      {(close) => (
-        <button type="button" role="menuitem" onClick={() => (close(), void end())} data-testid="budget-end">
-          End the budget
-          <span className="olf-menu-why">The agents ask you again before they spend</span>
-        </button>
-      )}
-    </More>
   );
 }

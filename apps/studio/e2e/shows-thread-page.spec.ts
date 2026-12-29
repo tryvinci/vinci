@@ -469,19 +469,15 @@ test("what an agent proposes: Preview goes to the full cut beside the talk, and 
   expect(world.errors).toEqual([]);
 });
 
-test("a new take from this thread: rendered here, it is one press away, and Compare goes to its shot beside the talk", async ({ page }) => {
+test("a new take from this thread that costs nothing starts by itself, and Compare goes to its shot beside the talk", async ({ page }) => {
   test.setTimeout(180_000);
   const world = await boot(page);
   const old = "e01/s01/sh020/v2";
   const id = await note(page, world, "Let her look back at the sea first", [old], true);
   await visit(page, world, `thread/${id}`);
   await expect(talkOf(page, id)).toBeVisible();
-  await expect(count(page)).toHaveCount(0); // v2 is approved
-  await page.getByTestId("proposal-price").click();
-  await expect(page.getByTestId("proposal-render")).toHaveText("Render for $0"); // the fake provider
-  await page.waitForTimeout(450); // a press at once after the price does nothing
-  await page.getByTestId("proposal-render").click();
-  await expect(page.getByTestId("proposal-state")).toContainText("v3 is ready");
+  await expect(page.getByTestId("proposal-state")).toContainText("v3 is ready", { timeout: 60_000 }); // with no press (COREPRODUC-1069)
+  await expect(page.getByTestId("proposal-price")).toHaveCount(0);
   await expect(count(page)).toHaveAccessibleName("1 unapproved take");
   await count(page).click();
   await expect(rows(page)).toContainText("Shot 02");

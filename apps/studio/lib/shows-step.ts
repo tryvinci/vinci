@@ -162,8 +162,8 @@ export function stepStand(show: OlfShow, step: OlfStep): string {
 /** The amounts to choose from for a budget: the first ones that pay for this step too. */
 export const budgetChoices = (total: number): number[] => [5, 10, 25, 50, 100, 250, 500, 1000].filter((one) => one >= total).slice(0, 3);
 
-/** A typed amount in dollars: `12`, `$12.50`, `12,50`, `1,250`. Null for anything else, and for nothing. */
-export function budgetAmount(text: string): number | null {
+/** A typed amount in dollars: `12`, `$12.50`, `12,50`, `1,250`. Null for anything else, and for nothing: then only `free` steps can be meant. */
+export function budgetAmount(text: string, free = false): number | null {
   const said = text.trim().replace(/^\$\s*/, "").replace(/,(?=\d{1,2}$)/, ".").replace(/,(?=\d{3}\b)/g, "");
-  return /^\d+(\.\d{1,2})?$/.test(said) && Number(said) > 0 ? Number(said) : null;
+  return /^\d+(\.\d{1,2})?$/.test(said) && (free || Number(said) > 0) ? Number(said) : null;
 }

@@ -149,6 +149,7 @@ def test_a_budget() -> None:
 eq([0.08, 5, 5.01, 80, 900, 5000].map(budgetChoices), [[5, 10, 25], [5, 10, 25], [10, 25, 50], [100, 250, 500], [1000], []], "each one pays for this step");
 for (const [text, want] of [["12", 12], [" $12.50 ", 12.5], ["12,50", 12.5], ["1,250", 1250], ["1,250.75", 1250.75], ["0.5", 0.5], ["", null], ["0", null], ["-4", null], ["ten", null], ["12.345", null], ["1e3", null], ["5 dollars", null]])
   eq(budgetAmount(text), want, `the amount ${JSON.stringify(text)}`);
+eq(["0", "$0.00", "", "-4", "3"].map((text) => budgetAmount(text, true)), [0, 0, null, null, 3], "nothing is an amount too, with Go on without me");
 """
     )
 

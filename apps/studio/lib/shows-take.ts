@@ -4,7 +4,7 @@ import { isStep, isWorldProposal, type OlfCite, type OlfClip, type OlfCut, type 
 
 /** The names of the directions, as the shot page has them (`vinci_olf.proposal.FIELDS`). */
 const LABELS: Record<string, string> = { hold_start: "Hold at start", hold_end: "Hold at end", duration: "Length", render: "Made by" };
-/** What makes the video of a shot (`camera.render`); a shot that says nothing has a video model. */
+/** What makes the video of a shot (`camera.render`). A shot that says nothing has what its camera template says, else a video model. */
 const MAKER: Record<string, string> = { engine: "A camera move over the picture", reference: "A video model that follows a recorded move" };
 
 /** The shot that a proposal is about: the one of its clip, or the one that it names. */
@@ -94,7 +94,7 @@ export function takeChanges(show: OlfShow, proposal: Pick<OlfTakeProposal, "clip
   const ofScene = () => show.episodes.flatMap((episode) => episode.scenes).find((scene) => scene.shots.includes(shot))?.characters;
   const cast = ({ characters }: OlfTakeProposal["changes"]) => (characters === undefined ? shownIn(show, shot) : ((characters as string[] | null) ?? ofScene() ?? [])); // null: the shot has the ones of its scene
   const say = (field: string, value: OlfTakeProposal["changes"][string] | undefined, fields: OlfTakeProposal["changes"]): string => {
-    if (field === "render") return MAKER[String(value)] || "A video model";
+    if (field === "render") return MAKER[String(value ?? findEntry(show, show.shots[shot]?.camera?.template?.id)?.data.camera?.render)] || "A video model";
     if (value === null || value === undefined || value === "") return "Not set";
     if (field === "characters" || field === "props") return andList((value as string[]).map((id) => entryName(findEntry(show, id), id))) || "None";
     if (field === "duration") return `${+durationSeconds(value as string).toFixed(2)} s`;

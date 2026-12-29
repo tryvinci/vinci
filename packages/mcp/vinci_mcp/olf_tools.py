@@ -18,11 +18,12 @@ from __future__ import annotations
 import logging
 from importlib.util import find_spec
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 log = logging.getLogger("vinci.mcp.olf")
 AVAILABLE = find_spec("vinci_olf") is not None
-# The daemon puts vinci_daemon.olf_team here: it runs the agents, and this package does not.
+# The functions of the daemon that run the agents (``host``): this package does not.
 HOST: Any = None
 
 DESCRIPTIONS = {
@@ -868,6 +869,17 @@ REQUIRED = {
 }
 
 
+def host(**runs: Any) -> None:
+    """Take functions of the daemon: ``vinci_daemon.olf_team`` and ``olf_steps`` give theirs."""
+    global HOST
+    HOST = SimpleNamespace(**(vars(HOST) if HOST else {}) | runs)
+
+
+def _posted(name: str, out: dict[str, Any]) -> dict[str, Any]:
+    """The answer of a tool that can post a proposal: the daemon starts what needs no question."""
+    return HOST.paid(name, out) if HOST and "proposal" in out else out
+
+
 def schema(name: str) -> dict[str, Any]:
     """The JSON Schema of a tool's arguments."""
     required = REQUIRED.get(name, ["path", "shot"])
@@ -947,25 +959,24 @@ def call(engine: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
         from vinci_olf.marks import try_grade
 
         given = {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
-        return try_grade(p, reopen=reopen, **given)
+        return _posted(name, try_grade(p, reopen=reopen, **given))
     if name == "vinci.olf_cut":
         from vinci_olf.film import try_film
 
         given = {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
-        return try_film(p, engine=engine, reopen=reopen, **given)
+        return _posted(name, try_film(p, engine=engine, reopen=reopen, **given))
     if name in ("vinci.olf_retake", "vinci.olf_recast"):
         from vinci_olf.recast import try_entry
         from vinci_olf.retake import try_take
 
         given = {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
         propose = try_take if name == "vinci.olf_retake" else try_entry
-        sent: dict[str, Any] = propose(p, engine=engine, reopen=reopen, **given)
-        return HOST.paid(name, sent) if HOST and "proposal" in sent else sent
+        return _posted(name, propose(p, engine=engine, reopen=reopen, **given))
     if name == "vinci.olf_world":
         from vinci_olf.entries import work
 
         given = {k: v for k, v in args.items() if k in SCHEMAS[name] and k != "path"}
-        return work(p, engine=engine, reopen=reopen, **given)
+        return _posted(name, work(p, engine=engine, reopen=reopen, **given))
     if name == "vinci.olf_ask":
         from vinci_olf.threads import ask
 

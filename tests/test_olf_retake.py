@@ -735,6 +735,7 @@ def test_an_agent_in_a_thread_proposes_and_cannot_confirm(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     http, root, home = show
+    priced(monkeypatch, 0.34)  # one that costs nothing starts by itself
     cut(root, {"take": KF1})
     engine_runs = len(http.get("/runs").json()["runs"])
     asked = {"tool": "retake", "take": KF1, "changes": {"angle": "low"}, "propose": True}

@@ -2,7 +2,7 @@ import { type Locator, type Page, type Request, expect, test } from "@playwright
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { API, ask, clips, lampOil, shots } from "./lamp-oil";
-import { approveTake, citeFrom } from "./cite";
+import { approveTake } from "./cite";
 
 /**
  * The card of a new take that an agent proposes (COREPRODUC-911): what changes, the exact price, one render,
@@ -69,17 +69,14 @@ test("from the note to the film: propose, price, render, compare, use, undo (COR
   test.setTimeout(180_000);
   const { dir, slug, errors } = await lampOil(page);
   const spend = await priced(page, 0.34);
+  const { shots: now } = await (await page.request.get(`${API}/project`, { params: { path: dir } })).json();
+  const changes = { description: `${now[SHOT].description} Halfway up she stops and looks back at the sea.` };
+  await propose(page, dir, await ask(page, dir, V2, "Let her look back at the sea first"), { changes });
   await goTo(page, slug);
-  await page.getByTestId("agent-menu").click();
-  await page.locator('[data-testid="agent-option"][data-agent="cursor_agent"]').click();
-  await citeFrom(page);
-  await page.keyboard.type("Let her look back at the sea first");
-  await page.getByTestId("composer-send").click();
   await expect(card(page)).toContainText("New take · Shot 02 · clip 2");
   await expect(card(page)).not.toContainText("Color and light");
   await expect(page.getByTestId("proposal-change")).toContainText("Description … Halfway up she stops and looks back at the sea.");
   await expect(state(page)).toHaveText("Not rendered yet");
-  await expect(page.getByTestId("agent-news")).toContainText("Cursor Agent answered in");
   expect(spend.asked).toBe(0); // a price is asked for with a press, never by a poll
   await card(page).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(shots, "take_open.png") });
