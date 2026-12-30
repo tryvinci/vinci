@@ -179,3 +179,25 @@ test("HTTPS of Tailscale, the links to copy, and sign out all devices", async ({
   await expect(page.getByTestId("phone-device")).toHaveCount(0);
   await expect(page.getByTestId("phone-remove-all")).toHaveCount(0);
 });
+
+test("the question of the firewall names Python: the page says that this is Vinci, until a device came in", async ({ browser, baseURL }) => {
+  for (const [userAgent, words] of [["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Windows asks if Python"], ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", "If macOS asks"], ["Mozilla/5.0 (X11; Linux x86_64)", ""]]) {
+    const context = await browser.newContext({ userAgent, baseURL });
+    await context.addInitScript(() => localStorage.setItem("vinci-onboard-v1", "done"));
+    const page = await context.newPage();
+    const now = { on: true, error: "", https: "", https_error: "", addresses: [{ url: "http://192.168.1.5:4313", kind: "home" }, { url: "http://100.101.1.2:4313", kind: "tailscale" }], devices: [] as object[] };
+    await page.route("**/vinci-api/phone", (route) => route.fulfill({ json: now }));
+    await page.goto("/#phone");
+    await expect(page.getByTestId("phone-add")).toBeVisible();
+    const firewall = page.getByTestId("phone-firewall");
+    if (!words) await expect(firewall).toHaveCount(0);
+    else {
+      await expect(firewall).toContainText(words);
+      await page.getByTestId("phone-tailscale").click();
+      await expect(firewall).toContainText(words); // the plain address of Tailscale goes through the firewall too
+      now.devices = [{ id: "d1", name: "iPhone, Safari", since: 1, seen: Date.now() / 1000 }];
+      await expect(firewall).toHaveCount(0);
+    }
+    await context.close();
+  }
+});

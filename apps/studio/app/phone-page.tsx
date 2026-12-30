@@ -70,6 +70,14 @@ const HTTPS_WORDS = {
   on: "HTTPS is on, so you can also dictate on your phone.",
 };
 
+/** What the firewall of this computer asks when the door opens: about the program that Vinci runs on, by the name of that. */
+const firewallWords = () =>
+  /Windows/.test(navigator.userAgent)
+    ? "Windows asks if Python may use your network. That is Vinci, so press Allow. Did you press Cancel? Then your phone cannot come in: open Windows Security, then Firewall & network protection, then Allow an app through firewall, and allow Python."
+    : /Macintosh/.test(navigator.userAgent)
+      ? "If macOS asks whether Python can accept incoming connections, press Allow: that is Vinci."
+      : "";
+
 /** Words with a link in them. */
 const linked = (words: string) =>
   words.split(/(https:\/\/\S+)/).map((part, at) =>
@@ -210,7 +218,7 @@ export function PhonePage() {
               <div className="phone-kinds" role="radiogroup" aria-label="How your device reaches this computer">
                 {now.addresses.map((one) => (
                   <button key={keyOf(one)} type="button" role="radio" aria-checked={at === one} className={at === one ? "on" : ""} onClick={() => setPick(keyOf(one))} data-testid={`phone-${one.kind}`}>
-                    <span>{one.kind === "home" ? "Same Wi-Fi" : "Tailscale"}</span>
+                    <span>{one.kind === "home" ? "Same network" : "Tailscale"}</span>
                     <small>{short(one.url)}</small>
                   </button>
                 ))}
@@ -244,6 +252,11 @@ export function PhonePage() {
                 ? "Your phone must be in the same network as this computer. The connection is not encrypted, so use it only in a network that you trust."
                 : "Your phone needs Tailscale with the same account. The connection is encrypted, and it also works away from home."}
             </p>
+            {now.https === "on" && at.kind === "tailscale" ? null : now.devices.length === 0 && firewallWords() ? (
+              <p className="muted" data-testid="phone-firewall">
+                {firewallWords()}
+              </p>
+            ) : null}
             {at.kind === "tailscale" ? (
               <div className="phone-https" data-testid="phone-https">
                 <p className="muted" role="status">{HTTPS_WORDS[now.https]}</p>
