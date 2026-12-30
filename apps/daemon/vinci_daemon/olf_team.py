@@ -188,19 +188,18 @@ def _wake(turn: agents.Turn, told: bool) -> tuple[agents.Turn | None, str, str]:
     return now, state, error
 
 
-def wake(seat: agents.Turn, news: str) -> None:
+def wake(seat: agents.Turn) -> None:
     """Let the agent of a thread read what the daemon wrote there: how a step ended (``olf_steps``).
 
     Args:
         seat: The turn to start when nobody works there. It gets the agent that worked there last.
-        news: The message.
     """
     with agents._CHANGED:
         agents._CHANGED.wait_for(lambda: not agents.ending(seat.key), 10)
         now = agents._TURNS.get(seat.key)
         if now and now.live:
             now.again = True
-            now.news.append(news)
+            agents._CHANGED.notify_all()
             return
         turn = _again(now) if now and now.state == "waiting" else seat
         turn.agent = now.agent if now else agents.last_agent(seat.home, *seat.key) or seat.agent
@@ -394,7 +393,7 @@ def _send(me: agents.Turn, thread: str, args: dict[str, Any]) -> dict[str, Any]:
     if not agent:
         return out | {"state": "left", "next": "No agent works there: the director reads it."}
     if _begin(me, _child(me, thread, agent)):
-        after = "The agent there reads it in its next turn. Its answer stays in its thread."
+        after = "The agent there reads it before its next step. Its answer stays in its thread."
         return out | {"state": "queued", "next": after}
     after = "Its result comes to you as a new message when it ends."
     return out | {"state": "starting", "next": after}
@@ -427,6 +426,7 @@ def _begin(me: agents.Turn, turn: agents.Turn) -> bool:
             raise OlfError("your turn was stopped: end it now")
         if now and now.live:
             now.again = True
+            agents._CHANGED.notify_all()
             return True
         # A thread that waits goes on for the one that started it. The same for a thread that
         # started the caller: as its child, each would wait for the other.
@@ -450,7 +450,7 @@ def _wait(me: agents.Turn, thread: str, args: dict[str, Any]) -> dict[str, Any]:
 
     def over() -> bool:
         turn = agents._TURNS.get(key)
-        return not (turn and turn.busy) or me.stop or me.noted
+        return not (turn and turn.busy) or me.stop or me.again
 
     with agents._CHANGED:
         if _leads_to(root, thread, me.thread):
@@ -481,9 +481,7 @@ def _wait(me: agents.Turn, thread: str, args: dict[str, Any]) -> dict[str, Any]:
         "answer": "" if busy else words,
         "timed_out": busy,
     }
-    if me.noted:
-        out["next"] = "The director wrote in your thread. End your turn now: you get the note next."
-    elif busy and turn and me in _up(turn):
+    if busy and turn and me in _up(turn):
         out["next"] = "Do not wait again: end your turn, and its result comes to you."
     return out
 

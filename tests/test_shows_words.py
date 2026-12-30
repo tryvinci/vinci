@@ -11,7 +11,7 @@ NAMES = (
     "placed sceneCall small thing"
 ).split()
 HELPERS = """
-const { activityPlace, activityScopes } = await import("./apps/studio/lib/shows-activity.ts");
+const { activityPlace, activityScopes, agentCall } = await import("./apps/studio/lib/shows-activity.ts");
 const { filmsOf, formatOf, frameOf } = await import("./apps/studio/lib/shows-films.ts");
 const { shotTag } = await import("./apps/studio/lib/shows-world.ts");
 const { boardState, directTop, firstWords, findEpisodes, headingPlace, lengthText, sceneWords, seasonCode, seasonShort, seasonTitle } =
@@ -123,4 +123,16 @@ eq(showFacts({ path: "", title: "", episodes: 1, shots: 3, scenes: 2, template: 
 const place = { view: "direct", episode: "e01", at: "", scene: "e01/s02" };
 eq([routePart(place), partRoute("direct/e01/s02")], ["direct/e01/s02", place], "its address");
 eq(partRoute("direct/e01/s02/sh010").scene, undefined, "a shot keeps its address");
+""")
+
+
+def test_what_a_notification_says() -> None:
+    _run("""
+const row = (state, why = "", more = {}) => ({ show_title: "Lamp Oil", title: "Make **Shot 02**", agent_title: false, agent: "Claude Code", state, why, ...more });
+eq(agentCall(row("done")), { title: "Claude Code is done", body: "Lamp Oil · Make **Shot 02**" }, "done, and the words of the director as they are");
+const says = (why) => agentCall(row("needs_you", why))?.title ?? null;
+eq(["question", "approval", "proposal", "failed"].map(says),
+  ["Claude Code has a question", "Claude Code needs your approval", "Claude Code has a proposal", "Claude Code could not go on"], "why");
+eq(["stopped", "no_answer"].map(says), [null, null], "the director did it");
+eq([row("working"), row("settled"), row("done", "", { snoozed: { at: "", until: null } })].map(agentCall), [null, null, null], "it can wait");
 """)

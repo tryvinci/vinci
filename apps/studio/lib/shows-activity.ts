@@ -216,6 +216,18 @@ export function activityNews(before: readonly ActivityRow[], after: readonly Act
   return lines.slice(0, 3).join(" ") + (lines.length > 3 ? ` ${lines.length - 3} more changed.` : "");
 }
 
+const CALLS: Partial<Record<ActivityRow["why"], string>> = { question: "has a question", approval: "needs your approval", proposal: "has a proposal", failed: "could not go on" };
+
+/**
+ * What a notification says about a thread whose work just ended: the agent and what it needs, then the show and
+ * the thread. Null when it needs nobody: it works, the director stopped, settled or snoozed it, or no agent answered.
+ */
+export function agentCall(row: ActivityRow): { title: string; body: string } | null {
+  const what = row.state === "done" ? "is done" : CALLS[row.why];
+  if (activityGroup(row) !== "you" || !what) return null;
+  return { title: `${row.agent || "Your agent"} ${what}`, body: `${row.show_title} · ${activityTitle(row)}` };
+}
+
 /** A question of an agent (`vinci.olf_ask`): 2 to 4 options, each a label and one line of detail (a price is text). */
 export type OlfQuestion = { question: string; options: { label: string; detail: string }[] };
 

@@ -18,7 +18,7 @@ python3 "$ROOT/scripts/mac/verify-inputs.py" --require-cache --require-ffmpeg-bi
 # The Studio, the Swift program and the Python runtime do not need each other: they build at the same time.
 bash "$ROOT/scripts/mac/prepare-studio-bundle.sh" > "$CACHE/studio-build.log" 2>&1 & studio=$!
 swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
-  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos \
+  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos -framework UserNotifications \
   "$MAC/VinciStudio.swift" "$MAC/SmokeRunner.swift" "$MAC/NativeBridge.swift" \
   -o "$CACHE/VinciStudio" > "$CACHE/swift-build.log" 2>&1 & swift=$!
 bash "$ROOT/scripts/mac/build-python-runtime.sh" || { wait; exit 1; }

@@ -1733,11 +1733,18 @@ export type OlfAgent = { id: string; name: string; ready: boolean; package: stri
  * An agent's turn in a thread (`turns` of `GET /olf/threads`). A turn that ends well leaves this list:
  * its answer is a message. `waiting`: no agent runs, the threads in `helpers` work for it and wake it.
  * `helpers`: the threads that work for this turn now, directly or not: Stop ends them too.
+ * `read`: the last message of the thread that the agent got.
  */
-export type OlfTurn = { agent: string; name: string; state: "starting" | "working" | "waiting" | "stopped" | "failed"; step: string; error: string; helpers?: string[] };
+export type OlfTurn = { agent: string; name: string; state: "starting" | "working" | "waiting" | "stopped" | "failed"; step: string; error: string; read?: string; helpers?: string[] };
 
 /** True while the work of a turn is not over (it can be stopped), also while it waits for other agents. */
 export const turnLive = (turn: OlfTurn | undefined): boolean => turn?.state === "starting" || turn?.state === "working" || turn?.state === "waiting";
+
+/** True for the director's message that the agent at work in the thread did not read yet. It reads it before its next step (`turn.read`: the last message that it got). */
+export function unread({ messages }: Pick<OlfThread, "messages">, turn: OlfTurn | undefined, row: OlfMessage): boolean {
+  const read = messages.findIndex((one) => one.id === turn?.read);
+  return row.by.role === "director" && turnLive(turn) && read >= 0 && messages.findIndex((one) => one.id === row.id) > read;
+}
 
 /** A message as it reads now: its last correction, which shows in its place. */
 export function latest(thread: Pick<OlfThread, "messages">, row: OlfMessage): OlfMessage {

@@ -638,7 +638,7 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     expect(await people(page).first().locator("img").getAttribute("src")).toBe(before); // the old one stays until then
     await drawPeople(page);
     await expect(page.getByTestId("step").last()).toContainText("Draw Mira");
-    expect(await people(page).first().locator("img").getAttribute("src")).not.toBe(before);
+    await expect(people(page).first().locator("img")).not.toHaveAttribute("src", before!); // it comes a moment after the words
     await say(page, "one more episode", "I added episode 2");
     await expect(page.getByTestId("plan-episode").locator("h3")).toHaveText(["E01 · The Boy in the Fog", "E02 · Low Tide"]);
     expect(errors).toEqual([]);

@@ -273,9 +273,9 @@ DESCRIPTIONS = {
     ),
     "vinci.olf_send": (
         "Send a message to the agent of another review thread: more work, a question or an answer. "
-        "When it works now, it gets the message in its next turn; when it is idle, it starts. The "
-        "director's notes go first. The message shows that you wrote it. To answer the director in "
-        "a thread, use vinci.olf_reply."
+        "When it works now, it reads the message before its next step; when it is idle, it starts. "
+        "The director's notes go first. The message shows that you wrote it. To answer the "
+        "director in a thread, use vinci.olf_reply."
     ),
     "vinci.olf_wait": (
         "Wait until the agent of a review thread has ended, with all that it started: at most 45 "

@@ -242,14 +242,16 @@ def test_a_step_that_ends_while_the_agent_works(
     away(show)
     take, slow_one = f"{SHOT}/kf1", make(NEXT[0], text="The next one.")
     talk = ask(slow_one, {"sleep": 1}, *frame(take))
-    found = rest(show, talk, "While you worked: 1 picture is ready")
-    assert f"Made: {NEXT[0]}/kf1 (vinci.olf_frame, take)." in texts(found, talk)[-1]
+    found = rest(show, talk, "1 picture is ready")
+    news = json.loads(texts(found, talk)[-1])[-1]["news"]
+    assert news.startswith(f"{olf_agents.MEANWHILE}\n\n{olf_alone.AGAIN}\n\nResult of your step")
+    assert f"Made: {NEXT[0]}/kf1 (vinci.olf_frame, take)." in news
     assert len(prompts(home, talk)) == 1 and len(found[talk]["messages"]) == 4
     # The end of a quick step is in the answer of its own tool, one time.
     monkeypatch.setattr(olf_alone, "MOMENT", 30)
     talk = ask(make(NEXT[1], text="The last one."), {"sleep": 0.3}, *frame(take))
     found = rest(show, talk, "1 picture is ready")
-    assert "While you worked" not in texts(found, talk)[-1] and len(prompts(home, talk)) == 1
+    assert "news" not in texts(found, talk)[-1] and len(prompts(home, talk)) == 1
 
 
 def test_the_director_stops_a_step(
@@ -387,7 +389,8 @@ def test_threads_start_at_once_and_tell_the_talk(show: Show, ask: Ask) -> None: 
         {"title": "The music", "text": "A quiet piano.", "of": []},
     ]
     talk = ask(propose(*rows), text="Two at once")
-    found = until(show, lambda t: quiet(t) and "All 2 threads have ended." in texts(t, talk))
+    # Not the last message: the agent of the talk read it, and answered.
+    found = until(show, lambda t: quiet(t) and "All 2 threads have ended." in texts(t, talk)[:-1])
     assert len(found) == 3
     one, two = (key for key in sorted(found, key=lambda k: found[k]["created"]) if key != talk)
     assert "This scene is ready." in texts(found, one)[-1]  # with its videos, in the film
@@ -417,7 +420,7 @@ def test_a_thread_that_is_stopped_ends_too(show: Show, ask: Ask) -> None:  # noq
     (one,) = [key for key in found if key != talk]
     until(show, lambda t: (t[one]["turn"] or {}).get("state") == "working")
     client.post("/olf/threads/agent", json={"path": path, "thread": one, "stop": True})
-    until(show, lambda t: quiet(t) and "The thread has ended." in texts(t, talk))
+    until(show, lambda t: quiet(t) and "The thread has ended." in texts(t, talk)[:-1])
     assert "\nThe gate was stopped by the director.\n" in prompts(home, talk)[-1]
 
 
@@ -589,7 +592,7 @@ def test_the_command_that_holds_it_ends(monkeypatch: pytest.MonkeyPatch, tmp_pat
                 break
             time.sleep(0.02)
         assert log.read_text().split()[0].endswith(("caffeinate", "systemd-inhibit"))
-    assert threading.active_count() == before
+    assert threading.active_count() <= before  # one of an earlier test can end meanwhile
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
     with olf_alone._held():  # a computer that has neither can go to sleep: the work goes on
         pass

@@ -276,7 +276,8 @@ def test_two_agents_can_send_many_messages(show: Show, ask: Ask) -> None:  # noq
     until(show, quiet)
     parent = ask(*[{"tool": "send", "thread": other, "text": "Again?"}] * 12)
     found = until(show, quiet)
-    assert {row["agent"] for row in said(found, parent)} == {"cursor_agent"}
+    sent = [row for row in said(found, parent) if "news" not in row]  # an answer can come between
+    assert [row["agent"] for row in sent] == ["cursor_agent"] * 12
 
 
 # --- rule 3: the person sees and stops all, and goes first ---
@@ -328,9 +329,25 @@ def test_a_note_ends_a_wait(show: Show, ask: Ask) -> None:  # noqa: F811
     time.sleep(0.5)
     began = time.monotonic()
     ask(thread=parent, text="Stop waiting")
-    found = until(show, lambda t: len(t[parent]["messages"]) >= 4)
+    found = until(show, lambda t: len(t[parent]["messages"]) >= 3)
     assert time.monotonic() - began < 4
-    assert "The director wrote in your thread" in said(found, parent)[1]["next"]
+    _started, waited, came = said(found, parent)
+    assert waited["timed_out"] and came["news"].endswith("Director: Stop waiting")  # in this turn
+    until(show, quiet)
+
+
+def test_a_question_of_a_helper_ends_the_wait_for_it(show: Show, ask: Ask) -> None:  # noqa: F811
+    """Before COREPRODUC-1089 the agent read it only after its turn."""
+    parent = ask()
+    until(show, quiet)
+    asks = {"tool": "send", "thread": parent, "text": "Which lamp?"}
+    wait = {"tool": "wait", "thread": "$1", "seconds": 30}
+    began = time.monotonic()
+    ask(start(asks, {"sleep": 6}), wait, thread=parent)
+    found = until(show, lambda t: len(t[parent]["messages"]) >= 5)
+    assert time.monotonic() - began < 5
+    words = found[parent]["messages"][-1]["text"]
+    assert "Which lamp?" in json.loads(words)[2]["news"]
     until(show, quiet)
 
 
@@ -359,9 +376,8 @@ def test_two_threads_cannot_wait_for_each_other(show: Show, ask: Ask) -> None:  
     two = ask({"tool": "wait", "thread": one, "seconds": 1})  # idle: it answers at once
     assert said(until(show, quiet), two)[0]["state"] == "done"
     began = time.monotonic()
-    ask({"sleep": 0.5}, {"tool": "wait", "thread": two, "seconds": 20}, {"sleep": 0}, thread=one)
-    until(show, lambda t: (t[one]["turn"] or {}).get("state") == "working")
     ask({"sleep": 1.5}, {"tool": "wait", "thread": one, "seconds": 20}, thread=two)
+    ask({"tool": "wait", "thread": two, "seconds": 20}, thread=one)
     found = until(show, quiet)
     assert time.monotonic() - began < 15
     assert "waits for you" in json.dumps(found[two]) or "waits for you" in json.dumps(found[one])
@@ -425,9 +441,10 @@ def test_an_agent_cannot_start_again_what_the_person_stopped(show: Show, ask: As
     body = {"path": path, "thread": child, "stop": True}
     assert client.post("/olf/threads/agent", json=body).json()["turn"]["name"] == "OpenCode"
     found = until(show, quiet)
-    assert "do not start it again" in said(found, parent)[-1]["error"]
+    _started, sent, came = said(found, parent)
+    assert "do not start it again" in sent["error"]
+    assert "unless the director asks for it" in came["news"]
     assert found[child]["turn"]["state"] == "stopped" and len(found[child]["messages"]) == 1
-    assert "unless the director asks for it" in prompts(home, parent)[-1]
     # A new note of the director is such a request.
     ask({"tool": "send", "thread": child, "text": "Go"}, thread=parent)
     found = until(show, quiet)

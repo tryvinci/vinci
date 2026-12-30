@@ -9,6 +9,7 @@ request that ``allow`` does not accept.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import logging
 import os
@@ -55,9 +56,10 @@ class AcpClient:
     ) -> None:
         self._on_update, self._allow = on_update, allow
         self.refused = ""  # the last permission that was refused, in the agent's words
-        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._messages: queue.Queue[dict[str, Any] | None] = queue.Queue()  # None: it ended
+        self._beside: dict[int, queue.Queue[dict[str, Any] | None]] = {}  # `beside`, by request
         self._errors: deque[str] = deque(maxlen=20)
-        self._write, self._id = threading.Lock(), 0
+        self._write, self._ids = threading.Lock(), itertools.count(1)
         self._calls: dict[str, dict[str, Any]] = {}  # the tool calls so far, by toolCallId
         # Its own process group: an adapter starts the real CLI as a child, and both must end.
         self._process = subprocess.Popen(
@@ -107,25 +109,42 @@ class AcpClient:
         Raises:
             AcpError: The agent stopped, was silent for ``quiet`` seconds, or answered an error.
         """
-        self._id += 1
-        mine = self._id
+        mine = next(self._ids)
         self._send({"id": mine, "method": method, "params": params})
         while True:
-            try:
-                line = self._lines.get(timeout=quiet)
-            except queue.Empty:
-                raise AcpError(f"no answer to {method} in {quiet:.0f} s") from None
-            if line is None:
-                self._lines.put(None)  # a later request must see the end too
-                raise AcpError(f"the agent stopped: {self._last_error() or 'it gave no reason'}")
-            message = _message(line)
+            message = self._next(self._messages, method, quiet)
             if "method" in message:
                 self._incoming(message)
             elif message.get("id") == mine:
-                if (error := message.get("error")) is not None:
-                    raise AcpError(_words(error))
-                result = message.get("result")
-                return result if isinstance(result, dict) else {}
+                return _result(message)
+
+    def beside(self, method: str, params: dict[str, Any], *, seconds: float) -> dict[str, Any]:
+        """Send a request while ``request`` still waits for its answer, and give the answer of this
+        one. Safe from another thread than ``request``.
+
+        Raises:
+            AcpError: The agent stopped, did not answer in ``seconds``, or answered an error.
+        """
+        mine = next(self._ids)
+        answer = self._beside[mine] = queue.Queue()
+        try:
+            self._send({"id": mine, "method": method, "params": params})
+            return _result(self._next(answer, method, seconds))
+        finally:
+            self._beside.pop(mine, None)
+
+    def _next(
+        self, messages: queue.Queue[dict[str, Any] | None], method: str, seconds: float
+    ) -> dict[str, Any]:
+        """The next message of the agent, for a request that waits."""
+        try:
+            message = messages.get(timeout=seconds)
+        except queue.Empty:
+            raise AcpError(f"no answer to {method} in {seconds:.0f} s") from None
+        if message is None:
+            messages.put(None)  # a later request must see the end too
+            raise AcpError(f"the agent stopped: {self._last_error() or 'it gave no reason'}")
+        return message
 
     def listen(self, seconds: float, more: Callable[[], bool]) -> None:
         """Handle what the agent still sends after its answer.
@@ -137,13 +156,13 @@ class AcpClient:
         end = time.monotonic() + seconds
         while more() and time.monotonic() < end:
             try:
-                line = self._lines.get(timeout=0.1)
+                message = self._messages.get(timeout=0.1)
             except queue.Empty:
                 continue
-            if line is None:
-                self._lines.put(None)  # a later request must see the end too
+            if message is None:
+                self._messages.put(None)  # a later request must see the end too
                 return
-            if "method" in (message := _message(line)):
+            if "method" in message:
                 self._incoming(message)
 
     def notify(self, method: str, params: dict[str, Any]) -> None:
@@ -203,8 +222,12 @@ class AcpClient:
         assert self._process.stdout is not None
         with contextlib.suppress(ValueError):  # closed under the reader
             for line in self._process.stdout:
-                self._lines.put(line)
-        self._lines.put(None)
+                message = _message(line)
+                key = None if "method" in message else message.get("id")
+                waits = self._beside.get(key) if isinstance(key, int) else None
+                (waits or self._messages).put(message)
+        for waits in (self._messages, *self._beside.values()):
+            waits.put(None)
 
     def _read_err(self) -> None:
         assert self._process.stderr is not None
@@ -227,6 +250,18 @@ def _message(line: str) -> dict[str, Any]:
         return message
     log.debug("acp: skipped a line that is not a message (%d characters)", len(line))
     return {}
+
+
+def _result(message: dict[str, Any]) -> dict[str, Any]:
+    """The result in the answer to a request.
+
+    Raises:
+        AcpError: The answer is an error.
+    """
+    if (error := message.get("error")) is not None:
+        raise AcpError(_words(error))
+    result = message.get("result")
+    return result if isinstance(result, dict) else {}
 
 
 def _words(error: Any) -> str:

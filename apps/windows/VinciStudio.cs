@@ -82,6 +82,8 @@ namespace VinciStudio
         { Timeout = TimeSpan.FromSeconds(120) };
         readonly ChildJob job = new ChildJob();
         readonly ConcurrentDictionary<Process, string> lastWords = new ConcurrentDictionary<Process, string>();
+        readonly NotifyIcon tray = new NotifyIcon { Text = "Vinci Studio" };  // only while a notification waits
+        CoreWebView2Notification told;  // the one that it shows
         int daemonPort, studioPort;
 
         string Studio => "http://127.0.0.1:" + studioPort;
@@ -104,6 +106,10 @@ namespace VinciStudio
             MinimumSize = new Size(480, 480);
             StartPosition = FormStartPosition.CenterScreen;
             Controls.Add(web);
+            tray.Icon = Icon;
+            tray.BalloonTipClicked += (s, e) => OpenTold();
+            tray.Click += (s, e) => OpenTold();
+            Activated += (s, e) => { tray.Visible = false; told = null; };
             Load += async (s, e) => await Start();
         }
 
@@ -185,6 +191,29 @@ namespace VinciStudio
             {
                 if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited) core.Reload();
             };
+            core.PermissionRequested += (s, e) =>
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.Notifications && OfStudio(e.Uri)) e.State = CoreWebView2PermissionState.Allow;
+            };
+            core.NotificationReceived += (s, e) => { e.Handled = true; Tell(e.Notification); };
+        }
+
+        /// <summary>Shows a notification of the page (agent-news.tsx) as one of this app: the web view's own
+        /// names the browser, and a click on it does not bring the window to the front.</summary>
+        void Tell(CoreWebView2Notification one)
+        {
+            told = one;
+            tray.Visible = true;
+            tray.ShowBalloonTip(10000, one.Title, one.Body, ToolTipIcon.None);
+            one.ReportShown();
+        }
+
+        /// <summary>Opens the talk of the notification: its page does that when it hears of the click.</summary>
+        void OpenTold()
+        {
+            told?.ReportClicked();  // first: with the focus, the page closes its notification, and a click on that one is lost
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
         }
 
         bool OfStudio(string uri) => Uri.TryCreate(uri, UriKind.Absolute, out Uri at)
@@ -310,7 +339,7 @@ namespace VinciStudio
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { job.Dispose(); http.Dispose(); }
+            if (disposing) { tray.Dispose(); job.Dispose(); http.Dispose(); }
             base.Dispose(disposing);
         }
 

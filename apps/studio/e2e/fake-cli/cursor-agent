@@ -15,13 +15,20 @@ and "Repair it" change the world of the show (`world`). In the thread that start
 the plan (`plan`): an ad campaign or a movie when the card or the words say so, and "make it a movie" changes the template.
 "Draw it" and "go on" there, and in a thread about the whole show or a part of it, offer the next step, and so does the end of a step
 (`offer`); "with threads" proposes a thread for each scene. While the director is away, it goes on in the same turn. A file `wide-mode` in its folder makes it refuse its limited mode.
+"Check each shot" looks at the show again and again ("with care": every 4 s), and does what the director writes in the middle (`check`).
+
+Cursor Agent reads such a note in the answer of a tool. With another name (`opencode`), or with `steers` behind `acp`, it takes a
+message while it works (`_session/steering`), as OpenCode and the adapters do: not when a file `no-steer` is in its folder, and only
+after its answer with a file `late`.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
 """
 import json
+import queue
 import re
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -40,21 +47,40 @@ A small oil lamp on a kitchen table, warm amber glow, the coat stays in deep sha
 ```
 
 <b>No HTML</b> and ![no picture](https://example.test/a.png)"""
+STEERS = "steers" in sys.argv or Path(sys.argv[0]).name != "cursor-agent"
+INPUT: queue.Queue = queue.Queue()  # what the client sends, line by line; "" at the end
+CAME: list[str] = []  # messages that came while it works
 sessions = json.loads(HOME.read_text()) if HOME.exists() else {}
 server: dict = {}
 predicts = False
+writes = threading.Lock()
 
 
 def send(**message) -> None:
-    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+    with writes:
+        print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
+
+
+def listen() -> None:
+    """Read what the client sends, also while a turn runs."""
+    for line in sys.stdin:
+        message = json.loads(line)
+        if message.get("method") != "_session/steering":
+            INPUT.put(line)
+            continue
+        idle = Path("no-steer").exists()
+        if not idle:
+            CAME.append(message["params"]["prompt"][0]["text"])
+        send(id=message["id"], result={"outcome": "promptRequired", "reason": "noRunningTurn"} if idle else {"outcome": "injected"})
+    INPUT.put("")
 
 
 def update(session: str, **row) -> None:
     send(method="session/update", params={"sessionId": session, "update": row})
 
 
-def say(session: str, text: str) -> None:
-    update(session, sessionUpdate="agent_message_chunk", content={"type": "text", "text": text})
+def say(session: str, text: str, **more) -> None:
+    update(session, sessionUpdate="agent_message_chunk", content={"type": "text", "text": text}, **more)
 
 
 def mcp(method: str, **params) -> dict:
@@ -69,7 +95,11 @@ def mcp(method: str, **params) -> dict:
 
 
 def tool(name: str, /, **arguments) -> dict:
-    return mcp("tools/call", name=f"vinci.olf_{name}", arguments=arguments)
+    done = mcp("tools/call", name=f"vinci.olf_{name}", arguments=arguments)
+    for more in done.get("result", {}).get("content", [])[1:]:
+        if "while you worked" in more.get("text", ""):
+            CAME.append(more["text"])
+    return done
 
 
 def permission(session: str, title: str, kind: str, **raw) -> str:
@@ -82,11 +112,11 @@ def permission(session: str, title: str, kind: str, **raw) -> str:
     call = {"toolCallId": "t2", "kind": kind, "status": "pending"}
     params = {"sessionId": session, "toolCall": call, "options": options}
     send(id="ask", method="session/request_permission", params=params)
-    return json.loads(sys.stdin.readline())["result"]["outcome"].get("optionId", "cancelled")
+    return json.loads(INPUT.get())["result"]["outcome"].get("optionId", "cancelled")
 
 
 def hold() -> str:
-    for line in iter(sys.stdin.readline, ""):
+    for line in iter(INPUT.get, ""):
         if "session/cancel" in line:
             return "cancelled"
     sys.exit()  # the daemon is gone: do not stay
@@ -113,8 +143,25 @@ def steps(session: str, rows: list[str]) -> str:
         results.append({"error": body} if result.get("isError") else json.loads(body))
         if name == "start" and not result.get("isError"):
             started.append(results[-1]["thread"])
-        results += [{"news": more["text"]} for more in result["content"][1:] if "While you worked" in more.get("text", "")]
-    say(session, json.dumps(results))
+        if not Path("late").exists():
+            results += [{"news": CAME.pop(0)} for _ in list(CAME)]
+    say(session, json.dumps(results), messageId="m1")
+    if CAME:
+        say(session, json.dumps([{"news": CAME.pop(0)} for _ in list(CAME)]), messageId="m2")
+    return "end_turn"
+
+
+def check(session: str, seconds: float) -> str:
+    """Look at the show some times. What the director writes in the middle ends it."""
+    for n in range(1, 25):
+        update(session, sessionUpdate="tool_call", toolCallId=f"c{n}", title="vinci.olf_status")
+        tool("status")
+        if CAME:
+            words = CAME.pop(0).rpartition("Director:")[2].strip()
+            say(session, f"I stop after {n} looks. You wrote: {words}")
+            return "end_turn"
+        time.sleep(seconds)
+    say(session, "I looked at each shot, and they fit together.")
     return "end_turn"
 
 
@@ -448,6 +495,8 @@ def turn(session: str, text: str) -> str:
         return "end_turn"
     if "crash" in note:
         sys.exit("fake agent: the plan has no credits left")
+    if "Check each shot" in note:
+        return check(session, 4 if "with care" in note else 0.4)
     if todo := re.findall(r"^(?:> |Director: )?!(\{.*\})$", text, re.M):
         return steps(session, todo)
     if "Result of your step from Vinci" in text:
@@ -560,7 +609,8 @@ def turn(session: str, text: str) -> str:
     return "end_turn"
 
 
-for line in sys.stdin:
+threading.Thread(target=listen, daemon=True).start()
+for line in iter(INPUT.get, ""):
     message = json.loads(line)
     method, params, rpc = message.get("method"), message.get("params") or {}, message.get("id")
     session, result = params.get("sessionId", ""), {}
@@ -569,6 +619,7 @@ for line in sys.stdin:
         Path("fake-predicts.json").write_text(json.dumps(predicts))
         able = {"loadSession": True, "mcpCapabilities": {"http": True}}
         result = {"protocolVersion": 1, "agentCapabilities": able}
+        result |= {"_meta": {"steering": {"supported": True}}} if STEERS else {}
     elif method in ("session/new", "session/load"):
         server = params["mcpServers"][0]
         if method == "session/load":

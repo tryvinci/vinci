@@ -178,6 +178,7 @@ import { templateTile } from "../lib/tiles";
 // Shows (and its scene lab) loads only when the Shows page opens; boot starts it early for a #shows link.
 const loadShowsPage = () => import("./shows-page");
 const ShowsPage = dynamic(() => loadShowsPage().then((m) => m.ShowsPage), { ssr: false });
+const AgentNews = dynamic(() => import("./agent-news").then((m) => m.AgentNews), { ssr: false });
 // Pages and panels the first screen does not show load on first use, so the start chunk stays small.
 const AdaptFlowCanvas = dynamic(() => import("./adapt-flow-canvas").then((m) => m.AdaptFlowCanvas), { ssr: false });
 const AdaptsPanel = dynamic(() => import("./adapts-panel").then((m) => m.AdaptsPanel), { ssr: false });
@@ -4890,6 +4891,7 @@ export function StudioClient() {
       className={"shell" + (wantsInsp ? " with-insp" : "")}
       data-testid="vinci-studio-root"
     >
+      {booted && !doctor.host ? <AgentNews /> : null}
       {navOpen || commandOpen ? (
         <button
           type="button"
