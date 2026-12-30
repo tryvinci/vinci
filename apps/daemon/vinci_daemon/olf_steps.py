@@ -323,7 +323,7 @@ def _end(
         olf_alone.WAKING.add(seat.key)
     WORKING.pop((seat.root, message), None)  # after the message, else it is open for a moment
     if wake:
-        olf_team.wake(seat, told)
+        olf_team.wake(seat)
         olf_alone.WAKING.discard(seat.key)
     olf_alone.ended(seat.root)
     return told

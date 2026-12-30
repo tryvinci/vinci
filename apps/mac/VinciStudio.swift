@@ -1,5 +1,6 @@
 import Cocoa
 import CryptoKit
+import UserNotifications
 import WebKit
 
 @main
@@ -120,6 +121,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .default()
     config.userContentController.add(nativeBridge, name: "vinciNative")
+    UNUserNotificationCenter.current().delegate = nativeBridge
+    nativeBridge.onOpen = { [weak self] in self?.openTalk($0) }
     let macFlag = WKUserScript(
       source: "window.__VINCI_MAC_NATIVE__=true;",
       injectionTime: .atDocumentStart,
@@ -147,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
   func applicationWillTerminate(_ notification: Notification) {
+    nativeBridge.clearNotifications()  // a click on one would start the app with no talk
     stopServices()
     instanceLock?.closeFile()
   }
@@ -782,6 +786,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
           !(url.host == "127.0.0.1" && url.port == studioPort) else { return false }
     NSWorkspace.shared.open(url)
     return true
+  }
+
+  /// Brings the window to the front, on a talk (`shows/…`, the part of the address after #).
+  private func openTalk(_ place: String) {
+    window.deminiaturize(nil)
+    window.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    guard !place.isEmpty, let text = try? JSONEncoder().encode(place) else { return }
+    webView.evaluateJavaScript("location.hash = \(String(decoding: text, as: UTF8.self)); 0")
   }
 
   /// `target="_blank"` and `window.open`: provider sign-in, "Get a key" and docs go to the browser.

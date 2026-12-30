@@ -22,7 +22,7 @@ That opens the TypeScript Studio (`:4311`) in the default browser, or the deprec
 ```bash
 cd apps/mac
 swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
-  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos \
+  -framework Cocoa -framework WebKit -framework AVFoundation -framework Photos -framework UserNotifications \
   VinciStudio.swift SmokeRunner.swift NativeBridge.swift -o VinciStudio
 ./VinciStudio
 ```

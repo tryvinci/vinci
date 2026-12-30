@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { NEW_THREAD, AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, linkWithTalk, nextCite, noteLive, offeredAgent, packageParts, takeName, threadFamily, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, updatedText, workFolds } from "../lib/shows";
+import { NEW_THREAD, AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, linkWithTalk, nextCite, noteLive, offeredAgent, packageParts, takeName, threadFamily, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, unread, updatedText, workFolds } from "../lib/shows";
 import { openQuestion } from "../lib/shows-activity";
 import { stillOf, threadPlace } from "../lib/shows-assets";
 import { soundName, soundPlace } from "../lib/shows-sounds";
@@ -2100,6 +2100,11 @@ export function ThreadPanel({
         {row.hidden ? <span className="muted">· marks hidden</span> : null}
         {thread.messages.some((one) => one.replaced_by === row.id) ? <span className="muted">· edited</span> : null}
         {row.interim ? <span className="muted">· not final</span> : null}
+        {unread(thread, threads.turns[thread.id], row) ? (
+          <span className="muted" title={`${threads.turns[thread.id].name} reads it after the step that it does now`} data-testid="unread">
+            · not read yet
+          </span>
+        ) : null}
         {editing === row.id ? <span className="olf-pill">Editing</span> : null}
         {onEdit && row.by.role === "director" ? (
           <>

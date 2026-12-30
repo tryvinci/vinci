@@ -276,7 +276,7 @@ def approve(me: agents.Turn, message: dict[str, Any]) -> dict[str, Any]:
 
 def finish(me: agents.Turn, message: str, job: threading.Thread | None = None) -> str:
     """Wait a moment for the work of an offer that just started: after a quick one the agent goes on
-    in the same turn, with what came of it.
+    in the same turn, with what came of it. A note of the director ends the wait.
 
     Args:
         me: The agent's turn.
@@ -290,7 +290,7 @@ def finish(me: agents.Turn, message: str, job: threading.Thread | None = None) -
 
     end = time.monotonic() + MOMENT
     while job.is_alive() if job else (me.root, message) in WORKING:
-        if me.stop or time.monotonic() > end:
+        if me.stop or me.noted or time.monotonic() > end:
             return ""
         time.sleep(0.1)
     row = olf_team._row(me.root, me.thread)
@@ -302,30 +302,6 @@ def finish(me: agents.Turn, message: str, job: threading.Thread | None = None) -
     GOES_ON.set(said["event"] != "stopped")
     goes = ON if GOES_ON.get() else olf_steps.ENDS  # the director is here, and pressed Stop
     return f"{said['text']}\n{agents._after(me, row, offer, said['event'])}\n{goes}"
-
-
-def tell(turn: agents.Turn, reply: dict[str, Any]) -> None:
-    """Add to the answer of a tool how a step ended that was at work beside the agent.
-
-    Bug fixed before release (found in a recording with a real agent): the videos took longer than a
-    moment and ended while it made the voices. It heard that only after its report, so it wrote the
-    report a second time.
-    """
-    from vinci_olf.threads import threads
-
-    with agents._CHANGED:
-        news, turn.news = [one for one in turn.news if one not in turn.told], []
-    rows = {row["id"]: row for row in threads(turn.root, engine=turn.engine)}
-    row = rows.get(turn.thread) or {"messages": []}
-    ends = [message for message in row["messages"] if message["id"] in news]
-    for said in ends:
-        offer = next(m["proposal"] for m in row["messages"] if m["id"] == said["answers"])
-        words = f"While you worked: {said['text']}\n"
-        words += agents._after(turn, row, offer, said["event"], rows)
-        reply["result"]["content"].append({"type": "text", "text": words})
-        turn.told.add(said["id"])
-    if ends and not olf_steps.at_work(turn.root, turn.thread):
-        turn.answered = False  # it waits for nothing now: its last words are its report
 
 
 def open_all(me: agents.Turn, message: str) -> dict[str, Any]:

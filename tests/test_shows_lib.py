@@ -107,6 +107,7 @@ NAMES = [
     "packageParts",
     "offeredAgent",
     "turnNews",
+    "unread",
     "threadTree",
     "threadsAbove",
     "threadShot",
@@ -1050,6 +1051,24 @@ eq(offeredAgent(agents, thread, turn, ""), "cursor_agent", "the thread's turn is
 eq(offeredAgent(agents, { id: "th-2", messages: [by("director", "")] }, undefined, "opencode"), "opencode", "no answer yet: the remembered one");
 eq(packageParts("@agentclientprotocol/codex-acp@2.17.0"), ["@agentclientprotocol/codex-acp", "2.17.0"], "a scoped package");
 eq(packageParts("left-pad"), ["left-pad", ""], "no version");
+"""
+    )
+
+
+def test_a_note_that_the_agent_did_not_read_yet() -> None:
+    """COREPRODUC-1089: only the director's notes after the last message that the agent got, and only
+    while it works."""
+    _run(
+        """
+const row = (id, role = "director") => ({ id, by: { role, name: "" }, parts: [], cites: [] });
+const thread = { messages: [row("a"), row("b", "agent"), row("c"), row("d", "agent"), row("e")] };
+const turn = (read, state = "working") => ({ agent: "x", name: "X", state, step: "", error: "", read });
+const news = (turn) => thread.messages.filter((one) => unread(thread, turn, one)).map((one) => one.id);
+eq(news(turn("a")), ["c", "e"], "what came after it; an agent's words are no note");
+eq(news(turn("c")), ["e"], "it read one of them");
+eq(news(turn("e")), [], "all are read");
+eq(news(turn("a", "stopped")), [], "nobody works any more");
+eq([news(undefined), news(turn("")), news(turn("gone"))], [[], [], []], "no turn, a turn that starts, a message that this page does not have yet");
 """
     )
 

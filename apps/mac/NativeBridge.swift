@@ -1,9 +1,13 @@
 import AppKit
 import Photos
+import UserNotifications
 import WebKit
 
 /// Handles `window.webkit.messageHandlers.vinciNative` from Studio.
-final class VinciNativeBridge: NSObject, WKScriptMessageHandler {
+final class VinciNativeBridge: NSObject, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
+  /// Opens a talk of the Studio: the person clicked its notification.
+  var onOpen: (String) -> Void = { _ in }
+
   func userContentController(
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
@@ -15,6 +19,14 @@ final class VinciNativeBridge: NSObject, WKScriptMessageHandler {
     case "revealInFinder":
       let path = body["path"] as? String ?? ""
       revealInFinder(path: path)
+    case "askNotify":  // macOS asks the person one time
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+        NSLog("vinci notifications: allowed \(granted) \(error?.localizedDescription ?? "")")
+      }
+    case "notify":
+      notify(body)
+    case "clearNotify":
+      clearNotifications()
     case "importToPhotos":
       let path = body["path"] as? String ?? ""
       let album = body["album"] as? String ?? "Vinci"
@@ -22,6 +34,32 @@ final class VinciNativeBridge: NSObject, WKScriptMessageHandler {
     default:
       break
     }
+  }
+
+  /// Shows a notification: `title`, `body`, `id` (a new one of the same talk takes its place) and
+  /// `open`, the address of the talk. The page sends it only while the person is elsewhere (agent-news.tsx).
+  private func notify(_ body: [String: Any]) {
+    guard let title = body["title"] as? String, let id = body["id"] as? String else { return }
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body["body"] as? String ?? ""
+    content.sound = .default
+    content.userInfo = ["open": body["open"] as? String ?? ""]
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+      if let error { NSLog("vinci notifications: not shown: \(error.localizedDescription)") }
+    }
+  }
+
+  func clearNotifications() { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler done: @escaping () -> Void
+  ) {
+    let open = response.notification.request.content.userInfo["open"] as? String ?? ""
+    DispatchQueue.main.async { self.onOpen(open) }
+    done()
   }
 
   func revealInFinder(path: String) {
