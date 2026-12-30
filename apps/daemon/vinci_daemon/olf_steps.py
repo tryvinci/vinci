@@ -12,6 +12,8 @@ budget of a show, the work itself, and the agent that hears how it ended.
 - Each end of a step is a message in the thread (``_end``), and it wakes the agent, as the result of
   a helper does (``olf_team.wake``).
 - After a restart nothing runs by itself: the step is open again for what is left.
+- While the director is away (**Go on without me**), the agent decides in their place
+  (``olf_alone``).
 
 A budget is in ``$VINCI_HOME/agents/budgets.json`` and not in the show, because a show can go to
 other people.
@@ -29,7 +31,7 @@ from vinci_mcp import olf_tools
 from vinci_provider_sdk.agent_cli import AGENT_CLIS
 
 from vinci_daemon import olf_agents as agents
-from vinci_daemon import olf_team
+from vinci_daemon import olf_alone, olf_team
 
 log = logging.getLogger("vinci.olf.steps")
 VINCI = {"role": "agent", "name": "Vinci", "thread": ""}  # who says how a step ended
@@ -60,16 +62,24 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     by = {"role": "agent", "name": AGENT_CLIS[me.agent].label}
     said: dict[str, Any] = {"text": args.get("text"), "by": by, "thread": me.thread}
     said["reopen"] = False  # the director can settle the thread while the agent works
+    away = olf_alone.on(me)
     if name == "vinci.olf_approve":
+        if away:
+            olf_alone.check(me, show, args.get("takes"))
         sent = steps.ask(show, given=args.get("takes"), **said)
+        if away:
+            return olf_alone.approve(me, sent["message"])
         now = "The director sees the takes, and one button that approves them all."
         return {"message": sent["message"]["id"], "next": f"{now} {WAITS}"}
     if name == "vinci.olf_propose":
         sent = steps.propose(show, given=args.get("threads"), **said)
+        if away:
+            return olf_alone.open_all(me, sent["message"]["id"])
         now = "The director sees the threads, and starts one, some or all of them."
         return {"message": sent["message"]["id"], "next": f"{now} {ENDS}"}
     given = {key: args.get(key) for key in ("kind", "of", "changes", "model")}
-    sent = steps.offer(show, engine=me.engine, **given, **said)
+    most = olf_alone.left(me) if away else None
+    sent = steps.offer(show, engine=me.engine, most=most, **given, **said)
     row, costs = sent["message"]["proposal"], sent["price"]
     out = {"message": sent["message"]["id"], "makes": list(row["of"]), "price": costs["total"]}
     out["models"] = [line["label"] for line in costs["plan"]]
@@ -83,9 +93,14 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     elif not paid or spend(me.home, me.root, costs["total"]):
         start(seat_of(me), out["message"], row, costs, paid)
         why = "The director's budget pays for it" if paid else "It costs nothing"
-        now = f"{why}, so it is at work now."
+        came = olf_alone.finish(me, out["message"]) if away else ""
+        return out | {"next": came or f"{why}, so it is at work now. {WAITS}"}
     else:
         now = "The director sees it with its price, and decides."
+    if away:  # it waits, so the agent does what it can without it
+        olf_alone.GOES_ON.set(True)
+        less = f"The budget has {steps.dollars(olf_alone.left(me))} left. " if paid else ""
+        return out | {"next": f"{less}{now} {olf_alone.STUCK}"}
     return out | {"next": f"{now} {WAITS}"}
 
 
@@ -169,9 +184,12 @@ def answer(
     return {}
 
 
-def _open(seat: agents.Turn, message: str, only: list[int] | None) -> None:
+def _open(seat: agents.Turn, message: str, only: list[int] | None) -> list[str]:
     """Start the threads of a step that the director wants: each one has its task as the director's
     first note, and an agent like the one of this talk.
+
+    Returns:
+        The ID of each thread, "" for one that did not start.
 
     Raises:
         OlfError: It is answered already (``status`` 409), or why none can start.
@@ -208,12 +226,15 @@ def _open(seat: agents.Turn, message: str, only: list[int] | None) -> None:
         text = f"Started {steps.counted(len(names), 'thread')}."
         text += f" The others did not start: {why}" if why else ""
         # The person decided, and the threads tell the rest: the agent here has nothing to say.
-        _end(seat, message, text, wake=False, started=begun)
+        told = _end(seat, message, text, wake=False, started=begun)
+        if turn:
+            turn.told.add(told)  # its own call started them (olf_alone)
     same = {"home": seat.home, "url": seat.url, "engine": seat.engine}
     for thread in filter(None, begun):
         with agents._CHANGED:
             agents.launch(agents.Turn(seat.root, thread, agent, directed=True, **same))
     log.info("step %s in %s: %d threads started", message, seat.thread, len(names))
+    return begun
 
 
 def start(
@@ -282,9 +303,12 @@ def _end(
     event: str = "done",
     wake: bool = True,
     started: list[str] | tuple[()] = (),
-) -> None:
+) -> str:
     """Say in the thread how a step ended (``started``: the threads that it opened), and wake its
     agent.
+
+    Returns:
+        The ID of the message.
 
     Raises:
         OlfError: The thread is settled, deleted or full.
@@ -294,10 +318,15 @@ def _end(
 
     here: Any = SimpleNamespace(root=Path(seat.root))  # post needs only the folder
     said = {"text": text, "event": event, "answers": message, "started": started}
-    post(here, by=VINCI, thread=seat.thread, **said)
+    told: str = post(here, by=VINCI, thread=seat.thread, **said)["message"]["id"]
+    if wake:
+        olf_alone.WAKING.add(seat.key)
     WORKING.pop((seat.root, message), None)  # after the message, else it is open for a moment
     if wake:
-        olf_team.wake(seat)
+        olf_team.wake(seat, told)
+        olf_alone.WAKING.discard(seat.key)
+    olf_alone.ended(seat.root)
+    return told
 
 
 def seat_of(turn: agents.Turn) -> agents.Turn:
@@ -325,26 +354,34 @@ def halt(works: list[dict[str, Any]]) -> None:
 # --- the budget of a show ---
 
 
-def budget(home: Path, root: str) -> dict[str, float] | None:
-    """What the agents of a show may spend with no question: ``limit`` and ``used``, in USD."""
+def budget(home: Path, root: str) -> dict[str, Any] | None:
+    """What the agents of a show may spend with no question: ``limit`` and ``used``, in USD, and
+    ``alone`` (True) while the director is away (``olf_alone``)."""
     row = agents._read(home, "budgets.json").get(root)
     try:
-        return {"limit": float(row["limit"]), "used": float(row["used"])} if row else None
-    except (KeyError, TypeError, ValueError):  # a file that a person changed: ask again
+        if not row:
+            return None
+        now = {"limit": float(row["limit"]), "used": float(row["used"])}
+        return now | ({"alone": True} if row.get("alone") is True else {})
+    except (AttributeError, KeyError, TypeError, ValueError):  # a person changed the file: ask
         return None
 
 
-def set_budget(home: Path, root: str, limit: float | None) -> dict[str, float] | None:
-    """Set the budget of a show, with nothing used yet; None ends it."""
+def set_budget(
+    home: Path, root: str, limit: float | None, alone: bool = False
+) -> dict[str, Any] | None:
+    """Set the budget of a show, with nothing used yet; none ends it. ``alone``: the director goes
+    away, and then it can be 0: only what costs nothing."""
     with agents._LOCK:
         rows = agents._read(home, "budgets.json")
-        if not limit and root not in rows:
+        if not limit and not alone and root not in rows:
             return None
         rows.pop(root, None)
-        if limit:
-            rows[root] = {"limit": limit, "used": 0.0}
+        if limit or alone:
+            rows[root] = {"limit": limit or 0.0, "used": 0.0} | ({"alone": True} if alone else {})
         agents._write(home, "budgets.json", rows)
-    log.info("budget of %s: %s", Path(root).name, f"${limit:.2f}" if limit else "none")
+    amount = f"${limit or 0:.2f}" if limit or alone else "none"
+    log.info("budget of %s: %s, without the director: %s", Path(root).name, amount, alone)
     return budget(home, root)
 
 
@@ -366,10 +403,12 @@ def spend(home: Path, root: str, amount: float) -> bool:
 
 def paid(name: str, out: dict[str, Any]) -> dict[str, Any]:
     """Start what an agent in a thread just proposed, when the director's budget pays for it: a new
-    take (``vinci.olf_retake``), or the picture of a new look (``vinci.olf_recast``). The shots of
-    a new look still wait: the director sees that picture first.
+    take (``vinci.olf_retake``), or the picture of a new look (``vinci.olf_recast``). A take that
+    costs nothing needs no budget. The director still chooses between the old take and the new one,
+    and the shots of a new look still wait: the director sees that picture first.
 
-    With no budget, or with less left than the price, the card asks the director, as always.
+    With a price and no budget, or with less left than the price, the card asks the director. While
+    the director is away, each proposal takes effect at once (``olf_alone.settle``).
 
     Args:
         name: The tool.
@@ -381,10 +420,13 @@ def paid(name: str, out: dict[str, Any]) -> dict[str, Any]:
     from vinci_olf import load, recast, retake, steps
 
     me = olf_team.CALLER.get()
+    if me is not None and olf_alone.on(me):
+        return olf_alone.settle(me, name, out)
     if (
         me is None
+        or name not in ("vinci.olf_retake", "vinci.olf_recast")
         or getattr(me.engine, "_journal", None) is not None
-        or not budget(me.home, me.root)
+        or (name == "vinci.olf_recast" and not budget(me.home, me.root))
     ):
         return out
     ask: dict[str, Any] = {"thread": out["thread"], "message": out["id"], "engine": me.engine}
@@ -395,16 +437,19 @@ def paid(name: str, out: dict[str, Any]) -> dict[str, Any]:
         costs = confirm(load(Path(me.root)), **ask, dry_run=True)
         ask["attempt"] = costs.get("attempt")
     total = costs.get("total") or 0
-    if not total or costs.get("unpriced") or not spend(me.home, me.root, total):
+    known = "total" in costs and not costs.get("unpriced")
+    if not known or (total and not spend(me.home, me.root, total)):
         return out
-    log.info("%s in %s: the budget pays %s", name, me.thread, steps.dollars(total))
+    log.info("%s in %s: %s, it starts at once", name, me.thread, steps.dollars(total))
     args = (seat_of(me), confirm, ask | {"max_total": total})
     threading.Thread(target=_paid, args=args, name="vinci-olf-paid", daemon=True).start()
-    return out | {"next": "The director's budget pays for it, so it is at work now."}
+    why = "The director's budget pays for it" if total else "It costs nothing"
+    return out | {"next": f"{why}, so it is at work now."}
 
 
 def _paid(seat: agents.Turn, confirm: Any, ask: dict[str, Any]) -> None:
-    """Make what the budget paid for. When it is not made, the money goes back."""
+    """Make what costs nothing, or what the budget paid for. When it is not made, the money goes
+    back."""
     from vinci_olf import load
 
     made = False
@@ -412,9 +457,9 @@ def _paid(seat: agents.Turn, confirm: Any, ask: dict[str, Any]) -> None:
         now = confirm(load(Path(seat.root)), **ask)["proposal"]
         made = now["state"] not in ("open", "failed", "stale")
     except Exception as exc:  # noqa: BLE001 - the card says why
-        log.warning("%s: what the budget paid for was not made: %s", ask["message"], exc)
-    if not made:
+        log.warning("%s: what was to start at once was not made: %s", ask["message"], exc)
+    if not made and ask["max_total"]:
         spend(seat.home, seat.root, -ask["max_total"])
 
 
-olf_tools.HOST.step, olf_tools.HOST.paid = call, paid  # olf_team made HOST
+olf_tools.host(step=call, paid=paid)

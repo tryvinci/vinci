@@ -1386,6 +1386,7 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("direct-grid")).toBeVisible();
     await page.reload();
     await expect(button(page)).toBeInViewport();
+    await expect(page.getByTestId("direct-grid")).toBeVisible(); // the page takes a tap now
     await expect(panel(page)).toHaveCount(0);
     await button(page).tap();
     await expect(row(page, "Warm the lamp")).toBeVisible();

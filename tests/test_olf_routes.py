@@ -7,6 +7,7 @@ import json
 import re
 import shutil
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -707,6 +708,28 @@ def test_add_music_cue_route(client: TestClient, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr("vinci_daemon.olf_routes.render_cue", down)
     failed = client.post("/olf/cue", json=body | {"description": "Storm drums"})
     assert failed.status_code == 400 and episode.read_text() == before
+
+
+def test_a_file_of_a_3d_scene_is_read_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression (one time in a browser test, 0 reports, COREPRODUC-1068): a page that read a try in
+    the moment of its save found an empty file."""
+    from vinci_olf import scene
+
+    dump = json.dump
+
+    def slow(*args: Any, **more: Any) -> None:
+        time.sleep(0.05)
+        dump(*args, **more)
+
+    monkeypatch.setattr(json, "dump", slow)
+    with ThreadPoolExecutor() as pool:
+        saves = [pool.submit(scene._write_new, tmp_path, "try-", {"set": []}) for _ in range(4)]
+        while not all(save.done() for save in saves):
+            for n in scene._numbers(tmp_path, "try-"):
+                assert scene._read(tmp_path / f"try-{n}.json") == {"set": []}
+    assert sorted(save.result()[0] for save in saves) == [1, 2, 3, 4]
 
 
 def test_scene_lab_routes(client: TestClient) -> None:

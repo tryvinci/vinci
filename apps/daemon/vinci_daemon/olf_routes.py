@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from vinci_daemon import olf_activity, olf_agents, olf_predict, olf_steps, projects
+from vinci_daemon import olf_activity, olf_agents, olf_alone, olf_predict, olf_steps, projects
 
 if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
     raise ImportError("vinci_olf is not installed")
@@ -266,10 +266,17 @@ class StepBody(BaseModel):
 
 
 class BudgetBody(BaseModel):
-    """What the agents of a show may spend with no question, in USD; None ends the budget."""
+    """What the agents of a show may spend with no question, in USD; None ends the budget. With
+    ``alone`` the director goes away (``olf_alone``): the work goes on in the talk of the press
+    (``thread``, with ``agent`` when none worked there yet) and in each talk that waits for them.
+    ``sends``: a message of their own comes next in that talk, so it starts with that."""
 
     path: str
-    limit: float | None = Field(None, gt=0, allow_inf_nan=False)
+    limit: float | None = Field(None, ge=0, allow_inf_nan=False)
+    alone: bool = False
+    thread: str = ""
+    agent: str = ""
+    sends: bool = False
 
 
 class ThreadPost(BaseModel):
@@ -298,6 +305,8 @@ class StartBody(BaseModel):
     files: list[Any] = []
     template: str = ""  # vinci_olf.templates; "": the agent chooses
     project_id: str | None = None
+    limit: float | None = Field(None, ge=0, allow_inf_nan=False)  # as in BudgetBody
+    alone: bool = False
 
 
 class ThreadPatch(BaseModel):
@@ -847,6 +856,7 @@ def start(body: StartBody, request: Request) -> dict[str, Any]:
             message = ThreadPost(path=str(root), text=body.text, id=body.id, files=body.files)
             made = _post(message, p, engine, start=True)
             _moved_in(engine, root, project_id)
+            olf_steps.set_budget(Path(engine.config.home), str(root), body.limit, body.alone)
             olf_agents.begin(request, str(root), made["thread"], body.agent)
         except Exception:
             shutil.rmtree(root, ignore_errors=True)
@@ -1289,7 +1299,8 @@ def review_threads(
     with ``next`` has a predicted next note (``olf_predict``). A ``stamp`` other than the one of the
     loaded show (``GET /olf/project``) says that a take or a shot changed: an approval in another
     window (COREPRODUC-874). Other ``renders`` than its own say that a render started or ended.
-    ``budget``: what the agents may still spend with no question (``olf_steps``), or None.
+    ``budget``: what the agents may still spend with no question (``olf_steps``), or None;
+    ``alone`` in it: they go on without the director (``olf_alone``).
     """
     engine = request.app.state.engine
     turns = olf_agents.turns(path)  # first: an agent that ends during the read still works in it
@@ -1320,10 +1331,15 @@ def answer_step(body: StepBody, request: Request) -> dict[str, Any]:
 
 @router.put("/budget")
 def set_budget(body: BudgetBody, request: Request) -> dict[str, Any]:
-    """Set or end the budget of a show (``olf_steps.set_budget``)."""
-    root = _project(body.path).root
-    home = Path(request.app.state.engine.config.home)
-    return {"budget": olf_steps.set_budget(home, str(root), body.limit)}
+    """Set or end the budget of a show (``olf_steps.set_budget``), or go on without the director
+    (``olf_alone.go``)."""
+    if body.limit == 0 and not body.alone:
+        raise HTTPException(status_code=422, detail="a budget needs an amount above 0")
+    root, home = str(_project(body.path).root), Path(request.app.state.engine.config.home)
+    olf_steps.set_budget(home, root, body.limit, body.alone)
+    if body.alone:
+        _olf(lambda: olf_alone.go(request, root, body.thread, body.agent, body.sends))
+    return {"budget": olf_steps.budget(home, root)}
 
 
 def _root(path: str) -> str:

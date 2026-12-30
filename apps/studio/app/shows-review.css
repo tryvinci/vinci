@@ -46,10 +46,11 @@
 .olf-stage > .olf-player { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; container: olf-player / inline-size; }
 .olf-stage .olf-player > * { flex: none; }
 .olf-stage .olf-cut-previews { display: block; flex: 0 1 auto; width: 100%; min-height: 150px; aspect-ratio: 16 / 9; }
-/* A tall or a square film has a frame of its shape, as high as there is room (COREPRODUC-1060). */
-.olf-stage :is(.olf-cut-previews, .olf-still-pic)[data-frame="9:16"] { aspect-ratio: 9 / 16; }
-.olf-stage :is(.olf-cut-previews, .olf-still-pic)[data-frame="1:1"] { aspect-ratio: 1; }
-[data-narrow] .olf-stage :is(.olf-cut-previews, .olf-still-pic)[data-frame] { max-height: max(45svh, 100svh - 400px); }
+/* A tall or a square film has a frame of its shape, as high as there is room (COREPRODUC-1060): its width follows its height.
+   Bug fixed (since 0.7.0, always, 0 reports, COREPRODUC-1072): it was as wide as the panel, so a tall film had black sides. */
+.olf-stage .olf-player > :is(.olf-cut-previews, .olf-still-pic):is([data-frame="9:16"], [data-frame="1:1"]) { --high: calc(16 / 9); flex: 1 1 0; align-self: center; width: auto; max-width: 100%; max-height: calc(100cqw * var(--high)); aspect-ratio: 9 / 16; }
+.olf-stage .olf-player > :is(.olf-cut-previews, .olf-still-pic)[data-frame="1:1"] { --high: 1; aspect-ratio: 1; }
+[data-narrow] .olf-stage .olf-player > :is(.olf-cut-previews, .olf-still-pic)[data-frame] { flex: none; height: min(100cqw * var(--high), max(45svh, 100svh - 400px)); max-height: none; }
 .olf-stage .olf-player-pic { height: 100%; -webkit-touch-callout: none; }
 .olf-stage .olf-player-pic .olf-cut-wide { height: 100%; aspect-ratio: auto; }
 .olf-stage .olf-cut-wide:not(.olf-plan, :has(.olf-cut-ph)) { background: #000; }
@@ -261,12 +262,13 @@
 
 /* The start page of a show (shows-start.tsx, COREPRODUC-1013): one field in the middle. */
 .shows-page.shows-solo.olf-start-page { grid-template-rows: none; overflow: auto; }
-.olf-start { display: grid; align-content: center; justify-items: center; gap: 24px; width: min(760px, calc(100vw - 48px)); max-width: 100%; }
+.olf-start { display: grid; align-content: safe center; justify-items: center; gap: 24px; width: min(760px, calc(100vw - 48px)); max-width: 100%; }
 .olf-start h1 { margin: 0; font-size: 32px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; text-align: center; text-wrap: balance; }
 .olf-start-show { display: inline; max-width: 100%; margin: 0 -2px; padding: 0 2px; border: 0; border-radius: 8px; background: none; color: var(--teal-text); font: inherit; letter-spacing: inherit; overflow-wrap: anywhere; cursor: pointer; }
 .olf-start-show:hover { background: var(--hover); }
 .olf-start-show svg { width: 20px; height: 20px; margin-left: 1px; vertical-align: -3px; }
 .olf-start .olf-composer { width: 100%; padding: 8px 10px 10px; border-radius: 20px; }
+.olf-start .olf-question { width: 100%; margin: 0 0 -12px; }
 .olf-start .olf-composer .olf-composer-text { min-height: 84px; max-height: min(40svh, 320px); font-size: 16px; }
 .olf-start[data-dragged] .olf-composer { border-color: var(--teal); }
 .olf-start-none, .olf-start > .olf-no-agent { display: grid; justify-items: center; gap: 20px; max-width: 480px; }

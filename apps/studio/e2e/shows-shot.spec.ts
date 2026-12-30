@@ -463,7 +463,7 @@ test("a note before the first picture belongs to its shot: the agent answers, an
   expect(errors).toEqual([]);
 });
 
-test("from no picture to a video: the director asks in plain words, the agent proposes each take, and the director pays and approves", async ({ page }) => {
+test("from no picture to a video: a proposed keyframe waits for its press, a video that costs nothing starts by itself, and the director approves both", async ({ page }) => {
   test.setTimeout(180_000);
   const { dir, slug, errors } = await tide(page);
   await to(page, slug);
@@ -473,7 +473,8 @@ test("from no picture to a video: the director asks in plain words, the agent pr
     await page.getByTestId("composer-text").fill(words);
     await page.getByTestId("composer-send").click();
   };
-  await say("Draw it");
+  // Proposed over MCP, with no turn of an agent of this Studio: nobody starts it, also at $0.
+  const thread = await propose(page, dir, { shot: SHOT, kind: "keyframe" });
   await expect(card(page)).toContainText("New keyframe", { timeout: 30_000 });
   await expect(card(page)).toContainText("The shot as it is written.");
   await expect(card(page)).toContainText("Not rendered yet");
@@ -481,7 +482,6 @@ test("from no picture to a video: the director asks in plain words, the agent pr
   // One price on the page: the card has it, so the shot's own button is away. A settled thread offers nothing.
   await expect(step(page)).toHaveCount(0);
   await page.screenshot({ path: path.join(shots, "shot_proposed.png") });
-  const thread = (await (await page.request.get(`${API}/threads`, { params: { path: dir } })).json()).threads[0].id;
   await write(page, "patch", "/threads", { path: dir, thread, settled: true });
   await expect(page.getByTestId("render-keyframe")).toBeVisible();
   await write(page, "patch", "/threads", { path: dir, thread, settled: false });
@@ -506,12 +506,12 @@ test("from no picture to a video: the director asks in plain words, the agent pr
   await page.getByTestId("direct-prev").click();
   await expect(state(page)).toHaveText("Approved");
 
-  // The next note cites the picture on screen, in a thread of its own. The card of the keyframe stays as it is.
+  // The next note cites the picture on screen, in a thread of its own. The card of the keyframe stays as it is. The take of
+  // the agent costs nothing here, so it starts with no press (COREPRODUC-1069).
   await say("Animate it");
   await expect(card(page)).toHaveCount(2, { timeout: 30_000 });
   const video = card(page).first(); // the newest thread is the first one
   await expect(video).toContainText("New video");
-  await pay(page, video);
   await video.getByTestId("proposal-show").click({ timeout: 60_000 });
   await expect(page.locator('.olf-player video[src*="v1.mp4"]').first()).toBeVisible();
   await approveTake(page);

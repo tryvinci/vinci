@@ -152,6 +152,7 @@ def test_one_call_writes_the_whole_plan(root: Path, change: Change) -> None:
         "new",
     )
     (episode,) = done["episodes"]
+    assert [s["name"] for s in episode["shots"]] == ["Shot 01", "Shot 02", "Shot 03", "Shot 04"]
     assert [s["tag"] for s in episode["shots"]] == [
         "[WS 24mm 4s]",
         "[MS 35mm 3s]",

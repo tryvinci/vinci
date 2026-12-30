@@ -211,7 +211,8 @@ def post(
             can accept. Optional in the file, as ``interim``.
         files: Checked files (``check_files``): they are copied into the show with the message.
         questions: Checked questions of an agent (``check_questions``); only ``ask`` gives them.
-        answers: The message of this thread whose offered step (``proposal.STEPS``) this one ends.
+        answers: The message of this thread whose offered step (``proposal.STEPS``), or another
+            proposal, this one ends.
         started: With ``answers`` of a step that proposed threads: the ID of each one, "" for one
             that the director left out.
         title: The title of a new thread; empty: its first words.
@@ -284,8 +285,7 @@ def post(
             raise OlfError(
                 f"no {role} message {replaces} in {thread} to correct: leave out replaces"
             )
-        step = (_find(data, answers) or {}).get("proposal") or {}
-        if answers and step.get("kind") not in proposals.STEPS:
+        if answers and not (_find(data, answers) or {}).get("proposal"):
             raise OlfError(f"{thread} has no step {answers}: load the show again")
         if len(data["messages"]) >= MAX_MESSAGES:
             raise OlfError(f"{thread} has {MAX_MESSAGES} messages: start a new thread")

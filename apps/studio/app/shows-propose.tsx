@@ -3,7 +3,8 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type OlfShow, type OlfStep, price } from "../lib/shows";
 import { titleOf } from "../lib/shows-markdown";
-import { type OpenStep, budgetAmount, budgetChoices, stepTitle } from "../lib/shows-step";
+import { type OpenStep, budgetAmount, stepTitle } from "../lib/shows-step";
+import { BudgetFields } from "./shows-alone";
 import { message, olf, send } from "./shows-api";
 import { ARM_MS } from "./shows-proposal";
 import { PopupFrame } from "./shows-question";
@@ -21,24 +22,6 @@ import "./shows-step.css";
  */
 
 type Proposed = Extract<OlfStep, { kind: "start" }>;
-
-/** The amounts of a budget to choose from, and a field for another one. `least`: what it has to pay for. `children`: what it does. */
-export function BudgetFields({ id, least, limit, onLimit, children }: { id: string; least: number; limit: string; onLimit: (limit: string) => void; children: ReactNode }) {
-  const choices = budgetChoices(least);
-  return (
-    <fieldset data-testid="budget-form">
-      <legend>How much may the agents spend on this project?</legend>
-      {choices.map((one) => (
-        <label key={one} className="olf-question-option" data-testid="budget-option">
-          <input type="radio" name={`budget-${id}`} checked={limit === String(one)} onChange={() => onLimit(String(one))} />
-          <b>{price(one)}</b>
-        </label>
-      ))}
-      <input className="olf-input" inputMode="decimal" value={choices.includes(Number(limit)) ? "" : limit} onChange={(event) => onLimit(event.target.value)} onKeyDown={(event) => event.key === "Enter" && event.preventDefault()} placeholder="Or another amount" aria-label="Another amount in dollars" data-testid="budget-other" />
-      <span className="muted olf-small-text">{children}</span>
-    </fieldset>
-  );
-}
 
 /** The words of a row: the first two lines, and **More** when there are more of them. `whole`: what More shows in their place; `more`: it says more than they do. */
 export function Folded({ title, text, whole, more = false, open, onFold }: { title: string; text: string; whole?: ReactNode; more?: boolean; open: boolean; onFold: () => void }) {
@@ -80,6 +63,7 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
   const [open, setOpen] = useKept<readonly number[]>(`open:${row.id}`, []); // the tasks that show all their words
   const [about, setAbout] = useKept<readonly (number | null)[] | null>(`about:${row.id}`, null);
   const [budgeting, setBudgeting] = useKept(`budgeting:${row.id}`, false);
+  const [alone, setAlone] = useKept(`alone:${row.id}`, false);
   const [limit, setLimit] = useKept(`limit:${row.id}`, "");
   const [busy, setBusy] = useState<"" | "yes" | "no">("");
   const [failed, setFailed] = useState("");
@@ -91,8 +75,9 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
   }, [row.id]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each proposal
   const wanted = step.threads.flatMap((_, n) => (off.includes(n) ? [] : [n]));
   const total = wanted.reduce((sum, n) => sum + (about?.[n] || 0), 0);
-  const amount = budgetAmount(limit);
-  const left = threads.budget && Math.max(0, threads.budget.limit - threads.budget.used);
+  const amount = budgetAmount(limit, alone);
+  const { budget } = threads.allowed;
+  const left = budget && Math.max(0, budget.limit - budget.used);
   const flip = (list: readonly number[], n: number) => (list.includes(n) ? list.filter((other) => other !== n) : [...list, n]);
   /** Start the chosen ones, or Not now. */
   const answer = async (which: "yes" | "no") => {
@@ -100,9 +85,11 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
     setBusy(which);
     setFailed("");
     try {
-      if (which === "yes" && budgeting) await olf("/budget", send("PUT", { path: show.path, limit: amount })); // first: it pays from their first step
-      await ask(which === "yes" ? { threads: wanted } : { decline: true });
-      console.info("[shows] proposed threads answered", { message: row.id, started: which === "yes" ? wanted.length : 0, budget: budgeting ? amount : null });
+      const away = which === "yes" && budgeting && alone; // then the press starts all of them, or the ones that work already go on
+      if (which === "yes" && budgeting && !away) await threads.allowed.set(amount); // first: it pays from their first step
+      if (!away || off.length) await ask(which === "yes" ? { threads: wanted } : { decline: true });
+      if (away) await threads.allowed.set(amount, true, thread.id);
+      console.info("[shows] proposed threads answered", { message: row.id, started: which === "yes" ? wanted.length : 0, budget: budgeting ? amount : null, alone });
       window.dispatchEvent(new Event(NOTE_EVENT)); // Activity reads its list now
     } catch (err) {
       setFailed(plainError(message(err)));
@@ -125,15 +112,15 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
             <button type="button" className="ghost olf-small" onClick={() => setBudgeting(false)} data-testid="budget-back">
               Back
             </button>
-            <button type="button" className="run olf-small" aria-disabled={!amount || Boolean(busy)} onClick={() => void (amount && answer("yes"))} {...press} data-testid="budget-set">
-              {busy ? "Starting…" : amount ? `Set ${price(amount)} and ${starts.toLowerCase()}` : "Set the budget"}
+            <button type="button" className="run olf-small" aria-disabled={amount === null || Boolean(busy)} onClick={() => void (amount !== null && answer("yes"))} {...press} data-testid="budget-set">
+              {busy ? "Starting…" : alone ? "Go on without me" : amount ? `Set ${price(amount)} and ${starts.toLowerCase()}` : "Set the budget"}
             </button>
           </>
         ) : (
           <>
             {total && wanted.length ? (
               <button type="button" className="olf-link olf-offer-budget" onClick={() => setBudgeting(true)} data-testid="step-budget">
-                {threads.budget ? "Change the budget" : "Set a budget"}
+                {budget ? "Change the budget" : "Set a budget"}
               </button>
             ) : null}
             <button type="button" className="ghost olf-small" aria-disabled={Boolean(busy)} onClick={() => void answer("no")} {...press} data-testid="step-no">
@@ -147,7 +134,7 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
       }
     >
       {budgeting ? (
-        <BudgetFields id={row.id} least={total} limit={limit} onLimit={setLimit}>
+        <BudgetFields id={row.id} least={total} limit={limit} onLimit={setLimit} alone={alone} onAlone={setAlone}>
           {`They then make things without a question, until it is used up. These threads need about ${price(total)}.`}
         </BudgetFields>
       ) : (
@@ -167,7 +154,7 @@ export function ProposeCard({ show, threads, one: { thread, row }, step, from }:
               );
             })}
           </ul>
-          <p className="muted olf-small-text" data-testid="propose-money">{left === null ? "Each thread asks you before it spends." : `Your budget pays for them: ${price(left)} left of ${price(threads.budget?.limit)}.`}</p>
+          <p className="muted olf-small-text" data-testid="propose-money">{left === null ? "Each thread asks you before it spends." : `Your budget pays for them: ${price(left)} left of ${price(budget?.limit)}.`}</p>
         </div>
       )}
       {failed ? (

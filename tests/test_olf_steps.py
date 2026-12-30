@@ -131,7 +131,7 @@ def test_a_film_step_by_step(
     steps.ask(load(root), given=videos, **said)
     assert steps.approve(root, videos) == (videos, [])
     assert [row["take"] for row in load(root).docs["e01"].data["cut"]] == videos  # the film
-    assert coming() == ""
+    assert coming() == "" == steps.following(load(root), [SHOTS[0]])  # nor in a talk about a shot
 
     offer("voices", ["e01"])  # one shot has a spoken line
     assert press(root, engine) == "1 voice is ready, for $0.04."
@@ -188,6 +188,33 @@ def test_what_is_there_is_not_made_again(
     sent = offer("videos", [first, SHOTS[3]])
     assert list(sent["message"]["proposal"]["of"]) == [first]
     assert "its picture is not approved" in sent["cannot"][SHOTS[3]]
+
+
+def test_a_shot_that_does_not_start_from_its_picture_is_in_the_step(
+    root: Path,  # noqa: F811
+    offer: Offer,
+    engine: Engine,  # noqa: F811
+) -> None:
+    """Regression (since 0.7.0, found with a real agent, COREPRODUC-1090): a step for the videos of
+    an episode left such a shot out and did not say it, and ``following`` said nothing was left."""
+    scene, line = root / "episodes/e01/scenes/s02.yaml", "control: {first_frame: keyframe}\n"
+    before = scene.read_text(encoding="utf-8")
+    assert before.count(line) == 1
+    scene.write_text(before.replace(line, ""), encoding="utf-8")
+    offer("pictures", ["char/mira"])
+    press(root, engine)
+    offer("pictures", ["e01"])
+    press(root, engine)
+    steps.approve(root, [f"{shot}/kf1" for shot in SHOTS])
+    assert list(offer("videos", ["e01"])["message"]["proposal"]["of"]) == SHOTS
+    offer("videos", ["e01/s01"])
+    press(root, engine)
+    steps.approve(root, [f"{shot}/v1" for shot in SHOTS[:3]])
+    assert steps.following(load(root)) == "offer the videos of e01 (vinci.olf_make)"
+    assert list(offer("videos", ["e01"])["message"]["proposal"]["of"]) == SHOTS[3:]
+    press(root, engine)
+    steps.approve(root, [f"{SHOTS[3]}/v1"])
+    assert steps.following(load(root)) == ""
 
 
 def words(root: Path, shot: str) -> str:  # noqa: F811
@@ -833,6 +860,20 @@ def test_a_budget_pays_for_a_new_take_and_a_new_look(
     talk = ask(take | {"changes": {"angle": "overhead"}})
     until(show, lambda t: quiet(t) and olf_steps.budget(home, path) == {"limit": 5, "used": 0})
     assert len(paid) == 3
+
+
+def test_a_new_take_that_costs_nothing(show: Show, ask: Ask) -> None:  # noqa: F811
+    """Regression (since 0.7.0, 1 of 3 tests with a real agent, 0 reports, COREPRODUC-1069): the card
+    waited for a press, but a step of ``vinci.olf_make`` that costs nothing starts by itself."""
+    _client, path, _home = show
+    said = {"propose": True, "text": "Closer, and lower."}
+    talk = ask(
+        {"tool": "retake", "shot": SHOT, "kind": "keyframe", "changes": {"angle": "low"}} | said
+    )
+    state = lambda t: offers(t, talk)[-1]["proposal"]["state"]  # noqa: E731
+    until(show, lambda t: quiet(t) and state(t) == "ready")
+    # The director still chooses between the two.
+    assert load(path).docs[f"{SHOT}/kf2"].data["status"] == "draft"
 
 
 def broken_render(p: Any, shot: str, **opts: Any) -> Any:

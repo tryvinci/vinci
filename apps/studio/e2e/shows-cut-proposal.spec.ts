@@ -218,6 +218,27 @@ test("new music has its price: a higher one waits for a new press, two clicks pa
   expect(errors.filter((line) => !/status of 400/.test(line))).toEqual([]);
 });
 
+test("the button of a new card is in view, also when its price comes after it (COREPRODUC-1073)", async ({ page }) => {
+  const { dir, slug, errors } = await lampOil(page);
+  await priced(page, 0.12);
+  const thread = await ask(page, dir, FIRST, Array.from({ length: 40 }, (_, n) => `Line ${n + 1} of a long note.`).join("\n"));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await goTo(page, slug, `thread/${thread}`);
+  const talk = page.getByTestId("talk");
+  const below = () => talk.evaluate((el) => (el.scrollHeight > el.clientHeight ? Math.round(el.scrollHeight - el.scrollTop - el.clientHeight) : -1));
+  await expect.poll(below).toBe(0); // the talk is longer than its place, and it is at its end
+  await propose(page, dir, thread, { audio: [PIANO] }, "A slow piano comes in.");
+  await expect(button(page, "render")).toHaveText("Add for $0.12");
+  await expect(button(page, "render")).toBeInViewport({ ratio: 1 });
+  expect(await below()).toBe(0);
+  // A person who reads higher up stays there.
+  await talk.evaluate((el) => { el.scrollTop = 0; });
+  await propose(page, dir, thread, { audio: [{ ...PIANO, start: 30 }] }, "It comes in earlier.");
+  await expect(card(page)).toHaveCount(2);
+  expect(await talk.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(errors).toEqual([]);
+});
+
 test("a sound that was not made: the reason, the film as it was, and one more try", async ({ page }) => {
   test.setTimeout(180_000);
   const { dir, slug, errors } = await lampOil(page);

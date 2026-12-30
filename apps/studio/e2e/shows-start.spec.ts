@@ -861,6 +861,27 @@ test.describe("New show is a talk with an agent (COREPRODUC-1013)", () => {
     await expect(page.locator('.w-card[data-id="char/mira"]')).toContainText("Vinci cannot read it");
   });
 
+  test("a field that comes late does not take the focus from the person", async ({ page }) => {
+    const { errors } = await boot(page);
+    await start(page, `${IDEA} no questions`);
+    await expect(page.getByTestId("thread-message").last()).toContainText("I planned one episode", { timeout: 30_000 });
+    let ready = () => {};
+    const held = new Promise<void>((done) => { ready = done; });
+    await page.route("**/vinci-api/olf/agents*", async (route) => { await held; await route.continue(); });
+    await page.goto(page.url().replace(/thread\/.*/, "e01/new"));
+    await expect(page.getByRole("heading", { name: /^What do you want to do in/ })).toBeVisible(); // its field waits for the agents of this computer
+    await page.getByTestId("show-more").click();
+    const item = page.getByRole("menuitem", { name: "All shows", exact: true });
+    await expect(item).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("show-more")).toBeFocused();
+    ready();
+    await expect(field(page)).toBeVisible();
+    await page.waitForTimeout(300);
+    await expect(page.getByTestId("show-more")).toBeFocused(); // the menu is closed, and the focus is still the person's
+    expect(errors).toEqual([]);
+  });
+
   test("with the keyboard only", async ({ page, browserName }) => {
     test.skip(browserName === "webkit", "WebKit on a Mac does not Tab to buttons");
     await boot(page);

@@ -4,13 +4,16 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { projectKey, runBody } from "../lib/projects";
 import { NEW_THREAD, type OlfShow } from "../lib/shows";
 import { isMovie, thing } from "../lib/shows-words";
+import { type Budget, allow, useAllowed } from "./shows-alone";
 import { olf, send } from "./shows-api";
 import { useFileDrop } from "./shows-files";
 import { NoAgent } from "./shows-no-agent";
 import { ComposerBox, NOTE_EVENT, choseNoAgent, startFirst, useAgents, useDraft } from "./shows-threads";
 import { TEMPLATES, TemplateCards } from "./shows-templates";
 import { useVoice } from "./shows-voice";
+import { focusLate } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
+import { useKept } from "./ui/kept";
 
 /** Whose draft the start page has: a show's, or the one of a new show. Its thread is not there yet: Send makes it. */
 export const draftOf = (show: Pick<OlfShow, "path"> | null) => show?.path || projectKey("new-show");
@@ -41,7 +44,20 @@ export function StartPage({ show, sending, opening, error = "", onOpen, onByHand
   const ready = list.agents.filter((one) => one.ready);
   // The agent that this computer chose last, else the first ready one. In a show No agent is a choice too.
   const chosen = show && choseNoAgent() ? undefined : ready.find((one) => one.id === list.remembered) || ready[0];
-  const threads = { ...list, remembered: chosen?.id || "", threads: [], turns: {} };
+  // What the agents of the show may do with no question. A new show has no file yet: the choice goes with the first message.
+  const [budget, setBudget] = useKept<Budget | null>(`budget:${show?.path || "new"}`, null);
+  const may = useRef(budget); // Send can come in the same moment
+  may.current = budget;
+  const allowed = useAllowed(budget, async (limit, alone = false, ...where) => {
+    if (show) await allow(show.path, limit, alone, ...where);
+    may.current = limit === null ? null : { limit, used: 0, ...(alone && { alone }) };
+    setBudget(may.current);
+  });
+  useEffect(() => {
+    if (!show || show.read_only) return;
+    olf<{ budget?: Budget | null }>(`/threads?path=${encodeURIComponent(show.path)}&open=true`).then((read) => setBudget(read.budget || null), (err) => console.warn("[shows] the budget did not load", { error: String(err) }));
+  }, [show?.path]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each show
+  const threads = { ...list, remembered: chosen?.id || "", threads: [], turns: {}, allowed };
   const composer = useDraft(draftOf(show || null), NEW_THREAD, threads.threads, NEW_THREAD);
   const voice = useVoice(composer, () => ({ cites: [], used: () => undefined }));
   const drop = useFileDrop((files) => void composer.attach(files));
@@ -50,11 +66,22 @@ export function StartPage({ show, sending, opening, error = "", onOpen, onByHand
   const started = useRef<Promise<void> | null>(null);
   const template = show ? undefined : TEMPLATES.find((one) => one.id === composer.draft.template);
   const none = !show && list.known && !list.agents.length;
+  // A press while the page waits for the list of agents: the person is somewhere else then, for example in a menu.
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (list.known) return;
+    const note = () => void (pressed.current = true);
+    document.addEventListener("pointerdown", note, true);
+    return () => document.removeEventListener("pointerdown", note, true);
+  }, [list.known]);
   useEffect(() => {
     const el = composer.box.current;
-    if (!list.known || none || !el || el === document.activeElement || !window.matchMedia("(pointer: fine)").matches) return;
-    el.focus({ preventScroll: true });
-    el.setSelectionRange(el.value.length, el.value.length); // a browser starts before the words of a draft
+    if (!list.known) return;
+    const away = pressed.current;
+    pressed.current = false;
+    if (away || none || !el || el === document.activeElement || !window.matchMedia("(pointer: fine)").matches) return;
+    focusLate(el, { preventScroll: true });
+    if (el === document.activeElement) el.setSelectionRange(el.value.length, el.value.length); // a browser starts before the words of a draft
   }, [list.known, none]); // eslint-disable-line react-hooks/exhaustive-deps -- when the field comes
 
   const submit = async () => {
@@ -69,7 +96,7 @@ export function StartPage({ show, sending, opening, error = "", onOpen, onByHand
       if (show) {
         const { thread } = await olf<{ thread: string }>("/threads", send("POST", { path: show.path, thread: "", parts, cites: [], files, episode: "", id }));
         made.current = { path: show.path, thread };
-      } else made.current = await olf<{ path: string; thread: string }>("/start", send("POST", runBody({ agent: agent?.id, text: parts.join("").trim() || (!files.length && template && `I want to make ${template.thing}.`) || "", template: template?.id, files, id })));
+      } else made.current = await olf<{ path: string; thread: string }>("/start", send("POST", runBody({ agent: agent?.id, text: parts.join("").trim() || (!files.length && template && `I want to make ${template.thing}.`) || "", template: template?.id, files, id, limit: may.current?.limit, alone: Boolean(may.current?.alone) })));
       console.info("[shows] a talk started", { in: show ? "a show" : "a new show", template: template?.id || "none", agent: agent?.id || "none", files: files.length, thread: made.current.thread });
       return { thread: made.current.thread, message: { id, cites: [] } };
     };
@@ -82,6 +109,7 @@ export function StartPage({ show, sending, opening, error = "", onOpen, onByHand
     // Bug fixed before release (COREPRODUC-1021): a person who never opened the menu of agents had "No agent" on the next page.
     if (agent && !list.remembered && !choseNoAgent()) list.remember(agent.id);
     window.dispatchEvent(new CustomEvent(NOTE_EVENT, { detail: Boolean(show) }));
+    if (!show) setBudget(null); // the next new show asks again
     onOpen(made.current.path, made.current.thread);
     made.current = null;
   };

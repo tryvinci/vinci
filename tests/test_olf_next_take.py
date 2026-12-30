@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -520,11 +521,14 @@ def test_an_agent_proposes_the_first_picture_by_itself(
     messages, turn = wait(show, thread)
     assert turn is None and [m["text"] for m in messages[1:]] == ["Ready."]
     offer = messages[1]["proposal"]
-    assert (offer["shot"], offer["makes"], offer["state"]) == (EMPTY, "keyframe", "open")
+    assert (offer["shot"], offer["makes"]) == (EMPTY, "keyframe")
     (first,) = prompts(home, thread)["s1"]
     assert "For its first picture, use vinci.olf_make with this shot." in first
-    body = {"path": root, "thread": thread, "message": messages[1]["id"], "max_total": 9}
-    assert http.post("/olf/retake", json=body).json()["proposal"]["state"] == "ready"
+    # It costs nothing here, so it started by itself (COREPRODUC-1069).
+    for _ in range(200):
+        if wait(show, thread)[0][1]["proposal"]["state"] == "ready":
+            break
+        time.sleep(0.05)
     (home / "agents/work/cursor_agent" / thread / "fake-sessions.json").unlink()
     note("Good", thread)
     wait(show, thread)

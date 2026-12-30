@@ -821,7 +821,8 @@ def _view(p: Project, of: list[str], *, scripts: bool) -> dict[str, Any]:
 def _episode(p: Project, key: str, script: bool) -> dict[str, Any]:
     """One episode of the plan: its shots in play order, and its script in the form that
     ``change`` takes."""
-    shots, text, scene = [], [], ""
+    shots: list[dict[str, Any]] = []
+    text, scene = [], ""
     for shot in play_order(p, key):
         data = p.docs[shot].data
         lines = [line for line in data.get("dialogue") or [] if isinstance(line, dict)]
@@ -831,7 +832,9 @@ def _episode(p: Project, key: str, script: bool) -> dict[str, Any]:
             f"{', off screen' if line.get('speaker') in out_of else ''}: {line.get('line')}"
             for line in lines
         ]
-        shots.append({"id": shot, "tag": shot_tag(data), "words": data.get("description")})
+        name = f"Shot {len(shots) + 1:02d}"  # as the pages call it
+        shots.append({"id": shot, "name": name, "tag": shot_tag(data)})
+        shots[-1]["words"] = data.get("description")
         shots[-1] |= {"says": said} if said else {}
         if len(shots) <= MOST_SHOTS:  # who and what is in its picture
             seen = sorted(one for one in uses(p, shot) if p.kind(one) in ("character", "prop"))

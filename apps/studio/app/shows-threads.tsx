@@ -11,6 +11,7 @@ import { openSteps, stepWorks } from "../lib/shows-step";
 import { takeWaits } from "../lib/shows-take";
 import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
 import { uploadFile } from "../lib/upload";
+import { type Allowed, AllowPopup, type Budget, ModeMenu, allow, useAllowed } from "./shows-alone";
 import { message, olf, send, useOlfRoute } from "./shows-api";
 import { FileChips, MAX_FILES, NOTE_ACCEPT, fileRefused, filesIn, useFileDrop } from "./shows-files";
 import { CopyPrompt, NoAgent, showPrompt } from "./shows-no-agent";
@@ -18,7 +19,7 @@ import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
 import { QuestionCard } from "./shows-question";
-import { BudgetPill, StepPopup } from "./shows-step";
+import { StepPopup } from "./shows-step";
 import type { Voice } from "./shows-voice";
 import { type WorldPoint, pointWords, threadFace } from "../lib/shows-world";
 import { focusLate, useMenuEscape } from "./ui/focus";
@@ -39,9 +40,6 @@ const [MAX_CITES, MAX_TEXT] = [20, 4000]; // as in vinci_olf.threads
 const AGENT_KEY = "vinci-shows-agent"; // the agent this computer chose last ("" is No agent)
 /** On the window after a note of the open show changed (sent, deleted, settled) or its agent started: Activity reads its list (COREPRODUC-999). `detail`: a note was sent, and it starts a thread (true) or not. */
 export const NOTE_EVENT = "vinci-shows-note";
-
-/** In dollars. */
-type Budget = { limit: number; used: number };
 
 /** The threads of the open show, and what the page does with them. */
 export type Threads = {
@@ -67,8 +65,8 @@ export type Threads = {
   agents: OlfAgent[];
   /** The agent's turn of each thread that has one: it works, or it ended badly. */
   turns: Record<string, OlfTurn>;
-  /** What the agents of this show may spend with no question, and what they used of it (`shows-step.tsx`); null: they ask each time. */
-  budget: Budget | null;
+  /** What the agents of this show may do with no question, and what they used of its budget (`shows-alone.tsx`). */
+  allowed: Allowed;
   /** A start that the daemon refused (another agent works there, 8 work now), by thread: a failed line of its own. */
   refused: Record<string, OlfTurn>;
   /** The last start or end of a turn, for a screen reader (never a step). */
@@ -116,7 +114,7 @@ export const choseNoAgent = (): boolean => {
 /** The agent CLIs of this computer, and the one that it chose last (`useAgents`). */
 export type AgentList = Pick<Threads, "agents" | "none" | "listed" | "remembered" | "remember" | "setup" | "ask" | "install">;
 /** What the composer reads of the threads. The start page of a show has no thread yet, only the agents. */
-type Talk = AgentList & Pick<Threads, "threads" | "turns">;
+type Talk = AgentList & Pick<Threads, "threads" | "turns" | "allowed">;
 
 /**
  * The person's agent CLIs on this computer (`GET /olf/agents`), the last choice, and the install of an adapter.
@@ -403,6 +401,11 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
     return done;
   };
   const live = on ? rows : [];
+  const keepAllowed: Allowed["set"] = async (...given) => {
+    await allow(path, ...given);
+    await load();
+  };
+  const allowed = useAllowed(on ? budget : null, keepAllowed, () => live.filter((one) => !one.settled_at && waitsForYou(one, { threads: live, tree, turns: served })).map((one) => one.id));
   return {
     on,
     known: read,
@@ -421,7 +424,7 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
     listed,
     turns: on ? served : {},
     refused: on ? refused : {},
-    budget: on ? budget : null,
+    allowed,
     news,
     remembered,
     remember,
@@ -952,6 +955,8 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
   pieces.push(`${draft.text.slice(at)}\u200b`); // a last empty line has a height too
   const label = start ? "Your message" : draft.replaces ? "Edit your note" : target ? `Reply to ${titleOf(target)}` : draft.thread ? "Reply" : "New note";
   return (
+    <>
+    {threads.allowed.form ? <AllowPopup allowed={threads.allowed} thread={target?.id || ""} typed={!empty} agent={composer.agentOf(threads)} onSend={onSend} /> : null}
     <form
       className="olf-composer"
       onSubmit={(event) => {
@@ -1061,6 +1066,7 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
           <DockIcon d={DOCK_ICON.clip} />
         </button>
         {threads.agents.length ? <AgentMenu threads={threads} composer={composer} needed={needed} /> : null}
+        {composer.agentOf(threads) ? <ModeMenu allowed={threads.allowed} /> : null}
         <input
           ref={picker}
           type="file"
@@ -1084,6 +1090,7 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
       </div>
       {voice.status}
     </form>
+    </>
   );
 }
 
@@ -1138,11 +1145,12 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
         }
       }
     });
+    const past = menu.getBoundingClientRect().right + 8 - window.innerWidth;
     if (button.closest(".olf-talk, ul:not(.olf-helpers)")) {
       Object.assign(menu.style, { position: "fixed", inset: "auto", width: `${width}px`, overflowY: "auto" });
       follow();
       for (const one of [button, button.closest("li")]) if (one) sight.observe(one);
-    }
+    } else if (past > 0) menu.style.translate = `${-past}px`; // a narrow window: all of it is on the screen
     (menu.querySelector<HTMLElement>('[aria-checked="true"]') || menu.querySelector<HTMLElement>('[role^="menuitem"]'))?.focus(); // a choice opens on the chosen one
     const away = (event: PointerEvent) => void (root.current?.contains(event.target as Node) || setOpen(false));
     document.addEventListener("pointerdown", away);
@@ -1717,10 +1725,13 @@ function StartedBy({ thread, up, onUp }: { thread: OlfThread; up?: OlfThread; on
 }
 
 /** True when an agent of the thread, or of a thread below it, waits for the director: a question, or the next step of the show. */
-function asks(thread: OlfThread, { threads, tree, turns }: Threads): boolean {
+function asks(thread: OlfThread, { threads, tree, turns }: Pick<Threads, "threads" | "tree" | "turns">): boolean {
   const mine = threadFamily(threads, tree, [thread.id]);
   return Boolean(openQuestion(mine)) || openSteps(mine, tree, turns).length > 0;
 }
+
+/** The same, or a proposal of the thread waits: a color, a take or a look. */
+const waitsForYou = (thread: OlfThread, all: Pick<Threads, "threads" | "tree" | "turns">): boolean => asks(thread, all) || Boolean(colorWaits(thread) || takeWaits(thread));
 
 /** How a thread stands, in one word: what it waits for the director with, else what its agent does. */
 export function threadStand(thread: OlfThread, threads: Threads): { words: string; tone: "" | "wait" | "live" | "bad" | "off" } {
@@ -1775,15 +1786,23 @@ function Talk({ id, count, children }: { id: string; count: number; children: Re
     top.current = el.scrollTop;
     keep(`talk:${id}`, { end: end.current, top: top.current }); // now, not at the end: the next page is drawn before this one goes
   };
+  const folded = useRef(-1000); // when the person last unfolded something here
   useLayoutEffect(follow, [count]);
   useEffect(() => {
     if (!root.current) return;
-    const watch = new ResizeObserver(follow); // the composer below it grows with a chip
-    watch.observe(root.current);
+    // The composer below it grows with a chip, and a card grows when its price or its pictures come. Bug fixed (seen in 0.7.0,
+    // 1 of 3 cards in a test, 0 reports, COREPRODUC-1073): the buttons of such a card were below the edge.
+    const watch = new ResizeObserver(() => {
+      const el = root.current;
+      if (!el || performance.now() - folded.current > 400) return follow();
+      if (el.scrollHeight - el.scrollTop - el.clientHeight >= 48) end.current = false; // what the person unfolds stays where it is
+    });
+    for (const one of [root.current, ...root.current.children]) watch.observe(one);
     return () => watch.disconnect();
-  }, []);
+  }, [count]);
+  const unfolds = (at: EventTarget) => void (at instanceof Element && at.closest("summary, [aria-expanded]") && (folded.current = performance.now()));
   return (
-    <div className="olf-talk" ref={root} onScroll={(event) => moved(event.currentTarget)} data-testid="talk">
+    <div className="olf-talk" ref={root} onClickCapture={(event) => unfolds(event.target)} onScroll={(event) => moved(event.currentTarget)} data-testid="talk">
       {children}
     </div>
   );
@@ -2166,10 +2185,13 @@ export function ThreadPanel({
         <>
           <div className="olf-agents">
             <AgentsPill threads={threads} placeOf={placeOf} />
-            <BudgetPill show={show} threads={threads} />
           </div>
-          <QuestionCard threads={threads} ids={asked} />
-          <StepPopup show={show} threads={threads} ids={asked} placeOf={placeOf} />
+          {threads.allowed.form ? null : ( // one popup at a time: the form of the chip is above the message field
+            <>
+              <QuestionCard threads={threads} ids={asked} />
+              <StepPopup show={show} threads={threads} ids={asked} placeOf={placeOf} />
+            </>
+          )}
         </>
       )}
       {composer}

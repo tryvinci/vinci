@@ -23,6 +23,7 @@ import json
 import logging
 import math
 import re
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ from vinci_olf.project import OlfError, Project
 from vinci_olf.validate import Issue, schema_errors
 
 log = logging.getLogger(__name__)
+_FILES = threading.Lock()  # a read waits for the end of a save, and two saves never share a number
 
 SENSOR_MM = 24.89  # Super 35 width: a lens gives the horizontal field of view on it
 HEIGHT = 1.7  # a person's height when the try states none (metres)
@@ -194,13 +196,18 @@ def _numbers(folder: Path, prefix: str) -> list[int]:
 
 
 def _write_new(folder: Path, prefix: str, data: dict[str, Any]) -> tuple[int, Path]:
-    """Write ``data`` as the next ``<prefix><N>.json``; an existing file is never overwritten."""
+    """Write ``data`` as the next ``<prefix><N>.json``; an existing file is never overwritten.
+
+    Bug fixed (since 2026-11-19, one time in a browser test, 0 reports, COREPRODUC-1068): a page
+    that read the file in the moment of its save found it empty, and got an error.
+    """
     folder.mkdir(parents=True, exist_ok=True)
-    n = (_numbers(folder, prefix) or [0])[-1] + 1
-    path = folder / f"{prefix}{n}.json"
-    with path.open("x", encoding="utf-8") as file:  # "x": two saves never share a number
-        json.dump(data, file, indent=2)
-        file.write("\n")
+    with _FILES:
+        n = (_numbers(folder, prefix) or [0])[-1] + 1
+        path = folder / f"{prefix}{n}.json"
+        with path.open("x", encoding="utf-8") as file:
+            json.dump(data, file, indent=2)
+            file.write("\n")
     return n, path
 
 
@@ -213,7 +220,8 @@ def _stamp(data: dict[str, Any]) -> dict[str, Any]:
 
 def _read(path: Path) -> dict[str, Any]:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        with _FILES:
+            data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise OlfError(f"{path.name}: not a JSON file ({exc})") from exc
     if not isinstance(data, dict):
