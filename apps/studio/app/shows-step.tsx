@@ -229,7 +229,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
     >
       {away ? (
         <div className="olf-offer-said">
-          <Markdown parts={row.parts} chip={(n) => `[${n}]`} link={(to) => linkWithTalk(to, show, thread.id)} />
+          <Markdown id={row.id} parts={row.parts} chip={(n) => `[${n}]`} link={(to) => linkWithTalk(to, show, thread.id)} />
         </div>
       ) : null}
       {budgeting ? (

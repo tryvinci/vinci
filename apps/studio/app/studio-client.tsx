@@ -20,6 +20,7 @@ import {
   withProject,
   type Project,
 } from "../lib/projects";
+import { PhonePage, onThisComputer } from "./phone-page";
 import { ProjectSwitcher } from "./project-switcher";
 import { CommandList } from "./command-list";
 import { EMPTY_PRESET_DRAFT, type AdaptPresetRow, type AdaptTarget, type BatchStatus, type PresetDraft } from "./adapt-ui-shared";
@@ -3423,6 +3424,7 @@ export function StudioClient() {
     settings: "General",
     agents: "Agents",
     appearance: "Appearance",
+    phone: "Phone",
     skills: "Skills",
     find: "Find",
     cost: "Cost report",
@@ -3441,7 +3443,8 @@ export function StudioClient() {
     booted &&
     (CLIENT_PAGES.includes(id) ||
       (id === "account" && !!doctor.host) ||
-      (hostPages?.length ? hostPages.includes(id) : id !== "account"));
+      // Settings > Phone is for the computer where Vinci runs: a host has none, and a phone lets nobody in (COREPRODUC-1117).
+      (id === "phone" ? !doctor.host && onThisComputer() : hostPages?.length ? hostPages.includes(id) : id !== "account"));
   /** The Settings page: the open section (undefined on other pages) and the sections this Studio serves. */
   const section = settingsSection(page);
   const sections = SETTINGS_SECTIONS.filter((row) => served(row.id));
@@ -4478,6 +4481,8 @@ export function StudioClient() {
         {doctor.host ? null : <NextNoteSetting />}
       </div>
     );
+  } else if (page === "phone") {
+    main = <PhonePage />;
   } else if (page === "appearance") {
     main = (
       <div className="keys connect">

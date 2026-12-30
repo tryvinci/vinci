@@ -46,6 +46,8 @@ from vinci_daemon.journal_heartbeat import JournalWriterHeartbeat, attach_heartb
 from vinci_daemon.journal_middleware import JournalHealthMiddleware
 from vinci_daemon.outbox_dispatch import reconcile_pending_outbox
 from vinci_daemon.persistence_middleware import PersistenceHealthMiddleware
+from vinci_daemon.phone import FROM_PHONE, Door
+from vinci_daemon.phone import routes as phone_routes
 from vinci_daemon.resident import IdleExitController, daemon_fingerprint, idle_seconds_from_env
 from vinci_daemon.sockets import PatientSocket
 
@@ -193,6 +195,8 @@ def _oauth_redirect_uri(request: Request) -> str:
         base = configured
     else:
         host = (request.url.hostname or "").lower()
+        if FROM_PHONE in request.scope:  # the provider sends the browser back to this computer
+            raise HTTPException(400, "sign in to a provider on the computer where Vinci runs")
         if host not in _OAUTH_LOOPBACK_HOSTS:
             raise HTTPException(
                 status_code=400,
@@ -394,9 +398,12 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
             emit_ready(port, nonce)
         if app.state.olf_recover:  # agents that worked when the last daemon ended
             app.state.olf_recover(Path(eng.config.home))
+        await door.start()
         yield
+        ends = [door.close()]
         if agents := sys.modules.get("vinci_daemon.olf_agents"):  # only when vinci_olf is installed
-            await run_in_threadpool(agents.shut_down)
+            ends.append(run_in_threadpool(agents.shut_down))
+        await asyncio.gather(*ends)  # the Mac app gives all of this 8 seconds
         if heartbeat is not None:
             heartbeat.stop()
         if journal is not None and journal_token is not None:
@@ -404,8 +411,9 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         if persistence is not None:
             persistence.stop()
 
-    app = FastAPI(title="vinci-daemon", version="0.7.2", lifespan=lifespan)
+    app = FastAPI(title="vinci-daemon", version="0.8.0", lifespan=lifespan)
     app.state.engine = eng
+    door = app.state.door = Door(app, Path(eng.config.home))  # the person's phone
     app.state.olf_recover = None
     app.state.sheets_client = sheets_client
     app.state.persistence = persistence
@@ -424,6 +432,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
             # A health poll must not keep a resident daemon alive.
             if scope["type"] == "http" and scope["path"] != "/healthz":
                 idle.touch()
+                door.saw(scope)
             await app(scope, receive, send)
 
         return asgi
@@ -1400,9 +1409,11 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
     def mcp_address(request: Request) -> dict[str, str]:
         """Where the person's own agent connects, and its token ("" when it needs none)."""
         port = (request.scope.get("server") or ("", eng.config.daemon_port))[1]
-        return {"url": f"http://127.0.0.1:{port}/mcp", "token": agent_token()}
+        token = "" if FROM_PHONE in request.scope else agent_token()  # it works only here
+        return {"url": f"http://127.0.0.1:{port}/mcp", "token": token}
 
     app.include_router(projects.router)  # Studio projects (COREPRODUC-702)
+    app.include_router(phone_routes(door))
 
     if app_version := os.environ.get("VINCI_APP_VERSION"):  # the Mac or Windows app updates itself
         from vinci_daemon import updates

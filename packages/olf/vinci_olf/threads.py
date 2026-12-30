@@ -14,6 +14,8 @@ A thread with ``start`` is the talk that started the show: its agent writes the 
 A thread with ``entry`` is about one entry of the show's world (a character, a place, a thing, the
 look ``style``) or about all of it (``world``), and a message can point at entries: ``about``
 (COREPRODUC-1024). An older reader skips both fields and shows the words.
+A director's message can have ``quotes``: words of an agent's message, each with the director's
+comment on them (COREPRODUC-1089). An older reader skips them and shows the words.
 A citation can point at a sound: ``sound`` says which one (``vinci_olf.sounds.cited``), and its
 ``take`` can be an audio take. Old readers see it as a moment of that take.
 An agent's message can ask the director short ``questions`` with options (``ask``); its text says
@@ -159,6 +161,7 @@ def post(
     shot: Any = "",
     entry: Any = "",
     about: Any = (),
+    quotes: Any = (),
     start: bool = False,
     replaces: Any = "",
     key: str = "",
@@ -192,6 +195,7 @@ def post(
         entry: The entry of the show's world that a new thread is about (``char/mira``, ``style``),
             or ``world``.
         about: The entries that the message points at (``check_about``).
+        quotes: The words of agents that the director's message answers (``check_quotes``).
         start: A new thread is the talk that starts the show.
         replaces: A message of the same role in this thread that this one corrects (an agent
             never corrects the director's words, nor the director an agent's): it stays in the
@@ -234,10 +238,12 @@ def post(
         raise OlfError("agent is your own name, for example Claude: the director is the person")
     if questions and role != "agent":
         raise OlfError("only an agent asks questions in a thread")
+    if quotes and role != "director":
+        raise OlfError("only the director quotes: say in your own words what you answer")
     clean = _parts(parts if parts is not None else [text or ""], range(1, len(cites) + 1))
     if not _text(clean).strip():
         clean = []
-        if not cites and not files:
+        if not cites and not files and not quotes:
             raise OlfError("a message needs text, a citation or a file")
     episode, shot = _words(episode, MAX_ID, "episode"), _words(shot, MAX_ID, "shot")
     if shot and not thread and shot not in p.of_kind("shot"):
@@ -245,7 +251,7 @@ def post(
     entry = _words(entry, MAX_ID, "entry")
     if entry and not thread and entry != WORLD and not has_entry(p, entry):
         raise OlfError(f"no entry {entry} in this show: load the show again")
-    about = check_about(p, about)
+    about, quotes = check_about(p, about), check_quotes(p.root, quotes, thread)
     replaces, answers = _words(replaces, MAX_ID, "replaces"), _words(answers, MAX_ID, "answers")
     if key and not MESSAGE.fullmatch(key):
         raise OlfError("id must be m- and 12 hex characters")
@@ -303,6 +309,7 @@ def post(
         message |= {"answers": answers} if answers else {}
         message |= {"started": list(started)} if started else {}
         message |= {"about": about} if about else {}
+        message |= {"quotes": quotes} if quotes else {}
         message |= {"parts": [_renumber(part, first) for part in clean], "cites": numbered}
         data["messages"].append(message)
         data["last_cite"] = first - 1 + len(numbered)
@@ -584,6 +591,49 @@ def check_about(p: Project, about: Any) -> list[dict[str, str]]:
     return out
 
 
+def check_quotes(root: Path | str, quotes: Any, thread: str = "") -> list[dict[str, Any]]:
+    """Check the words that a note of the director quotes: ``{"message": "m-...", "text": "the
+    words", "at": 120, "comment": "Yes"}`` each. ``at`` is where they start in the message as the
+    Studio shows it, for words that it has more than once. ``comment`` can be "".
+
+    Returns:
+        Each quote with ``by``, the name of the agent that wrote the words ("" when that message is
+        gone: the quote keeps its words), and ``thread`` when they are from another one.
+
+    Raises:
+        OlfError: Not such a list, too many, too long, or words of the director.
+    """
+    if not isinstance(quotes, list | tuple) or len(quotes) > MAX_CITES:
+        raise OlfError(f"quotes must be a list of at most {MAX_CITES} quotes")
+    rows = threads(root) if quotes else []
+    said = {row["id"]: (one["id"], row["by"]) for one in rows for row in one["messages"]}
+    out = []
+    for one in quotes:
+        row = one if isinstance(one, dict) else {}
+        message, at = row.get("message"), row.get("at", 0)
+        if not isinstance(message, str) or not MESSAGE.fullmatch(message):
+            raise OlfError("quotes.message must be the ID of the message with these words")
+        if type(at) is not int or at < 0:
+            raise OlfError("quotes.at must be a place in the message: 0 or more")
+        words, comment = (_lines(row.get(key, ""), f"quotes.{key}") for key in ("text", "comment"))
+        if not words:
+            raise OlfError("quotes.text must have the quoted words")
+        where, by = said.get(message, (thread, {"role": "agent", "name": ""}))
+        if by["role"] != "agent":
+            raise OlfError("a note quotes the words of an agent, not of the director")
+        quote = {"message": message, "by": by["name"], "text": words, "at": at, "comment": comment}
+        out.append(quote | ({"thread": where} if where != thread else {}))
+    return out
+
+
+def _lines(value: Any, name: str) -> str:
+    """Words that can have line breaks, without the spaces around them."""
+    words = _text(_parts([value], ())).strip() if isinstance(value, str) else None
+    if words is None or len(words) > MAX_TEXT:
+        raise OlfError(f"{name} must be text of at most {MAX_TEXT} characters")
+    return words
+
+
 def check_cite(p: Project, cite: Any, n: int) -> dict[str, Any]:
     """Check a citation that the Studio sends, without opening the media.
 
@@ -786,9 +836,20 @@ def _whole_message(row: dict[str, Any]) -> bool:
         and all(
             isinstance(one[key], str) for one in row.get("about", []) for key in ("entry", "part")
         )
+        and ("quotes" not in row or row["by"]["role"] == "director")
+        and all(_whole_quote(one) for one in row.get("quotes", []))
         and isinstance(files, list)
         and len(files) <= attachments.MAX_FILES
         and all(attachments.whole(file) for file in files)
+    )
+
+
+def _whole_quote(quote: dict[str, Any]) -> bool:
+    return bool(
+        MESSAGE.fullmatch(quote["message"])
+        and re.fullmatch(rf"({THREAD.pattern})?", quote.get("thread", ""))  # it is in prompts
+        and all(isinstance(quote[key], str) for key in ("by", "text", "comment"))
+        and type(quote["at"]) is int
     )
 
 

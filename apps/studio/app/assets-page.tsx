@@ -15,6 +15,7 @@ import { plainError } from "./ui/plain-text";
 import { currentProject } from "../lib/projects";
 import { DockIcon, DOCK_ICON } from "./ui/icons";
 import { assetMediaSrc } from "../lib/asset-urls";
+import { copyText } from "../lib/copy";
 
 export type { LibraryItem, LibraryResponse, LibraryStatus } from "./library-types";
 
@@ -131,7 +132,7 @@ export function AssetsPage({
 
   async function copyPrompt(item: LibraryItem) {
     try {
-      await navigator.clipboard.writeText(item.prompt || "");
+      await copyText(item.prompt || "");
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1200);
     } catch {

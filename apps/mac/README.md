@@ -27,4 +27,4 @@ swiftc -parse-as-library -O -target arm64-apple-macos13.0 \
 ./VinciStudio
 ```
 
-The wrapper starts its bundled daemon and TypeScript Studio on a free local port and loads it. For a runtime on another machine, run `./scripts/vinci studio --lan` there and open the printed LAN URL in a browser.
+The wrapper starts its bundled daemon and TypeScript Studio on a free local port and loads it. For a runtime on another machine, run `./scripts/vinci studio --lan` there and open the printed link in a browser. Settings > Phone of the app gives the same link.

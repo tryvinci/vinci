@@ -2,8 +2,8 @@ import { money } from "../../lib/model-capabilities";
 
 const LEAK = /vinci:\/\/|\bsha256\b|\breceipt\b|\bdaemon\b|\bCAS\b/i;
 
-/** What the browsers say when no answer came. */
-export const NETWORK = /^(Failed to fetch|NetworkError|Load failed|Network request failed)/i;
+/** What the browsers say when no answer came, and Tailscale when Vinci is closed (a phone at its HTTPS address). */
+export const NETWORK = /^(Failed to fetch|NetworkError|Load failed|Network request failed|404 page not found)/i;
 
 /** The `detail` of a JSON error body (FastAPI), when it is plain text. */
 function jsonDetail(text: string): string {

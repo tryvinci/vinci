@@ -1562,12 +1562,19 @@ export type OlfThread = {
 };
 
 /**
+ * Words of an agent that the director quotes: `message` has them, from the letter `at` of its text on the page.
+ * The engine adds `by`, the agent's name.
+ */
+export type OlfQuote = { message: string; by?: string; text: string; at: number; comment: string };
+
+/**
  * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
  * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
  * `interim`: other agents still worked for its writer, so it is not the last answer (COREPRODUC-902).
+ * `quotes`: words of agents that the director answers, each with the comment on them (COREPRODUC-1089).
  * `answers`: Vinci tells how the step of that message ended (`OlfStep`); `started`: the threads that the director started then.
  */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; started?: string[]; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; started?: string[]; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; quotes?: OlfQuote[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
 
 /**
  * A color grade that an agent proposes for one clip of a cut (`vinci_olf.proposal`, COREPRODUC-906).

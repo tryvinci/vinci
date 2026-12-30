@@ -1,6 +1,6 @@
 {
   "name": "@tryvinci/studio",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "private": true,
   "description": "TypeScript Vinci Studio. Talks to the local daemon via /vinci-api. Daemon /studio remains the WebView shell.",
   "license": "MIT",
@@ -18,7 +18,8 @@
     "next": "^15.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "uqr": "^0.1.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.51.1",

@@ -2,7 +2,7 @@
 
 import { Fragment, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { NEW_THREAD, AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, linkWithTalk, nextCite, noteLive, offeredAgent, packageParts, takeName, threadFamily, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, unread, updatedText, workFolds } from "../lib/shows";
+import { NEW_THREAD, AGENT_LABELS, type AgentState, type OlfAgent, type OlfCite, type OlfCut, type OlfDraftCite, type OlfFile, type OlfMessage, type OlfNote, type OlfQuote, type OlfShow, type OlfThread, type OlfTurn, type ThreadTree, agentAnswer, agentCount, agentName, agentState, agentTeam, chipCaret, chipKey, citeSpans, citeTokens, clockText, draftParts, editDraft, isWorldProposal, latest, linkWithTalk, nextCite, noteLive, offeredAgent, packageParts, takeName, threadFamily, threadNotes, threadShot, threadTree, threadsAbove, turnLive, turnNews, unread, updatedText, workFolds } from "../lib/shows";
 import { openQuestion } from "../lib/shows-activity";
 import { stillOf, threadPlace } from "../lib/shows-assets";
 import { soundName, soundPlace } from "../lib/shows-sounds";
@@ -18,6 +18,7 @@ import { CopyPrompt, NoAgent, showPrompt } from "./shows-no-agent";
 import { Markdown } from "./shows-markdown";
 import type { Picked } from "./shows-marks";
 import { useNextNote } from "./shows-predict";
+import { QuoteBox, QuoteButton, QuoteRows, Quoted, showWords } from "./shows-quote";
 import { QuestionCard } from "./shows-question";
 import { StepPopup } from "./shows-step";
 import type { Voice } from "./shows-voice";
@@ -60,7 +61,7 @@ export type Threads = {
   /** Delete one of the director's messages for good (with its older versions), or with no message the whole thread. Refused when a message came after `last`. */
   remove: (thread: string, message: string, last: string) => Promise<void>;
   /** Post a message (`POST /olf/threads`), or a correction of one (`replaces`); throws the engine's words when it is refused. */
-  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; files: Pick<OlfFile, "id" | "name">[]; episode: string; /** The shot of a new thread that cites no picture. */ shot?: string; /** The entry of the world that a new thread is about, or `world`. */ entry?: string; about?: WorldPoint[]; id: string; replaces?: string }) => Promise<{ thread: string; message: Pick<OlfMessage, "id" | "cites"> }>;
+  post: (body: { thread: string; parts: OlfMessage["parts"]; cites: OlfDraftCite[]; files: Pick<OlfFile, "id" | "name">[]; episode: string; /** The shot of a new thread that cites no picture. */ shot?: string; /** The entry of the world that a new thread is about, or `world`. */ entry?: string; about?: WorldPoint[]; quotes?: OlfQuote[]; id: string; replaces?: string }) => Promise<{ thread: string; message: Pick<OlfMessage, "id" | "cites"> }>;
   /** The person's agent CLIs on this computer (COREPRODUC-861); none on a host or an older daemon, which have no `/olf/agents`. */
   agents: OlfAgent[];
   /** The agent's turn of each thread that has one: it works, or it ended badly. */
@@ -457,8 +458,8 @@ export function useThreads(show: OlfShow, onRefresh: () => Promise<boolean>, onP
  * the person's choice in the agent menu for this draft ("" No agent); unset, the composer offers its default.
  * `ahead`: what the person typed after Send, before the answer: words of the next note.
  */
-type Draft = { thread: string; text: string; cites: OlfDraftCite[]; /** Entries of the world that the note points at. */ about: WorldPoint[]; files: OlfFile[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string; ahead?: string; /** The template of a new show (its start page): a choice says enough to send. */ template?: string };
-const EMPTY: Draft = { thread: "", text: "", cites: [], about: [], files: [], first: 1, id: "" };
+type Draft = { thread: string; text: string; cites: OlfDraftCite[]; /** Entries of the world that the note points at. */ about: WorldPoint[]; /** Words of agents that the note answers. */ quotes: OlfQuote[]; files: OlfFile[]; first: number; id: string; replaces?: string; held?: Draft; agent?: string; ahead?: string; /** The template of a new show (its start page): a choice says enough to send. */ template?: string };
+const EMPTY: Draft = { thread: "", text: "", cites: [], about: [], quotes: [], files: [], first: 1, id: "" };
 
 /** A draft and more words below its own. That is another message, so the ID goes. */
 const plus = (draft: Draft, words = ""): Draft => (words ? { ...draft, text: [draft.text, words].filter(Boolean).join("\n"), id: "" } : draft);
@@ -595,7 +596,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   const undo = useRef<{ before: Draft; after: string; at: number } | null>(null); // the last chip that Backspace or Delete took
   const store = (next: Draft, at = key) => {
     try {
-      if (next.text || next.cites.length || next.about.length || next.files.length || next.template || next.thread !== home) window.sessionStorage.setItem(at, JSON.stringify(next));
+      if (next.text || next.cites.length || next.about.length || next.quotes.length || next.files.length || next.template || next.thread !== home) window.sessionStorage.setItem(at, JSON.stringify(next));
       else window.sessionStorage.removeItem(at);
     } catch {
       // no storage: the draft lives while the page does
@@ -645,7 +646,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     const { replaces } = draft;
     const room = files.slice(0, Math.max(0, MAX_FILES - draft.files.length - uploads.length));
     const refused = [...room.map(fileRefused).filter(Boolean), ...(files.length > room.length ? [`A note has at most ${MAX_FILES} files.`] : [])];
-    const list = room.filter((file) => !fileRefused(file)).map((file) => ({ id: `u-${crypto.randomUUID()}`, name: file.name, file }));
+    const list = room.filter((file) => !fileRefused(file)).map((file) => ({ id: `u-${messageId()}`, name: file.name, file }));
     setFailed(refused.join(" "));
     console.info("[shows] adding files to the note", { files: list.length, refused: refused.length }); // no names in the log
     setUploading([...uploading, ...list.map(({ id, name }) => ({ id, name, key }))]);
@@ -682,7 +683,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   const unsent = () => {
     const row = draft.replaces ? target?.messages.find((one) => one.id === draft.replaces) : undefined;
     const old = row && editDraft(row, draft.first);
-    if (!old || (old.text === draft.text && JSON.stringify(old.cites) === JSON.stringify(draft.cites) && JSON.stringify(row.about || []) === JSON.stringify(draft.about) && filesKey(row.files) === filesKey(draft.files))) return false;
+    if (!old || (old.text === draft.text && JSON.stringify(old.cites) === JSON.stringify(draft.cites) && JSON.stringify(row.about || []) === JSON.stringify(draft.about) && JSON.stringify(row.quotes || []) === JSON.stringify(draft.quotes) && filesKey(row.files) === filesKey(draft.files))) return false;
     setFailed("Send your correction first, or press × to stop it.");
     window.setTimeout(() => box.current?.focus(), 0);
     return true;
@@ -770,6 +771,24 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
     console.info("[shows] the note points at", one);
   };
   const unpoint = (place: number) => change({ about: draft.about.filter((_, i) => i !== place) });
+  /**
+   * Quote words of an agent, with the comment on them. On a page with several threads, the note then answers `thread`, the
+   * one that shows the words, as Reply does. False when the note cannot take it now.
+   */
+  const quote = (one: OlfQuote, thread: string): boolean => {
+    if (sending.current) return false;
+    if (draft.quotes.length >= MAX_CITES) return setFailed(`A note has at most ${MAX_CITES} quotes.`), false;
+    if (!home && !draft.replaces && thread && thread !== draft.thread) answer(thread);
+    change({ quotes: [...draft.quotes, one] });
+    console.info("[shows] quoted words of an agent", { message: one.message, letters: one.text.length, comment: Boolean(one.comment) });
+    return true;
+  };
+  /** Change the comment on a quote of the draft, or take the quote away (null). */
+  const requote = (place: number, comment: string | null): boolean => {
+    if (sending.current) return false;
+    change({ quotes: draft.quotes.flatMap((one, i) => (i !== place ? [one] : comment === null ? [] : [{ ...one, comment }])) });
+    return true;
+  };
   /** Answer another thread ("": a new thread); the numbers in the text follow. An edit stops: the page's draft answers. */
   const answer = (thread: string) => {
     if (sending.current || unsent()) return;
@@ -797,7 +816,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
       const next = nextCite(thread);
       const { text, cites } = editDraft(row, next);
       caret.current = text.length;
-      setDraft({ ...EMPTY, thread: thread.id, replaces: row.id, text, cites, about: row.about || [], files: row.files || [], first: next, held });
+      setDraft({ ...EMPTY, thread: thread.id, replaces: row.id, text, cites, about: row.about || [], quotes: row.quotes || [], files: row.files || [], first: next, held });
       console.info("[shows] editing a note", { thread: thread.id, message: row.id, cites: cites.length });
     }
     window.setTimeout(() => box.current?.focus(), 0);
@@ -816,7 +835,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
    * reload; a refused start leaves the note saved and shows in the thread.
    */
   const submit = async (threads: Talk & Pick<Threads, "post" | "start">, episode: string, here: () => OlfDraftCite | null, shot = "", entry = "") => {
-    if (sending.current || (!draft.text.trim() && !draft.cites.length && !draft.files.length && !uploads.length && !draft.template)) return;
+    if (sending.current || (!draft.text.trim() && !draft.cites.length && !draft.quotes.length && !draft.files.length && !uploads.length && !draft.template)) return;
     if (uploads.length) return setFailed(STILL);
     // A correction that cites nothing in a thread where nothing else cites keeps the thread on this page (its own page needs no citation).
     const bare = !home && !entry && (!draft.thread || (draft.replaces && !target?.started_by && !target?.shot && !target?.entry && !target?.messages.some((row) => row.id !== draft.replaces && !row.replaced_by && row.cites.length)));
@@ -845,7 +864,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
       if (more > 0 && document.activeElement === el) el?.setSelectionRange(from + more, to + more);
     };
     try {
-      const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, files: draft.files.map(({ id, name }) => ({ id, name })), episode, id, ...(about ? { shot: about } : {}), ...(entry && !draft.thread ? { entry } : {}), ...(draft.about.length ? { about: draft.about } : {}), ...(draft.replaces ? { replaces: draft.replaces } : {}) });
+      const done = await threads.post({ thread: draft.thread, parts: draftParts(draft.text, first, draft.cites.length), cites, files: draft.files.map(({ id, name }) => ({ id, name })), episode, id, ...(about ? { shot: about } : {}), ...(entry && !draft.thread ? { entry } : {}), ...(draft.about.length ? { about: draft.about } : {}), ...(draft.quotes.length ? { quotes: draft.quotes } : {}), ...(draft.replaces ? { replaces: draft.replaces } : {}) });
       end("", Math.max(nextCite(target) - 1, ...done.message.cites.map((one) => one.n)) + 1);
       // Bug fixed (first report, found by a test under load, since COREPRODUC-861): a note that was sent before the list
       // of agents was there started nobody, with no word.
@@ -861,7 +880,7 @@ export function useDraft(path: string, place: string, threads: readonly OlfThrea
   };
   // Send clears the composer at once. The page still has the whole draft: its marks stay on the picture until the note has them.
   const shown: Draft = busy ? { ...EMPTY, thread: (kept.held || kept).thread, text: kept.ahead || "" } : draft;
-  return { home, draft, shown, change, target, first, failed: uploads.length ? failed : failed.replace(STILL, "").trim(), busy, uploads, attach, detach, box, cursor, add, remove, point, unpoint, chip, undoChip, answer, edit, submit, agentOf, choose };
+  return { home, draft, shown, change, target, first, failed: uploads.length ? failed : failed.replace(STILL, "").trim(), busy, uploads, attach, detach, box, cursor, add, remove, point, unpoint, quote, requote, chip, undoChip, answer, edit, submit, agentOf, choose };
 }
 
 /** A new ID for a message: the same one again is the same message. */
@@ -899,7 +918,12 @@ const PLACE = ["font-family", "font-size", "font-weight", "font-style", "font-st
 export function ComposerBox({ show, composer, threads, chip, about, first: start, pointed = (one) => one.part || one.entry, needed = false, waits = false, voice, onSend, onCite, onFiles }: { show: Pick<OlfShow, "path" | "takes">; composer: Composer; threads: Talk; first?: string; pointed?: (one: WorldPoint) => string; needed?: boolean; waits?: boolean; chip: (cite: OlfDraftCite) => string; about: string; voice: Voice; onSend: () => void; onCite?: (cite: OlfDraftCite) => void; /** Default: the files go on the note. */ onFiles?: (files: File[]) => void }) {
   const { shown: draft, change, first, failed, busy, box, cursor } = composer;
   const target = threads.threads.find((thread) => thread.id === draft.thread);
-  const empty = !draft.text.trim() && !draft.cites.length && !draft.files.length && !draft.template;
+  const empty = !draft.text.trim() && !draft.cites.length && !draft.quotes.length && !draft.files.length && !draft.template;
+  /** The comment that the person writes now: on words that they just selected, or on the quote at `place` of the draft. */
+  const [remark, setRemark] = useState<{ quote: OlfQuote; anchor: Range | HTMLElement; thread: string; place?: number } | null>(null);
+  const sendNow = useRef(onSend);
+  sendNow.current = onSend; // of the newest draft: Send in the box of a quote adds the quote first
+  const lost = (quote: OlfQuote) => !threads.threads.some((thread) => thread.messages.some((row) => row.id === quote.message));
   const picker = useRef<HTMLInputElement>(null);
   const clip = useRef<HTMLButtonElement>(null);
   const spans = citeSpans(draft.text, first, draft.cites.length);
@@ -956,6 +980,32 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
   const label = start ? "Your message" : draft.replaces ? "Edit your note" : target ? `Reply to ${titleOf(target)}` : draft.thread ? "Reply" : "New note";
   return (
     <>
+    {remark ? null : <QuoteButton onPick={(pick) => setRemark({ quote: pick.quote, anchor: pick.range, thread: pick.thread })} />}
+    {remark ? (
+      <QuoteBox
+        quote={remark.quote}
+        anchor={remark.anchor}
+        added={remark.place !== undefined}
+        most={MAX_TEXT}
+        onSave={(words, how) => {
+          const comment = words.trim();
+          let done = false;
+          // At once: Send takes the draft that has the quote.
+          flushSync(() => {
+            done = remark.place === undefined ? composer.quote({ ...remark.quote, comment }, remark.thread) : composer.requote(remark.place, comment);
+            if (done) setRemark(null);
+          });
+          if (!done) return false;
+          if (how !== "leave" && !byTouch()) box.current?.focus({ preventScroll: true });
+          if (how === "send") sendNow.current();
+          return true;
+        }}
+        onClose={() => {
+          setRemark(null);
+          if (!byTouch()) box.current?.focus({ preventScroll: true });
+        }}
+      />
+    ) : null}
     {threads.allowed.form ? <AllowPopup allowed={threads.allowed} thread={target?.id || ""} typed={!empty} agent={composer.agentOf(threads)} onSend={onSend} /> : null}
     <form
       className="olf-composer"
@@ -1009,6 +1059,13 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
           ))}
         </ul>
       ) : null}
+      <QuoteRows
+        quotes={draft.quotes}
+        gone={lost}
+        onShow={(quote) => QUOTES.show?.(quote)}
+        onChange={(place, anchor) => setRemark({ quote: draft.quotes[place], anchor, thread: "", place })}
+        onRemove={(place) => (composer.requote(place, null), box.current?.focus())}
+      />
       <FileChips path={show.path} files={draft.files} uploads={composer.uploads} onRemove={(id) => (composer.detach(id), clip.current?.focus())} />
       <div className="olf-composer-field">
         <div ref={layer} className={`olf-composer-chips${next.text ? " is-next" : ""}`} aria-hidden data-testid="composer-chips">
@@ -1775,13 +1832,14 @@ function Talk({ id, count, children }: { id: string; count: number; children: Re
     if (!end.current && root.current) root.current.scrollTop = top.current;
   }, []);
   const follow = () => {
-    if (!root.current || !end.current) return;
+    if (!root.current || !end.current || root.current.dataset.stays) return;
     root.current.scrollTop = root.current.scrollHeight;
     top.current = root.current.scrollTop;
   };
   /** Only a scroll up leaves the end: the event comes a frame late, and the talk can be longer by then (the line of a working agent). */
   const moved = (el: HTMLDivElement) => {
-    if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) end.current = true;
+    if (el.dataset.stays) end.current = false; // to the words of a quote (`showWords`)
+    else if (el.scrollHeight - el.scrollTop - el.clientHeight < 48) end.current = true;
     else if (el.scrollTop < top.current) end.current = false;
     top.current = el.scrollTop;
     keep(`talk:${id}`, { end: end.current, top: top.current }); // now, not at the end: the next page is drawn before this one goes
@@ -1807,6 +1865,9 @@ function Talk({ id, count, children }: { id: string; count: number; children: Re
     </div>
   );
 }
+
+/** Goes to the words of a quote: the conversation on the screen has it (`ThreadPanel`). */
+const QUOTES: { show: ((quote: OlfQuote) => void) | null } = { show: null };
 
 /** Show a message of the open talk, and give the focus to the first button of its card. */
 export function toMessage(id: string): void {
@@ -1928,6 +1989,26 @@ export function ThreadPanel({
       }
     })();
   }, [path]); // eslint-disable-line react-hooks/exhaustive-deps -- once for each goal
+  /** Go to the words that a note quotes. They can be in a fold, in the thread of a helper, or on the page of another thread. */
+  const toQuote = async (quote: OlfQuote) => {
+    const thread = threads.threads.find((one) => one.messages.some((row) => row.id === quote.message));
+    if (!thread) return;
+    const id = latest(thread, thread.messages.find((row) => row.id === quote.message)!).id; // the agent can have corrected them
+    const firsts = thread.messages.filter((one) => !thread.messages.some((other) => other.replaced_by === one.id));
+    const fold = workFolds(firsts).find((one) => firsts.some((row) => one.hidden.has(row.id) && latest(thread, row).id === id));
+    if (fold) setUnfolded((old) => new Set([...old, fold.id]));
+    for (let tries = 0; tries < 90; tries += 1) {
+      const words = document.querySelector<HTMLElement>(`.olf-talk [data-words="${id}"]`);
+      if (words) return showWords(words, quote);
+      document.querySelector<HTMLElement>(`.olf-talk [data-message="${id}"] .olf-asked[aria-expanded="false"]`)?.click();
+      if (tries === 5) goTo(thread.id, placeOf(thread)); // not in what is open here
+      await new Promise((done) => window.setTimeout(done, 16));
+    }
+  };
+  useEffect(() => {
+    QUOTES.show = (quote) => void toQuote(quote);
+    return () => void (QUOTES.show = null);
+  });
   const open = tops.filter((thread) => !thread.settled_at);
   // Open by itself: the only thread of the page, and one that comes while the page is on screen (the person's new one).
   const known = useRef<Set<string> | null>(null);
@@ -1991,8 +2072,11 @@ export function ThreadPanel({
     };
     return (
       <>
+        {row.quotes?.map((quote, i) => (
+          <Quoted key={i} quote={quote} gone={!threads.threads.some((one) => one.messages.some((said) => said.id === quote.message))} onShow={() => void toQuote(quote)} />
+        ))}
         {!row.parts.length ? null : agent ? (
-          <Markdown parts={row.parts} chip={place} link={link} />
+          <Markdown id={row.id} parts={row.parts} chip={place} link={link} />
         ) : (
           <p className="olf-message-text">
             {row.parts.map((part, i) => (

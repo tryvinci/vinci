@@ -267,7 +267,8 @@ async function main(): Promise<void> {
  * Start the daemon and open Studio: the TypeScript Studio on :4311 when it can start, else the
  * deprecated daemon HTML page at /studio (with a warning naming the fix).
  *
- * Args (argv flags): --lan binds 0.0.0.0 and prints LAN URLs; --no-open skips the browser;
+ * Args (argv flags): --lan opens the Studio for a phone or another computer and prints the link with a
+ * one-time code (Settings > Phone does the same); --no-open skips the browser;
  * --html forces the HTML page; --port / --host override the daemon address; --dev (or
  * VINCI_STUDIO_DEV=1) runs `next dev` even when a built Studio exists.
  *
@@ -278,7 +279,7 @@ async function runStudio(argv: string[]): Promise<void> {
   const noOpen = argv.includes("--no-open");
   const htmlOnly = argv.includes("--html");
   const port = flag(argv, "--port") || PORT;
-  const host = lan ? "0.0.0.0" : flag(argv, "--host") || "127.0.0.1";
+  const host = flag(argv, "--host") || "127.0.0.1";
   const openHost = host === "0.0.0.0" ? "127.0.0.1" : host;
   const base = process.env.VINCI_DAEMON_URL || `http://${openHost}:${port}`;
   let spawnedStudioPid: number | undefined;
@@ -317,17 +318,40 @@ async function runStudio(argv: string[]): Promise<void> {
       `Warning: the HTML Studio at /studio is deprecated and gets no new features. ${fix} to use the TypeScript Studio on :${STUDIO_PORT}.`,
     );
   }
-  if (lan || host === "0.0.0.0") {
+  if (lan) await openForPhone(base, tsUp);
+  if (host === "0.0.0.0") {
     for (const lanUrl of lanStudioUrls(port)) console.log(`Vinci Studio (LAN) → ${lanUrl}`);
     if (studioUrl === tsUrl) {
       for (const lanUrl of lanStudioUrls(STUDIO_PORT)) {
         console.log(`Vinci Studio (LAN TS) → ${lanUrl.replace(/\/studio$/, "")}`);
       }
     }
-    console.log(`Phone/Mac apps load TypeScript Studio on :${STUDIO_PORT} when it is up; the deprecated HTML /studio is the fallback. Keys stay on the daemon host.`);
+    console.warn("Warning: --host 0.0.0.0 has no password: each device of this network can use your Studio, also paid models. --lan asks for a code.");
   }
   if (noOpen) return;
   openBrowser(studioUrl);
+}
+
+/**
+ * Open the Studio for a phone or another computer (vinci_daemon/phone.py, COREPRODUC-1117), and print where and the
+ * one-time code. Both servers stay on this computer: the daemon lets in only a device with a code.
+ *
+ * Bug fixed (since the first version of --lan, 0 reports): --lan opened both servers to the whole network with no password.
+ */
+async function openForPhone(daemon: string, studioUp: boolean): Promise<void> {
+  if (!studioUp) throw new Error("--lan needs the Studio, and it did not start.");
+  const ask = async (path: string, body: object) => {
+    const res = await fetch(`${daemon}/phone${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (res.status === 404) throw new Error("A daemon of an older version runs here: vinci stop, then try again.");
+    if (!res.ok) throw new Error(`--lan: ${await res.text()}`);
+    return res.json();
+  };
+  const door = (await ask("", { on: true, studio: Number(STUDIO_PORT) })) as { error: string; addresses: { url: string; kind: string }[] };
+  if (door.error || !door.addresses.length) throw new Error(`--lan: ${door.error || "this computer is in no network now"}`);
+  const { code } = (await ask("/code", {})) as { code: string };
+  for (const { url, kind } of door.addresses) console.log(`On your phone (${kind === "home" ? "same network" : "Tailscale"}) → ${url}/pair#${code}`);
+  console.log(`Code: ${code}. It lets in one device, for 10 minutes. More devices, and off: Settings > Phone in the Studio.`);
+  console.log("In the same network the connection is not encrypted: use it only in a network that you trust.");
 }
 
 /**

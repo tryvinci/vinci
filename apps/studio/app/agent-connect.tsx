@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { copyText } from "../lib/copy";
 
 const DOCS = "https://docs.tryvinci.com/agents";
 
@@ -44,7 +45,7 @@ export function AgentConnect({ hosted }: { hosted: boolean }) {
     [hosted ? "Cursor" : "Cursor and other clients", config, `Put it in ~/.cursor/mcp.json.${hosted || token ? "" : " vinci mcp print-config prints it."}`],
   ].filter(Boolean) as [string, string, string][];
   const copy = (name: string, text: string) =>
-    navigator.clipboard.writeText(text).then(
+    copyText(text).then(
       () => {
         console.info("[connect] agent setup copied", { name, url });
         setCopied(`Copied the ${name} setup.`);

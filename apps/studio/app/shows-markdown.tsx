@@ -5,12 +5,13 @@ import { type Md, parseMessage } from "../lib/shows-markdown";
 import type { OlfMessage } from "../lib/shows";
 import { message } from "./shows-api";
 import { bringPanel } from "./shows-review";
+import { copyText } from "../lib/copy";
 
 /** A code block with its language and Copy. A long line scrolls in the block, not in the thread. */
 function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const [said, setSaid] = useState("");
   const copy = () =>
-    navigator.clipboard.writeText(code).then(
+    copyText(code).then(
       () => (setSaid("Copied."), console.info("[shows] copied a code block", { chars: code.length })),
       (err) => (setSaid(`Could not copy: ${message(err)}`), console.warn("[shows] could not copy a code block", { error: message(err) })),
     );
@@ -38,10 +39,11 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
  *
  * Args (props):
  *   parts: The message's text and citations.
+ *   id: The message: its words can be quoted (`shows-quote.tsx`).
  *   chip: What stands for citation `n` in the words.
  *   link: The address for a link to a place in this Studio: beside the talk (`linkWithTalk`).
  */
-export function Markdown({ parts, chip, link }: { parts: OlfMessage["parts"]; chip: (n: number) => ReactNode; link: (to: string) => string }) {
+export function Markdown({ id, parts, chip, link }: { id: string; parts: OlfMessage["parts"]; chip: (n: number) => ReactNode; link: (to: string) => string }) {
   const draw = (nodes: readonly Md[]): ReactNode =>
     nodes.map((node, i) => {
       if (typeof node === "string") return <Fragment key={i}>{node}</Fragment>;
@@ -60,5 +62,5 @@ export function Markdown({ parts, chip, link }: { parts: OlfMessage["parts"]; ch
         </Tag>
       );
     });
-  return <div className="olf-message-text olf-md">{draw(parseMessage(parts))}</div>;
+  return <div className="olf-message-text olf-md" tabIndex={-1} data-words={id}>{draw(parseMessage(parts))}</div>;
 }

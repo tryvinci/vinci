@@ -291,6 +291,7 @@ class ThreadPost(BaseModel):
     shot: str = ""  # the shot that a new thread is about, when it cites no picture
     entry: str = ""  # the entry of the world that a new thread is about, or "world"
     about: list[Any] = []  # {"entry", "part"}: the entries that the message points at
+    quotes: list[Any] = []  # {"message", "text", "at", "comment"}: the words that it answers
     id: str = ""  # the message's ID, made by the page: the same send twice writes one message
     replaces: str = ""  # the director's own message that this one corrects
     files: list[Any] = []  # {"id", "name"}: files uploaded with POST /assets first
@@ -1389,6 +1390,7 @@ def _post(body: ThreadPost, p: Project, engine: Any, start: bool = False) -> dic
         "shot": body.shot,
         "entry": body.entry,
         "about": body.about,
+        "quotes": body.quotes,
         "key": body.id,
         "replaces": body.replaces,
         "files": files,

@@ -34,6 +34,7 @@ export type PageId =
   | "settings"
   | "agents"
   | "appearance"
+  | "phone"
   | "account";
 
 export type ToolCategory = "image" | "video" | "audio" | "edit" | "canvas" | "library" | "templates" | "utilities";
@@ -160,6 +161,7 @@ export const SETTINGS_SECTIONS: { id: PageId; title: string }[] = [
   { id: "agents", title: "Agents" },
   { id: "skills", title: "Skills" },
   { id: "cost", title: "Cost report" },
+  { id: "phone", title: "Phone" },
   { id: "appearance", title: "Appearance" },
   { id: "account", title: "Account" },
 ];
@@ -254,7 +256,7 @@ export function filterTools(query: string, tools: readonly Tool[] = TOOLS): Tool
 const PAGE_IDS: readonly PageId[] = [
   "home", "explore", "image", "adapts", "video", "speak", "upscale", "edit", "canvas", "shows",
   "library", "assets", "agent", "space", "collab", "skills", "find", "cost", "keys", "settings",
-  "agents", "appearance",
+  "agents", "appearance", "phone",
   "account", // Credits, a host page (COREPRODUC-747)
 ];
 

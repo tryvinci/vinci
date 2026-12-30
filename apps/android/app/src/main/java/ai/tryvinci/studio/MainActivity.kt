@@ -26,7 +26,7 @@ class MainActivity : Activity() {
 
         urlBar = EditText(this).apply {
             setText(initial)
-            hint = "Studio URL (:4311 TypeScript, /studio HTML)"
+            hint = "The link from Settings > Phone"
         }
         val load = Button(this).apply { text = "Load" }
         webView = WebView(this).apply {

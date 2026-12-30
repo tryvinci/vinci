@@ -10,6 +10,7 @@ import { MovePreview } from "./shows-camera-preview";
 import { CastLegend, Confirm, PinStale } from "./shows-parts";
 import { CompareTries, SceneRoom, TryEditor } from "./shows-scenelab-screens";
 import "./shows-scenelab-ux.css";
+import { copyText } from "../lib/copy";
 
 /** `GET /olf/scene` (`vinci_olf.scene_lab.overview`). For a shot: its tries and the rooms they
  * stand in. For a scene: every room version, the room tries, and the room each shot stands in. */
@@ -284,7 +285,7 @@ export function SceneLab({
     // still there, and its answer saves into its own room (CodeRabbit on #858).
     try {
       const out = await olf<{ prompt?: string }>("/scene/build", send("POST", { path: show.path, target, request: words, ...extra, copy: true }));
-      await navigator.clipboard.writeText(out.prompt || "");
+      await copyText(out.prompt || "");
       console.info("[shows] scene lab prompt copied", { target, chars: out.prompt?.length, notes: words.length, extra });
       setCopied(extra);
       setAgentOpen(true); // the drop zone for the agent's file

@@ -11,8 +11,11 @@ import { NOTE_EVENT } from "./shows-threads";
 const WORK_MS = 3000; // while an agent works and the person is elsewhere
 const ASKED_KEY = "vinci-notify-asked";
 
-/** The Mac app has no web notifications: its window shows them (NativeBridge.swift). The Windows app shows the web ones as its own. */
-const canTell = () => isMacNativeShell() || ("Notification" in window && window.isSecureContext);
+/**
+ * The Mac app has no web notifications: its window shows them (NativeBridge.swift). The Windows app shows the web ones as its own.
+ * Not on a phone: it stops a page that is not on its screen, and there `new Notification` throws.
+ */
+const canTell = () => isMacNativeShell() || ("Notification" in window && window.isSecureContext && !window.matchMedia("(pointer: coarse)").matches);
 
 /** Ask for the permission one time, at a message to an agent: a browser asks only after a press, and then the reason is clear. */
 function ask(): void {

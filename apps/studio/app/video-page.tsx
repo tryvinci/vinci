@@ -37,6 +37,7 @@ import {
   type VideoRun,
   type VideoRefMode,
 } from "../lib/video-page";
+import { copyText } from "../lib/copy";
 
 const FAV_KEY = "vinci-video-favorites";
 const API = "/vinci-api";
@@ -413,7 +414,7 @@ export function VideoPage({
   const copyPrompt = useCallback(
     async (item: VideoFeedItem) => {
       try {
-        await navigator.clipboard.writeText(item.prompt);
+        await copyText(item.prompt);
         onLog("Prompt copied.");
       } catch (err) {
         onLog(plainError(err));
@@ -426,7 +427,7 @@ export function VideoPage({
     async (item: VideoFeedItem) => {
       const uri = `vinci://assets/${item.assetId}`;
       try {
-        await navigator.clipboard.writeText(uri);
+        await copyText(uri);
         onLog("Copied the file link.");
       } catch (err) {
         onLog(plainError(err));

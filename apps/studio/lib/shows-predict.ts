@@ -10,15 +10,15 @@ export type NextNote = { after: string; text: string };
 export const dismissKey = (next: NextNote) => `vinci-shows-next-dismissed:${next.after}`;
 
 /**
- * The prediction to show, or null. It never shows beside words or a citation of the person.
+ * The prediction to show, or null. It never shows beside words, a citation or a quote of the person.
  *
  * Args:
  *   next: The prediction of the thread that the text field answers.
  *   draft: What the person has in the field.
  *   away: True when the person dismissed this prediction, or a note is on its way.
  */
-export function offeredNote(next: NextNote | undefined, draft: { text: string; cites: readonly unknown[] }, away: boolean): NextNote | null {
-  return next && !away && !draft.text && !draft.cites.length ? next : null;
+export function offeredNote(next: NextNote | undefined, draft: { text: string; cites: readonly unknown[]; quotes?: readonly unknown[] }, away: boolean): NextNote | null {
+  return next && !away && !draft.text && !draft.cites.length && !draft.quotes?.length ? next : null;
 }
 
 /** The keys that this file reads, of a keyboard event. */

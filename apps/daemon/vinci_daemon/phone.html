@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Vinci</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<style>
+:root { --back: #0d0f12; --ink: #e9ecef; --dim: #a7adb4; --line: #343a41; }
+@media (prefers-color-scheme: light) { :root { --back: #f6f4f0; --ink: #16191d; --dim: #5b626a; --line: #cfcbc3; } }
+body { margin: 0; min-height: 100svh; display: grid; place-items: center; background: var(--back); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { width: min(340px, calc(100vw - 48px)); } h1 { margin: 0 0 8px; font-size: 22px; } p { margin: 0 0 20px; color: var(--dim); }
+form { display: grid; gap: 12px; }
+input { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: none; color: inherit; font: 600 22px/1.2 ui-monospace, monospace; letter-spacing: 2px; text-align: center; }
+button { min-height: 48px; border: 0; border-radius: 24px; background: #3fd0c9; color: #06201f; font: 600 16px system-ui, sans-serif; }
+[inert] { opacity: .5; }
+</style>
+<main>
+<h1>Open Vinci on this device</h1>
+<p id="say" role="status">Type the code that you see on your computer in <b>Settings</b>, then <b>Phone</b>.</p>
+<form><input name="code" aria-label="Code" placeholder="XXXX-XXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40">
+<button>Continue</button></form>
+<script>
+const form = document.querySelector("form"), say = document.getElementById("say"), field = form.code;
+let place = ""; // where the person was in the Studio, when this device was removed there
+const send = async (code) => {
+  form.inert = true;
+  try {
+    const answer = await fetch("/pair", { method: "POST", body: code });
+    if (answer.ok) return location.replace("/" + place);
+    say.textContent = (await answer.json()).detail;
+  } catch { say.textContent = "Your computer does not answer. Check that Vinci is open there, then try again."; }
+  form.inert = false;
+  field.select();
+};
+form.addEventListener("submit", (event) => { event.preventDefault(); if (field.value.trim()) send(field.value); });
+const link = () => {
+  const given = location.hash.slice(1);
+  if (!given) return;
+  history.replaceState(null, "", "/pair"); // the code goes out of the address
+  if (!/^[2-9A-HJKMNP-TV-Z]{4}-[2-9A-HJKMNP-TV-Z]{4}$/.test(given)) return void (place = "#" + given);
+  field.value = given;
+  send(given);
+};
+addEventListener("hashchange", link); // the link again while this page is open
+link();
+</script>
+</main>
+</html>

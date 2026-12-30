@@ -542,6 +542,7 @@ test("a proposed color in a read-only sample: preview only, and a copy is offere
     await route.fulfill({ response: res, json: { ...(await res.json()), read_only: true } });
   });
   await page.goto(`/#shows/${slug}/direct/${SHOT}`);
+  await page.reload(); // the show was open already: read it again
   await expect(page.getByTestId("proposal-copy")).toHaveText("Make a copy to use it");
   await expect(use(page)).toHaveCount(0);
   await page.getByTestId("proposal-preview").click();
