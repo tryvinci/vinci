@@ -979,6 +979,9 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
     at = span.end;
   }
   pieces.push(`${draft.text.slice(at)}\u200b`); // a last empty line has a height too
+  // On a phone an empty field that nobody writes in is one row (shows-review.css), as in T3 Code: the talk needs the room.
+  const [writes, setWrites] = useState(false);
+  const rests = empty && !writes && !start && !busy && !failed && !draft.replaces && !composer.uploads.length && !threads.setup && !threads.none && !voice.on && !voice.ask;
   const label = start ? "Your message" : draft.replaces ? "Edit your note" : target ? `Reply to ${titleOf(target)}` : draft.thread ? "Reply" : "New note";
   return (
     <>
@@ -1017,6 +1020,8 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
       }}
       data-testid="composer"
       data-editing={draft.replaces || undefined}
+      data-rests={rests || undefined}
+      onBlur={({ currentTarget: form }) => window.setTimeout(() => form.contains(document.activeElement) || setWrites(false), 150)} // after the click that took the focus
     >
       {draft.replaces ? (
         <p className="olf-composer-to olf-small-text" data-testid="composer-editing">
@@ -1090,6 +1095,7 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
             console.info("[shows] a long paste is a file of the note", { characters: text.length });
             void composer.attach([new File([text], "Pasted text.txt", { type: "text/plain" })]);
           }}
+          onFocus={() => setWrites(true)} // only the field: with a press on the model the row must not move under the finger
           onBlur={(event) => void (cursor.current = [event.target.selectionStart, event.target.selectionEnd])}
           onSelect={(event) => {
             // A press or a tap in a chip puts the caret beside it; a selection takes the whole chip.

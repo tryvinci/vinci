@@ -2,6 +2,7 @@
 
 import { Fragment, type HTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { projectKey } from "../lib/projects";
+import { focusLate } from "./ui/focus";
 import { DOCK_ICON, DockIcon } from "./ui/icons";
 import "./shows-review.css";
 
@@ -107,7 +108,11 @@ export function useStage(closes = false): Stage {
   const close = () => {
     grow(false);
     set(false);
-    window.requestAnimationFrame(() => root.current?.querySelector<HTMLElement>('[data-testid="panel-open"], [data-testid="takes-toggle"]')?.focus());
+    window.requestAnimationFrame(() => {
+      const opens = root.current?.querySelector<HTMLElement>('[data-testid="panel-open"], [data-testid="takes-toggle"]');
+      if (narrow) focusLate(opens); // a person who writes already keeps the focus
+      else opens?.focus(); // here the page gave it to the message field, with the panel gone
+    });
   };
   return { root, attach, narrow, open: narrow ? drawer : open, set, close, plays, keep: () => void (carried = narrow && drawer ? "open" : ""), bring: () => (narrow ? void (carried = "open") : set(true)), wide: wide && !narrow, grow };
 }

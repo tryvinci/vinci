@@ -21,12 +21,16 @@ button { min-height: 48px; border: 0; border-radius: 24px; background: #3fd0c9; 
 <button>Continue</button></form>
 <script>
 const form = document.querySelector("form"), say = document.getElementById("say"), field = form.code;
-let place = ""; // where the person was in the Studio, when this device was removed there
+const project = new URLSearchParams(location.search).get("project"); // the one that is open on the computer
+let place = "#shows"; // or where the person was in the Studio, when this device was removed there
 const send = async (code) => {
   form.inert = true;
   try {
     const answer = await fetch("/pair", { method: "POST", body: code });
-    if (answer.ok) return location.replace("/" + place);
+    if (answer.ok) {
+      try { for (const seen of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(seen, "done"); } catch {} // the person knows Vinci from their computer: no welcome
+      return location.replace("/" + (project ? "?project=" + encodeURIComponent(project) : "") + place);
+    }
     say.textContent = (await answer.json()).detail;
   } catch { say.textContent = "Your computer does not answer. Check that Vinci is open there, then try again."; }
   form.inert = false;

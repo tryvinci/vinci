@@ -156,7 +156,7 @@
 .olf-composer > .olf-composer-to, .olf-composer > .olf-cite-row, .olf-composer > .olf-files, .olf-composer > .olf-error { margin-inline: 6px; }
 .olf-composer > :first-child:not(.olf-composer-field) { margin-top: 6px; }
 .olf-composer .olf-composer-field { background: none; }
-.olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; resize: none; field-sizing: content; max-height: min(30svh, 220px); }
+.olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; field-sizing: content; max-height: min(30svh, 220px); }
 .olf-composer .olf-composer-foot { gap: 6px; }
 .olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; }
 .olf-send .spinner { position: static; width: 14px; height: 14px; }
@@ -170,7 +170,40 @@
 .olf-stage-bar[aria-disabled="true"] .olf-stage-words > span { white-space: normal; }
 .olf-stage-turn { display: inline-grid; flex: none; transition: transform 0.18s; }
 .olf-stage-bar[aria-expanded="true"] .olf-stage-turn { transform: rotate(180deg); }
-.shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 10px 12px 12px; }
+.shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 6px 12px 8px; }
+/* A phone has little height: one line for the title and its state, and low rows. */
+[data-narrow].olf-review { gap: 6px; }
+[data-narrow] .olf-threads { gap: 6px; }
+[data-narrow] .olf-stage-bar { min-height: 44px; padding-block: 3px; }
+[data-narrow] .olf-stage-bar .olf-stage-thumb { width: 44px; }
+[data-narrow] .olf-panel-head { padding-bottom: 2px; }
+[data-narrow] .olf-panel-head > div { display: flex; align-items: baseline; gap: 10px; }
+[data-narrow] .olf-panel-head :is(h1, p) { min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-narrow] .olf-panel-head p { flex: none; max-width: 65%; display: block; }
+[data-narrow] .olf-panel-head p > * { white-space: nowrap; }
+[data-narrow] .olf-panel-head p > * + * { margin-left: 10px; }
+[data-narrow] .olf-panel-head h1:has(.olf-thread-rename) { flex: 1; overflow: visible; }
+[data-narrow] .olf-panel-head > :not(div) { margin-block: -4px; }
+@media (pointer: coarse) {
+  [data-narrow] .olf-composer[data-rests]:has(> .olf-error:not(:empty)) { flex-wrap: wrap; }
+  [data-narrow] .olf-composer[data-rests] > .olf-error { flex: 1 0 100%; order: 1; }
+  [data-narrow] .olf-composer[data-rests] { display: flex; align-items: center; gap: 0; padding: 0 2px; }
+  [data-narrow] .olf-composer[data-rests] > .olf-composer-foot { display: contents; }
+  [data-narrow] .olf-composer[data-rests] .olf-attach:not(.olf-mic) { order: -1; }
+  [data-narrow] .olf-composer[data-rests] > .olf-composer-field { flex: 1 1 0; min-width: 52px; margin: 0; }
+  [data-narrow] .olf-composer[data-rests] .olf-composer-text { height: 44px; min-height: 0; padding: 11px 4px; overflow: hidden; white-space: nowrap; field-sizing: fixed; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); }
+  [data-narrow] .olf-composer[data-rests] :is(.olf-composer-chips, .olf-next-use, .olf-model-effort, .olf-mode-pick .olf-agent-btn > :not(:first-child), .olf-agent-pick:not(.olf-mode-pick) svg, .olf-agent-name:has(+ .olf-model-name)) { display: none; }
+  [data-narrow] .olf-composer[data-rests] .olf-agent-pick:not(.olf-mode-pick) { flex: 0 1 auto; min-width: 0; }
+  [data-narrow] .olf-composer[data-rests] .olf-agent-name:not(:has(+ .olf-model-name)) { display: inline; }
+  [data-narrow] .olf-composer[data-rests] .olf-mode-pick { flex: none; }
+  [data-narrow] .olf-composer[data-rests] .olf-mic { margin: 0; }
+  /* The controls stay under the finger when the field opens: the same edges and gaps in both states. */
+  [data-narrow] .olf-composer { padding: 4px 2px 0; }
+  [data-narrow] .olf-composer .olf-composer-foot { gap: 6px 0; }
+  [data-narrow] .olf-composer .olf-send { scale: 0.82; } /* it looks smaller; its place is still 44 px */
+  [data-narrow] .olf-composer .olf-send::after { content: ""; position: absolute; inset: -5px; }
+  @supports (field-sizing: content) { [data-narrow] .olf-composer:not([data-rests]) .olf-composer-text:not(.is-next, .has-next) { min-height: 44px; } } /* it grows with the words */
+}
 [data-narrow] > .olf-marked > .olf-marked-side { flex: 1 1 100%; min-width: 0; }
 [data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0 -12px -12px; background: rgb(0 0 0 / 0.45); } /* to the edges of the page */
 [data-narrow] .olf-stage { position: absolute; z-index: 5; inset: 0 0 auto; min-width: 0; max-height: 100%; margin: 0; padding: 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; background: var(--glass-sheen) var(--glass-fallback); box-shadow: var(--glass-inset), var(--glass-drop-menu); animation: olf-stage-in 0.18s ease-out; }
@@ -191,6 +224,7 @@
 @media (max-width: 760px) {
   .main:has(.olf-review) .top :is(.top-logo, .rail-menu, .top-meta > :not(.top-log)) { display: none; }
   .main:has(.olf-review) .top:has(.top-shows > .top-crumb) .top-shows { padding-top: 0; border-top: 0; }
+  .main:has(.olf-review) .top:has(.top-shows > .top-crumb) { min-height: 46px; padding-block: 0; }
 }
 /* A low window (a phone held sideways): less around the picture. */
 @media (max-height: 560px) {

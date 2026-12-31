@@ -25,7 +25,7 @@
 
 /* Review threads and the composer beside the viewer (shows-threads.tsx, COREPRODUC-851). */
 .olf-composer { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; } /* a long title in it gets an ellipsis, and does not push the panel wide */
-.olf-composer .olf-composer-text { min-height: 72px; resize: vertical; font: 13.5px/1.5 var(--font-ui, inherit); }
+.olf-composer .olf-composer-text { min-height: 72px; resize: none; font: 13.5px/1.5 var(--font-ui, inherit); }
 .olf-composer-text[readonly] { cursor: progress; }
 /* Chips in the text: the field's own text is clear, and a layer behind it draws the same text (same
    font, padding, wrapping and scroll: shows-threads.tsx copies them) with a chip on each [n]. The caret

@@ -40,7 +40,7 @@ test("a phone comes in with the code, and works in the talk", async ({ page, bro
   say(world, "interim: false", "Use this:\n\n```text\nwarm lamp light\n```");
   const link = await turnOn(page);
   const code = await page.getByTestId("phone-code").innerText();
-  expect(link).toMatch(new RegExp(`^http://[0-9.]+:\\d+/pair#${code}$`));
+  expect(link).toMatch(new RegExp(`^http://[0-9.]+:\\d+/pair\\?project=[^#]+#${code}$`));
   await page.screenshot({ path: path.join(shots, "phone_1_code.png") });
   // Without the code: the page that asks for it. A wrong one says so.
   const { page: small, errors } = await phone(browser);
@@ -52,7 +52,9 @@ test("a phone comes in with the code, and works in the talk", async ({ page, bro
   await small.screenshot({ path: path.join(shots, "phone_2_wrong.png") });
   // The picture for the camera: the code goes out of the address, and the Studio is there.
   await small.goto(link);
-  await expect(small).toHaveURL(new RegExp(`^${new URL(link).origin}/(\\?[^#]*)?(#.*)?$`));
+  await expect(small).toHaveURL(new RegExp(`^${new URL(link).origin}/\\?project=${new URL(link).searchParams.get("project")}#shows$`)); // right on the shows of the project that is open on the computer
+  await expect(small.getByText("The Last Light").first()).toBeVisible();
+  await expect(small.getByRole("dialog")).toHaveCount(0);
   await expect(small.getByRole("button", { name: /menu/i }).first()).toBeVisible();
   expect(await small.evaluate(() => window.isSecureContext)).toBe(false);
   // The computer sees it, and the code is gone.
@@ -146,10 +148,10 @@ test("HTTPS of Tailscale, the links to copy, and sign out all devices", async ({
   await page.goto("/#phone");
   await page.getByTestId("phone-add").click();
   const link = () => page.getByTestId("phone-qr").getAttribute("data-link");
-  expect(await link()).toBe(`${home.url}/pair#ABCD-2345`);
+  expect(await link()).toBe(`${home.url}/pair?project=default#ABCD-2345`);
   await expect(page.getByTestId("phone-https")).toHaveCount(0);
   await page.getByRole("radio", { name: /Tailscale/ }).click();
-  expect(await link()).toBe("http://100.101.1.2:4313/pair#ABCD-2345");
+  expect(await link()).toBe("http://100.101.1.2:4313/pair?project=default#ABCD-2345");
   // It is off in the tailnet: the reason, with the page where the person turns it on.
   const https = page.getByTestId("phone-https");
   await https.getByRole("button", { name: "Set up HTTPS" }).click();
@@ -160,8 +162,8 @@ test("HTTPS of Tailscale, the links to copy, and sign out all devices", async ({
   await expect(https.getByRole("button", { name: "Turn off HTTPS" })).toBeVisible();
   await expect(https.getByRole("alert")).toHaveCount(0);
   await expect(page.getByRole("radio", { name: /Tailscale/ })).toBeChecked(); // still the chosen one
-  expect(await link()).toBe(`${NAME}/pair#ABCD-2345`);
-  for (const [name, words] of [["Copy link", `${NAME}/pair#ABCD-2345`], ["Copy code only", "ABCD-2345"]]) {
+  expect(await link()).toBe(`${NAME}/pair?project=default#ABCD-2345`);
+  for (const [name, words] of [["Copy link", `${NAME}/pair?project=default#ABCD-2345`], ["Copy code only", "ABCD-2345"]]) {
     await page.getByRole("button", { name }).click();
     expect(await page.evaluate(() => (window as { copied?: string }).copied)).toBe(words);
     await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();

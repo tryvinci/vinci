@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { encode } from "uqr";
 import { copyText } from "../lib/copy";
+import { projectFromSearch } from "../lib/projects";
 import { updatedText } from "../lib/shows";
 import { plainError } from "./ui/plain-text";
 import "./phone-page.css";
@@ -202,6 +203,8 @@ export function PhonePage() {
   const keyOf = (one: Phone["addresses"][number]) => (one.kind === "home" ? one.url : one.kind);
   const at = now.addresses.find((one) => keyOf(one) === pick) || now.addresses[0];
   const short = (url: string) => url.replace("http://", "");
+  const project = projectFromSearch(window.location.search);
+  const link = at ? `${at.url}/pair${project ? `?project=${encodeURIComponent(project)}` : ""}#${code}` : ""; // the phone opens the project that is open here
   return (
     <div className="keys connect phone-page" data-testid="phone-page">
       <h2>Phone</h2>
@@ -226,7 +229,7 @@ export function PhonePage() {
             ) : null}
             {code ? (
               <div className="phone-code">
-                <Qr link={`${at.url}/pair#${code}`} />
+                <Qr link={link} />
                 <div>
                   <p>Point the camera of your phone at this picture.</p>
                   <p className="muted">
@@ -237,7 +240,7 @@ export function PhonePage() {
                   </p>
                   <p className="muted">For one device, for 10 minutes.</p>
                   <p className="phone-copy">
-                    <Copy words={`${at.url}/pair#${code}`} label="Copy link" onError={(err) => setError(plainError(err))} />
+                    <Copy words={link} label="Copy link" onError={(err) => setError(plainError(err))} />
                     <Copy words={code} label="Copy code only" onError={(err) => setError(plainError(err))} />
                   </p>
                 </div>
