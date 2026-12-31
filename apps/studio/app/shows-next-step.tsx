@@ -7,7 +7,7 @@ import { PillFrame } from "./shows-parts";
 import { VoiceButton } from "./shows-sounds";
 import type { ShotTools } from "./shows-shot";
 import { PriceBox, SpendButtons, useSpend } from "./shows-spend";
-import { topWindow } from "./url-part";
+import { leaveTalk } from "./url-part";
 
 /**
  * What the director's page of a shot adds to its viewer (COREPRODUC-1012): the plan of a shot with no picture, the one
@@ -105,7 +105,7 @@ export function useNextStep({ show, id, step, tools, onIssues, onStage, onPlan }
     : tools.locked
     ? { words: "Open World", run: onIssues }
     : offer?.connect
-      ? { words: "Open Connect", run: () => void (topWindow().location.hash = "#keys") }
+      ? { words: "Open Connect", run: () => leaveTalk("#keys") }
       : follows
         ? { words: "Stage in 3D", run: onStage }
         : null;

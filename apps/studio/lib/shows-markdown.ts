@@ -22,15 +22,19 @@ const RULE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/; // the line below th
 // Code first, then a link, an address (its * and _ are no marks), **bold**, *italic* and _italic_. A mark touches
 // its words and is not inside one: 2 * 3 * 4, snake_case and src/**/x stay. Bold and italic never end in code.
 const INLINE =
-  /(?<!`)(`+)(?!`)([^]+?)(?<!`)\1(?!`)|\[([^\]\n]+)\]\((https?:\/\/[^\s()<>]+)\)|https?:\/\/[^\s*`<>\0]+|(?<![\w*/\\])\*\*(?=\*?[^\s*])((?:`[^`]*`|[^`])+?)(?<!\s)\*\*(?!\*)|(?<![\w*/\\])\*(?![\s*])((?:`[^`]*`|\*\*[^*]+\*\*|[^*`])+?)(?<!\s)\*(?![\w*])|(?<![\p{L}\p{N}_/\\])_(?![\s_])((?:`[^`]*`|[^`])+?)(?<![\s_])_(?![\p{L}\p{N}_/])/gu;
+  /(?<!`)(`+)(?!`)([^]+?)(?<!`)\1(?!`)|\[([^\]\n]+)\]\(((?:https?:\/\/|#)[^\s()<>]+)\)|https?:\/\/[^\s*`<>\0]+|(?<![\w*/\\])\*\*(?=\*?[^\s*])((?:`[^`]*`|[^`])+?)(?<!\s)\*\*(?!\*)|(?<![\w*/\\])\*(?![\s*])((?:`[^`]*`|\*\*[^*]+\*\*|[^*`])+?)(?<!\s)\*(?![\w*])|(?<![\p{L}\p{N}_/\\])_(?![\s_])((?:`[^`]*`|[^`])+?)(?<![\s_])_(?![\p{L}\p{N}_/])/gu;
 
 /**
  * A place in this Studio as a link of the page: `#shows/1789f090/direct/e01/s01/sh040` for the address that
  * `vinci.olf_view` gives an agent, from any host and port. "" for each other address.
  * Bug fixed (first occurrence, found in the first real test, 0 reports, COREPRODUC-1042): the director read
  * `[open Shot 04 here](http://127.0.0.1:4311/#shows/…)`.
+ *
+ * An agent also writes a place without the host (COREPRODUC-1089): `#keys` and the other pages of the Studio, and `#show/e01/cut`,
+ * a place of the show that the talk is about (`linkWithTalk`). Before, it could only say the way ("Settings, then Connect").
  */
-const placeIn = (address: string) => /^https?:\/\/[^/?#]+\/(?:\?[^#]*)?(#shows\/[\w/.%-]*[\w-])$/.exec(address)?.[1] || "";
+const placeIn = (address: string) =>
+  /^https?:\/\/[^/?#]+\/(?:\?[^#]*)?(#shows\/[\w/.%-]*[\w-])$/.exec(address)?.[1] || /^#(?:show\/[\w/.-]*[\w-]|keys|agents|skills|cost|phone|appearance|settings|library|explore|image|video|canvas|assets)$/.exec(address)?.[0] || "";
 
 // A citation is \0n\0 while the text is parsed: the engine lets no such character into a message.
 const uncite = (text: string) => text.replace(/\0(\d+)\0/g, "[$1]");

@@ -2371,7 +2371,8 @@ test.describe("Shows director view (COREPRODUC-850)", () => {
       const chips = page.getByTestId("composer").getByTestId("note-file");
       await expect(chips).toHaveCount(2);
       await page.getByTestId("composer-text").fill("Match this coat");
-      expect((await page.getByTestId("composer-clip").boundingBox())!.y).toBeCloseTo((await page.getByTestId("composer-send").boundingBox())!.y, 0); // one row
+      const [clip, send] = await Promise.all(["composer-clip", "composer-send"].map(async (one) => (await page.getByTestId(one).boundingBox())!));
+      expect(Math.abs(clip.y + clip.height / 2 - send.y - send.height / 2)).toBeLessThan(2); // one row
       for (const one of [page.getByTestId("composer-clip"), chips.first().getByTestId("file-open"), chips.first().getByTestId("file-remove")]) {
         // The size without the press animation (scale 0.96) of the button that the finger just left.
         expect(await one.evaluate((el: HTMLElement) => Math.min(el.offsetWidth, el.offsetHeight))).toBeGreaterThanOrEqual(44);

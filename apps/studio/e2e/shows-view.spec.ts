@@ -310,7 +310,7 @@ test("two tabs, a hidden tab, no tab, and a daemon that went away (COREPRODUC-86
 
   // Only a hidden view: it asks nothing, and the move is there when the director comes back.
   await second.close();
-  await page.waitForTimeout(300);
+  await expect.poll(async () => (await view(page, dir)).on_screen).toBe(false); // the closed tab says goodbye: slowly on a busy computer
   let asked = 0;
   page.on("request", (req) => void (req.url().endsWith("/olf/view") && (asked += 1)));
   expect(await view(page, dir)).toMatchObject({ open: true, on_screen: false });

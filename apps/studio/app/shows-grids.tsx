@@ -10,6 +10,7 @@ import { AddCard } from "./shows-add";
 import { arrowFocus } from "./shows-direct";
 import { focusHeading } from "./shows-parts";
 import { Board, projectLine } from "./shows-project";
+import { DOCK_ICON, DockIcon } from "./ui/icons";
 import { TalkButton } from "./shows-review";
 import { More, useThreads } from "./shows-threads";
 import { WorldDoor } from "./shows-world";
@@ -245,7 +246,7 @@ export function ShowGrids({ show, route, came, busy, onRoute, onRefresh, onAdd, 
  * Bug fixed (since those pages, each time, 0 reports,
  * COREPRODUC-1021): it named the first episode, whose cut is loaded there.
  */
-export function Crumbs({ show, route, place, onRoute }: { show: OlfShow; route: ShowRoute; place: string; onRoute: (route: ShowRoute) => void }) {
+export function Crumbs({ show, route, place, onRoute, onProject }: { show: OlfShow; route: ShowRoute; place: string; onRoute: (route: ShowRoute) => void; /** What a press on the name of the show does, in place of the way up. */ onProject?: () => void }) {
   const groups = episodeGroups(show);
   const episode = route.view !== "direct" || route.at === "world" || (route.at === "thread" && place !== route.episode) ? "" : route.episode;
   const group = route.view === "season" ? groupOf(show, { season: route.season }) : episode ? groupOf(show, { episode }) : undefined;
@@ -278,6 +279,15 @@ export function Crumbs({ show, route, place, onRoute }: { show: OlfShow; route: 
       <button type="button" className="olf-crumb" title={text} onClick={() => onRoute(go)} data-testid={testId}>
         {text}
       </button>
+    );
+  if (onProject)
+    return (
+      <nav className="top-crumb olf-crumbs" aria-label="Breadcrumb" title={show.path}>
+        <button type="button" className="olf-crumb" title={`${show.title}: the project`} onClick={onProject} data-testid="crumb-show">
+          <DockIcon d={DOCK_ICON.grid} />
+          <span>{show.title}</span>
+        </button>
+      </nav>
     );
   return (
     <nav className="top-crumb olf-crumbs" aria-label="Breadcrumb" title={show.path}>

@@ -239,12 +239,12 @@ def test_every_agent_has_the_same_closed_tools(show: Show, ask: Ask) -> None:  #
     names, paid_refused, _seen, asks = json.loads(answer)
     assert set(names) == olf_agents.SHOW_TOOLS and paid_refused
     assert asks == ["yes", "no", "no", "no"]
-    # One of the tools, and none that settles, reads a file, confirms a price or approves: with make
+    # One of the tools, and none that reads a file, confirms a price or approves: with make
     # and approve it offers that to the director.
     assert {n.removeprefix("vinci.olf_") for n in names} == {
         *("validate", "resolve", "status", "frame", "threads", "annotate", "grade", "reply", "ask"),
         *("cut", "retake", "recast", "world", "view", "agents", "start", "send", "wait", "stop"),
-        *("make", "approve", "propose", "plan"),
+        *("make", "approve", "propose", "plan", "app", "create"),
     }
     assert olf_agents.SERVER == "vinci_thread"
 

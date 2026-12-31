@@ -29,6 +29,7 @@ import { clipPrice } from "../lib/canvas-node";
 import { ImageFeed, useFeedTrash } from "./image-feed";
 import { ImagePromptBar } from "./image-prompt-bar";
 import { plainError } from "./ui/plain-text";
+import { copyText } from "../lib/copy";
 
 const FAV_KEY = "vinci-image-favorites";
 const API = "/vinci-api";
@@ -242,7 +243,7 @@ export function ImagePage({
   const copyPrompt = useCallback(
     async (item: ImageFeedItem) => {
       try {
-        await navigator.clipboard.writeText(item.prompt);
+        await copyText(item.prompt);
         onLog("Prompt copied.");
       } catch (err) {
         onLog(plainError(err));
@@ -255,7 +256,7 @@ export function ImagePage({
     async (item: ImageFeedItem) => {
       const uri = `vinci://assets/${item.assetId}`;
       try {
-        await navigator.clipboard.writeText(uri);
+        await copyText(uri);
         onLog("Copied the file link.");
       } catch (err) {
         onLog(plainError(err));

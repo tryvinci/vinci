@@ -196,6 +196,9 @@ kbd {
 }
 .top-lead { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .top-lead h1 { min-width: 0; }
+.talk-back { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+@media (max-width: 600px) { .top-lead:has(.talk-back) .project-switch, .top-lead:has(.talk-back) h1 { display: none; } } /* no room for both */
+@media (pointer: coarse) { .talk-back { min-height: 44px; } }
 .rail-menu {
   display: none;
   width: 40px;

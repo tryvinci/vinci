@@ -220,6 +220,94 @@ def propose(
     return post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
 
 
+def connect(
+    p: Project, *, provider: str, text: Any, by: dict[str, str], thread: str, reopen: bool = True
+) -> dict[str, Any]:
+    """Ask the director to connect a provider in the talk (COREPRODUC-1089). The page shows a card
+    for a key or a sign-in. The key goes to the daemon only: no message has it, and no agent.
+
+    Args:
+        p: The show.
+        provider: The provider, or "": the director chooses one.
+        text: What the agent says to the director.
+        by, thread, reopen: As ``threads.post`` takes them.
+
+    Returns:
+        ``post``'s answer.
+    """
+    row = {"kind": "connect", "provider": provider}
+    return post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
+
+
+def erase(
+    p: Project,
+    *,
+    what: list[dict[str, str]],
+    text: Any,
+    by: dict[str, str],
+    thread: str,
+    reopen: bool = True,
+) -> dict[str, Any]:
+    """Ask the director to delete something. Nothing is deleted (COREPRODUC-1089).
+
+    Rule of the product owner (2027-01-01): an agent does all in the app "except destructive
+    actions. Those should always require an approval in every mode". So no budget and no **Go on
+    without me** answers this step, and no tool deletes what somebody made.
+
+    Args:
+        p: The show.
+        what: ``id``, ``name`` and ``about`` (what goes with it) of each thing.
+        text: What the agent says to the director.
+        by, thread, reopen: As ``threads.post`` takes them.
+
+    Returns:
+        ``post``'s answer.
+    """
+    row = {"kind": "delete", "what": what}
+    return post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
+
+
+def create(
+    p: Project, *, row: dict[str, Any], text: Any, by: dict[str, str], thread: str, reopen: bool
+) -> dict[str, Any]:
+    """Offer something that is no shot of the show (``vinci_daemon.olf_create``): ``row`` has its
+    ``skill``, ``inputs``, ``model`` and ``name``. The arguments are the ones of ``connect``."""
+    return post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
+
+
+def bring(
+    p: Project, *, text: Any, by: dict[str, str], thread: str, reopen: bool = True
+) -> dict[str, Any]:
+    """Ask the director for a ``.volf`` file, which opens as a new show. The arguments are the ones
+    of ``connect``."""
+    row = {"kind": "import"}
+    return post(p, by=by, thread=thread, text=text, proposal=row, reopen=reopen)
+
+
+def part_of(p: Project, key: str) -> dict[str, str]:
+    """An episode, a scene, a shot or an entry as ``erase`` takes it.
+
+    Raises:
+        OlfError: The show does not have it, or something still uses it.
+    """
+    from vinci_olf.author import DELETE_KINDS
+    from vinci_olf.entries import unused
+
+    if key not in p.docs or p.kind(key) not in (*DELETE_KINDS, *ENTRIES, "style"):
+        raise OlfError(f"no {key[:60]} in this show: give the IDs that vinci.olf_plan shows")
+    if p.kind(key) not in DELETE_KINDS:
+        if p.kind(key) != "prop" or p.of_kind("take"):  # in a plan, a thing leaves its shots too
+            unused(p, key)
+        return {"id": key, "name": entry_name(p, key), "about": "Its pictures stay in the folder"}
+    made = len([take for take in p.of_kind("take") if take.startswith(f"{key}/")])
+    shots = len([shot for shot in p.of_kind("shot") if shot.startswith(f"{key}/")])
+    counts = [counted(count, one) for count, one in ((shots, "shot"), (made, "take")) if count]
+    kind = p.kind(key)
+    name = called(p, key) if kind == "shot" else films.called(p, key) if kind == "episode" else ""
+    name = name or f"Scene {int(key.rpartition('/s')[2])}"
+    return {"id": key, "name": name, "about": f"With {listed(counts)}" if counts else ""}
+
+
 def estimate(p: Project, of: Collection[str], engine: Any) -> float | None:
     """About what the parts of a proposed thread still cost: each picture and each video that they
     do not have. Nothing runs, and no price is confirmed: the thread asks for each step.

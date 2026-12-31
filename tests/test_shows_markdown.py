@@ -53,7 +53,9 @@ for (const host of ["127.0.0.1:4311", "localhost:4312", "192.168.1.5:4311", "stu
   is(`You can [open **Shot 04**](http://${host}/${at}).`, `<p>You can ${link("open <strong>Shot 04</strong>")}.</p>`);
 is(`See http://127.0.0.1:4312/?project=a1${at}.`, `<p>See ${link(`http://127.0.0.1:4312/?project=a1${at}`)}.</p>`);
 is(`(http://127.0.0.1:4312/${at})`, `<p>(${link(`http://127.0.0.1:4312/${at}`)})</p>`);
-for (const other of ["https://x.test/", "https://x.test/a#shows/b", "http://127.0.0.1:4311/#keys", "http://127.0.0.1:4311/#shows/", "javascript:alert(1)", 'http://127.0.0.1:4311/#shows/a"b'])
+for (const own of ["#keys", "#cost", "#show/e01", "#show/e01/s01/sh040", "#show/e01/cut", "#show/world/char/mira", "#show/exports/e01/e01-16x9.mp4"])
+  is(`[Connect a **provider**](${own}).`, `<p><a ${own}>Connect a <strong>provider</strong></a>.</p>`), same(`at ${own} now`);
+for (const other of ["#", "#nothing", "#show", "#show/", "#keysx", "#keys/fal", "#account", "#show/a?b", "https://x.test/", "https://x.test/a#shows/b", "http://127.0.0.1:4311/#keys", "http://127.0.0.1:4311/#shows/", "javascript:alert(1)", 'http://127.0.0.1:4311/#shows/a"b'])
   same(`[open it](${other})`), same(`at ${other} now`);
 eq(titleOf({ title: "[Open it](http://127.0.0.1:4311/#shows/x) now", messages: [{ parts: [`[Open it](http://127.0.0.1:4311/#shows/x) now`], text: "[Open it](http://127.0.0.1:4311/#shows/x) now", by: { role: "agent" }, versions: [] }] }), "Open it now");
 """

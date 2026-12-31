@@ -504,7 +504,8 @@ export function CanvasWorkspace({ c }: { c: CanvasCtx }) {
                   const digest = nodeDigest(n.id);
                   const cap = n.capability || n.type;
                   const asset = assets.find((a) => a.id === digest);
-                  const label = NODE_CATALOG.find((row) => row.capability === n.capability)?.label || cap;
+                  const named = String(n.params?.label || ""); // the name that an agent gave the card (olf_app.py)
+                  const label = named || NODE_CATALOG.find((row) => row.capability === n.capability)?.label || cap;
                   const needs = n.type === "generate" ? blockedReason(n, pageHas) : null;
                   return (
                     <div
@@ -590,7 +591,7 @@ export function CanvasWorkspace({ c }: { c: CanvasCtx }) {
                           <CanvasNodeCard
                             node={n}
                             label={label}
-                            subtitle={NODE_CATALOG.find((row) => row.capability === n.capability)?.blurb}
+                            subtitle={named ? String(n.params?.prompt || "") : NODE_CATALOG.find((row) => row.capability === n.capability)?.blurb}
                             placeholder={defaultsFor(n.capability).placeholder}
                             showPrompt={defaultsFor(n.capability).prompt !== "none"}
                             prompt={promptValue(n.params)}

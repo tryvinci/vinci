@@ -299,6 +299,11 @@ test("someone new comes in with words only, gets a picture, and goes again", asy
   await expect(wcard(page, "char/soot")).toContainText("in no shot yet");
   await page.getByTestId("thread-reply").click();
   await say(page, "Take him out");
+  await expect(page.getByTestId("step-card")).toContainText("Delete Soot?", { timeout: 30_000 }); // only the press deletes
+  await expect(wcard(page, "char/soot")).toBeVisible();
+  await picture(page, "delete");
+  await settle(page);
+  await page.getByTestId("step-yes").click();
   await expect(wcard(page, "char/soot")).toHaveCount(0, { timeout: 30_000 });
   expect(existsSync(path.join(dir, "bible/characters/soot/soot.yaml"))).toBe(false);
   await expect(page.getByTestId("proposal-state")).toHaveText("Not in the show any more.");

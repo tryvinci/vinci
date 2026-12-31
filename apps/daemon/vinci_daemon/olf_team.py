@@ -330,7 +330,7 @@ def plan(args: dict[str, Any]) -> dict[str, Any]:
         OlfError: No such agent asks, or what it has to change.
     """
     from vinci_olf import OlfError, load
-    from vinci_olf.plan import change
+    from vinci_olf.plan import DELETE, change
 
     from vinci_daemon.olf_routes import _project_lock
 
@@ -341,6 +341,9 @@ def plan(args: dict[str, Any]) -> dict[str, Any]:
         )
     parts = ("template", "title", "look", "frame", "entries", "episode", "shots")
     given = {key: args.get(key) for key in parts}
+    entries = given["entries"] if isinstance(given["entries"], list) else []
+    if any(isinstance(row, dict) and row.get("remove") for row in [*entries, given["episode"]]):
+        raise OlfError(f"this tool takes nothing out: use {DELETE}")
     with _project_lock(me.root):  # the pages of the Studio write the same files
         return change(load(me.root), thread=me.thread, agent=me.agent, **given)
 

@@ -1170,9 +1170,14 @@ export function withTalk(route: ShowRoute, from: ShowRoute): ShowRoute {
 /**
  * A link of an agent to a place of this show (`#shows/1789f090/direct/e01/s01/sh040`), with the talk that has it: the panel
  * goes there, and the talk stays. A link to another show, and one that names its own talk, stay as they are.
+ * `#show/e01/cut` and `#show/world/char/mira` are places of this show: an agent does not know its key. `#show/exports/…` is a
+ * file of an export: its address saves it.
  */
 export function linkWithTalk(link: string, { path, title }: Pick<OlfShow, "path" | "title">, thread: string): string {
-  const [, slug = "", part = ""] = /^#shows\/([^/]+)\/(.+)$/.exec(link) || [];
+  const own = /^#show\/(.+)$/.exec(link)?.[1];
+  if (own?.startsWith("exports/")) return fileUrl(path, own);
+  if (own === "share") return `${OLF_API}/share?path=${encodeURIComponent(path)}`;
+  const [, slug = "", part = ""] = own ? ["", showKey(path), own.startsWith("world") ? own : `direct/${own}`] : /^#shows\/([^/]+)\/(.+)$/.exec(link) || [];
   const route = slugKey(slug) === showKey(path) ? partRoute(part) : null;
   // The address as the page writes it: a second press on the same link is no step in the history.
   return route ? `#shows/${showSlug(path, title || folderName(path))}/${routePart(withTalk(route, threadRoute(thread)))}` : link;
@@ -1562,12 +1567,19 @@ export type OlfThread = {
 };
 
 /**
+ * Words of an agent that the director quotes: `message` has them, from the letter `at` of its text on the page.
+ * The engine adds `by`, the agent's name.
+ */
+export type OlfQuote = { message: string; by?: string; text: string; at: number; comment: string };
+
+/**
  * One message of a thread: `parts` are text and `{cite: n}`, n the thread's number of a citation.
  * `by.thread`: an agent wrote it from that thread (a task or a message); with `event`, the work there ended.
  * `interim`: other agents still worked for its writer, so it is not the last answer (COREPRODUC-902).
+ * `quotes`: words of agents that the director answers, each with the comment on them (COREPRODUC-1089).
  * `answers`: Vinci tells how the step of that message ended (`OlfStep`); `started`: the threads that the director started then.
  */
-export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; started?: string[]; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
+export type OlfMessage = { id: string; by: { role: "director" | "agent"; name: string; thread?: string }; event?: "done" | "failed" | "stopped"; answers?: string; started?: string[]; interim?: boolean; created: string; text: string; parts: (string | { cite: number })[]; hidden: boolean; replaced_by?: string; cites: OlfCite[]; /** The entries that it points at, and which side or words of each ("": all of it). */ about?: { entry: string; part: string }[]; quotes?: OlfQuote[]; files?: OlfFile[]; proposal?: OlfProposal; /** Of `vinci.olf_ask`: a card asks them, so the talk folds the text. */ questions?: OlfQuestion[] };
 
 /**
  * A color grade that an agent proposes for one clip of a cut (`vinci_olf.proposal`, COREPRODUC-906).
@@ -1681,7 +1693,7 @@ export type OlfFilmProposal = {
 
 /**
  * The next step of the show, as an agent offers it in its thread (`vinci_olf.steps`): make pictures, videos or voices,
- * approve takes, or start threads. `of`: the entries (`makes` is `picture`) or the shots, each with what it had then.
+ * approve takes, start threads, connect a provider, delete something, bring in a show, or make something that is no shot (`run`). `of`: the entries (`makes` is `picture`) or the shots, each with what it had then.
  * `made`: what each one got since; of an approval, the approved takes; of threads, the ID of each one that started, by its
  * place in `threads`. `left`: what a press would still make, approve or start. `work`: how far it is. `over`: it is
  * answered, and something is left. `current`: no newer step is in the thread.
@@ -1690,6 +1702,10 @@ export type OlfStep = { state: "open" | "rendering" | "done" | "over" | "stale";
   | { kind: "make"; makes: "picture" | RenderKind; of: Record<string, string>; /** Other directions for some of its shots: each one gets them with its new take. */ changes?: Record<string, Pick<OlfTakeProposal, "changes" | "before" | "new_keyframe">>; made: Record<string, string> }
   | { kind: "approve"; takes: string[]; made: string[] }
   | { kind: "start"; threads: ProposedThread[]; made: Record<string, string> }
+  | { kind: "connect"; /** "": the person chooses one. */ provider: string; made: string[] }
+  | { kind: "delete"; what: { id: string; name: string; about: string }[]; made: string[] }
+  | { kind: "import"; made: string[] }
+  | { kind: "run"; /** What it is, in a few words. */ name: string; makes: string; model: string; skill: string; inputs: Record<string, unknown>; made: string[] }
 );
 
 /** A thread that an agent proposes (`vinci.olf_propose`): its whole task, and the parts of the show that it brings to their end. */
@@ -1700,7 +1716,7 @@ export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal 
 /** True for a proposal that makes no take. */
 export const isWorldProposal = (one: OlfProposal | undefined): one is OlfWorldProposal => one?.kind === "picture" || one?.kind === "new";
 /** True for the next step of the show. */
-export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve" || one?.kind === "start";
+export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve" || one?.kind === "start" || one?.kind === "connect" || one?.kind === "delete" || one?.kind === "import" || one?.kind === "run";
 
 /**
  * A file of a message (`vinci_olf.attachments`, COREPRODUC-865): `id` is `asset/<sha256>`. `file` is its
@@ -1728,6 +1744,25 @@ export type OlfDraftCite = {
 
 /** An agent CLI on this computer that can answer in a thread (`GET /olf/agents`); `ready` false: its npm adapter (`package`, `name@version`) is not installed yet. */
 export type OlfAgent = { id: string; name: string; ready: boolean; package: string };
+
+/** What an agent can work with, as it says itself (`GET /olf/agents/model`), and the choice for a talk; no `models`: it gives no choice. */
+export type OlfAgentModels = { model: string; effort: string; models: { id: string; name: string; about: string }[]; efforts: { id: string; name: string }[]; /** Why the agent did not say them: mostly it is not signed in. */ error?: string };
+
+/**
+ * How the model menu shows a model. "Default (recommended)" of Claude Code stands for a model that its description
+ * names; OpenCode writes the provider before the name.
+ *
+ * Returns:
+ *   `name`: the model; `about`: the rest.
+ */
+export function modelWords({ id, name, about }: OlfAgentModels["models"][number]): { name: string; about: string } {
+  if (id === "default" && about) {
+    const [first, ...rest] = about.split(" · ");
+    return { name: first, about: ["Default", ...rest].join(" · ") };
+  }
+  const at = name.indexOf(" / ");
+  return at < 0 ? { name, about } : { name: name.slice(at + 3), about: about || name.slice(0, at) };
+}
 
 /**
  * An agent's turn in a thread (`turns` of `GET /olf/threads`). A turn that ends well leaves this list:

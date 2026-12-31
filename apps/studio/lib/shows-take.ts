@@ -16,7 +16,7 @@ export function proposalShot({ clip, shot }: Pick<OlfTakeProposal, "clip" | "sho
 export const proposalShots = (one: OlfProposal | undefined): readonly string[] => (!one || one.kind === "film" || isStep(one) || isWorldProposal(one) ? [] : one.kind === "entry" ? one.shots : [proposalShot(one)]);
 
 /** The shots that got a take in a step of the show, or whose take it asks to approve. */
-const stepShots = (one: OlfProposal | undefined): readonly string[] => (!isStep(one) || one.kind === "start" ? [] : one.kind === "approve" ? one.takes.map((take) => take.slice(0, take.lastIndexOf("/"))) : one.makes === "picture" ? [] : Object.keys(one.made));
+const stepShots = (one: OlfProposal | undefined): readonly string[] => (!isStep(one) || (one.kind !== "make" && one.kind !== "approve") ? [] : one.kind === "approve" ? one.takes.map((take) => take.slice(0, take.lastIndexOf("/"))) : one.makes === "picture" ? [] : Object.keys(one.made));
 
 /** The shots whose takes the steps of a thread, and of the threads below it, made. Its place does not name them: a thread that draws a whole film is about the film. */
 export const madeShots = (tree: ThreadTree, thread: OlfThread): string[] => [...thread.messages.flatMap(({ proposal }) => stepShots(proposal)), ...(tree.kids.get(thread.id) || []).flatMap((kid) => madeShots(tree, kid))];

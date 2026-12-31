@@ -15,7 +15,7 @@ source .venv/bin/activate
 ./scripts/vinci studio --lan --no-open
 ```
 
-Use the printed `Vinci Studio (LAN TS) → http://…:4311` URL in the app's URL bar. The CLI prints it only when the TypeScript Studio is running; without Node it prints just the deprecated `/studio` LAN URL.
+Put the printed link (`http://…:4313/pair#CODE`) in the app's URL bar. The code works one time, for 10 minutes; then the app stays signed in. Settings > Phone in the Studio gives a new one.
 
 Android emulator → host: `http://10.0.2.2:4311` (the app default). Without Node on the host, use the deprecated HTML fallback at `http://10.0.2.2:4310/studio`.
 

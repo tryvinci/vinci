@@ -136,8 +136,8 @@ DESCRIPTIONS = {
         "file: read the file of an entry that Vinci cannot read, then give its whole new text as "
         "source: change the signs that are wrong and keep each word. When a word must go or come, "
         "say it to the director in text, with thread. do remove: take out an entry that nothing "
-        "uses; its pictures stay in the folder. Free: it draws nothing, spends "
-        "nothing and changes no take."
+        "uses; its pictures stay in the folder; it needs text and thread, because only the "
+        "director's press deletes. Free: it draws nothing, spends nothing and changes no take."
     ),
     "vinci.olf_plan": (
         "Read or write the plan of the show: its template (the structure and the words of the "
@@ -161,10 +161,10 @@ DESCRIPTIONS = {
         "Until you say it with shots, that is all people of its scene, and a prop when its words "
         "say the whole name. A new script needs its shots again. Free: it draws nothing, spends "
         "nothing and approves nothing. After the first pictures it takes only another template, "
-        "a new title, new entries, new episodes, shots with no take, and an episode with no take "
-        "out. The template changes only words and the first page, so when the director says make "
-        "it a movie, change it and nothing else. With of, an episode is a film once more: "
-        "another format or version."
+        "a new title, new entries, new episodes and shots with no take. It takes nothing out: ask "
+        "for that with vinci.olf_app, do delete. The template changes only words and the first "
+        "page, so when the director says make it a movie, change it and nothing else. With "
+        "of, an episode is a film once more: another format or version."
     ),
     "vinci.olf_make": (
         "Make pictures, videos or voices, as the show is written: you offer it, and the director "
@@ -259,6 +259,41 @@ DESCRIPTIONS = {
         "the director works there, the move is only an offer. Free: it only changes what is on "
         "the screen, and it never approves, renders, settles, accepts or changes the film."
     ),
+    "vinci.olf_app": (
+        "Do in the app what no other tool does. do spent: what was spent, by provider and by day, "
+        "and the budget. do connected: which providers are ready. do connect: the director gets a "
+        "card in this talk for the key or the sign-in of a provider (provider; empty: they choose "
+        "one). text is your answer, posted with it: why it is needed. You never see the key, so "
+        "never ask for one in words. Then end your turn: you hear when it is connected. do "
+        "voices: the voices to choose from; with entry (char/mira) and voice (its name) the "
+        "character gets that voice at once. do export: make the file of a film (episode; tall: "
+        "also a tall copy; subtitles and sound false to leave them out; timeline: also files for "
+        "an editor), with a link to save it. do reject: a take that the director does not want. "
+        "do rename: another title for this thread. do settle: the director says that this talk is "
+        "done. do delete: ask the director to delete something, with text: they see a card, and "
+        "only their press deletes, also when they are away. what has IDs: e01, e01/s02, "
+        "e01/s01/sh010, char/mira (one that no shot uses), thread/th-..., library/ and an item, "
+        "skill/ and a skill, provider/elevenlabs. do share: a link that saves the whole show as "
+        "one file. do import: the director gets a card, with text, to open such a file as a new "
+        "show. do skills: the skills in Vinci (query), or install one from a folder of this "
+        "computer (folder). do library: what was made in Vinci (query, kind, trash), or mark one "
+        "as a favorite or restore it (item, favorite, restore). do canvas: read the canvas of the "
+        "project, or add a page to it (title, cards), for work in several steps that the director "
+        "runs there. Free: it draws nothing and "
+        "approves nothing. Do only what the director asked for, and say what you did."
+    ),
+    "vinci.olf_create": (
+        "Make a picture, a video, a voice or a sharper picture that is no shot of the show, as the "
+        "pages Image and Video of the app do: a poster, a thumbnail, a test, a title card. For the "
+        "shots, characters and things of the show use vinci.olf_make. The director sees a card "
+        "with the price and decides; what costs nothing, or fits in the budget, starts at once. "
+        "from: what it starts from: a take (e01/s01/sh010/v1), an entry with a picture "
+        "(char/mira), a file of a message (asset/...) or library/ and an item. For a video, the "
+        "first one is its first picture and the second one its last. skill, in place of kind: "
+        "another skill (vinci.olf_app, do skills) with its inputs. text is your answer, posted "
+        "with the card: what you would make, without the price. Then end your turn. The result "
+        "comes into this talk as a file, and it is in the director's library too."
+    ),
     "vinci.olf_agents": (
         "List the agents on this computer that can work in a review thread of an OLF show, and "
         "which are ready. Free, reads only."
@@ -289,6 +324,8 @@ DESCRIPTIONS = {
 }
 NAMES = tuple(DESCRIPTIONS) if AVAILABLE else ()
 TEAM = tuple(f"vinci.olf_{name}" for name in ("agents", "start", "send", "wait", "stop"))
+CREATE = "vinci.olf_create"  # only for an agent in a thread (vinci_daemon.olf_create)
+APP = "vinci.olf_app"  # only for an agent in a thread (vinci_daemon.olf_app)
 PLAN = "vinci.olf_plan"  # only for an agent in a thread (vinci_olf.plan)
 STEP = tuple(f"vinci.olf_{name}" for name in ("make", "approve", "propose"))  # the same (steps)
 
@@ -757,7 +794,6 @@ SCHEMAS[PLAN] = {
                     "description": "ID of a picture on a note of the director. keep: the drawn "
                     "picture fits the new words, so it is not drawn again",
                 },
-                "remove": {"type": "boolean"},
                 "id": {"type": "string", "description": "Only to give an entry another name"},
             },
             "required": ["kind"],
@@ -787,11 +823,6 @@ SCHEMAS[PLAN] = {
                 "type": "string",
                 "description": "Only with of: 16:9, 9:16 (tall, for phones) or 1:1",
             },
-            "remove": {
-                "type": "boolean",
-                "description": "The director does not want this episode: it goes, with its scenes. "
-                "Only one for which nothing was made",
-            },
         },
         "description": "One episode. A script takes the place of its scenes",
     },
@@ -805,6 +836,80 @@ SCHEMAS[PLAN] = {
     },
     "thread": SCHEMAS["vinci.olf_annotate"]["thread"],
     "agent": SCHEMAS["vinci.olf_annotate"]["agent"],
+}
+SCHEMAS[CREATE] = {
+    "path": _PATH,
+    "kind": {"type": "string", "enum": ["picture", "video", "voice", "upscale"]},
+    "skill": {"type": "string", "description": "In place of kind: the ID of a skill"},
+    "prompt": {"type": "string", "description": "What to make, whole; for a voice its words"},
+    "name": {"type": "string", "maxLength": 80, "description": "A few words: Poster, portrait"},
+    "from": {"type": "array", "items": {"type": "string"}, "description": "What it starts from"},
+    "aspect": {"type": "string", "description": "16:9, 9:16, 1:1 or another one of the model"},
+    "seconds": {"type": "number", "description": "video: how long"},
+    "model": {"type": "string", "description": "Only when the director names one"},
+    "inputs": {"type": "object", "description": "More inputs of the skill"},
+    "text": {"type": "string", "minLength": 1, "maxLength": 4000, "description": "Your answer"},
+}
+SCHEMAS[APP] = {
+    "path": _PATH,
+    "do": {
+        "type": "string",
+        "enum": [
+            *("spent", "connected", "connect", "voices", "export", "reject", "rename", "settle"),
+            *("delete", "share", "import", "skills", "library", "canvas"),
+        ],
+    },
+    "what": {
+        "type": "array",
+        "items": {"type": "string"},
+        "maxItems": 50,
+        "description": "delete: the IDs of what must go",
+    },
+    "cards": {
+        "type": "array",
+        "maxItems": 40,
+        "description": "canvas: the cards of a new page, in order",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "maxLength": 60},
+                "makes": {"type": "string", "enum": ["picture", "video", "voice", "text"]},
+                "prompt": {"type": "string"},
+                "from": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "The names of the cards before it that it starts from",
+                },
+            },
+            "required": ["name", "makes", "prompt"],
+        },
+    },
+    "folder": {"type": "string", "description": "skills: the folder of a new one"},
+    "query": {"type": "string", "description": "skills, library: words to find"},
+    "kind": {"type": "string", "enum": ["image", "video", "audio"], "description": "library"},
+    "item": {"type": "string", "description": "library: the ID of one item"},
+    "favorite": {"type": "boolean", "description": "library: with item"},
+    "restore": {"type": "boolean", "description": "library: with item, out of the trash"},
+    "trash": {"type": "boolean", "description": "library: what is in the trash"},
+    "provider": {
+        "type": "string",
+        "description": "connect: higgsfield, magnific, wavespeed, google or fal (pictures and "
+        "videos), elevenlabs (voices, music, sounds), cloudflare (pictures)",
+    },
+    "text": {
+        "type": "string",
+        "maxLength": 4000,
+        "description": "connect, delete and import: your answer",
+    },
+    "entry": {"type": "string", "description": "voices: the character, for example char/mira"},
+    "voice": {"type": "string", "description": "voices: the name of the voice for the character"},
+    "episode": {"type": "string", "description": "export: the film, e01. Empty: the only one"},
+    "tall": {"type": "boolean", "description": "export: also a copy for phones (9:16)"},
+    "subtitles": {"type": "boolean", "description": "export: default true"},
+    "sound": {"type": "boolean", "description": "export: default true"},
+    "timeline": {"type": "boolean", "description": "export: also .otio and the sounds as WAV"},
+    "take": {"type": "string", "description": "reject: its ID"},
+    "title": {"type": "string", "maxLength": 60, "description": "rename, canvas"},
 }
 _CITES = {
     "type": "array",
@@ -854,6 +959,8 @@ REQUIRED = {
     "vinci.olf_recast": ["path"],  # and an entry: the engine lists them
     "vinci.olf_world": ["path"],  # and no do to look
     PLAN: ["path"],
+    APP: ["path", "do"],
+    CREATE: ["path", "text"],  # and kind, or skill
     "vinci.olf_make": ["path", "thread", "kind", "text"],  # and of, or changes
     "vinci.olf_approve": ["path", "thread", "takes", "text"],
     "vinci.olf_propose": ["path", "thread", "threads", "text"],
@@ -906,6 +1013,14 @@ def call(engine: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if HOST is None:
             raise OlfError(f"{name} works only in the Vinci daemon, in the thread of a new show")
         return HOST.plan(args)  # type: ignore[no-any-return]
+    if name == APP:
+        if HOST is None:
+            raise OlfError(f"{name} works only in the Vinci daemon, in a thread of the show")
+        return HOST.app(args)  # type: ignore[no-any-return]
+    if name == CREATE:
+        if HOST is None:
+            raise OlfError(f"{name} works only in the Vinci daemon, in a thread of the show")
+        return HOST.create(args)  # type: ignore[no-any-return]
     if name in STEP:
         if HOST is None:
             raise OlfError(f"{name} works only in the Vinci daemon, in a thread of the show")

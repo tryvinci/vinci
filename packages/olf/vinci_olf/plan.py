@@ -78,6 +78,7 @@ FROM_SCRIPT = ", from the episode script."  # how a new entry of a script ended 
 AWAY = ("threads", "exports", "previs")  # folders that a plan does not touch
 MOST_SHOTS, MOST_SCRIPT = 60, 20_000  # of one episode in an answer: an agent's context has an end
 MOST_LISTED = 20  # shots of one thing in an answer
+DELETE = "vinci.olf_app, do delete: the director's press deletes it"
 RECAST = "propose the change with vinci.olf_recast (each shot that uses it gets a new take)"
 SHOW = "bible/show.yaml"
 STAYS = (
@@ -374,7 +375,7 @@ class _Edit:
             script = attachments.words(path.read_bytes())
         title = _line(row["title"], "episode.title", 200) if row.get("title") else ""
         if script is not None and not str(script).strip():
-            raise OlfError("the script is empty (to take it out, give its id and remove: true)")
+            raise OlfError(f"the script is empty (to take the episode out, use {DELETE})")
         if key not in have:
             seasons = sorted(p.of_kind("season"))
             season = seasons[-1] if seasons else None
@@ -785,7 +786,8 @@ def _view(p: Project, of: list[str], *, scripts: bool) -> dict[str, Any]:
     # Before the first pictures: a thing that no picture shows is a photo that the model never sees.
     lost = [] if p.of_kind("take") or not any(e["shots"] for e in episodes) else rows["prop"]
     missing += [
-        f"the shots of {row['id']}: it is in no shot, so say with shots where it is, or remove it"
+        f"the shots of {row['id']}: it is in no shot, so say with shots where it is, or "
+        f"take it out with {DELETE}"
         for row in lost
         if not row["shots"]
     ]

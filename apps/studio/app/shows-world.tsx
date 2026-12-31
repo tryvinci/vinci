@@ -7,7 +7,7 @@ import { stillOf } from "../lib/shows-assets";
 import { SIDES, VOICE, WORLD, type WorldPicture, type WorldPoint, type WorldRow, bare, changedPhrases, drawnLook, isMany, lookPictures, otherLook, phrases, plural, pointWords, shotCall, shotTag, shotWorld, threadEntry, trailBack, voiceTake, worldFacts, worldGroups, worldRoute, worldRows, worldTally, worldThreads } from "../lib/shows-world";
 import { useFileDrop } from "./shows-files";
 import { GridCard } from "./shows-grids";
-import { copyText } from "./shows-no-agent";
+import { copyPrompt } from "./shows-no-agent";
 import { LookBack } from "./shows-recast-proposal";
 import { BackButton, PanelHead, PanelButtons, ReviewPage, Split, type Stage, StageBar, useStage } from "./shows-review";
 import { useOneSound, useSounds } from "./shows-sounds";
@@ -629,7 +629,7 @@ function EntryMenu({ show, row, picture, words, onVoices }: { show: OlfShow; row
               Choose a voice
             </button>
           ) : null}
-          <button type="button" role="menuitem" onClick={() => (close(), void copyText(prompt))} data-testid="world-prompt">
+          <button type="button" role="menuitem" onClick={() => (close(), void copyPrompt(prompt))} data-testid="world-prompt">
             Copy a prompt for your own agent
           </button>
         </>

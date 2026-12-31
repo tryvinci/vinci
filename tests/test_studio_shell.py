@@ -54,7 +54,7 @@ const features = FLYOUT_FEATURES.image.map((row) => row.id).join(",") + "/" + FL
 if (features !== "image,upscale,adapts/video,speak") throw new Error("flyout features: " + features);
 // One Settings button holds the old footer, theme switch and avatar menu (2026-12-21).
 const sections = SETTINGS_SECTIONS.map((row) => row.id + ":" + row.title).join(",");
-if (sections !== "settings:General,keys:Connect,agents:Agents,skills:Skills,cost:Cost report,appearance:Appearance,account:Account") {
+if (sections !== "settings:General,keys:Connect,agents:Agents,skills:Skills,cost:Cost report,phone:Phone,appearance:Appearance,account:Account") {
   throw new Error("settings sections: " + sections);
 }
 if (CLIENT_PAGES.join(",") !== "agents,appearance") throw new Error("client pages");
@@ -197,7 +197,7 @@ def test_studio_follows_a_host() -> None:
     # Credits ("account") is a host page only (COREPRODUC-747): the local Studio never serves it.
     assert "(CLIENT_PAGES.includes(id) ||" in body
     assert '(id === "account" && !!doctor.host) ||' in body
-    assert '(hostPages?.length ? hostPages.includes(id) : id !== "account"));' in body
+    assert 'hostPages?.length ? hostPages.includes(id) : id !== "account"));' in body
     for needle in (
         "group.items.filter((item) => served(item.id))",
         "FLYOUT_FEATURES[kind].filter((row) => served(row.id))",
@@ -229,6 +229,7 @@ const eq = (a, b, m) => { if (a !== b) throw new Error(m + ": " + a); };
 eq(plainError(new Error('{"detail":"Upload an image, a video or an audio file."}')), "Upload an image, a video or an audio file.", "json detail");
 eq(plainError(new TypeError("Failed to fetch")), "Could not reach Vinci. Check your connection, then try again.", "network");
 eq(plainError(new Error("Load failed")), "Could not reach Vinci. Check your connection, then try again.", "safari network");
+eq(plainError(new Error("404 page not found\\n")), "Could not reach Vinci. Check your connection, then try again.", "tailscale, vinci closed");
 eq(plainError(new Error('{"detail":[{"loc":["body"]}]}')).startsWith("Something went wrong"), true, "list detail stays generic");
 eq(plainError("Studio generation is not available for free users."), "Studio generation is not available for free users.", "plain text");
 """,

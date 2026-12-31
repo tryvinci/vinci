@@ -1,14 +1,15 @@
 "use client";
 
 import { type ReactNode, useState } from "react";
+import { copyText } from "../lib/copy";
 
-export const copyText = (words: string) => navigator.clipboard.writeText(words).catch((err) => console.warn("[shows] the prompt was not copied", { error: String(err) }));
+export const copyPrompt = (words: string) => copyText(words).catch((err) => console.warn("[shows] the prompt was not copied", { error: String(err) }));
 
 /** Copy what the person's own agent needs, for a computer with no agent that Vinci can start. */
 export function CopyPrompt({ words, testId }: { words: string; testId: string }) {
   const [copied, setCopied] = useState("");
   return (
-    <button type="button" className="ghost olf-small" onClick={() => void copyText(words).then(() => setCopied(words))} data-testid={testId}>
+    <button type="button" className="ghost olf-small" onClick={() => void copyPrompt(words).then(() => setCopied(words))} data-testid={testId}>
       {copied === words ? "Copied" : "Copy a prompt for your own agent"}
     </button>
   );

@@ -20,7 +20,7 @@ import { message, olf, send } from "./shows-api";
  */
 export function useNextNote(
   next: NextNote | undefined,
-  draft: { text: string; cites: readonly unknown[] },
+  draft: { text: string; cites: readonly unknown[]; quotes: readonly unknown[] },
   busy: boolean,
   box: RefObject<HTMLTextAreaElement | null>,
   take: (text: string) => void,

@@ -120,7 +120,14 @@ def work(
         return offer_picture(p, entry, file, **says)
     if do in ("find", "forget"):
         return _find(p, entry, engine, forget=do == "forget")
-    return _remove(p, entry)
+    from vinci_olf.steps import erase, part_of  # it imports this module
+
+    if not says["text"] or not says["thread"]:
+        raise OlfError("give thread, and text for the director: only the director's press deletes")
+    said = {key: says[key] for key in ("text", "thread", "reopen")}
+    sent = erase(p, what=[part_of(p, entry)], by={"role": "agent", "name": says["agent"]}, **said)
+    now = "The director sees what goes, and one button that deletes it. End your turn now."
+    return {"entry": entry, "message": sent["message"]["id"], "next": now}
 
 
 def _rows(p: Project) -> list[dict[str, Any]]:
@@ -517,11 +524,11 @@ def _other_words(old: str, new: str, fields: Collection[str]) -> str:
     return " ".join(out)
 
 
-def _remove(p: Project, entry: str) -> dict[str, Any]:
-    """Take an entry out of the show, when nothing uses it. Each picture stays in its folder.
+def unused(p: Project, entry: str) -> None:
+    """Check that nothing uses an entry, so it can go.
 
-    Bug fixed before release (first occurrence, found in a review, COREPRODUC-1024): it deleted the
-    whole folder, also a picture and notes that a person had put there.
+    Raises:
+        OlfError: With what uses it.
     """
     if entry == "style":
         raise OlfError("the look belongs to every shot: change it with vinci.olf_recast")
@@ -534,8 +541,17 @@ def _remove(p: Project, entry: str) -> dict[str, Any]:
     if users:
         raise OlfError(
             f"{entry} is in {', '.join(sorted(users)[:5])}: take it out of each shot first, with "
-            "vinci.olf_retake (characters, props or dialogue)"
+            "vinci.olf_plan (script or shots), or vinci.olf_retake when the shot has takes"
         )
+
+
+def remove(p: Project, entry: str) -> dict[str, Any]:
+    """Take an entry out of the show after the director's press. Each picture stays in its folder.
+
+    Bug fixed before release (first occurrence, found in a review, COREPRODUC-1024): it deleted the
+    whole folder, also a picture and notes that a person had put there.
+    """
+    unused(p, entry)
     with _RECORDING:
         left = drop_entry(p, entry)
     log.info("world of %s: %s is out, %d files stay", p.root.name, entry, len(left))

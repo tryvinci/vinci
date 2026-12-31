@@ -45,6 +45,8 @@ export type Activity = {
   docked: boolean;
   toggle: () => void;
   close: () => void;
+  /** Closed for this visit, with the choice of the person kept: on a phone the panel would cover the page that they just asked for. */
+  aside: () => void;
   retry: () => void;
   change: Change;
   scope: ActivityScope;
@@ -230,6 +232,7 @@ export function useActivity(on: boolean, path: string, docked: boolean, place: s
       flushSync(() => show(false)); // a phone's dialog keeps the page inert until it is gone: no focus before that
       button.current?.focus();
     },
+    aside: () => setLook(false),
     retry: () => (setError(""), void load()),
     change,
     scope,

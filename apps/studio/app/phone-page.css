@@ -1,0 +1,20 @@
+/* Settings > Phone (phone-page.tsx). */
+.phone-page .agent-connect { max-width: none; display: grid; gap: 14px; justify-items: start; }
+.phone-page p { margin: 0; }
+.phone-page .log:empty { display: none; }
+.phone-kinds { display: grid; gap: 6px; width: 100%; }
+.phone-kinds button { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; min-height: 40px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 12px; background: none; color: var(--dim); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.phone-kinds button.on { border-color: var(--dim); background: var(--hover); color: var(--ink); }
+.phone-kinds small { min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
+.phone-copy { display: flex; flex-wrap: wrap; gap: 8px; }
+.phone-code b { overflow-wrap: anywhere; }
+.phone-https { display: grid; gap: 10px; justify-items: start; }
+.phone-code { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+.phone-code > div { display: grid; gap: 8px; min-width: 0; flex: 1 1 150px; }
+.phone-qr { flex: none; width: 180px; height: 180px; border-radius: 12px; }
+.phone-letters { font: 600 23px/1.2 var(--font-mono); letter-spacing: 1px; white-space: nowrap; }
+.phone-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin: 26px 0 8px; }
+.phone-page h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.phone-devices { margin: 0; padding: 0; list-style: none; }
+.phone-devices li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.phone-devices li > span { display: grid; min-width: 0; }

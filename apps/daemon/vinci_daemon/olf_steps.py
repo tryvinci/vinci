@@ -46,6 +46,24 @@ ENDS = (
 WAITS = f"{ENDS} The answer comes to you as a new message."
 
 
+# What the card of the talk can connect. Two of them have a sign-in (``mcp_…``) and a key.
+PROVIDERS = {
+    "higgsfield": "Higgsfield",
+    "magnific": "Magnific",
+    "wavespeed": "Wavespeed",
+    "google": "Google",
+    "fal": "fal",
+    "elevenlabs": "ElevenLabs",
+    "cloudflare": "Cloudflare",
+}
+
+
+def connected(engine: Any, name: str) -> bool:
+    """True when this provider of ``PROVIDERS`` can work now, with a key or a sign-in."""
+    ways = (name, f"mcp_{name}")
+    return name in PROVIDERS and any(engine.provider_available(way) for way in ways)
+
+
 def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
     """Run ``vinci.olf_make``, ``vinci.olf_approve`` or ``vinci.olf_propose`` for the agent of a
     thread.
@@ -87,7 +105,7 @@ def call(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out["cannot"] = sent["cannot"]
     paid = costs["total"] > 0
     if costs["connect"]:
-        now = "No connected model can make this: the director sees a button that opens Connect."
+        now = "No connected model can make this: the director sees a card to connect a provider."
     elif costs["unpriced"]:
         now = f"{', '.join(costs['unpriced'])} has no flat price: the director sees why."
     elif not paid or spend(me.home, me.root, costs["total"]):
@@ -113,6 +131,8 @@ def answer(
     decline: bool = False,
     stop: bool = False,
     threads: list[int] | None = None,
+    provider: str = "",
+    imported: str = "",
 ) -> dict[str, Any]:
     """The director's answer to a step: its price, the work, an approval, the threads to start,
     "Not now", or a stop.
@@ -125,6 +145,8 @@ def answer(
         decline: Not now: nothing is made or approved.
         stop: End the work after the one that is made now.
         threads: The places of the proposed threads to start; None: all of them.
+        provider: The one that is connected now, for a step that asks for it.
+        imported: The folder of the show that the person brought in, for a step that asks for one.
 
     Returns:
         The price (``steps.price``, with ``notes``), or about what each thread costs (``about``),
@@ -147,6 +169,41 @@ def answer(
     step = steps.offered(root, seat.thread, message)
     if decline:
         _end(seat, message, "Not now.", "stopped")
+        return {}
+    if step["kind"] == "connect":
+        name = step["provider"] or provider
+        if not connected(seat.engine, name):
+            raise OlfError(f"{PROVIDERS.get(name, 'The provider')} is not connected yet")
+        _end(seat, message, f"{PROVIDERS[name]} is connected.")
+        return {}
+    if step["kind"] == "delete":  # only this press: no budget and no mode answers it
+        from vinci_daemon.olf_app import erase
+
+        gone, notes = erase(seat, step["what"])
+        said = [f"Deleted {steps.listed(gone)}."] if gone else []
+        _end(seat, message, " ".join([*said, *notes]), "done" if gone else "failed")
+        return {}
+    if step["kind"] == "run":
+        from vinci_daemon import olf_create
+
+        costs = olf_create.price(seat.engine, step)
+        if dry_run:
+            return costs
+        if costs["total"] > (max_total or 0) + 1e-9:
+            more = f"more than the {steps.dollars(max_total or 0)} you confirmed"
+            raise OlfError(f"the price changed: it costs {steps.dollars(costs['total'])}, {more}")
+        budgeted = costs["total"] > 0 and spend(seat.home, seat.root, costs["total"])
+        olf_create.start(seat, message, step, costs["total"], budgeted)
+        return {}
+    if step["kind"] == "import":
+        from vinci_daemon.olf_view import _url
+
+        try:
+            new = load(Path(imported))
+        except (OSError, OlfError) as exc:
+            raise OlfError("choose a .volf file first") from exc
+        name = str(new.manifest.get("title") or new.root.name)
+        _end(seat, message, f"{name} is one of your shows now. [Open {name}]({_url(new, {})})")
         return {}
     show = load(root)
     if step["kind"] == "start":
@@ -303,9 +360,10 @@ def _end(
     event: str = "done",
     wake: bool = True,
     started: list[str] | tuple[()] = (),
+    files: list[Any] | tuple[()] = (),
 ) -> str:
-    """Say in the thread how a step ended (``started``: the threads that it opened), and wake its
-    agent.
+    """Say in the thread how a step ended (``started``: the threads that it opened; ``files``: what
+    it made), and wake its agent.
 
     Returns:
         The ID of the message.
@@ -317,7 +375,7 @@ def _end(
     from vinci_olf.threads import post
 
     here: Any = SimpleNamespace(root=Path(seat.root))  # post needs only the folder
-    said = {"text": text, "event": event, "answers": message, "started": started}
+    said = {"text": text, "event": event, "answers": message, "started": started, "files": files}
     told: str = post(here, by=VINCI, thread=seat.thread, **said)["message"]["id"]
     if wake:
         olf_alone.WAKING.add(seat.key)

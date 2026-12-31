@@ -1502,11 +1502,24 @@ class Engine:
         raise FileNotFoundError(item_id)
 
     def remove_provider(self, name: str) -> None:
+        """Take a provider out, with its sign-in and its keys on this computer.
+
+        Bug fixed (first occurrence, found in COREPRODUC-1089, 0 reports): the key stayed on the
+        disk, and ``init_home`` turned the provider on again when the Studio opened.
+        """
         if is_mcp_name(name):
             from vinci_mcp.oauth import disconnect
 
             disconnect(self.resolver, name)
+            keys = [mcp_secret_name(name)]
+        else:
+            keys = [key for key in (PROVIDER_SECRETS.get(name),) if key]
+        for key in (*keys, *PROVIDER_EXTRA_SECRETS.get(name, ())):
+            self.resolver.delete(key)
+            self.config.secrets.pop(key, None)
         self.config.providers.pop(name, None)
+        if not is_mcp_name(name) and self._credentials_present(name):
+            self.config.providers[name] = {"enabled": False}  # a key of the environment stays
         write_config(self.config)
         self.config = load_config(self.config.home)
         self._rebuild_providers()
@@ -1527,10 +1540,12 @@ class Engine:
         *,
         max_cost: float | None = None,
         preference: str | None = None,
+        workflow: WorkflowSpec | None = None,
         model_id: str | None = None,
     ) -> dict[str, Any]:
+        """What a skill would cost now. ``workflow``: other steps in place of the skill's own."""
         skill = self.skills.get(skill_ref)
-        spec = skill.workflow.model_copy(
+        spec = (workflow or skill.workflow).model_copy(
             update={
                 "preference": RoutePreference(
                     preference or self.config.preference or skill.workflow.preference.value
@@ -3096,7 +3111,7 @@ class Engine:
         return rows
 
     def handshake(self) -> dict[str, str]:
-        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.7.2"}
+        return {"protocol_version": PROTOCOL_VERSION, "daemon_version": "0.8.0"}
 
     def _apply_input_defaults(self, skill: Skill, inputs: dict[str, Any]) -> dict[str, Any]:
         out = dict(inputs)

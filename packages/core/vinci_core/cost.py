@@ -128,6 +128,23 @@ def active_candidates(catalog: Catalog, capability: str) -> list[ModelSpec]:
     ]
 
 
+def _upscales(model: ModelSpec) -> bool:
+    return "upscale" in [c.value for c in model.capabilities]
+
+
+def _fit_for_step(models: list[ModelSpec], req: JobRequest) -> list[ModelSpec]:
+    """The models that do what an ``i2i`` step is for: a step with ``scale`` makes a picture larger,
+    each other one draws a new picture from it. All models when none fits.
+
+    Bug fixed (first occurrence, found with a real agent, COREPRODUC-1141, 0 reports): an upscaler
+    also lists ``i2i``, and it was the cheapest one of fal. With only fal connected, it got each
+    picture of a shot that has a character, and gave the character's sheet back.
+    """
+    if req.capability.value != "i2i":
+        return models
+    return [m for m in models if _upscales(m) == ("scale" in req.inputs)] or models
+
+
 def resolve_model(
     catalog: Catalog, req: JobRequest, *, available_providers: set[str] | None = None
 ) -> ModelSpec:
@@ -160,6 +177,7 @@ def resolve_model(
     candidates = [m for m in candidates if m.pricing.currency.upper() == catalog.currency.upper()]
     if not candidates:
         raise KeyError(f"no model for {req.capability}")
+    candidates = _fit_for_step(candidates, req)
     if req.preference == RoutePreference.QUALITY:
         quality = [m for m in candidates if m.quality_tier == "quality"]
         pool = quality or candidates
@@ -183,6 +201,8 @@ def with_alternative(
     cheap = catalog.cheapest(capability)
     if cheap is None or cheap.id == estimate.model_id:
         return estimate
+    if _upscales(cheap) != _upscales(catalog.by_id(estimate.model_id)):
+        return estimate  # it does another thing
     return estimate.model_copy(
         update={
             "alternative": {
@@ -234,6 +254,7 @@ def plan_workflow(
         req = JobRequest(
             capability=node.capability,
             model_id=node.model_id,
+            inputs=node.params,
             preference=spec.preference,
         )
         model = resolve_model(catalog, req, available_providers=available_providers)

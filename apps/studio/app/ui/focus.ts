@@ -2,9 +2,9 @@ import { type RefObject, useEffect, useRef } from "react";
 import { pastedFile } from "../../lib/upload";
 
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
+export const TEXT_FIELD = "input, textarea, select, [contenteditable='true']";
 // An open dialog or menu (Search, presets) keeps the paste; the view behind it does not take it.
-const OPEN_LAYER = '[role="dialog"], [role="menu"]';
+export const OPEN_LAYER = '[role="dialog"], [role="menu"]';
 
 /**
  * Focus `el` after a wait (a save, notes that load), but not when the person went on to a field, an open menu

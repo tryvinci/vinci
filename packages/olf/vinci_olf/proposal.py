@@ -36,7 +36,7 @@ MOVE = ("move", "direction", "amount", "ease", "hold_start", "hold_end", "center
 CAMERA = ("framing", "angle", "lens", *MOVE)
 FIELDS = ("description", *CAMERA, "characters", "props", *KEPT)
 WORLD = ("picture", "new")  # the kinds that make no take
-STEPS = ("make", "approve", "start")  # the kinds of a step of the show
+STEPS = ("make", "approve", "start", "connect", "delete", "import", "run")  # kinds of a step
 PARTS = ("character", "location", "prop", "episode", "scene", "shot")  # what a thread can be about
 CONFIRMING: set[tuple[str, str]] = set()  # (show, message) of each confirm that runs now
 # The same for a step: which one is in work (``now``), its number (``n``) and how many (``of``).
@@ -199,6 +199,16 @@ def part(key: Any) -> bool:
 
 
 def _whole_step(row: dict[str, Any]) -> bool:
+    if row["kind"] == "connect":
+        return isinstance(row["provider"], str)
+    if row["kind"] == "import":
+        return True
+    if row["kind"] == "run":
+        said = [row[key] for key in ("skill", "name", "model", "makes")]
+        return isinstance(row["inputs"], dict) and all(isinstance(word, str) for word in said)
+    if row["kind"] == "delete":
+        given = [one[key] for one in row["what"] for key in ("id", "name", "about")]
+        return bool(given) and all(isinstance(word, str) for word in given)
     if row["kind"] == "start":
         words = (one[key] for one in row["threads"] for key in ("title", "text"))
         return bool(
@@ -352,6 +362,14 @@ def _step_state(root: Path, message: str, row: dict[str, Any], end: dict[str, An
     ``threads``. ``left``: what a press would still make or approve, or the places of the threads
     that it would start.
     """
+    if row["kind"] in ("connect", "delete", "import", "run"):  # only its end says how it stands
+        done = (end or {}).get("event") == "done"
+        ids = [one["id"] for one in row["what"]] if row["kind"] == "delete" else [row["kind"]]
+        row["made"], row["left"] = (ids, []) if done else ([], ids)
+        row["state"] = "done" if done else "over" if end else "open"
+        if work := WORKING.get((str(root), message)):
+            row["state"], row["work"], row["current"] = "rendering", dict(work), True
+        return
     if row["kind"] == "start":
         begun = (end or {}).get("started", [])
         row["made"] = {str(n): thread for n, thread in enumerate(begun) if thread}

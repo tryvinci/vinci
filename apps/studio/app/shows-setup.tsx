@@ -22,6 +22,7 @@ import { projectKey, runBody } from "../lib/projects";
 import { message, olf, runJobs, send } from "./shows-api";
 import { Confirm, OlfOnly, TextModelPick, VoicePick, fileData, useTextModel } from "./shows-parts";
 import { usePasteFile } from "./ui/focus";
+import { copyText } from "../lib/copy";
 
 const MEDIUMS = ["2D anime", "3D animation", "Live-action", "Stop-motion"];
 const ASPECTS = ["16:9", "9:16", "1:1"];
@@ -119,7 +120,7 @@ export function ScriptStep({
       try {
         const out = await olf<OlfTextStep>(route, send("POST", { ...fields, copy: true }));
         try {
-          await navigator.clipboard.writeText(out.prompt || "");
+          await copyText(out.prompt || "");
           setCopied(`Copied the prompt for ${what}. ${PASTE}`);
         } catch (err) {
           // Safari refuses a copy after an await (no user gesture): keep the prompt for a Copy click.
@@ -267,7 +268,7 @@ export function ScriptStep({
               type="button"
               className="ghost olf-small"
               onClick={() =>
-                navigator.clipboard.writeText(prompt).then(
+                copyText(prompt).then(
                   () => (setPrompt(""), setCopied(`Copied the prompt. ${PASTE}`)),
                   (err) => setError(message(err)),
                 )

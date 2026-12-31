@@ -92,16 +92,13 @@
 .olf-stage .olf-strip-meta b { color: var(--ink); font-weight: 500; }
 .olf-stage > .olf-direct-empty { flex: 1; align-content: center; justify-items: center; }
 
-/* The talk. On a wide page it has no frame: its words are in a column that is easy to read, and it scrolls at the edge. */
+/* The talk has no frame, as in T3 Code. On a wide page its words are in a column that is easy to read, and it scrolls at the edge. */
 .olf-marked-side { display: flex; flex: 1 1 0; flex-direction: column; gap: 12px; min-width: 340px; min-height: 0; }
-.olf-review:not([data-narrow]) .olf-threads { padding: 0; border: 0 !important; box-shadow: none; } /* also with forced colors (brand.css) */
-.olf-review:not([data-narrow]) .olf-threads::before { display: none; }
 .olf-review:not([data-narrow]) :is(.olf-threads > :not(.olf-talk, .sr-only), .olf-marked-side > .olf-grade) { width: 100%; max-width: 720px; margin-inline: auto; }
 .olf-review:not([data-narrow]) .olf-threads > .olf-talk { padding: 2px max(8px, calc((100% - 720px) / 2 + 8px)); }
 .olf-marked-side > .olf-grade { flex: none; max-height: 60%; overflow-y: auto; }
 .olf-marked-side > .olf-grade ~ .olf-threads > .olf-talk { min-height: 0; } /* a low window: the field of a note stays in its card */
-.olf-threads { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 16px 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; box-shadow: var(--glass-drop); }
-.olf-threads::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--glass-sheen) var(--glass-panel); box-shadow: var(--glass-inset); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); pointer-events: none; }
+.olf-threads { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
 .olf-threads > * { flex: none; }
 .olf-threads .olf-question { flex: 0 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; } /* the message field below it always shows */
 .olf-threads .olf-question > * { flex: none; }
@@ -159,7 +156,7 @@
 .olf-composer > .olf-composer-to, .olf-composer > .olf-cite-row, .olf-composer > .olf-files, .olf-composer > .olf-error { margin-inline: 6px; }
 .olf-composer > :first-child:not(.olf-composer-field) { margin-top: 6px; }
 .olf-composer .olf-composer-field { background: none; }
-.olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; resize: none; field-sizing: content; max-height: min(30svh, 220px); }
+.olf-composer .olf-composer-text { min-height: 56px; border-color: transparent; box-shadow: none; outline: 0; field-sizing: content; max-height: min(30svh, 220px); }
 .olf-composer .olf-composer-foot { gap: 6px; }
 .olf-composer-foot .olf-send { display: inline-grid; place-items: center; width: 32px; min-width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; }
 .olf-send .spinner { position: static; width: 14px; height: 14px; }
@@ -173,9 +170,55 @@
 .olf-stage-bar[aria-disabled="true"] .olf-stage-words > span { white-space: normal; }
 .olf-stage-turn { display: inline-grid; flex: none; transition: transform 0.18s; }
 .olf-stage-bar[aria-expanded="true"] .olf-stage-turn { transform: rotate(180deg); }
-.shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 10px 12px 12px; }
+.shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 6px 12px 8px; }
+/* A phone has little height: one line for the title and its state, and low rows. */
+[data-narrow].olf-review { gap: 6px; }
+[data-narrow] .olf-threads { gap: 6px; padding-top: 2px; }
+[data-narrow] .olf-stage-bar { min-height: 44px; padding-block: 3px; }
+[data-narrow] .olf-stage-bar .olf-stage-thumb { width: 44px; }
+[data-narrow] .olf-panel-head { padding-bottom: 2px; }
+/* The head of a talk is in the top bar there (shows-bar.tsx): `Lamp Oil / How is our progress?  Done`. */
+.olf-talk-bar { flex: 1 1 0; min-width: 0; margin: 0 -6px 0 -10px; }
+.olf-talk-bar:empty { display: none; }
+.olf-talk-bar > .olf-panel-head { gap: 5px; padding: 0; border: 0; }
+.olf-talk-bar > .olf-panel-head::before { content: "/"; color: var(--mute); }
+.olf-talk-bar .olf-panel-head p > * + *, .top-shows:has(> .olf-talk-bar > *) > .olf-crumbs > :not(:first-child) { display: none; }
+.top-shows:has(> .olf-talk-bar > *) > .olf-crumbs { flex: 0 1 auto; min-width: 40px; max-width: 34%; margin-right: 0; color: var(--dim); }
+.top-shows:has(> .olf-talk-bar > *) > .olf-crumbs > * { font-weight: 400; color: var(--dim); }
+.olf-talk-bar > .olf-panel-head > div { gap: 7px; }
+.olf-crumbs > .olf-crumb > svg { display: none; }
+@media (max-width: 559.98px) { .top-shows:has(> .olf-talk-bar > *) .olf-find-btn { display: none; } .olf-talk-bar .olf-takes-btn { gap: 3px; padding: 0 4px; border: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; } } /* the title needs the room; the project has the search */
+@media (max-width: 350px) { .top-shows:has(> .olf-talk-bar > *) > .olf-crumbs > .olf-crumb:has(> svg) { min-width: 44px; } .olf-crumbs > .olf-crumb > svg { display: inline; } .olf-crumbs > .olf-crumb > svg + span, .olf-talk-bar > .olf-panel-head::before { display: none; } .olf-talk-bar { margin-left: 0; } } /* no room for the name: its picture */
+.top-shows:has(.olf-thread-rename) > .olf-crumbs, .olf-talk-bar > .olf-panel-head:has(.olf-thread-rename)::before { display: none; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head > div { display: flex; align-items: baseline; gap: 10px; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head :is(h1, p) { min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head p { flex: none; max-width: 65%; display: block; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head p > * { white-space: nowrap; }
+[data-narrow] .olf-panel-head p > * + * { margin-left: 10px; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head h1:has(.olf-thread-rename) { flex: 1; overflow: visible; }
+[data-narrow] .olf-panel-head > :not(div) { margin-block: -4px; }
+@media (pointer: coarse) {
+  [data-narrow] .olf-composer[data-rests]:has(> .olf-error:not(:empty)) { flex-wrap: wrap; }
+  [data-narrow] .olf-composer[data-rests] > .olf-error { flex: 1 0 100%; order: 1; }
+  [data-narrow] .olf-composer[data-rests] { display: flex; align-items: center; gap: 0; padding: 0 2px; }
+  [data-narrow] .olf-composer[data-rests] > .olf-composer-foot { display: contents; }
+  [data-narrow] .olf-composer[data-rests] .olf-attach:not(.olf-mic) { order: -1; }
+  [data-narrow] .olf-composer[data-rests] > .olf-composer-field { flex: 1 1 0; min-width: 52px; margin: 0; }
+  [data-narrow] .olf-composer[data-rests] .olf-composer-text { height: 44px; min-height: 0; padding: 11px 4px; overflow: hidden; white-space: nowrap; field-sizing: fixed; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 20px), transparent); }
+  [data-narrow] .olf-composer[data-rests] :is(.olf-composer-chips, .olf-next-use, .olf-model-effort, .olf-mode-pick .olf-agent-btn > :not(:first-child), .olf-agent-pick:not(.olf-mode-pick) svg, .olf-agent-name:has(+ .olf-model-name)) { display: none; }
+  [data-narrow] .olf-composer[data-rests] .olf-agent-pick:not(.olf-mode-pick) { flex: 0 1 auto; min-width: 0; }
+  [data-narrow] .olf-composer[data-rests] .olf-agent-name:not(:has(+ .olf-model-name)) { display: inline; }
+  [data-narrow] .olf-composer[data-rests] .olf-mode-pick { flex: none; }
+  [data-narrow] .olf-composer[data-rests] .olf-mic { margin: 0; }
+  /* The controls stay under the finger when the field opens: the same edges and gaps in both states. */
+  [data-narrow] .olf-composer { padding: 4px 2px 0; }
+  [data-narrow] .olf-composer .olf-composer-foot { gap: 6px 0; }
+  [data-narrow] .olf-composer .olf-send { scale: 0.82; } /* it looks smaller; its place is still 44 px */
+  [data-narrow] .olf-composer .olf-send::after { content: ""; position: absolute; inset: -5px; }
+  @supports (field-sizing: content) { [data-narrow] .olf-composer:not([data-rests]) .olf-composer-text:not(.is-next, .has-next) { min-height: 44px; } } /* it grows with the words */
+}
 [data-narrow] > .olf-marked > .olf-marked-side { flex: 1 1 100%; min-width: 0; }
-[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0; border-radius: 20px; background: rgb(0 0 0 / 0.45); }
+[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0 -12px -8px; background: rgb(0 0 0 / 0.45); } /* to the edges of the page, and not over them: the page would scroll */
 [data-narrow] .olf-stage { position: absolute; z-index: 5; inset: 0 0 auto; min-width: 0; max-height: 100%; margin: 0; padding: 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; background: var(--glass-sheen) var(--glass-fallback); box-shadow: var(--glass-inset), var(--glass-drop-menu); animation: olf-stage-in 0.18s ease-out; }
 [data-narrow] .olf-stage > header { margin-bottom: 10px; }
 [data-narrow] .olf-stage-top + .olf-eyebrow { margin: 0; }
@@ -194,6 +237,7 @@
 @media (max-width: 760px) {
   .main:has(.olf-review) .top :is(.top-logo, .rail-menu, .top-meta > :not(.top-log)) { display: none; }
   .main:has(.olf-review) .top:has(.top-shows > .top-crumb) .top-shows { padding-top: 0; border-top: 0; }
+  .main:has(.olf-review) .top:has(.top-shows > .top-crumb) { min-height: 46px; padding-block: 0; }
 }
 /* A low window (a phone held sideways): less around the picture. */
 @media (max-height: 560px) {
@@ -212,7 +256,7 @@
   .olf-stage > header .olf-back-arrow { margin-block: -8px; }
   .olf-stage-top > .olf-eyebrow > span:has(.w-name) { overflow: hidden; white-space: nowrap; } /* a line of names is 44 px high here: beside the buttons one is enough */
 }
-@media (prefers-reduced-transparency: reduce) { .olf-threads::before { -webkit-backdrop-filter: none; backdrop-filter: none; } .olf-review-glow { display: none; } }
+@media (prefers-reduced-transparency: reduce) { .olf-review-glow { display: none; } }
 @media (forced-colors: active) { .olf-review-glow { display: none; } :is(.olf-threads, .olf-start) .olf-composer { border-color: CanvasText; } .olf-flag { border: 1px solid CanvasText; } }
 
 /* The page of a shot also has its next take (shows-next-step.tsx, COREPRODUC-1012). */
@@ -309,4 +353,4 @@
   .olf-plan-cards .olf-ggrid.olf-direct-grid[data-frame="9:16"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 359px) { .olf-plan-cards .olf-ggrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (pointer: coarse) { .olf-start-links .olf-link { min-height: 44px; } }
+@media (pointer: coarse) { .olf-start-links .olf-link, .olf-start .olf-agent-pick button { min-height: 44px; } }

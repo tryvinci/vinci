@@ -1551,6 +1551,7 @@ export function ShowsPage({ topSlot, hosted = false, switcher }: { topSlot?: HTM
               switcher={switchingShow ? null : switcher}
               activity={activityOn ? <ActivityButton activity={activity} /> : undefined}
               onHome={!show && creating && directOn() ? home : undefined}
+              onProject={show && !show.start ? () => (phone && activity.aside(), navigate(directTop(show))) : undefined}
             />,
             topSlot,
           )
