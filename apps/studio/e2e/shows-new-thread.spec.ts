@@ -575,7 +575,9 @@ test.describe("on a phone", () => {
     await field(page).fill("One more episode");
     await page.getByTestId("composer-send").tap();
     await expect(page.getByTestId("thread-message").last()).toContainText("I added the episode", { timeout: 30_000 });
-    await expect(page.getByTestId("direct-back")).toBeVisible();
+    await expect(page.getByTestId("crumb-show")).toBeVisible(); // the way to the project
+    await page.getByTestId("show-more").tap();
+    await expect(page.getByTestId("all-shows")).toBeInViewport({ ratio: 1 }); // and to the other shows
     expect(world.errors).toEqual([]);
   });
 });

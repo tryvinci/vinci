@@ -680,7 +680,7 @@ test.describe("Templates of a show (COREPRODUC-1013)", () => {
       await again(page, dir, { of: "e01" });
       const { thread } = (await (await page.request.get(`/vinci-api/olf/threads?path=${encodeURIComponent(dir)}`)).json()).threads.map((row: { id: string }) => ({ thread: row.id }))[0];
       await visit(page, project, `${at}/thread/${thread}`);
-      await page.getByTestId("takes-toggle").tap();
+      await page.getByTestId("crumb-show").tap(); // on a phone the project is behind its name
       await expect(films(page)).toHaveCount(3);
       const cells = await films(page).nth(0).getByTestId("board-cell").evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect));
       expect(new Set(cells.map((one) => Math.round(one.top))).size).toBe(1);

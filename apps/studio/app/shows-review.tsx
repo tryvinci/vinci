@@ -109,7 +109,7 @@ export function useStage(closes = false): Stage {
     grow(false);
     set(false);
     window.requestAnimationFrame(() => {
-      const opens = root.current?.querySelector<HTMLElement>('[data-testid="panel-open"], [data-testid="takes-toggle"]');
+      const opens = root.current?.querySelector<HTMLElement>('[data-testid="panel-open"], [data-testid="takes-toggle"]') || document.querySelector<HTMLElement>('[data-testid="takes-count"]'); // in the top bar of a phone
       if (narrow) focusLate(opens); // a person who writes already keeps the focus
       else opens?.focus(); // here the page gave it to the message field, with the panel gone
     });

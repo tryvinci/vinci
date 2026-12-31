@@ -11,6 +11,7 @@ import { createPortal } from "react-dom";
 const PLACE = "olf-talk-bar";
 type Entries = (close: () => void) => ReactNode;
 let entries: Entries | null = null;
+let filled = false;
 const readers = new Set<() => void>();
 function give(next: Entries | null) {
   entries = next;
@@ -20,6 +21,9 @@ const subscribe = (read: () => void) => (readers.add(read), () => void readers.d
 
 /** The entries that the talk on screen has in the ⋯ of the top bar; null: none. */
 export const useBarEntries = (): Entries | null => useSyncExternalStore(subscribe, () => entries, () => null);
+
+/** True while the head of a talk is in the top bar. */
+export const useTalkInBar = (): boolean => useSyncExternalStore(subscribe, () => filled, () => false);
 
 /** The place in the top bar for the head of a talk. */
 export const TalkPlace = () => <span id={PLACE} className="olf-talk-bar" />;
@@ -35,5 +39,14 @@ export function BarEntries({ children }: { children: Entries }) {
 export function InBar({ on, children }: { on: boolean; children: ReactNode }) {
   const [place, setPlace] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setPlace(on ? document.getElementById(PLACE) : null)); // the bar can come later, and with another show it is a new one
+  useLayoutEffect(() => {
+    if (!place) return;
+    const say = (now: boolean) => {
+      filled = now;
+      for (const read of readers) read();
+    };
+    say(true);
+    return () => say(false);
+  }, [place]);
   return place ? createPortal(children, place) : children;
 }

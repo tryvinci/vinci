@@ -26,7 +26,7 @@ import { directTop } from "../lib/shows-grids";
 import { worldRoute } from "../lib/shows-world";
 import { type Adding, LOCKED } from "./shows-add";
 import { FindEpisode } from "./shows-find";
-import { TalkPlace, useBarEntries } from "./shows-bar";
+import { TalkPlace, useBarEntries, useTalkInBar } from "./shows-bar";
 import { Crumbs } from "./shows-grids";
 import { OlfOnly, StalePill, StatusPill } from "./shows-parts";
 import { More } from "./shows-threads";
@@ -345,6 +345,7 @@ export function ShowTop({
   switcher,
   activity,
   onHome,
+  onProject,
 }: {
   show: OlfShow | null;
   route: Route;
@@ -371,8 +372,10 @@ export function ShowTop({
   activity?: ReactNode;
   /** On the start page of a new show: the way back to the list. */
   onHome?: () => void;
+  /** The first page of the show with no talk: on a phone, where a talk has no project beside it, the name in the bar opens it. */
+  onProject?: () => void;
 }) {
-  const talk = useBarEntries();
+  const [talk, inBar] = [useBarEntries(), useTalkInBar()];
   if (!show) {
     return (
       <>
@@ -511,7 +514,7 @@ export function ShowTop({
       {activity}
       {director ? (
         <>
-          <Crumbs show={show} route={route} place={place} onRoute={onRoute} />
+          <Crumbs show={show} route={route} place={place} onRoute={onRoute} onProject={inBar ? onProject : undefined} />
           <TalkPlace />
         </>
       ) : (

@@ -84,7 +84,7 @@ const approve = async (page: Page, world: World, take: string) => {
 };
 
 const rows = (page: Page) => page.getByTestId("takes-row");
-/** The bar of the drawer, on a narrow page. */
+/** The bar of the drawer: a narrow page of a talk has none. */
 const toggle = (page: Page) => page.getByTestId("takes-toggle");
 /** The button of the unapproved takes, in the head of the talk. */
 const count = (page: Page) => page.getByTestId("takes-count");
@@ -628,7 +628,8 @@ test("closed stays closed, and a narrow desktop with Activity open has the drawe
   await expect(page.getByTestId("activity")).toBeVisible();
   await expect(page.getByTestId("thread-page")).toHaveAttribute("data-narrow", "true");
   await expect(page.getByTestId("takes")).toHaveCount(0); // a drawer starts closed
-  await toggle(page).click();
+  await expect(toggle(page)).toHaveCount(0); // the project has its place behind its name in the top bar
+  await count(page).click();
   await framed(page);
   expect(await wide(page)).toBeLessThanOrEqual(0);
   await page.waitForTimeout(300); // the drawer has come in
@@ -642,27 +643,42 @@ test("closed stays closed, and a narrow desktop with Activity open has the drawe
 test.describe("on a phone", () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
 
-  test("the drawer: one bar at the top, closed at the start; the takes come with one press, and a citation made in it waits in the composer", async ({ page }) => {
+  test("a talk shows only what it made: its takes come with one press, the project is behind its name in the top bar, and a citation waits in the composer", async ({ page }) => {
     test.setTimeout(180_000);
     const world = await boot(page);
     const id = await team(page, world);
     await visit(page, world, `thread/${id}`);
-    await expect(toggle(page)).toContainText("Lamp Oil");
-    await expect(toggle(page)).toContainText("2 episodes");
+    const project = page.getByTestId("crumb-show");
+    await expect(project).toHaveText("Lamp Oil");
+    await expect(toggle(page)).toHaveCount(0); // the same project in each talk says nothing about this one
     await expect(page.getByTestId("takes")).toHaveCount(0);
     await expect(page.locator("video")).toHaveCount(0); // nothing loads before the drawer opens
-    for (const button of [toggle(page), count(page)]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    for (const button of [project, count(page)]) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await expect.poll(async () => (await page.locator(".olf-talk").boundingBox())!.height, { timeout: 30_000 }).toBeGreaterThanOrEqual(715); // of 844, when the agents are done
     expect(await wide(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: path.join(shots, "thread_phone.png") });
-    await toggle(page).tap();
-    await expect(page.getByTestId("project-episodes")).toBeInViewport();
+    await project.tap();
+    await expect(page.getByTestId("grid-card")).toHaveCount(2); // the episodes
+    await expect(page).not.toHaveURL(/thread/);
     await page.screenshot({ path: path.join(shots, "thread_phone_project.png") });
-    await page.getByTestId("takes-close").tap();
+    await expect(page.getByTestId("activity")).toHaveCount(0); // it would cover the project
+    await page.goBack();
+    await expect(talkOf(page, id)).toBeVisible();
+    await page.setViewportSize({ width: 320, height: 700 }); // no room for the name: its picture
+    await expect(project.locator("span")).toBeHidden();
+    expect((await project.boundingBox())!.width).toBeGreaterThanOrEqual(43.5);
+    expect(await wide(page)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: path.join(shots, "thread_phone_320.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
     await count(page).tap();
     await framed(page);
-    for (const name of ["takes-open-shot", "takes-close", "direct-back", "takes-row"]) {
+    await expect(rows(page)).toHaveCount(3);
+    await expect(page.getByTestId("direct-back")).toHaveCount(0); // there is no project under them
+    // Bug fixed (one day, each time, seen by the owner, COREPRODUC-1117): the dark layer was taller than the page, which scrolled.
+    expect(await page.evaluate(() => [...document.querySelectorAll("html, body, body *")].filter((el) => el.contains(document.querySelector(".olf-thread-page")) && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight).map((el) => el.className))).toEqual([]);
+    for (const name of ["takes-open-shot", "takes-close", "takes-row"]) {
       const box = (await page.getByTestId(name).first().boundingBox())!;
-      expect(Math.min(box.height, name === "direct-back" ? 44 : box.width), name).toBeGreaterThanOrEqual(43.5);
+      expect(Math.min(box.height, box.width), name).toBeGreaterThanOrEqual(43.5);
     }
     await citeFrom(page, "cite-frame", true);
     await expect(page.getByTestId("takes-write")).toHaveText("Write your note · 1 citation");
@@ -675,7 +691,7 @@ test.describe("on a phone", () => {
     await page.screenshot({ path: path.join(shots, "thread_phone_cited.png") });
     for (const take of [LAMP, PATH_, SEA]) await approve(page, world, take);
     await expect(count(page)).toHaveCount(0);
-    await expect(toggle(page)).toContainText("Lamp Oil"); // the bar stays
+    await expect(project).toBeVisible();
     await page.screenshot({ path: path.join(shots, "thread_phone_empty.png") });
     expect(world.errors).toEqual([]);
   });

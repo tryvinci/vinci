@@ -2,6 +2,7 @@ import { type Page, expect, test } from "@playwright/test";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openEditor, showsWay, website } from "./cite";
+import { pageErrors } from "./page-errors";
 
 const shots = process.env.PLAYWRIGHT_ARTIFACTS || "/opt/cursor/artifacts/playwright";
 const SAMPLE = path.resolve(__dirname, "../../../packages/olf/conformance/tidewatch");
@@ -14,10 +15,7 @@ const SH016 = "episodes/e02/scenes/s03/sh016.yaml"; // a shot in its own file
  * allowed are the engine's 400s that the shot page shows under a field (a refused cast).
  */
 async function openShot(page: Page, id: string, errors: string[]): Promise<string> {
-  page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
-  page.on("console", (msg) => {
-    if (msg.type() === "error" && !msg.text().includes("400")) errors.push(msg.text());
-  });
+  pageErrors(page, /400/, errors);
   page.on("response", (res) => {
     if (res.status() >= 400 && res.url().includes("/vinci-api/") && !res.url().includes("/olf/shot/direction")) errors.push(`${res.status()} ${res.url()}`);
   });

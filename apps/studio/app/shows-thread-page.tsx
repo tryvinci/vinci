@@ -20,7 +20,7 @@ import { useKept } from "./ui/kept";
  * The talk of a show, as in T3 Code (COREPRODUC-872, 1060): a thread is in the middle of the page, and the panel at its right
  * has what the talk is about. The panel goes from place to place (the project, a film, a shot, the full cut, World), and the
  * talk stays. The page of a thread has the project there; one press shows the takes that the thread touched and that wait for
- * approval (COREPRODUC-874), to watch and cite them. On a narrow page the panel is a drawer, closed at the start.
+ * approval (COREPRODUC-874), to watch and cite them. On a narrow page the panel is a drawer with those takes only.
  */
 
 const shotOf = (take: string) => take.slice(0, take.lastIndexOf("/"));
@@ -180,7 +180,10 @@ export function ThreadPage({ agent, heard, show, talk, start, film, scene, episo
     return found || talk?.cut(note) || null;
   };
   const stage = useStage(true);
-  const shown = stage.open;
+  // On a phone the panel has only what this talk made: the project is the same in each talk, and a press on its name in the top
+  // bar opens it. A new show is different: its plan is what the talk is about.
+  const bare = stage.narrow && !show.start;
+  const shown = stage.open && (!bare || taking);
   const ctx = { busy, notes: (shot: string) => openNotes(agent, shot) };
   const find = (selector: string) => stage.root.current?.querySelector<HTMLElement>(selector);
   /** The page's heading, ready for the focus: "Loading the note…" had it. */
@@ -240,7 +243,7 @@ export function ThreadPage({ agent, heard, show, talk, start, film, scene, episo
       className="olf-thread-page"
       still={taking ? stillOf(show, row?.shot, row?.take.id) : firstPicture(show)}
       shown={shown}
-      bar={bar}
+      bar={bare ? null : bar}
       data-testid="thread-page"
     >
       <p className="sr-only" role="status" data-testid="takes-said">
@@ -282,7 +285,8 @@ export function ThreadPage({ agent, heard, show, talk, start, film, scene, episo
             taking && row && take ? (
               <StagePane
                 stage={stage}
-                back={<BackButton label="The project" onBack={() => toTakes(false)} />}
+                back={bare ? null : <BackButton label="The project" onBack={() => toTakes(false)} />}
+                named={bare}
                 eyebrow={`${talk.heading(row.shot)} · ${takeName(take.id)}`}
                 title={shotTitle(show, row.shot)}
                 label="Unapproved takes"
