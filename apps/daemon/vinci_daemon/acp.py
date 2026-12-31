@@ -29,6 +29,9 @@ VERSION = 1  # the ACP version that the client speaks
 MAX_LINE = 20_000_000  # characters: a longer line is not an ACP message
 
 
+AUTH_REQUIRED = -32000  # of ACP; JSON-RPC uses the number for other errors too
+
+
 class AcpError(RuntimeError):
     """The agent stopped, did not answer in time, or answered with an error (its own words)."""
 
@@ -271,6 +274,8 @@ def _words(error: Any) -> str:
     data = error.get("data")
     detail = data.get("details") or data.get("message") if isinstance(data, dict) else data
     text = str(error.get("message") or "error")
+    if error.get("code") == AUTH_REQUIRED and "uthentication required" in text:
+        return "it is not signed in. Sign in to it on your computer, then try again"
     return (f"{text}: {detail}" if detail and str(detail) != text else text)[:300]
 
 

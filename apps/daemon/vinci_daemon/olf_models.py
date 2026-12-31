@@ -30,6 +30,8 @@ KINDS = {"model": "model", "effort": "thought_level"}  # our word, and the categ
 OLD_SECONDS = 3600  # an agent gets new models with an update, or with another plan
 MOST_TALKS = 500
 _ASKING = threading.Lock()  # one agent at a time
+_FIRST = threading.Lock()  # two pages that open at once ask one time
+_SILENT: dict[tuple[Path, str], str] = {}  # agents that did not say it, mostly not signed in: why
 
 
 def _row(options: list[dict[str, Any]], kind: str) -> dict[str, Any] | None:
@@ -93,8 +95,12 @@ def apply(client: AcpClient, turn: agents.Turn, opened: dict[str, Any], fresh: b
     options = opened.get("configOptions") or []
     _hear(turn.home, turn.agent, options, fresh)
     want = chosen(turn.home, turn.agent, turn.root, turn.thread)
-    if not want:
-        return
+    if not want:  # no choice yet: the talk keeps what it starts with, also after a choice elsewhere
+        now = {kind: str((_row(options, kind) or {}).get("currentValue") or "") for kind in KINDS}
+        names = {one["id"]: one["name"] for one in _values(_row(options, "model"))}
+        if not now["model"]:
+            return
+        want = now | {"name": names.get(now["model"], now["model"])}
     for kind in KINDS:
         row, value = _row(options, kind), want.get(kind) or ""
         if not value or row is None or row.get("currentValue") == value:
@@ -154,9 +160,14 @@ def _nothing(_row: dict[str, Any]) -> bool:
     return False
 
 
+def _said(home: Path, agent: str) -> dict[str, Any]:
+    """What the agent said last; {} before it was asked."""
+    return dict((agents._read(home, FILE).get(agent) or {}).get("said") or {})
+
+
 def view(home: Path, agent: str, root: str, thread: str) -> dict[str, Any]:
     """The menu for a talk ("" a new one): the choice, and what the agent has."""
-    said = (agents._read(home, FILE).get(agent) or {}).get("said") or {}
+    said = _said(home, agent)
     own, want = said.get("own") or {}, chosen(home, agent, root, thread)
     model = want.get("model") or own.get("model") or ""
     efforts = (said.get("efforts") or {}).get(model) or []
@@ -182,16 +193,31 @@ def _root(path: str) -> str:
 
 
 @router.get("/olf/agents/model")
-def models(agent: str, request: Request, path: str = "", thread: str = "") -> dict[str, Any]:
-    """The models of an agent for the menu of a talk. The first time it asks the agent."""
+def models(
+    agent: str, request: Request, path: str = "", thread: str = "", again: bool = False
+) -> dict[str, Any]:
+    """The models of an agent for the menu of a talk. The first time it asks the agent.
+
+    An agent that does not say them is asked again only with ``again``, when a person opens the
+    menu: not on each page. ``error`` says why until then.
+    """
     home = agents._home(request)
     agents._agent(agent)
-    said = (agents._read(home, FILE).get(agent) or {}).get("said") or {}
+    said = _said(home, agent)
     if "at" not in said:
-        _asked(home, agent)
-    elif time.time() - said["at"] > OLD_SECONDS and not _ASKING.locked():
+        with _FIRST:
+            silent = (home, agent) in _SILENT and not again
+            if not silent and "at" not in (said := _said(home, agent)):
+                try:
+                    ask(home, agent)
+                    _SILENT.pop((home, agent), None)
+                except AcpError as exc:
+                    log.warning("agent model: %s did not say its models: %s", agent, exc)
+                    _SILENT[(home, agent)] = str(exc)
+    if time.time() - said.get("at", time.time()) > OLD_SECONDS and not _ASKING.locked():
         threading.Thread(target=_again, args=(home, agent), name="vinci-models").start()
-    return view(home, agent, _root(path), thread)
+    menu = view(home, agent, _root(path), thread)
+    return menu | {"error": "" if menu["models"] else _SILENT.get((home, agent), "")}
 
 
 @router.post("/olf/agents/model")
@@ -200,7 +226,7 @@ def choose(body: ChoiceBody, request: Request) -> dict[str, Any]:
     next turn on."""
     home, root = agents._home(request), _root(body.path)
     agents._agent(body.agent)
-    said = (agents._read(home, FILE).get(body.agent) or {}).get("said") or {}
+    said = _said(home, body.agent)
     name = next((one["name"] for one in said.get("models") or [] if one["id"] == body.model), "")
     if not name:
         raise HTTPException(400, "this agent has no such model")

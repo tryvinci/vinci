@@ -1267,7 +1267,7 @@ function AgentMenu({ path, threads, composer, needed }: { path: string; threads:
   const chosen = composer.agentOf(threads);
   const agent = threads.agents.find((one) => one.id === chosen);
   const name = agent?.name || (needed ? "Choose an agent" : "No agent");
-  const model = useModel(agent?.ready ? agent.id : "", path, composer.shown.thread);
+  const model = useModel(agent?.ready ? agent.id : "", path, composer.shown.thread === NEW_THREAD ? "" : composer.shown.thread);
   const pick = (one: OlfAgent | null) => {
     if (one && !one.ready) {
       threads.ask(one);

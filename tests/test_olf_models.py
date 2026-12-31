@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from vinci_daemon import olf_models
+from vinci_daemon import acp, olf_models
+from vinci_daemon.acp import AcpError
 
 from test_olf_agents import Show, _t, show, wait  # noqa: F401
 
@@ -86,6 +87,16 @@ def test_a_talk_keeps_its_model_and_a_new_one_takes_the_last(claude: Show) -> No
     assert _says(claude, first)[1] == "model default and effort default"
 
 
+def test_a_talk_with_no_choice_keeps_its_model(claude: Show) -> None:
+    first, words = _says(claude)
+    assert words == "model default and effort default"
+    second, _words = _says(claude)
+    _choose(claude, "big", "max", second)
+    assert _menu(claude, first)["model"] == "default"
+    assert _says(claude, first)[1] == "model default and effort default"
+    assert _menu(claude)["model"] == "big"  # a new one
+
+
 def test_a_model_that_is_gone(claude: Show) -> None:
     client, path, home = claude
     _menu(claude)
@@ -114,7 +125,35 @@ def test_what_is_no_choice(claude: Show) -> None:
     assert client.get("/olf/agents/model", params={"agent": "nobody"}).status_code in (400, 404)
     # An agent with no models says so with an empty menu.
     menu = client.get("/olf/agents/model", params={"agent": "cursor_agent", "path": path}).json()
-    assert menu == {"model": "", "effort": "", "models": [], "efforts": []}
+    assert menu == {"model": "", "effort": "", "models": [], "efforts": [], "error": ""}
+
+
+def test_an_agent_that_is_not_signed_in(show: Show, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    asked = []
+
+    def refuse(_home: Path, agent: str, _model: str = "") -> None:
+        asked.append(agent)
+        raise AcpError("Authentication required")
+
+    monkeypatch.setattr(olf_models, "ask", refuse)
+    client, path, _home = show
+    params = {"agent": "cursor_agent", "path": path}
+    # Each page reads it, and only the first one starts the agent.
+    for _page in range(3):
+        menu = client.get("/olf/agents/model", params=params)
+        assert menu.status_code == 200
+        assert (menu.json()["models"], menu.json()["error"]) == ([], "Authentication required")
+    assert len(asked) == 1
+    # A person opens the menu: perhaps they signed in.
+    client.get("/olf/agents/model", params=params | {"again": "true"})
+    assert len(asked) == 2
+
+
+def test_the_words_for_a_sign_in() -> None:
+    needed = "it is not signed in. Sign in to it on your computer, then try again"
+    error = {"code": -32000, "message": "Authentication required", "data": {"message": "run x"}}
+    assert acp._words(error) == needed
+    assert acp._words({"code": -32000, "message": "busy"}) == "busy"
 
 
 def test_choices_in_groups() -> None:

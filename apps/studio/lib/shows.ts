@@ -1737,7 +1737,7 @@ export type OlfDraftCite = {
 export type OlfAgent = { id: string; name: string; ready: boolean; package: string };
 
 /** What an agent can work with, as it says itself (`GET /olf/agents/model`), and the choice for a talk; no `models`: it gives no choice. */
-export type OlfAgentModels = { model: string; effort: string; models: { id: string; name: string; about: string }[]; efforts: { id: string; name: string }[] };
+export type OlfAgentModels = { model: string; effort: string; models: { id: string; name: string; about: string }[]; efforts: { id: string; name: string }[]; /** Why the agent did not say them: mostly it is not signed in. */ error?: string };
 
 /**
  * How the model menu shows a model. "Default (recommended)" of Claude Code stands for a model that its description

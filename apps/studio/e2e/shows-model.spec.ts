@@ -83,6 +83,52 @@ for (const width of [1440, 390, 320])
     expect(world.errors).toEqual([]);
   });
 
+test("a new talk shows the last choice, and works with it", async ({ page }) => {
+  const world = await start(page);
+  const fresh = async () => {
+    await page.evaluate((hash) => void (location.hash = hash), `#shows${world.at}new`);
+    await expect(page.getByTestId("thread-message")).toHaveCount(0);
+  };
+  await menu(page);
+  await page.locator('[data-testid="agent-option"][data-agent="claude_code"]').click();
+  // Bug fixed before release (COREPRODUC-1089): a choice on the page of a new talk stayed there for the next new one, and the button showed it while the last choice worked.
+  await fresh();
+  await menu(page);
+  await model(page, "small").click();
+  await expect(page.getByTestId("model-chosen")).toHaveText("Small 3");
+  await page.keyboard.press("Escape");
+  await asked(page, "model small");
+  await menu(page);
+  await model(page, "big").click();
+  await effort(page, "max").click();
+  await fresh();
+  await expect(button(page)).toHaveAccessibleName("Agent: Claude Code, Big 3, Max effort");
+  await asked(page, "model big and effort max");
+  await expect(button(page)).toHaveAccessibleName("Agent: Claude Code, Big 3, Max effort");
+  expect(world.errors).toEqual([]);
+});
+
+test("an agent that is not signed in says why, and is asked again when the menu opens", async ({ page }) => {
+  const asked: string[] = [];
+  await page.route("**/olf/agents/model?*", (route) => {
+    asked.push(new URL(route.request().url()).searchParams.get("again") || "");
+    return route.fulfill({ json: { model: "", effort: "", models: [], efforts: [], error: "Authentication required" } });
+  });
+  const world = await boot(page);
+  await expect(page.getByTestId("agent-chosen")).toHaveText("Cursor Agent");
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  expect(asked).not.toContain("true");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await menu(page);
+  // The chosen agent shows, all of it and before the edge that fades.
+  const [chosen, line] = await Promise.all(['[data-testid="agent-option"][aria-checked="true"]', '[data-testid="agent-line"]'].map((one) => page.locator(one).evaluate((el) => el.getBoundingClientRect().toJSON())));
+  expect(chosen.right).toBeLessThanOrEqual(line.right);
+  expect(chosen.left).toBeGreaterThanOrEqual(line.left);
+  await expect(page.getByTestId("model-error")).toHaveText("No models to choose: Authentication required");
+  await expect.poll(() => asked.at(-1)).toBe("true");
+  expect(world.errors).toEqual([]);
+});
+
 test("a choice that the engine does not keep goes back, with its reason", async ({ page }) => {
   await start(page);
   await menu(page);

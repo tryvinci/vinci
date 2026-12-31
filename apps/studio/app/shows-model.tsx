@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type FocusEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { type OlfAgentModels, modelWords } from "../lib/shows";
 import { message, olf, send } from "./shows-api";
 import { keep, kept } from "./ui/kept";
@@ -34,13 +34,14 @@ export function useModel(agent: string, path: string, thread: string) {
   const [state, setState] = useState({ key: "", error: "", loading: false });
   const now = kept<OlfAgentModels>(key) || NONE;
   const put = (next: OlfAgentModels) => (keep(key, next), draw((n) => n + 1));
-  const read = async () => {
+  /** `again`: also ask an agent that did not say its models before. */
+  const read = async (again = false) => {
     if (!agent) return;
     setState({ key, error: "", loading: true });
     try {
       await saving;
-      put(await olf<OlfAgentModels>(`/agents/model?${new URLSearchParams({ agent, path, thread })}`));
-      setState({ key, error: "", loading: false });
+      put(await olf<OlfAgentModels>(`/agents/model?${new URLSearchParams({ agent, path, thread, ...(again && { again: "true" }) })}`));
+      setState({ key, error: kept<OlfAgentModels>(key)?.error || "", loading: false });
     } catch (err) {
       console.warn("[shows] the agent did not say its models", { agent, error: message(err) });
       setState({ key, error: message(err), loading: false });
@@ -64,7 +65,7 @@ export function useModel(agent: string, path: string, thread: string) {
   };
   const row = now.models.find((one) => one.id === now.model);
   const effort = now.efforts.find((one) => one.id === now.effort);
-  return { ...now, chosen: now.effort, name: row ? modelWords(row).name : "", effort: effort && effort.id !== "default" ? effort.name : "", error: state.key === key ? state.error : "", loading: state.key === key && state.loading, read: () => void read(), choose };
+  return { ...now, chosen: now.effort, name: row ? modelWords(row).name : "", effort: effort && effort.id !== "default" ? effort.name : "", error: state.key === key ? state.error : "", loading: state.key === key && state.loading, ask: () => void read(true), choose };
 }
 
 /** The agents in one line that scrolls to the side; an edge fades while there is more behind it. A mouse wheel moves it too. */
@@ -77,8 +78,15 @@ export function AgentLine({ children }: { children: ReactNode }) {
     el.toggleAttribute("data-after", el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
   };
   useEffect(look, []);
+  /** All of the agent with the focus, also the chosen one when the menu opens: a browser does not move to one that shows in part. */
+  const show = ({ currentTarget: el, target }: FocusEvent<HTMLElement>) => {
+    const [box, one] = [el.getBoundingClientRect(), target.getBoundingClientRect()];
+    const [left, right] = [box.left + 32 - one.left, one.right - box.right + 32]; // beside the edge that fades
+    if (right > 0) el.scrollLeft += right;
+    else if (left > 0) el.scrollLeft -= left;
+  };
   return (
-    <div ref={line} className="olf-agent-line" role="group" aria-label="Agent" onScroll={look} onWheel={(event) => void (Math.abs(event.deltaY) > Math.abs(event.deltaX) && (event.currentTarget.scrollLeft += event.deltaY))} data-testid="agent-line">
+    <div ref={line} className="olf-agent-line" role="group" aria-label="Agent" onScroll={look} onFocus={show} onWheel={(event) => void (Math.abs(event.deltaY) > Math.abs(event.deltaX) && (event.currentTarget.scrollLeft += event.deltaY))} data-testid="agent-line">
       {children}
     </div>
   );
@@ -87,9 +95,9 @@ export function AgentLine({ children }: { children: ReactNode }) {
 /** The models of the agent, then its efforts. A model leaves the menu open for its effort, an effort closes it, as in T3 Code. */
 export function ModelRows({ model, close }: { model: ReturnType<typeof useModel>; close: () => void }) {
   const [words, setWords] = useState("");
-  const { models, efforts, error, loading, read } = model;
+  const { models, efforts, error, loading, ask } = model;
   useEffect(() => {
-    if (error) read(); // the menu opens again: perhaps the agent is signed in now
+    if (error) ask(); // the menu opens again: perhaps the agent is signed in now
   }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once for each time that the menu opens
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -122,7 +130,7 @@ export function ModelRows({ model, close }: { model: ReturnType<typeof useModel>
         </div>
       ) : null}
       {loading && !models.length ? <p className="muted olf-small-text" role="status">Reading its models…</p> : null}
-      {error ? <p className="olf-error" role="alert" data-testid="model-error">{error}</p> : null}
+      {error ? <p className="olf-error" role="alert" data-testid="model-error">{models.length ? error : `No models to choose: ${error}`}</p> : null}
     </>
   );
 }
