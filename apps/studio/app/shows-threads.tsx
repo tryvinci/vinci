@@ -1547,11 +1547,27 @@ function Handoff({ row, task, threads, words }: { row: OlfMessage; task: boolean
 }
 
 /** How a step of the show ended (`olf_steps.py`), in one quiet line: `3 pictures are ready, for $0.12.` */
-const StepEnd = ({ row }: { row: OlfMessage }) => (
-  <p className="olf-offer-end olf-small-text" data-message={row.id} data-event={row.event} data-testid="step-end">
-    <span>{row.text}</span> {updatedText(row.created)}
-  </p>
-);
+const StepEnd = ({ row, path }: { row: OlfMessage; /** The show. */ path: string }) => {
+  const [, words = row.text, label = "", place = ""] = /^(.*?)\[([^\]]+)\]\([^)]*(#shows\/[\w/.%-]+)\)$/.exec(row.text) || []; // the show that came in
+  return (
+    <>
+    <p className="olf-offer-end olf-small-text" data-message={row.id} data-event={row.event} data-testid="step-end">
+      <span>{words}</span>{" "}
+      {place ? (
+        <a className="olf-link" href={place}>
+          {label}
+        </a>
+      ) : null}{" "}
+      {updatedText(row.created)}
+    </p>
+    {row.files?.length ? (
+      <div className="olf-made">
+        <FileChips path={path} files={row.files} />
+      </div>
+    ) : null}
+    </>
+  );
+};
 
 /**
  * The agent's line in a thread (COREPRODUC-861), as T3 Code shows work in progress: a quiet row with its
@@ -2100,7 +2116,7 @@ export function ThreadPanel({
           <Quoted key={i} quote={quote} gone={!threads.threads.some((one) => one.messages.some((said) => said.id === quote.message))} onShow={() => void toQuote(quote)} />
         ))}
         {!row.parts.length ? null : agent ? (
-          <Markdown id={row.id} parts={row.parts} chip={place} link={link} />
+          <Markdown id={row.id} show={show.title} parts={row.parts} chip={place} link={link} />
         ) : (
           <p className="olf-message-text">
             {row.parts.map((part, i) => (
@@ -2183,7 +2199,7 @@ export function ThreadPanel({
                   </span>
                 </button>
               ) : null}
-              {!open ? null : one.by.thread === undefined ? message(thread, one) : one.answers ? <StepEnd row={one} /> : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={(said) => words(said, thread.id)} />}
+              {!open ? null : one.by.thread === undefined ? message(thread, one) : one.answers ? <StepEnd row={one} path={show.path} /> : <Handoff row={one} task={i === 0 && Boolean(thread.started_by)} threads={threads} words={(said) => words(said, thread.id)} />}
               {helpers(kids.filter((kid) => after(kid) === i))}
             </Fragment>
           );

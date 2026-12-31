@@ -75,3 +75,30 @@
   .olf-seen[data-frame="9:16"] { --wide: 56px; }
   .olf-seen[data-frame="1:1"] { --wide: 64px; }
 }
+
+/* A provider, connected in the talk (shows-connect.tsx). */
+.olf-connect { display: grid; gap: 10px; margin: 0; }
+.olf-connect-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
+.olf-secret { display: grid; gap: 4px; }
+.olf-secret label { margin: 0; color: var(--ink); font: 500 13px var(--font-ui, inherit); letter-spacing: 0; text-transform: none; }
+.olf-secret > span { display: flex; gap: 6px; }
+.olf-secret > span > input { flex: 1; min-width: 0; }
+.olf-connect-safe { display: flex; align-items: flex-start; gap: 6px; color: var(--dim); }
+.olf-connect-safe svg { flex: none; margin-top: 2px; }
+
+/* What an agent wants to delete, and the file of a show (shows-asks.tsx). */
+.olf-notes .olf-gone, .olf-gone { display: grid; gap: 6px; max-height: 180px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.olf-notes .olf-gone > li, .olf-gone > li { display: grid; gap: 1px; padding: 0; border: 0; border-radius: 0; }
+.olf-gone b { font-weight: 500; overflow-wrap: anywhere; }
+.olf-gone .muted { font-size: 12.5px; }
+.olf-question .run.is-danger:not([aria-disabled="true"]) { --tint: var(--danger); background: var(--danger); border-color: var(--danger); color: var(--bg); }
+.olf-question .olf-file-pick { display: inline-flex; align-items: center; margin: 0; color: var(--ink); letter-spacing: 0; text-transform: none; cursor: pointer; }
+@media (pointer: coarse) { .olf-question .olf-file-pick { min-height: 44px; } }
+.olf-file-pick:has(+ input:focus-visible) { outline: 2px solid var(--teal); outline-offset: 2px; }
+.olf-make-words { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+/* What an agent made for the talk (olf_create.py): large enough to look at. */
+.olf-notes .olf-made .olf-file[data-kind="image"] { border-radius: 12px; overflow: hidden; }
+.olf-made .olf-file[data-kind="image"] > .olf-file-open { flex-direction: column; align-items: stretch; gap: 0; padding: 0; }
+.olf-made .olf-file[data-kind="image"] .olf-file-pic { width: auto; height: auto; border-radius: 0; }
+.olf-made .olf-file[data-kind="image"] img { width: auto; max-width: min(320px, 100%); height: auto; max-height: 320px; object-fit: contain; }
+.olf-made .olf-file[data-kind="image"] :is(.olf-file-name, .olf-file-size) { display: none; }

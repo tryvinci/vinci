@@ -6,7 +6,7 @@ import { type WorldRow, plural, voiceLines } from "../lib/shows-world";
 import { olf, send } from "./shows-api";
 import { VoicePick, fileData } from "./shows-parts";
 import { plainError } from "./ui/plain-text";
-import { topWindow } from "./url-part";
+import { leaveTalk } from "./url-part";
 
 const WHOSE = ["It is my own voice", "Someone who agreed to a copy, and I have the right to use it", "Nobody agreed yet, or I am not sure"];
 
@@ -78,7 +78,7 @@ export function VoiceQuestion({ show, row, file, onClose, onChanged }: { show: O
                 Take it away
               </button>
             ) : /connect ElevenLabs/i.test(failed) ? (
-              <button type="button" className="run olf-small" onClick={() => void (topWindow().location.hash = "#keys")} data-testid="voice-connect">
+              <button type="button" className="run olf-small" onClick={() => leaveTalk("#keys")} data-testid="voice-connect">
                 Open Connect
               </button>
             ) : (

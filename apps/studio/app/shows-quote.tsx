@@ -14,6 +14,7 @@ import { DOCK_ICON, DockIcon } from "./ui/icons";
 const WORDS = "[data-words]"; // an agent's message (shows-markdown.tsx)
 const MARK = "olf-quote"; // the CSS highlight of quoted words (shows-direction.css)
 const GAP = 6;
+const HANDLE = 30; // px below selected words that the round handle of a phone covers. It lay on the button (each time, seen by the owner)
 const SHOWN = 2500; // ms that the words of a pressed quote are marked
 
 type Chunk = { node: Text | HTMLElement; start: number; end: number };
@@ -143,7 +144,8 @@ function useBeside(box: RefObject<HTMLElement | null>, anchor: Range | HTMLEleme
       const view = window.visualViewport;
       const [low, high] = [(view?.offsetTop || 0) + GAP, (view ? view.offsetTop + view.height : window.innerHeight) - GAP];
       const [width, height] = [el.offsetWidth, el.offsetHeight];
-      const y = bottom + GAP + height <= high ? bottom + GAP : top - GAP - height;
+      const under = bottom + (away && window.matchMedia("(pointer: coarse)").matches ? HANDLE : GAP);
+      const y = under + height <= high ? under : top - GAP - height;
       const x = Math.max(Math.min(...rects.map((one) => one.left)), rects[rects.length - 1].right - width); // where the mouse came to rest, and not left of the words
       el.style.visibility = away && bottom <= top ? "hidden" : "visible";
       el.style.translate = `${Math.max(GAP, Math.min(x, window.innerWidth - width - GAP))}px ${Math.max(low, Math.min(y, high - height))}px`;
@@ -193,8 +195,7 @@ export function QuoteButton({ onPick }: { onPick: (pick: Pick) => void }) {
       ref={button}
       type="button"
       className="olf-quote-btn float-glass"
-      onPointerDown={(event) => event.preventDefault()} // the words stay selected
-      onMouseDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()} // the words stay selected. Not onPointerDown: in WebKit a finger then gives no click
       onKeyDown={(event) => event.key === "Escape" && (event.stopPropagation(), window.getSelection()?.removeAllRanges())}
       onClick={() => {
         setPick(null);

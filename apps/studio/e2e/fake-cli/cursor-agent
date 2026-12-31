@@ -464,8 +464,8 @@ def world(session: str, first: str, note: str) -> str:
         tool("world", do="add", kind="character", name="Soot", changes={"description": words}, text="This is Soot. Is he right?")
         return " "
     if re.search(r"[Tt]ake him out", note):
-        gone = tool("world", do="remove", entry="char/soot")["result"]
-        return gone["content"][0]["text"] if gone.get("isError") else "Soot is out of the show."
+        asked = tool("world", do="remove", entry="char/soot", text="Soot goes, when you press Delete.")["result"]
+        return asked["content"][0]["text"] if asked.get("isError") else " "
     if entry and re.search(r"[Gg]et it back", note):
         found = tool("world", do="find", entry=entry)["result"]
         lost = found.get("isError") or json.loads(found["content"][0]["text"]).get("lost")

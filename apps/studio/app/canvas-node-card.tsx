@@ -250,7 +250,7 @@ export function CanvasNodeCard({
       </div>
       <div className="node-caption">
         <strong className="node-title">{label}</strong>
-        <p className="node-sub" title={runState?.state === "error" ? runState.error : undefined}>
+        <p className={`node-sub${node.params?.label ? " is-prompt" : ""}`} title={runState?.state === "error" ? runState.error : undefined}>
           {needs ? <span className="needs">{needs}</span> : runState?.state === "error" ? runState.error || "Run failed. Check the prompt and try again." : subtitle}
         </p>
       </div>

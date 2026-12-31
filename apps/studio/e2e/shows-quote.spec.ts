@@ -232,3 +232,25 @@ test("new messages do not pull the talk away from the words of a quote", async (
   await expect(page.getByText("Note 18.")).toBeInViewport();
   expect(world.errors).toEqual([]);
 });
+
+test.describe("a finger", () => {
+  test.use({ viewport: { width: 390, height: 700 }, hasTouch: true });
+  test("the round handle of a phone does not cover Quote", async ({ page }) => {
+    // Bug fixed before release (each time on a phone, seen by the owner in their own picture).
+    const world = await boot(page);
+    say(world, "interim: false", WORDS);
+    await expect(page.getByTestId("thread-message").last()).toContainText("Shall I draw it again?");
+    const words = await page.evaluate(() => {
+      const all = document.querySelectorAll(".olf-talk [data-words]");
+      const line = all[all.length - 1].querySelector("li")!;
+      window.getSelection()!.selectAllChildren(line);
+      return line.getBoundingClientRect().bottom;
+    });
+    const button = page.getByTestId("quote");
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect((await button.boundingBox())!.y - words).toBeGreaterThanOrEqual(24);
+    await button.tap();
+    await expect(page.getByTestId("quote-box")).toContainText("Shall I draw it again?");
+    expect(world.errors).toEqual([]);
+  });
+});

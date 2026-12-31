@@ -1170,9 +1170,14 @@ export function withTalk(route: ShowRoute, from: ShowRoute): ShowRoute {
 /**
  * A link of an agent to a place of this show (`#shows/1789f090/direct/e01/s01/sh040`), with the talk that has it: the panel
  * goes there, and the talk stays. A link to another show, and one that names its own talk, stay as they are.
+ * `#show/e01/cut` and `#show/world/char/mira` are places of this show: an agent does not know its key. `#show/exports/…` is a
+ * file of an export: its address saves it.
  */
 export function linkWithTalk(link: string, { path, title }: Pick<OlfShow, "path" | "title">, thread: string): string {
-  const [, slug = "", part = ""] = /^#shows\/([^/]+)\/(.+)$/.exec(link) || [];
+  const own = /^#show\/(.+)$/.exec(link)?.[1];
+  if (own?.startsWith("exports/")) return fileUrl(path, own);
+  if (own === "share") return `${OLF_API}/share?path=${encodeURIComponent(path)}`;
+  const [, slug = "", part = ""] = own ? ["", showKey(path), own.startsWith("world") ? own : `direct/${own}`] : /^#shows\/([^/]+)\/(.+)$/.exec(link) || [];
   const route = slugKey(slug) === showKey(path) ? partRoute(part) : null;
   // The address as the page writes it: a second press on the same link is no step in the history.
   return route ? `#shows/${showSlug(path, title || folderName(path))}/${routePart(withTalk(route, threadRoute(thread)))}` : link;
@@ -1688,7 +1693,7 @@ export type OlfFilmProposal = {
 
 /**
  * The next step of the show, as an agent offers it in its thread (`vinci_olf.steps`): make pictures, videos or voices,
- * approve takes, or start threads. `of`: the entries (`makes` is `picture`) or the shots, each with what it had then.
+ * approve takes, start threads, connect a provider, delete something, bring in a show, or make something that is no shot (`run`). `of`: the entries (`makes` is `picture`) or the shots, each with what it had then.
  * `made`: what each one got since; of an approval, the approved takes; of threads, the ID of each one that started, by its
  * place in `threads`. `left`: what a press would still make, approve or start. `work`: how far it is. `over`: it is
  * answered, and something is left. `current`: no newer step is in the thread.
@@ -1697,6 +1702,10 @@ export type OlfStep = { state: "open" | "rendering" | "done" | "over" | "stale";
   | { kind: "make"; makes: "picture" | RenderKind; of: Record<string, string>; /** Other directions for some of its shots: each one gets them with its new take. */ changes?: Record<string, Pick<OlfTakeProposal, "changes" | "before" | "new_keyframe">>; made: Record<string, string> }
   | { kind: "approve"; takes: string[]; made: string[] }
   | { kind: "start"; threads: ProposedThread[]; made: Record<string, string> }
+  | { kind: "connect"; /** "": the person chooses one. */ provider: string; made: string[] }
+  | { kind: "delete"; what: { id: string; name: string; about: string }[]; made: string[] }
+  | { kind: "import"; made: string[] }
+  | { kind: "run"; /** What it is, in a few words. */ name: string; makes: string; model: string; skill: string; inputs: Record<string, unknown>; made: string[] }
 );
 
 /** A thread that an agent proposes (`vinci.olf_propose`): its whole task, and the parts of the show that it brings to their end. */
@@ -1707,7 +1716,7 @@ export type OlfProposal = OlfGradeProposal | OlfTakeProposal | OlfEntryProposal 
 /** True for a proposal that makes no take. */
 export const isWorldProposal = (one: OlfProposal | undefined): one is OlfWorldProposal => one?.kind === "picture" || one?.kind === "new";
 /** True for the next step of the show. */
-export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve" || one?.kind === "start";
+export const isStep = (one: OlfProposal | undefined): one is OlfStep => one?.kind === "make" || one?.kind === "approve" || one?.kind === "start" || one?.kind === "connect" || one?.kind === "delete" || one?.kind === "import" || one?.kind === "run";
 
 /**
  * A file of a message (`vinci_olf.attachments`, COREPRODUC-865): `id` is `asset/<sha256>`. `file` is its

@@ -414,7 +414,7 @@ def test_an_episode_that_nobody_wants_goes(root: Path, change: Change, engine: E
     short = "INT. SHED - DAY\n\n[WS 24mm 2s] A dry goat.\n\nANN\nTourists.\n"
     change(episode={"id": "e02", "title": "The short", "script": short})
     before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
-    with pytest.raises(OlfError, match="give its id and remove: true"):  # what an agent tried first
+    with pytest.raises(OlfError, match="use vinci.olf_app, do delete"):  # what an agent tried first
         change(episode={"id": "e02", "script": ""})
     with pytest.raises(OlfError, match="no such episode to remove: the show has e01, e02"):
         change(episode={"id": "e03", "remove": True})

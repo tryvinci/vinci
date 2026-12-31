@@ -170,7 +170,7 @@ import {
   type LibraryItem,
   type LibraryTab,
 } from "../lib/library";
-import { topWindow, useUrlPart } from "./url-part";
+import { talkLeft, topWindow, useUrlPart } from "./url-part";
 import { ThemeChoice, showsTheme } from "./ui/theme-toggle";
 import { HOME_EVENT, directOn } from "../lib/shows";
 import { useButtonFocus, useKeyboardMark, usePasteFile } from "./ui/focus";
@@ -4672,6 +4672,7 @@ export function StudioClient() {
   const pageRef = useRef(page);
   useEffect(() => {
     pageRef.current = page;
+    if (page === "shows") talkLeft(true);
   }, [page]);
   // Library tabs and the Canvas timeline are in the URL too: `#library/elements`, `#canvas/timeline`.
   useUrlPart("library", page === "library", libTab === LIBRARY_TABS[0] ? "" : libTab, (part) =>
@@ -4829,6 +4830,29 @@ export function StudioClient() {
       if (boardLatest.current !== boardSaved.current) queueBoardSave(id);
     });
   }, []);
+  // The Canvas shows the board of now. Bug fixed before release (first occurrence, found in a walkthrough, COREPRODUC-1089): it showed
+  // the one of the start, so a page that an agent put there meanwhile was missing, and the next edit was refused.
+  useEffect(() => {
+    if (page !== "canvas" || !projectReady || !activeProject) return;
+    let gone = false;
+    const calm = () => !gone && !boardStale.current && (!boardLatest.current || boardLatest.current === boardSaved.current); // no edit waits
+    void boardSaving.current.then(async () => {
+      if (!calm()) return;
+      try {
+        const saved = await api<{ board: unknown; board_rev: number }>(`/projects/${encodeURIComponent(activeProject.id)}/board`);
+        if (!calm() || !saved.board || saved.board_rev === boardRev.current) return;
+        const file = readProjectFile(JSON.stringify(saved.board));
+        if (!file) return;
+        boardRev.current = saved.board_rev;
+        boardSaved.current = JSON.stringify(file);
+        applyProject(file);
+        console.info("[projects] the board changed since the start: read again", { id: activeProject.id, board_rev: saved.board_rev });
+      } catch (err) {
+        console.warn("[projects] the board of now did not load", { error: String(err) }); // the one of the start stays
+      }
+    });
+    return () => void (gone = true);
+  }, [activeProject, applyProject, page, projectReady]);
   // A reload or a closed tab within 0.8 s of an edit: send the last change as the page goes.
   useEffect(() => {
     if (!activeProject) return;
@@ -5057,6 +5081,13 @@ export function StudioClient() {
             </button>
             {/* The tab's project (COREPRODUC-702). Shows puts it in its own header, on the open screen only. */}
             {activeProject && page !== "shows" ? <ProjectSwitcher projects={projects} active={activeProject} onError={setLog} /> : null}
+            {/* A link of an agent opened this page (COREPRODUC-1089). */}
+            {booted && page !== "shows" && talkLeft() ? (
+              <button type="button" className="ghost talk-back" onClick={() => void (topWindow().location.hash = talkLeft())} data-testid="talk-back">
+                <DockIcon d={DOCK_ICON.back} />
+                Back to the talk
+              </button>
+            ) : null}
             {/* No title before /doctor: the first page ("Home") is not one a host serves. */}
             <h1 className={page === "canvas" || page === "shows" || !booted ? "sr-only" : ""}>
               {!booted

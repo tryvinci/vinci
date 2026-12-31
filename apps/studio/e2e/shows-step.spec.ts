@@ -96,7 +96,7 @@ test("Not now makes nothing, and the agent asks what to change", async ({ page }
   expect(world.errors).toEqual([]);
 });
 
-test("a higher price makes nothing and says so; with no model the popup opens Connect", async ({ page }) => {
+test("a higher price makes nothing and says so; with no model the popup has the card of a provider", async ({ page }) => {
   const world = await boot(page);
   const spend = await priced(page);
   offer(world);
@@ -109,10 +109,11 @@ test("a higher price makes nothing and says so; with no model the popup opens Co
   expect([spend.paid, await drawn(page, world)]).toEqual([[], 0]);
   await page.route("**/olf/step", (route) => route.fulfill({ status: 400, json: { detail: "No connected model can make this. Add a key or sign in on Connect." } }));
   await page.reload();
-  await expect(popup(page).getByTestId("step-error")).toHaveText("No connected model can make this. Add a key or sign in on Connect.");
+  await expect(popup(page)).toContainText("No provider is connected that can make this.");
+  await expect(popup(page).getByTestId("connect-provider")).toHaveCount(7);
   await expect(popup(page).getByRole("button", { name: "Not now" })).toBeVisible();
-  await popup(page).getByRole("button", { name: "Open Connect" }).click();
-  await expect(page).toHaveURL(/#keys$/);
+  await popup(page).getByText("ElevenLabs").click();
+  await expect(popup(page).getByTestId("connect-go")).toHaveText("Connect ElevenLabs");
   expect(world.errors).toEqual([]);
 });
 

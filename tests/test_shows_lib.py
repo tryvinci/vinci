@@ -603,7 +603,9 @@ eq(partRoute(routePart(at("", { thread: "new" }))), at("", { thread: "new" }), "
 const lamp = { path: "/work/lamp-oil", title: "Lamp Oil" }, given = `#shows/${showKey(lamp.path)}`, here = `#shows/${showSlug(lamp.path, lamp.title)}`;
 eq(["direct/e01/s01/sh040", "direct/e01/cut", "world/char/mira"].map((to) => linkWithTalk(`${given}/${to}`, lamp, mine)), ["direct/e01/s01/sh040", "direct/e01/cut", "world/char/mira"].map((to) => `${here}/${to}/${mine}`), "a link keeps the talk that has it");
 eq(linkWithTalk(`${given}/direct/thread/${other}`, lamp, mine), `${here}/direct/thread/${other}`, "a link to another talk");
-for (const link of [`#shows/0123abcd/direct/e01/cut`, given, `${given}/nowhere`]) eq(linkWithTalk(link, lamp, mine), link, "another show, or no place");
+eq(["e01/s01/sh040", "e01/cut", "world", "world/char/mira"].map((to) => linkWithTalk(`#show/${to}`, lamp, mine)), ["direct/e01/s01/sh040", "direct/e01/cut", "world", "world/char/mira"].map((to) => `${here}/${to}/${mine}`), "a place of this show, with no key");
+eq(linkWithTalk("#show/exports/e01/e01-16x9.mp4", lamp, mine), "/vinci-api/olf/file?path=%2Fwork%2Flamp-oil&rel=exports%2Fe01%2Fe01-16x9.mp4", "a file to save");
+for (const link of ["#keys", `#shows/0123abcd/direct/e01/cut`, given, `${given}/nowhere`]) eq(linkWithTalk(link, lamp, mine), link, "another show, or no place");
 """)
 
 

@@ -497,6 +497,7 @@ input[type="file"]::-webkit-file-upload-button {
 .node-caption { padding: 10px 12px 4px; }
 .node-title { display: block; font-size: 13px; font-weight: 600; color: var(--ink); }
 .node-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.35; color: var(--mute); }
+.node-sub.is-prompt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } /* a long one made the card cover the next */
 .node .node-ui { margin: 8px 10px; border-radius: 14px; }
 .node-actions { display: flex; gap: 8px; align-items: center; padding: 8px; }
 .node .node-run { flex: 1; min-height: 34px; padding: 7px 12px; font-size: 13px; }

@@ -17,6 +17,29 @@ export function topWindow(): Window {
   }
 }
 
+const TALK_KEY = "vinci-talk-left"; // sessionStorage: a sign-in or a new version of the page can load it again
+
+/** Open another page of the Studio from a talk, for example `#keys`. That page has the way back (`talkLeft`). */
+export function leaveTalk(hash: string): void {
+  const { location } = topWindow();
+  try {
+    window.sessionStorage.setItem(TALK_KEY, location.hash);
+  } catch {
+    // no storage: Back of the browser is the way
+  }
+  location.hash = hash;
+}
+
+/** The talk that the person left with a link, as a hash, or "". `gone`: they are back in Shows. */
+export function talkLeft(gone = false): string {
+  try {
+    if (gone) window.sessionStorage.removeItem(TALK_KEY);
+    return window.sessionStorage.getItem(TALK_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * The page and the rest of the visible URL: `#shows/a-1/cut/e01` → ["shows", "a-1/cut/e01"]. With no
  * hash, `?page=library` names the page (as in `pageFromUrl`), with no part.

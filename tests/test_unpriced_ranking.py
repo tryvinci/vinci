@@ -160,3 +160,14 @@ def test_403_detail_redacts_a_key_that_crosses_the_cut() -> None:
     err = urllib.error.HTTPError("https://api.example", 403, "denied", Message(), body)
     detail = provider_error_detail(err, [key])
     assert "zz-fake" not in detail and len(detail) <= 200
+
+
+def test_an_upscaler_draws_no_picture() -> None:
+    """Bug fixed (first occurrence, 0 reports): SeedVR Upscale also lists ``i2i`` and was the
+    cheapest one of fal, so it got each picture of a shot that has a character."""
+    fal = load_bundled_catalog("fal")
+    step = {"prompt": "The lamp turns"}
+    draws = resolve_model(fal, JobRequest(capability=Capability.I2I, inputs=step))
+    assert Capability.EDIT_MULTI in draws.capabilities
+    larger = resolve_model(fal, JobRequest(capability=Capability.I2I, inputs={"scale": "2"}))
+    assert Capability.UPSCALE in larger.capabilities

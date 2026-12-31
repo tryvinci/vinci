@@ -8,7 +8,7 @@ import { ARM_MS } from "./shows-proposal";
 import { justMoved, pressedAt } from "./shows-view";
 import { useKept } from "./ui/kept";
 import { plainError } from "./ui/plain-text";
-import { topWindow } from "./url-part";
+import { leaveTalk } from "./url-part";
 
 /**
  * The money parts of a card for paid work that an agent proposes: a new take (`shows-take-proposal.tsx`), a new look
@@ -167,7 +167,7 @@ export function SpendButtons<Plan extends OlfPlan>({ spend, start = "See the pri
         </button>
       )}
       {connect ? (
-        <button type="button" className="run olf-small" onClick={() => void (topWindow().location.hash = "#keys")} data-testid="proposal-connect">
+        <button type="button" className="run olf-small" onClick={() => leaveTalk("#keys")} data-testid="proposal-connect">
           Open Connect
         </button>
       ) : null}

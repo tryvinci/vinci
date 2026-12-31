@@ -10,6 +10,8 @@ import { heldBy } from "../lib/shows-take";
 import { threadFace } from "../lib/shows-world";
 import { BudgetFields } from "./shows-alone";
 import { message, olf, send } from "./shows-api";
+import { DeleteCard, ImportCard, MakeCard } from "./shows-asks";
+import { ConnectCard, useConnect } from "./shows-connect";
 import { Markdown } from "./shows-markdown";
 import { Folded, ProposeCard, Started } from "./shows-propose";
 import { Popup, PopupFrame } from "./shows-question";
@@ -130,10 +132,15 @@ export function StepPopup({ show, threads, ids, placeOf }: { show: OlfShow; thre
     </>
   );
   const { step } = one;
-  return <Popup>{step.kind === "start" ? <ProposeCard key={one.row.id} show={show} threads={threads} one={one} step={step} from={from} /> : <Card key={one.row.id} show={show} threads={threads} one={one} away={away} from={from} />}</Popup>;
+  const said = away ? (
+    <div className="olf-offer-said">
+      <Markdown id={one.row.id} show={show.title} parts={one.row.parts} chip={(n) => `[${n}]`} link={(to) => linkWithTalk(to, show, one.thread.id)} />
+    </div>
+  ) : null;
+  return <Popup>{step.kind === "connect" ? <ConnectCard key={one.row.id} show={show} threads={threads} one={one} from={from} said={said} /> : step.kind === "delete" ? <DeleteCard key={one.row.id} show={show} threads={threads} one={one} from={from} said={said} /> : step.kind === "import" ? <ImportCard key={one.row.id} show={show} threads={threads} one={one} from={from} said={said} /> : step.kind === "run" ? <MakeCard key={one.row.id} show={show} threads={threads} one={one} from={from} said={said} /> : step.kind === "start" ? <ProposeCard key={one.row.id} show={show} threads={threads} one={one} step={step} from={from} /> : <Card key={one.row.id} show={show} threads={threads} one={one} said={said} from={from} />}</Popup>;
 }
 
-function Card({ show, threads, one: { thread, row, step: now }, away, from }: { show: OlfShow; threads: Threads; one: OpenStep; /** Its words are not on this page. */ away: boolean; from: ReactNode }) {
+function Card({ show, threads, one: { thread, row, step: now }, said, from }: { show: OlfShow; threads: Threads; one: OpenStep; /** Its words, when they are not on this page. */ said: ReactNode; from: ReactNode }) {
   // The engine approves one take after the other, so the popup stays as it was at the press: a read in between counted down.
   const [pressed, setPressed] = useState<OlfStep | null>(null);
   const step = pressed || now;
@@ -188,6 +195,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
   const others = threads.threads.filter((one) => one.id !== thread.id); // the notes of this talk are answered with this step
   const held = makes ? "" : heldWords(show, step.left.filter((id) => show.takes[id] && heldBy(others, threads.tree, show.takes[id])));
   const connect = Boolean(offer?.connect);
+  const provider = useConnect({ wanted: "", active: connect, onDone: () => spend.ask() }); // in this card: the step then has its price
   return (
     <PopupFrame
       root={root}
@@ -217,7 +225,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
               {answering === "no" ? "Closing…" : "Not now"}
             </button>
             {makes ? (
-              <SpendButtons spend={spend} verb={stepVerb(step)} connect={connect} quiet />
+              connect ? provider.button : <SpendButtons spend={spend} verb={stepVerb(step)} connect={false} quiet />
             ) : (
               <button type="button" className="run olf-small" aria-disabled={Boolean(busy)} onClick={() => void (busy || say({}, "yes"))} {...press} data-testid="step-approve">
                 {answering === "yes" ? "Approving…" : step.left.length > 1 ? `Approve ${step.left.length}` : "Approve"}
@@ -227,11 +235,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
         )
       }
     >
-      {away ? (
-        <div className="olf-offer-said">
-          <Markdown id={row.id} parts={row.parts} chip={(n) => `[${n}]`} link={(to) => linkWithTalk(to, show, thread.id)} />
-        </div>
-      ) : null}
+      {said}
       {budgeting ? (
         <BudgetFields id={row.id} least={total || 0} limit={limit} onLimit={setLimit} alone={alone} onAlone={setAlone}>
           {!makes ? "They then make things without a question, until it is used up. You approve each take." : small ? `This step costs ${price(total)} already.` : `They then make things without a question, until it is used up. This step is the first ${price(total)}.`}
@@ -241,7 +245,7 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
           {film ? <p>{film}</p> : null}
           {makes && changed.length ? <Changed show={show} id={row.id} of={step.of} rows={changed} /> : null}
           {names ? <p>{names}</p> : null}
-          {makes ? <PriceBox spend={spend} /> : <Pictures show={show} rows={seen(show, step)} named />}
+          {connect ? <p>No provider is connected that can make this.</p> : makes ? <PriceBox spend={spend} /> : <Pictures show={show} rows={seen(show, step)} named />}
           {held ? (
             <p className="olf-warn" data-testid="step-note">
               {held}
@@ -250,7 +254,8 @@ function Card({ show, threads, one: { thread, row, step: now }, away, from }: { 
           {left !== null && priced && total ? <p className="muted olf-small-text">{`Your budget has ${price(Math.max(0, left))} left of ${price(budget?.limit)}.`}</p> : null}
         </div>
       )}
-      {spend.error || offer?.error ? (
+      {connect ? provider.body : null}
+      {spend.error || (offer?.error && !connect) ? (
         <p className="olf-error" role="alert" data-testid="step-error">
           {spend.error || offer?.error}
         </p>

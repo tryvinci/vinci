@@ -153,9 +153,17 @@ def test_something_new_is_words_only(client: TestClient, call: Call, path: str) 
     done = client.post("/olf/cast", json=body | {"yes": True, "max_total": quote["total"]}).json()
     assert done["characters"][0]["file"] == "bible/characters/soot/sheet.png"
     assert proposal(client, path, made)["state"] == "used"
-    with pytest.raises(OlfError, match="char/mira is in"):
-        entries.work(load(path), engine=None, do="remove", entry="char/mira")
-    call("world", do="remove", entry="char/soot")
+    # Only the press of the director takes somebody out.
+    go = {"do": "remove", "thread": thread, "text": "May he go?"}
+    assert "only the director's press" in call("world", do="remove", entry="char/soot")["error"]
+    assert "char/mira is in" in call("world", entry="char/mira", **go)["error"]
+    asked = call("world", entry="char/soot", **go)
+    card = listed(client, path)[0]["messages"][-1]
+    assert card["id"] == asked["message"] and card["proposal"]["kind"] == "delete"
+    assert "char/soot" in load(path).docs
+    body = {"path": path, "thread": thread, "message": card["id"]}
+    pressed = client.post("/olf/step", json=body)
+    assert pressed.status_code == 200, pressed.text
     assert "char/soot" not in load(path).docs and proposal(client, path, made)["state"] == "stale"
 
 
@@ -487,8 +495,6 @@ def test_a_picture_out_of_the_show(client: TestClient, path: str, tmp_path: Path
 
 
 def test_remove_keeps_the_files_of_the_person(
-    client: TestClient,  # noqa: F811
-    call: Call,  # noqa: F811
     path: str,  # noqa: F811
     tmp_path: Path,
 ) -> None:
@@ -507,18 +513,18 @@ def test_remove_keeps_the_files_of_the_person(
     scene = Path(path) / "episodes/e02/scenes/s03.yaml"
     good = scene.read_text()
     scene.write_text(f"{good}\nprops: [prop/rope\n")
-    refused = call("world", do="remove", entry="prop/rope")["error"]
-    assert "it can use prop/rope: episodes/e02/scenes/s03.yaml" in refused
+    with pytest.raises(OlfError, match="it can use prop/rope: episodes/e02/scenes/s03.yaml"):
+        entries.remove(load(path), "prop/rope")
     scene.write_text(good)
     assert (home / "rope.yaml").read_text() == words
-    gone = call("world", do="remove", entry="prop/rope")
+    gone = entries.remove(load(path), "prop/rope")
     left = ["bible/props/rope/mine.png", "bible/props/rope/notes.txt"]
     assert gone == {"entry": "prop/rope", "removed": True, "files_that_stay": left}
     assert "prop/rope" not in load(path).docs and all((Path(path) / one).is_file() for one in left)
 
     shutil.rmtree(home)
     rope(home)
-    assert call("world", do="remove", entry="prop/rope") == {"entry": "prop/rope", "removed": True}
+    assert entries.remove(load(path), "prop/rope") == {"entry": "prop/rope", "removed": True}
     assert not home.exists()  # nothing was in it but the words
     # Links of the person: only the entry's own goes, and the others are named (found in a second review).
     rope(home)
@@ -527,14 +533,15 @@ def test_remove_keeps_the_files_of_the_person(
     (home / "photos").symlink_to(tmp_path)
     (home / "old.png").symlink_to("lost.png")
     left = ["bible/props/rope/old.png", "bible/props/rope/photos"]
-    assert call("world", do="remove", entry="prop/rope")["files_that_stay"] == left
+    assert entries.remove(load(path), "prop/rope")["files_that_stay"] == left
     assert (home / "photos").is_symlink() and (home / "old.png").is_symlink()
     assert (home.parent / "shared.yaml").read_text() == words
     (home.parent / "shared.yaml").unlink()
     shutil.rmtree(home)
     rope(tmp_path / "library")
     home.symlink_to(tmp_path / "library")
-    assert "outside" in call("world", do="remove", entry="prop/rope")["error"]
+    with pytest.raises(OlfError, match="outside"):
+        entries.remove(load(path), "prop/rope")
     assert (tmp_path / "library/rope.yaml").read_text() == words
 
 

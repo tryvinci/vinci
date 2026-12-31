@@ -30,7 +30,10 @@ export function openSteps(threads: readonly OlfThread[], tree: ThreadTree, turns
 export const stepWorks = (thread: OlfThread): boolean => thread.messages.some(({ proposal }) => isStep(proposal) && proposal.state === "rendering");
 
 /** The entries, the shots or the takes that a step names, or the places of its threads. */
-export const stepIds = (step: OlfStep): string[] => (step.kind === "make" ? Object.keys(step.of) : step.kind === "start" ? step.threads.map((_, n) => String(n)) : step.takes);
+export const stepIds = (step: OlfStep): string[] => (step.kind === "make" ? Object.keys(step.of) : step.kind === "start" ? step.threads.map((_, n) => String(n)) : step.kind === "delete" ? step.what.map((one) => one.id) : step.kind === "approve" ? step.takes : [step.kind]);
+
+/** The providers that a card in the talk connects (`PROVIDERS` of `olf_steps.py`). */
+export const PROVIDER_NAMES: Record<string, string> = { higgsfield: "Higgsfield", magnific: "Magnific", wavespeed: "Wavespeed", google: "Google", fal: "fal", elevenlabs: "ElevenLabs", cloudflare: "Cloudflare" };
 
 const shotOf = (take: string): string => take.slice(0, take.lastIndexOf("/"));
 
@@ -46,12 +49,24 @@ function takesWords(show: OlfShow, ids: readonly string[]): string {
 export function stepTitle(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): string {
   if (step.kind === "approve") return `Approve ${takesWords(show, ids)}`;
   if (step.kind === "start") return `Start ${counted(ids.length, "thread")}`;
+  if (step.kind === "connect") return `Connect ${PROVIDER_NAMES[step.provider] || "a provider"}`;
+  if (step.kind === "delete") return `Delete ${step.what.length === 1 ? step.what[0].name : counted(step.what.length, "thing")}`;
+  if (step.kind === "import") return "Bring in a show";
+  if (step.kind === "run") return step.name;
   const one = step.makes === "picture" && ids.length === 1;
   return `${VERB[step.makes][0]} ${one ? stepName(show, ids[0]) : counted(ids.length, NOUN[step.makes])}`;
 }
 
+/** The steps that are no work of the show: a card asks for them, and only the person answers. */
+const ASKS = {
+  connect: { verb: "Connect", is: "Connected", not: "Not connected" },
+  delete: { verb: "Delete", is: "Deleted", not: "Not deleted" },
+  import: { verb: "Choose a file", is: "One of your shows now", not: "No file" },
+  run: { verb: "Make it", is: "Ready", not: "Not made" },
+};
+
 /** The verb of the button with the price. */
-export const stepVerb = (step: OlfStep): string => (step.kind === "make" ? VERB[step.makes][0] : step.kind === "start" ? "Start" : "Approve");
+export const stepVerb = (step: OlfStep): string => (step.kind === "make" ? VERB[step.makes][0] : step.kind === "start" ? "Start" : step.kind === "approve" ? "Approve" : ASKS[step.kind].verb);
 
 /** `Shot 03`, `Shots 01–04 and 07`: the numbers of some shots of an episode. */
 function numbers(all: readonly string[], ids: readonly string[]): string {
@@ -101,7 +116,7 @@ export function pictureWords(show: OlfShow, take: string, takes: readonly string
 
 /** What a step names, in words: `Mira, Jon and Lamp`, `Shots 01–08`. "" when its title says that already (one character). */
 export function stepNames(show: OlfShow, step: OlfStep, ids: readonly string[] = stepIds(step)): string {
-  if (step.kind === "start") return "";
+  if (step.kind !== "make" && step.kind !== "approve") return "";
   if (step.kind === "approve") return shotNames(show, ids.map(shotOf));
   if (step.makes !== "picture") return shotNames(show, ids);
   return ids.length === 1 ? "" : andList(ids.map((id) => stepName(show, id)));
@@ -145,6 +160,11 @@ export function heldWords(show: OlfShow, takes: readonly string[]): string {
 
 /** How a step stands, for its card in the talk: `Drawing 2 of 3 · Tom`, `Ready`, `2 of 3 ready`, `Not approved`. */
 export function stepStand(show: OlfShow, step: OlfStep): string {
+  if (step.kind !== "make" && step.kind !== "approve" && step.kind !== "start") {
+    if (step.state === "open") return step.current ? "Waits for you" : "A newer step is in this thread";
+    if (step.state === "rendering") return step.work?.stop ? "Stopping…" : "Making it…";
+    return ASKS[step.kind][step.state === "done" ? "is" : "not"];
+  }
   const { state, work, left } = step;
   const all = stepIds(step).length;
   const made = Array.isArray(step.made) ? step.made.length : Object.keys(step.made).length;

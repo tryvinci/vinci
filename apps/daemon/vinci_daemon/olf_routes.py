@@ -27,7 +27,16 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from vinci_daemon import olf_activity, olf_agents, olf_alone, olf_predict, olf_steps, projects
+from vinci_daemon import (
+    olf_activity,
+    olf_agents,
+    olf_alone,
+    olf_app,  # noqa: F401 - it gives its tool to vinci_mcp
+    olf_create,  # noqa: F401 - the same
+    olf_predict,
+    olf_steps,
+    projects,
+)
 
 if importlib.util.find_spec("vinci_olf") is None:  # create_app keeps /olf off without it
     raise ImportError("vinci_olf is not installed")
@@ -263,6 +272,8 @@ class StepBody(BaseModel):
     decline: bool = False
     stop: bool = False
     threads: list[int] | None = None  # the places of the proposed threads to start; None: all
+    provider: str = Field("", max_length=40)  # connected in the card of the talk; never its key
+    imported: str = Field("", max_length=4096)  # the folder that POST /olf/import gave
 
 
 class BudgetBody(BaseModel):
