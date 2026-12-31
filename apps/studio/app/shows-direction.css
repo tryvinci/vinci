@@ -240,6 +240,23 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-agent-btn > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .olf-agent-pick .float-menu { right: auto; left: 0; min-width: 210px; }
 .olf-agent-pick .float-menu button { align-items: center; white-space: nowrap; }
+/* Its agent, model and effort: the agents are one line that scrolls to the side, the efforts share a row, and the models scroll between them. */
+.olf-agent-pick:not(.olf-mode-pick) .float-menu { display: flex; flex-direction: column; gap: 6px; width: min(340px, calc(100vw - 32px)); max-height: min(460px, var(--room, 460px)); }
+.olf-agent-pick .float-menu > * { flex: none; margin: 0; }
+.olf-agent-line { --before: 0px; --after: 0px; display: flex; gap: 2px; overflow-x: auto; overscroll-behavior-x: contain; scroll-padding-inline: 32px; scrollbar-width: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent); }
+.olf-agent-line[data-before] { --before: 28px; }
+.olf-agent-line[data-after] { --after: 28px; }
+.olf-agent-line button { flex: none; }
+.olf-agent-chips { display: flex; flex-wrap: wrap; gap: 2px; }
+.olf-agent-pick .float-menu > * + .olf-agent-chips { padding-top: 6px; border-top: 1px solid var(--line); }
+.olf-agent-pick .float-menu > .olf-model-rows { display: grid; flex: 0 1 auto; gap: 1px; min-height: 76px; padding-top: 6px; border-top: 1px solid var(--line); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.olf-model-rows button { min-width: 0; }
+.olf-model-rows button > span:first-child { flex: none; max-width: 70%; overflow: hidden; text-overflow: ellipsis; }
+.olf-model-rows button > .muted { overflow: hidden; font-size: 12px; text-overflow: ellipsis; }
+.olf-agent-pick .float-menu > p { padding: 4px 8px; }
+.olf-agent-btn > .olf-model-effort { flex: none; color: var(--dim); }
+.olf-agent-pick .olf-model-find { font-family: var(--font-ui, inherit); }
+.olf-agent-chips > .muted { flex: 1 0 100%; padding: 0 8px; font-size: 12px; }
 /* What the agents may do with no question (shows-alone.tsx): beside the agent, with its icon and its money. */
 .olf-composer-foot .olf-mode-pick { flex-basis: 44px; }
 .olf-mode-money { color: var(--dim); }
@@ -247,13 +264,19 @@ button.olf-cite[aria-disabled="true"] { color: var(--dim); cursor: default; }
 .olf-mode-pick .float-menu { min-width: min(300px, calc(100vw - 48px)); }
 .olf-mode-pick .float-menu button { display: grid; grid-template-columns: 16px minmax(0, 1fr); align-items: start; gap: 2px 10px; white-space: normal; }
 .olf-mode-pick .float-menu svg { margin-top: 2px; }
-/* A narrow field: the money goes first, then the name of the agent, then the words, so Send stays in the row. The menus and a screen reader still say it. */
-@container (max-width: 460px) { .olf-agent-btn > span + .olf-mode-money { display: none; } }
-@container (max-width: 360px) {
-  .olf-agent-btn > svg:last-child, .olf-agent-pick:not(.olf-mode-pick) .olf-agent-btn > span { display: none; }
-  .olf-composer-foot .olf-agent-pick:not(.olf-mode-pick) { flex: none; }
+/* A narrow field: the money and the agent go first (its model stays, as in T3 Code), then the words beside a model with an effort, then the effort, so Send stays in the row. The menus and a screen reader still say it. */
+@container (max-width: 460px) {
+  .olf-agent-btn > span + .olf-mode-money, .olf-agent-name:has(+ .olf-model-name), .olf-agent-btn:has(> .olf-model-name) > svg:first-child { display: none; }
 }
-@container (max-width: 295px) { .olf-mode-pick .olf-agent-btn > span { display: none; } }
+@container (max-width: 360px) {
+  .olf-agent-btn > svg:last-child, .olf-agent-btn > .olf-agent-name { display: none; }
+  .olf-composer-foot:has(.olf-model-effort) .olf-mode-pick .olf-agent-btn > span { display: none; }
+  .olf-composer-foot:has(.olf-model-effort) .olf-mode-pick { flex: none; }
+}
+@container (max-width: 295px) {
+  .olf-mode-pick .olf-agent-btn > span, .olf-agent-btn > .olf-model-effort { display: none; }
+  .olf-composer-foot .olf-mode-pick { flex: none; }
+}
 .olf-agent-setup, .olf-proposal { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .olf-agent-setup p, .olf-proposal p { margin: 0; }
 .olf-agent-setup code { font: 12px var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }

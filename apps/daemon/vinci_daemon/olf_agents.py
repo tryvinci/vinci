@@ -45,7 +45,7 @@ from vinci_mcp.olf_tools import NAMES, PLAN, STEP, TEAM
 from vinci_mcp.server import _tool_text, handle_rpc, tool_schemas
 from vinci_provider_sdk.agent_cli import AGENT_CLIS, _dirs, find_cli
 
-from vinci_daemon import olf_alone, olf_predict, olf_team
+from vinci_daemon import olf_alone, olf_models, olf_predict, olf_team
 from vinci_daemon.acp import VERSION, AcpClient, AcpError, _title
 
 log = logging.getLogger("vinci.olf.agents")
@@ -1062,7 +1062,8 @@ def _open(
             except AcpError as exc:  # its history is gone: the new session gets the whole thread
                 log.warning("agent turn: %s cannot open its session again: %s", turn.agent, exc)
                 session = ""
-    if not session:
+    fresh = not session
+    if fresh:
         sent, turn.alone = "", False
         result = client.request("session/new", params, quiet=OPEN)
         session = str(result.get("sessionId") or "")
@@ -1070,6 +1071,7 @@ def _open(
             raise AcpError("it gave no session")
     turn.session = session
     _set_mode(client, session, agent.mode, result)
+    olf_models.apply(client, turn, result, fresh)
     return sent
 
 

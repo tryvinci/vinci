@@ -1736,6 +1736,25 @@ export type OlfDraftCite = {
 /** An agent CLI on this computer that can answer in a thread (`GET /olf/agents`); `ready` false: its npm adapter (`package`, `name@version`) is not installed yet. */
 export type OlfAgent = { id: string; name: string; ready: boolean; package: string };
 
+/** What an agent can work with, as it says itself (`GET /olf/agents/model`), and the choice for a talk; no `models`: it gives no choice. */
+export type OlfAgentModels = { model: string; effort: string; models: { id: string; name: string; about: string }[]; efforts: { id: string; name: string }[] };
+
+/**
+ * How the model menu shows a model. "Default (recommended)" of Claude Code stands for a model that its description
+ * names; OpenCode writes the provider before the name.
+ *
+ * Returns:
+ *   `name`: the model; `about`: the rest.
+ */
+export function modelWords({ id, name, about }: OlfAgentModels["models"][number]): { name: string; about: string } {
+  if (id === "default" && about) {
+    const [first, ...rest] = about.split(" · ");
+    return { name: first, about: ["Default", ...rest].join(" · ") };
+  }
+  const at = name.indexOf(" / ");
+  return at < 0 ? { name, about } : { name: name.slice(at + 3), about: about || name.slice(0, at) };
+}
+
 /**
  * An agent's turn in a thread (`turns` of `GET /olf/threads`). A turn that ends well leaves this list:
  * its answer is a message. `waiting`: no agent runs, the threads in `helpers` work for it and wake it.

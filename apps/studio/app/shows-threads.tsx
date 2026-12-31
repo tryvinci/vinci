@@ -13,6 +13,7 @@ import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
 import { uploadFile } from "../lib/upload";
 import { type Allowed, AllowPopup, type Budget, ModeMenu, allow, useAllowed } from "./shows-alone";
 import { message, olf, send, useOlfRoute } from "./shows-api";
+import { AgentLine, choiceKept, ModelRows, useModel } from "./shows-model";
 import { FileChips, MAX_FILES, NOTE_ACCEPT, fileRefused, filesIn, useFileDrop } from "./shows-files";
 import { CopyPrompt, NoAgent, showPrompt } from "./shows-no-agent";
 import { Markdown } from "./shows-markdown";
@@ -204,6 +205,7 @@ export function useAgents(on: boolean, say: (words: string) => void = () => unde
 
 /** Start an agent in a thread (`POST /olf/threads/agent`): its turn, or a failed one with the daemon's reason. */
 async function askTurn(path: string, thread: string, one: OlfAgent): Promise<{ turn: OlfTurn; refused: boolean }> {
+  await choiceKept(); // Send right after a choice of the model
   try {
     const { turn } = await olf<{ turn: OlfTurn }>("/threads/agent", send("POST", { path, thread, agent: one.id }));
     console.info("[shows] agent turn started", { thread, agent: one.id, state: turn.state });
@@ -1122,7 +1124,7 @@ export function ComposerBox({ show, composer, threads, chip, about, first: start
         <button ref={clip} type="button" className="olf-quiet olf-attach" aria-label="Add files" title="Add pictures, videos, sounds or text files" onClick={() => picker.current?.click()} data-testid="composer-clip">
           <DockIcon d={DOCK_ICON.clip} />
         </button>
-        {threads.agents.length ? <AgentMenu threads={threads} composer={composer} needed={needed} /> : null}
+        {threads.agents.length ? <AgentMenu path={show.path} threads={threads} composer={composer} needed={needed} /> : null}
         {composer.agentOf(threads) ? <ModeMenu allowed={threads.allowed} /> : null}
         <input
           ref={picker}
@@ -1178,6 +1180,7 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
     const [from, [high, low]] = [button.getBoundingClientRect(), room()];
     const up = menu.getBoundingClientRect().bottom > low && from.top - high > low - from.bottom;
     if (up) menu.dataset.up = "1"; // no room below, and more above
+    menu.style.setProperty("--room", `${Math.floor(up ? from.top - high : low - from.bottom) - 6}px`);
     // A list cuts off what goes past its edge. There the menu takes its place from the window, and looks for its button in
     // each frame: it moves with a list that scrolls, a new window size and a row that moves (COREPRODUC-1011).
     let frame = 0;
@@ -1239,7 +1242,9 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
           onKeyDown={(event) => {
             const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
             const at = items.indexOf(document.activeElement as HTMLElement);
-            const to = { ArrowDown: (at + 1) % items.length, ArrowUp: (at - 1 + items.length) % items.length, Home: 0, End: items.length - 1 }[event.key];
+            const [after, before] = [(at + 1) % items.length, (at - 1 + items.length) % items.length];
+            const field = event.target instanceof HTMLInputElement; // there these keys move the caret
+            const to = { ArrowDown: after, ArrowUp: before, ...(!field && { ArrowRight: after, ArrowLeft: before, Home: 0, End: items.length - 1 }) }[event.key];
             if (to === undefined) return;
             event.preventDefault();
             items[to]?.focus();
@@ -1254,12 +1259,15 @@ export function More({ label, testId, children, trigger, className = "olf-x", me
 
 /**
  * The agent menu in the composer's footer (COREPRODUC-861): No agent first, then the agent CLIs of this
- * computer. A choice is remembered on this computer. An agent that needs its adapter is not chosen: it
- * asks first, in the composer (`AgentSetup`), and nothing installs before Install. `needed`: No agent is no choice here.
+ * computer, then the models and the efforts that the chosen one has (`shows-model.tsx`). A choice is
+ * remembered on this computer. An agent that needs its adapter is not chosen: it asks first, in the
+ * composer (`AgentSetup`), and nothing installs before Install. `needed`: No agent is no choice here.
  */
-function AgentMenu({ threads, composer, needed }: { threads: Talk; composer: Composer; needed: boolean }) {
+function AgentMenu({ path, threads, composer, needed }: { path: string; threads: Talk; composer: Composer; needed: boolean }) {
   const chosen = composer.agentOf(threads);
-  const name = threads.agents.find((one) => one.id === chosen)?.name || (needed ? "Choose an agent" : "No agent");
+  const agent = threads.agents.find((one) => one.id === chosen);
+  const name = agent?.name || (needed ? "Choose an agent" : "No agent");
+  const model = useModel(agent?.ready ? agent.id : "", path, composer.shown.thread);
   const pick = (one: OlfAgent | null) => {
     if (one && !one.ready) {
       threads.ask(one);
@@ -1272,7 +1280,7 @@ function AgentMenu({ threads, composer, needed }: { threads: Talk; composer: Com
   };
   return (
     <More
-      label={`Agent: ${name}`}
+      label={[`Agent: ${name}`, model.name, model.effort && `${model.effort} effort`].filter(Boolean).join(", ")}
       menu="Agent that answers"
       testId="agent-menu"
       className="olf-quiet olf-agent-btn"
@@ -1280,28 +1288,35 @@ function AgentMenu({ threads, composer, needed }: { threads: Talk; composer: Com
       trigger={
         <>
           <DockIcon d={DOCK_ICON.agent} />
-          <span data-testid="agent-chosen">{name}</span>
+          <span className="olf-agent-name" data-testid="agent-chosen">{name}</span>
+          {model.name ? <span className="olf-model-name" data-testid="model-chosen">{model.name}</span> : null}
+          {model.effort ? <span className="olf-model-effort" data-testid="effort-chosen">{model.effort}</span> : null}
           <DockIcon d={DOCK_ICON.down} />
         </>
       }
     >
-      {(close) =>
-        [...(needed ? [] : [null]), ...threads.agents].map((one) => (
-          <button
-            key={one?.id || "none"}
-            type="button"
-            role="menuitemradio"
-            aria-checked={(one?.id || "") === chosen}
-            className={(one?.id || "") === chosen ? "on" : undefined}
-            onClick={() => (close(), pick(one))}
-            data-testid="agent-option"
-            data-agent={one?.id || ""}
-          >
-            <span>{one?.name || "No agent"}</span>
-            {one && !one.ready ? <span className="muted">Set up</span> : null}
-          </button>
-        ))
-      }
+      {(close) => (
+        <>
+          <AgentLine>
+            {[...(needed ? [] : [null]), ...threads.agents].map((one) => (
+              <button
+                key={one?.id || "none"}
+                type="button"
+                role="menuitemradio"
+                aria-checked={(one?.id || "") === chosen}
+                className={(one?.id || "") === chosen ? "on" : undefined}
+                onClick={() => (close(), pick(one))}
+                data-testid="agent-option"
+                data-agent={one?.id || ""}
+              >
+                <span>{one?.name || "No agent"}</span>
+                {one && !one.ready ? <span className="muted">Set up</span> : null}
+              </button>
+            ))}
+          </AgentLine>
+          <ModelRows model={model} close={close} />
+        </>
+      )}
     </More>
   );
 }

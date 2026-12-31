@@ -918,8 +918,7 @@ test("forced colours: the panels are solid, and their icons have the colour of t
   await visit(page, world, `/${world.tide.slug}/direct/${LAMP}`);
   await expect(panel(page)).toBeVisible(); // beside the notes of the shot
   await expect(page.getByTestId("thread")).toHaveCount(1);
-  for (const glass of [".olf-activity", ".olf-threads"])
-    expect(await page.locator(glass).evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el, "::before").display]), glass).toEqual(["rgb(255, 255, 255)", "none"]);
+  expect(await page.locator(".olf-activity").evaluate((el) => [getComputedStyle(el).backgroundColor, getComputedStyle(el, "::before").display])).toEqual(["rgb(255, 255, 255)", "none"]);
   const icons = await panel(page).locator("svg").evaluateAll((all) => all.filter((one) => getComputedStyle(one).color !== getComputedStyle(one.parentElement!).color).length);
   expect(icons).toBe(0);
   expect(world.errors).toEqual([]);

@@ -92,16 +92,13 @@
 .olf-stage .olf-strip-meta b { color: var(--ink); font-weight: 500; }
 .olf-stage > .olf-direct-empty { flex: 1; align-content: center; justify-items: center; }
 
-/* The talk. On a wide page it has no frame: its words are in a column that is easy to read, and it scrolls at the edge. */
+/* The talk has no frame, as in T3 Code. On a wide page its words are in a column that is easy to read, and it scrolls at the edge. */
 .olf-marked-side { display: flex; flex: 1 1 0; flex-direction: column; gap: 12px; min-width: 340px; min-height: 0; }
-.olf-review:not([data-narrow]) .olf-threads { padding: 0; border: 0 !important; box-shadow: none; } /* also with forced colors (brand.css) */
-.olf-review:not([data-narrow]) .olf-threads::before { display: none; }
 .olf-review:not([data-narrow]) :is(.olf-threads > :not(.olf-talk, .sr-only), .olf-marked-side > .olf-grade) { width: 100%; max-width: 720px; margin-inline: auto; }
 .olf-review:not([data-narrow]) .olf-threads > .olf-talk { padding: 2px max(8px, calc((100% - 720px) / 2 + 8px)); }
 .olf-marked-side > .olf-grade { flex: none; max-height: 60%; overflow-y: auto; }
 .olf-marked-side > .olf-grade ~ .olf-threads > .olf-talk { min-height: 0; } /* a low window: the field of a note stays in its card */
-.olf-threads { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; padding: 14px 16px 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; box-shadow: var(--glass-drop); }
-.olf-threads::before { content: ""; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--glass-sheen) var(--glass-panel); box-shadow: var(--glass-inset); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); pointer-events: none; }
+.olf-threads { position: relative; isolation: isolate; display: flex; flex: 1; flex-direction: column; gap: 10px; min-height: 0; }
 .olf-threads > * { flex: none; }
 .olf-threads .olf-question { flex: 0 1 auto; min-height: 120px; overflow-y: auto; scrollbar-width: thin; } /* the message field below it always shows */
 .olf-threads .olf-question > * { flex: none; }
@@ -175,7 +172,7 @@
 .olf-stage-bar[aria-expanded="true"] .olf-stage-turn { transform: rotate(180deg); }
 .shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 10px 12px 12px; }
 [data-narrow] > .olf-marked > .olf-marked-side { flex: 1 1 100%; min-width: 0; }
-[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0; border-radius: 20px; background: rgb(0 0 0 / 0.45); }
+[data-narrow] .olf-takes-dim { position: absolute; z-index: 4; inset: 0 -12px -12px; background: rgb(0 0 0 / 0.45); } /* to the edges of the page */
 [data-narrow] .olf-stage { position: absolute; z-index: 5; inset: 0 0 auto; min-width: 0; max-height: 100%; margin: 0; padding: 12px; border: 1px solid; border-color: var(--glass-rim); border-radius: 20px; background: var(--glass-sheen) var(--glass-fallback); box-shadow: var(--glass-inset), var(--glass-drop-menu); animation: olf-stage-in 0.18s ease-out; }
 [data-narrow] .olf-stage > header { margin-bottom: 10px; }
 [data-narrow] .olf-stage-top + .olf-eyebrow { margin: 0; }
@@ -212,7 +209,7 @@
   .olf-stage > header .olf-back-arrow { margin-block: -8px; }
   .olf-stage-top > .olf-eyebrow > span:has(.w-name) { overflow: hidden; white-space: nowrap; } /* a line of names is 44 px high here: beside the buttons one is enough */
 }
-@media (prefers-reduced-transparency: reduce) { .olf-threads::before { -webkit-backdrop-filter: none; backdrop-filter: none; } .olf-review-glow { display: none; } }
+@media (prefers-reduced-transparency: reduce) { .olf-review-glow { display: none; } }
 @media (forced-colors: active) { .olf-review-glow { display: none; } :is(.olf-threads, .olf-start) .olf-composer { border-color: CanvasText; } .olf-flag { border: 1px solid CanvasText; } }
 
 /* The page of a shot also has its next take (shows-next-step.tsx, COREPRODUC-1012). */
@@ -309,4 +306,4 @@
   .olf-plan-cards .olf-ggrid.olf-direct-grid[data-frame="9:16"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 359px) { .olf-plan-cards .olf-ggrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (pointer: coarse) { .olf-start-links .olf-link { min-height: 44px; } }
+@media (pointer: coarse) { .olf-start-links .olf-link, .olf-start .olf-agent-pick button { min-height: 44px; } }

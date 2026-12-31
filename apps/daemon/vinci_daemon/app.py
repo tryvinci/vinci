@@ -1426,6 +1426,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
 
     try:  # OLF movie engine (Studio Shows page); off when vinci-olf is not installed
         from vinci_daemon.olf_agents import router as olf_agents_router
+        from vinci_daemon.olf_models import router as olf_models_router
         from vinci_daemon.olf_routes import router as olf_router
         from vinci_daemon.olf_team import recover as olf_recover
         from vinci_daemon.olf_view import router as olf_view_router
@@ -1435,6 +1436,7 @@ def create_app(engine: Engine | None = None, sheets_client: Any | None = None) -
         app.state.olf_recover = olf_recover
         app.include_router(olf_router)
         app.include_router(olf_agents_router)
+        app.include_router(olf_models_router)
         app.include_router(olf_view_router)
     return app
 

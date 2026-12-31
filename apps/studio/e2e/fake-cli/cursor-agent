@@ -23,6 +23,8 @@ after its answer with a file `late`.
 
 As the Claude Code adapter (`../fake-adapters`), it predicts the next note after its answer when the
 client offers `session.promptSuggestions`: "no idea" predicts a dash, "late guess" never predicts.
+Behind `steers` it also has models with their efforts (`options`), and "name your model" says which one works. A file `no-models` in the
+folder above its own takes the big one away.
 """
 import json
 import queue
@@ -48,6 +50,8 @@ A small oil lamp on a kitchen table, warm amber glow, the coat stays in deep sha
 
 <b>No HTML</b> and ![no picture](https://example.test/a.png)"""
 STEERS = "steers" in sys.argv or Path(sys.argv[0]).name != "cursor-agent"
+MODELS = {"default": ["default", "low", "high"], "big": ["default", "low", "high", "max"], "small": []} if "steers" in sys.argv else {}
+CHOSEN = Path("fake-models.json")  # by session: the model and the effort
 INPUT: queue.Queue = queue.Queue()  # what the client sends, line by line; "" at the end
 CAME: list[str] = []  # messages that came while it works
 sessions = json.loads(HOME.read_text()) if HOME.exists() else {}
@@ -482,6 +486,29 @@ def world(session: str, first: str, note: str) -> str:
     return ""
 
 
+def options(session: str) -> list:
+    """The model and the effort of a session, as the adapters of Claude Code and Codex give them."""
+    now = (json.loads(CHOSEN.read_text()) if CHOSEN.exists() else {}).get(session, {"model": "default", "effort": "default"})
+    names = {"default": ("Default (recommended)", "Big 3"), "big": ("Big 3", "For your toughest scenes"), "small": ("Small 3", "Fastest for quick answers")}
+    models = [{"value": one, "name": names[one][0], "description": names[one][1]} for one in MODELS if one != "big" or not Path("../no-models").exists()]
+    rows = [{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": now["model"], "options": models}]
+    if efforts := MODELS[now["model"]]:
+        rows.append({"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": now["effort"], "options": [{"value": one, "name": one.title()} for one in efforts]})
+    return rows
+
+
+def set_option(session: str, name: str, value: str) -> dict:
+    row = next((one for one in options(session) if one["id"] == name), None)
+    if not row or value not in [one["value"] for one in row["options"]]:
+        return {"error": {"code": -32602, "message": f"no such {name}"}}
+    kept = json.loads(CHOSEN.read_text()) if CHOSEN.exists() else {}
+    kept.setdefault(session, {"model": "default", "effort": "default"})[name] = value
+    if kept[session]["effort"] not in MODELS[kept[session]["model"]]:
+        kept[session]["effort"] = "default"
+    CHOSEN.write_text(json.dumps(kept))
+    return {"result": {"configOptions": options(session)}}
+
+
 def turn(session: str, text: str) -> str:
     """Answer one prompt; its stop reason."""
     sessions[session].append(text)
@@ -492,6 +519,9 @@ def turn(session: str, text: str) -> str:
         for task in tasks:
             tool("start", to="cursor_agent", text=task)
         say(session, "I gave each check to a helper. I read their answers when they end.")
+        return "end_turn"
+    if "name your model" in note:
+        say(session, " and ".join(f"{row['id']} {row['currentValue']}" for row in options(session)))
         return "end_turn"
     if "crash" in note:
         sys.exit("fake agent: the plan has no credits left")
@@ -621,7 +651,7 @@ for line in iter(INPUT.get, ""):
         result = {"protocolVersion": 1, "agentCapabilities": able}
         result |= {"_meta": {"steering": {"supported": True}}} if STEERS else {}
     elif method in ("session/new", "session/load"):
-        server = params["mcpServers"][0]
+        server = (params["mcpServers"] or [None])[0]
         if method == "session/load":
             if session not in sessions:
                 send(id=rpc, error={"code": -32602, "message": "Session not found"})
@@ -632,6 +662,10 @@ for line in iter(INPUT.get, ""):
             sessions[session] = []
             result["sessionId"] = session
         result["modes"] = {"currentModeId": "agent", "availableModes": []}
+        result |= {"configOptions": options(session)} if MODELS else {}
+    elif method == "session/set_config_option":
+        send(id=rpc, **set_option(session, params["configId"], params["value"]))
+        continue
     elif method == "session/set_mode":
         if Path("wide-mode").exists():
             send(id=rpc, error={"code": -32602, "message": "Unknown mode: ask"})
