@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useState } from "react";
+import { InBar } from "./shows-bar";
 import { type OlfCut, type OlfDraftCite, type OlfNote, type OlfShow, type OlfTake, type OlfThread, type ShowRoute, cutTake, episodeOf, episodeShots, openNotes, reviewTakes, shotLabel, shotTitle, takeCut, takeName, threadFamily, threadRoute, threadShot } from "../lib/shows";
 import { homeOf, isMovie, placed } from "../lib/shows-words";
 import { type ThreadAsset, shotNumber, stillOf, threadAssets, threadPlace } from "../lib/shows-assets";
@@ -115,21 +116,28 @@ export function TalkHead({ agent, show, talk, stage, shown, takes }: { agent: Th
         <DockIcon d={DOCK_ICON.openRight} />
       </button>
     );
-  if (!agent.read || !thread) return <PanelHead title={agent.on && !agent.read ? "Loading the note…" : "Note"} place="">{opens}</PanelHead>;
+  if (!agent.read || !thread)
+    return (
+      <InBar on={stage.narrow}>
+        <PanelHead title={agent.on && !agent.read ? "Loading the note…" : "Note"} place="">{opens}</PanelHead>
+      </InBar>
+    );
   const stand = threadStand(thread, agent);
   const words = takes ? `${takes.count} unapproved ${takes.count === 1 ? "take" : "takes"}` : "";
   const place = threadPlace(show, agent.tree, thread);
   return (
-    <PanelHead title={<ThreadTitle thread={thread} threads={agent} renaming={renaming} onDone={() => setRenaming(false)} />} state={<span className="olf-stand" data-tone={stand.tone} data-testid="thread-state">{stand.words}</span>} place={thread.title.includes(place) ? "" : place}>
-      {takes?.count ? (
-        <button type="button" className="ghost olf-small olf-takes-btn" aria-label={words} title={words} aria-expanded={takes.on} onClick={takes.toggle} data-testid="takes-count">
-          <DockIcon d={DOCK_ICON.film} />
-          <span className="olf-activity-count">{takes.count}</span>
-        </button>
-      ) : null}
-      <ThreadMenu thread={thread} threads={agent} readOnly={Boolean(show.read_only)} onRename={() => setRenaming(true)} />
-      {opens}
-    </PanelHead>
+    <InBar on={stage.narrow}>
+      <PanelHead title={<ThreadTitle thread={thread} threads={agent} renaming={renaming} onDone={() => setRenaming(false)} />} state={<span className="olf-stand" data-tone={stand.tone} data-testid="thread-state">{stand.words}</span>} place={thread.title.includes(place) ? "" : place}>
+        {takes?.count ? (
+          <button type="button" className="ghost olf-small olf-takes-btn" aria-label={words} title={words} aria-expanded={takes.on} onClick={takes.toggle} data-testid="takes-count">
+            <DockIcon d={DOCK_ICON.film} />
+            <span className="olf-activity-count">{takes.count}</span>
+          </button>
+        ) : null}
+        <ThreadMenu thread={thread} threads={agent} readOnly={Boolean(show.read_only)} onRename={() => setRenaming(true)} inBar={stage.narrow} />
+        {opens}
+      </PanelHead>
+    </InBar>
   );
 }
 
@@ -177,7 +185,7 @@ export function ThreadPage({ agent, heard, show, talk, start, film, scene, episo
   const find = (selector: string) => stage.root.current?.querySelector<HTMLElement>(selector);
   /** The page's heading, ready for the focus: "Loading the note…" had it. */
   const heading = () => {
-    const head = find("h1");
+    const head = document.querySelector<HTMLElement>(".olf-panel-head h1"); // on a phone it is in the top bar
     if (head) head.tabIndex = -1;
     return head;
   };

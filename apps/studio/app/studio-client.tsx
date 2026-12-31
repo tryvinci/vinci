@@ -174,6 +174,7 @@ import { topWindow, useUrlPart } from "./url-part";
 import { ThemeChoice, showsTheme } from "./ui/theme-toggle";
 import { HOME_EVENT, directOn } from "../lib/shows";
 import { useButtonFocus, useKeyboardMark, usePasteFile } from "./ui/focus";
+import { useFresh } from "./ui/fresh";
 import { templateTile } from "../lib/tiles";
 
 // Shows (and its scene lab) loads only when the Shows page opens; boot starts it early for a #shows link.
@@ -1014,6 +1015,7 @@ export function StudioClient() {
 
   useButtonFocus();
   useKeyboardMark();
+  useFresh();
   useEffect(() => {
     if (booted) showsTheme(page === "shows" && directOn()); // before boot the page is not known yet
   }, [page, booted]);

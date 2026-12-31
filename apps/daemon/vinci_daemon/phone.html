@@ -28,7 +28,10 @@ const send = async (code) => {
   try {
     const answer = await fetch("/pair", { method: "POST", body: code });
     if (answer.ok) {
-      try { for (const seen of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(seen, "done"); } catch {} // the person knows Vinci from their computer: no welcome
+      try { // the person knows Vinci from their computer: no welcome, and no list of threads over the shows
+        for (const seen of ["vinci-onboard-v1", "vinci-shows-guide-v1"]) localStorage.setItem(seen, "done");
+        if (place === "#shows") localStorage.setItem("vinci-shows-activity-open-v2", "0");
+      } catch {}
       return location.replace("/" + (project ? "?project=" + encodeURIComponent(project) : "") + place);
     }
     say.textContent = (await answer.json()).detail;

@@ -20,8 +20,19 @@ for (const width of [390, 320])
     const [form, field, model] = [page.getByTestId("composer"), page.getByTestId("composer-text"), page.getByTestId("agent-menu")];
     await expect(form).toHaveAttribute("data-rests", "true");
     expect(await high(page, ".olf-composer")).toBeLessThanOrEqual(48);
-    expect(await high(page, ".olf-panel-head")).toBeLessThanOrEqual(42); // one line, also with a long title
-    expect(await high(page, ".olf-talk")).toBeGreaterThanOrEqual(480);
+    expect(await high(page, ".olf-talk")).toBeGreaterThanOrEqual(525);
+    // The title and the state of the talk are in the top bar, beside the name of the show, with one menu for both.
+    const bar = page.locator(".top-shows");
+    await expect(bar.getByRole("heading", { level: 1 })).toContainText("A lighthouse keeper");
+    await expect(bar.getByTestId("thread-state")).toBeVisible();
+    expect(await high(page, ".top")).toBeLessThanOrEqual(52);
+    await expect(page.getByTestId("thread-more")).toHaveCount(0);
+    await page.getByTestId("show-more").tap();
+    for (const entry of ["thread-settle", "thread-rename", "all-shows"]) await expect(page.getByTestId(entry)).toBeInViewport({ ratio: 1 });
+    await page.getByTestId("thread-rename").tap();
+    await page.locator(".olf-thread-rename").fill("The keeper");
+    await page.keyboard.press("Enter");
+    await expect(bar.getByRole("heading", { level: 1 })).toHaveText("The keeper");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: path.join(shots, `room_rests_${width}.png`) });
 

@@ -38,7 +38,7 @@ for (const width of [1440, 390, 320])
     // The talk has no frame: its words start at the edge of the page.
     const talk = page.locator(".olf-threads");
     await expect(talk).toBeVisible();
-    expect(await talk.evaluate((el) => [getComputedStyle(el).borderTopWidth, getComputedStyle(el).padding, getComputedStyle(el, "::before").content])).toEqual(["0px", "0px", "none"]);
+    expect(await talk.evaluate((el) => [getComputedStyle(el).borderTopWidth, getComputedStyle(el).paddingLeft, getComputedStyle(el, "::before").content])).toEqual(["0px", "0px", "none"]);
     if (width < 500) expect(await page.locator(".olf-composer").evaluate((el) => [el.getBoundingClientRect().left, innerWidth - el.getBoundingClientRect().right])).toEqual([12, 12]);
 
     await menu(page);

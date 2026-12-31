@@ -173,16 +173,27 @@
 .shows-main:has(> .olf-direct > .olf-review[data-narrow]) { padding: 6px 12px 8px; }
 /* A phone has little height: one line for the title and its state, and low rows. */
 [data-narrow].olf-review { gap: 6px; }
-[data-narrow] .olf-threads { gap: 6px; }
+[data-narrow] .olf-threads { gap: 6px; padding-top: 2px; }
 [data-narrow] .olf-stage-bar { min-height: 44px; padding-block: 3px; }
 [data-narrow] .olf-stage-bar .olf-stage-thumb { width: 44px; }
 [data-narrow] .olf-panel-head { padding-bottom: 2px; }
-[data-narrow] .olf-panel-head > div { display: flex; align-items: baseline; gap: 10px; }
-[data-narrow] .olf-panel-head :is(h1, p) { min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-narrow] .olf-panel-head p { flex: none; max-width: 65%; display: block; }
-[data-narrow] .olf-panel-head p > * { white-space: nowrap; }
+/* The head of a talk is in the top bar there (shows-bar.tsx): `Lamp Oil / How is our progress?  Done`. */
+.olf-talk-bar { flex: 1 1 0; min-width: 0; margin: 0 -6px 0 -10px; }
+.olf-talk-bar:empty { display: none; }
+.olf-talk-bar > .olf-panel-head { gap: 5px; padding: 0; border: 0; }
+.olf-talk-bar > .olf-panel-head::before { content: "/"; color: var(--mute); }
+.olf-talk-bar .olf-panel-head p > * + *, .top-shows:has(> .olf-talk-bar > *) > .olf-crumbs > :not(:first-child) { display: none; }
+.top-shows:has(> .olf-talk-bar > *) > .olf-crumbs { flex: 0 1 auto; min-width: 40px; max-width: 34%; margin-right: 0; color: var(--dim); }
+.top-shows:has(> .olf-talk-bar > *) > .olf-crumbs > * { font-weight: 400; color: var(--dim); }
+.olf-talk-bar > .olf-panel-head > div { gap: 7px; }
+@media (max-width: 350px) { .top-shows:has(> .olf-talk-bar > *) > .olf-crumbs, .olf-talk-bar > .olf-panel-head::before { display: none; } .olf-talk-bar { margin-left: 0; } } /* the row of the film has the name */
+.top-shows:has(.olf-thread-rename) > .olf-crumbs, .olf-talk-bar > .olf-panel-head:has(.olf-thread-rename)::before { display: none; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head > div { display: flex; align-items: baseline; gap: 10px; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head :is(h1, p) { min-width: 0; padding-block: 0.3em; margin-block: -0.3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head p { flex: none; max-width: 65%; display: block; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head p > * { white-space: nowrap; }
 [data-narrow] .olf-panel-head p > * + * { margin-left: 10px; }
-[data-narrow] .olf-panel-head h1:has(.olf-thread-rename) { flex: 1; overflow: visible; }
+:is([data-narrow], .olf-talk-bar) .olf-panel-head h1:has(.olf-thread-rename) { flex: 1; overflow: visible; }
 [data-narrow] .olf-panel-head > :not(div) { margin-block: -4px; }
 @media (pointer: coarse) {
   [data-narrow] .olf-composer[data-rests]:has(> .olf-error:not(:empty)) { flex-wrap: wrap; }

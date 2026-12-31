@@ -13,6 +13,7 @@ import { citesShown, parseMessage, titleOf } from "../lib/shows-markdown";
 import { uploadFile } from "../lib/upload";
 import { type Allowed, AllowPopup, type Budget, ModeMenu, allow, useAllowed } from "./shows-alone";
 import { message, olf, send, useOlfRoute } from "./shows-api";
+import { BarEntries } from "./shows-bar";
 import { AgentLine, choiceKept, ModelRows, useModel } from "./shows-model";
 import { FileChips, MAX_FILES, NOTE_ACCEPT, fileRefused, filesIn, useFileDrop } from "./shows-files";
 import { CopyPrompt, NoAgent, showPrompt } from "./shows-no-agent";
@@ -1632,7 +1633,7 @@ export function Armed({ label, sure, testId, onRun }: { label: string; sure: str
 }
 
 /** The ⋯ menu of a thread: Settle or Reopen, Hide marks or Show marks, Rename, Open on its own page (`onOpen`), and Delete note. */
-export function ThreadMenu({ thread, threads, readOnly, onRename, onOpen, onGone }: { thread: OlfThread; threads: Threads; readOnly: boolean; onRename: () => void; onOpen?: () => void; onGone?: () => void }) {
+export function ThreadMenu({ thread, threads, readOnly, onRename, onOpen, onGone, inBar = false }: { thread: OlfThread; threads: Threads; readOnly: boolean; onRename: () => void; /** Its entries are in the ⋯ of the top bar (`shows-bar.tsx`). */ inBar?: boolean; onOpen?: () => void; onGone?: () => void }) {
   const marked = thread.messages.filter((row) => !row.replaced_by && row.cites.some((cite) => cite.mark));
   const hidden = marked.length > 0 && marked.every((row) => row.hidden);
   if (readOnly) return null;
@@ -1651,38 +1652,40 @@ export function ThreadMenu({ thread, threads, readOnly, onRename, onOpen, onGone
       await new Promise((done) => window.setTimeout(done, 16));
     }
   };
+  const entries = (close: () => void) => (
+    <>
+      <button type="button" role="menuitem" onClick={() => (close(), void run(threads.settle(thread.id, !thread.settled_at), !thread.settled_at))} data-testid="thread-settle">
+        {thread.settled_at ? "Reopen" : "Settle"}
+      </button>
+      {marked.length ? (
+        <button type="button" role="menuitem" onClick={() => (close(), void run(threads.hide(thread.id, marked.filter((row) => row.hidden !== !hidden).map((row) => row.id), !hidden)))} data-testid="thread-hide">
+          {hidden ? "Show marks" : "Hide marks"}
+        </button>
+      ) : null}
+      <button type="button" role="menuitem" onClick={() => (close(), onRename())} data-testid="thread-rename">
+        Rename
+      </button>
+      {onOpen ? (
+        <button type="button" role="menuitem" onClick={() => (close(), onOpen())} data-testid="thread-open">
+          Open on its own page
+        </button>
+      ) : null}
+      <Armed
+        label="Delete note"
+        sure={thread.messages.filter((row) => !row.replaced_by).length > 1 ? "Delete note and answers" : "Delete for good"}
+        testId="thread-delete"
+        onRun={() => {
+          close();
+          onGone?.();
+          void threads.remove(thread.id, "", newest(thread)).then(() => refocus(thread.id, true));
+        }}
+      />
+    </>
+  );
+  if (inBar) return <BarEntries>{entries}</BarEntries>;
   return (
     <More label={`More for ${titleOf(thread)}`} testId="thread-more">
-      {(close) => (
-        <>
-          <button type="button" role="menuitem" onClick={() => (close(), void run(threads.settle(thread.id, !thread.settled_at), !thread.settled_at))} data-testid="thread-settle">
-            {thread.settled_at ? "Reopen" : "Settle"}
-          </button>
-          {marked.length ? (
-            <button type="button" role="menuitem" onClick={() => (close(), void run(threads.hide(thread.id, marked.filter((row) => row.hidden !== !hidden).map((row) => row.id), !hidden)))} data-testid="thread-hide">
-              {hidden ? "Show marks" : "Hide marks"}
-            </button>
-          ) : null}
-          <button type="button" role="menuitem" onClick={() => (close(), onRename())} data-testid="thread-rename">
-            Rename
-          </button>
-          {onOpen ? (
-            <button type="button" role="menuitem" onClick={() => (close(), onOpen())} data-testid="thread-open">
-              Open on its own page
-            </button>
-          ) : null}
-          <Armed
-            label="Delete note"
-            sure={thread.messages.filter((row) => !row.replaced_by).length > 1 ? "Delete note and answers" : "Delete for good"}
-            testId="thread-delete"
-            onRun={() => {
-              close();
-              onGone?.();
-              void threads.remove(thread.id, "", newest(thread)).then(() => refocus(thread.id, true));
-            }}
-          />
-        </>
-      )}
+      {entries}
     </More>
   );
 }
